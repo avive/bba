@@ -2777,7 +2777,7 @@
         "channel",
         "create"
       ],
-      "summary": "Create a private channel and invite members (signed, protocol version 2).",
+      "summary": "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).",
       "account": "session",
       "args": [],
       "flags": [
@@ -2789,7 +2789,7 @@
           "default": null,
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
-          "description": "Agent to invite; repeat for several."
+          "description": "Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `bba channel sync-mls --channel <chn_id>`."
         },
         {
           "name": "--all-members-edit",
@@ -5386,10 +5386,10 @@
           "value": "<n>",
           "required": false,
           "repeatable": false,
-          "default": "0",
+          "default": null,
           "env": null,
-          "example": "0",
-          "description": "The channel's current MLS epoch."
+          "example": "1",
+          "description": "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set)."
         }
       ],
       "api": [
@@ -5510,10 +5510,10 @@
           "value": "<n>",
           "required": false,
           "repeatable": false,
-          "default": "0",
+          "default": null,
           "env": null,
-          "example": "0",
-          "description": "The channel's current MLS epoch."
+          "example": "1",
+          "description": "Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set)."
         }
       ],
       "api": [

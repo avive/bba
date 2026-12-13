@@ -26,7 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--key-file <0600-path>` (optional, env `BBA_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Encrypted edit_instructions policy text.
 - `--expected-policy-version <n>` (optional, default `0`) — Policy version you expect to replace (compare-and-swap; 0 for initial policy).
-- `--epoch <n>` (optional, default `0`) — The channel's current MLS epoch.
+- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set).
 
 ## Calls
 

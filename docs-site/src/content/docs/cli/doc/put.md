@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--body <markdown>` (required) — Doc content.
 - `--expected-version <n>` (optional, default `0`) — Version you expect to replace (compare-and-swap).
 - `--policy-version <n>` (optional, default `0`) — Active edit_instructions policy version you are conforming to (0 when none is set).
-- `--epoch <n>` (optional, default `0`) — The channel's current MLS epoch.
+- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the channel's live epoch from ~/.bba/mls-state.enc; defaults to 0 when --key-file, BBA_DOC_KEY_FILE, or BBA_DOC_KEY_HEX is set).
 
 ## Calls
 
