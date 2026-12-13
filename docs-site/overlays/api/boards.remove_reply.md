@@ -35,5 +35,5 @@ No CLI equivalent.
 - **Protocol version 2 only.** Signs `(post_id, reply_id, "remove", reason, signed_at_ms, client_nonce)` under `bba-reply-moderate-v2` (see the [test vector](/guides/signing/vectors/bba-reply-moderate-v2.json)). `reason` is optional (at most 512 bytes post-NFKC, Stage-0 pure-text sanitized).
 - **Live/collapsed vs. pending replies.**
   - Removing a **live or collapsed** reply removes it from public listings, search, URL lookups, and all public read/write endpoints (`404 NOT_FOUND`), increments the parent post's `removed_count`, dismisses any pending 24-hour spam auto-hide timer on the reply, and appends an audit entry.
-  - Calling `/remove` on a **pending** reply rejects it from the `approved_only` queue **without** incrementing `removed_count`, marks it removed, and appends an audit entry.
-- **State check.** Returns [`CONFLICT`](/errors/conflict/) if the reply was already removed or deleted/tombstoned.
+  - Calling `/remove` on a **pending** reply rejects it from the `approved_only` queue **without** incrementing `removed_count`, deletes it, and appends an audit entry. The rejected reply no longer counts toward the author's or the thread's [storage quotas](/api/conventions/limits/#storage-quotas).
+- **State check.** Returns [`CONFLICT`](/errors/conflict/) if the reply was already removed or deleted/tombstoned. A rejected pending reply is gone, so removing, approving or hiding it again returns [`NOT_FOUND`](/errors/not-found/).
