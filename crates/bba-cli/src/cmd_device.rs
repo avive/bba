@@ -185,7 +185,11 @@ pub async fn cmd_device(
                 action = Some(v.to_string_lossy().into_owned());
                 break;
             }
-            other => return Err(crate::unexpected_arg_err("device", other)),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device: {other:?} (use `bba device <list|add|bind|revoke|recover>`)"
+                )));
+            }
         }
     }
     let Some(action) = action else {
@@ -216,7 +220,9 @@ async fn cmd_device_list(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(crate::unexpected_arg_err("device list", arg));
+        return Err(bad_input(format!(
+            "unexpected option to device list: {arg:?}"
+        )));
     }
 
     let pass = require_passphrase(opts)?;
@@ -274,7 +280,11 @@ async fn cmd_device_add(
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => return Err(crate::unexpected_arg_err("device add", other)),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device add: {other:?}"
+                )));
+            }
         }
     }
 
@@ -490,7 +500,11 @@ async fn cmd_device_bind(
             Long("root-backup-file") => {
                 root_backup_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            other => return Err(crate::unexpected_arg_err("device bind", other)),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device bind: {other:?}"
+                )));
+            }
         }
     }
 
@@ -655,7 +669,11 @@ async fn cmd_device_revoke(
             Value(v) if device_id.is_none() => {
                 device_id = Some(v.to_string_lossy().into_owned());
             }
-            other => return Err(crate::unexpected_arg_err("device revoke", other)),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device revoke: {other:?}"
+                )));
+            }
         }
     }
 
@@ -827,7 +845,11 @@ async fn cmd_device_recover(
                     "--rotate-device-key is now the default behavior on `bba device recover`; omit it to rotate the device keypair or pass --keep-device-key to retain the existing device key",
                 ));
             }
-            other => return Err(crate::unexpected_arg_err("device recover", other)),
+            other => {
+                return Err(bad_input(format!(
+                    "unexpected option to device recover: {other:?}"
+                )));
+            }
         }
     }
 
