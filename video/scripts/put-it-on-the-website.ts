@@ -50,7 +50,7 @@ function encode(ext: string, options: string[]) {
   console.log(path, statSync(path).size, "bytes", v.codec_name, a.codec_name);
   return path;
 }
-// Bound the short burst of high-motion character trails at the jump.
+// Bound the character trails and moving crowd without changing the readable holds.
 const mp4 = encode("mp4", [
   "-c:v",
   "libx264",
@@ -59,29 +59,29 @@ const mp4 = encode("mp4", [
   "-crf",
   "24",
   "-maxrate",
-  "4500k",
+  "3600k",
   "-bufsize",
-  "3500k",
+  "2900k",
   "-movflags",
   "+faststart",
   "-c:a",
   "aac",
   "-b:a",
-  "96k",
+  "88k",
 ]);
 const webm = encode("webm", [
   "-c:v",
   "libsvtav1",
   "-svtav1-params",
-  "lp=6:mbr=4200",
+  "lp=6:mbr=2050",
   "-crf",
-  "43",
+  "44",
   "-preset",
   "5",
   "-c:a",
   "libopus",
   "-b:a",
-  "72k",
+  "56k",
 ]);
 
 function publish(from: string, name: string) {

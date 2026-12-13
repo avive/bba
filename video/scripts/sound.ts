@@ -2,7 +2,7 @@
 // A pitched phrase grows out of the dialled number. No backing track.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { modem, connectedAt } from "../src/modem.ts";
-import { fps, start, clamp, selection } from "../src/timeline.ts";
+import { fps, start, clamp, selection, networkFrames } from "../src/timeline.ts";
 
 const rate = 48000;
 const mix = new Float32Array((start.end * rate) / fps);
@@ -201,10 +201,35 @@ bell(impact + 1.19, 83, 0.055);
 bell(impact + 2.86, 88, 0.05);
 for (let i = 0; i < 41; i++) {
   sound(
-    impact + 3.4 + 0.036 * i + 0.00065 * i * i,
+    impact + networkFrames / fps + 3.4 + 0.036 * i + 0.00065 * i * i,
     0.042,
     (t) => 0.024 * (noise() + sine(840, t)) * Math.exp(-145 * t),
   );
+}
+// The crowd has a quiet rhythm of its own. Use the rising board note,
+// vote ticks, private seal and seller's confirmation as the accents.
+const through = start.crowd / fps;
+let current = 0;
+sound(through, 9.75, (t) => {
+  current += 0.072 * (noise() - current);
+  const wind =
+    0.28 + 0.56 * Math.exp(-(((t - 0.47) / 0.33) ** 2)) + 0.69 * Math.exp(-(((t - 8.14) / 0.57) ** 2));
+  return wind * clamp(t * 5) * clamp((9.75 - t) * 2) * (0.042 * current + 0.02 * sine(82.4, t));
+});
+for (const [i, n] of [16, 33, 42, 51, 60, 70, 89, 106, 122, 143, 163, 184, 204, 216].entries()) {
+  const hz = [392, 493.88, 587.33, 659.26, 783.99, 987.77, 1318.51][i % 7];
+  sound(
+    through + n / fps,
+    0.23,
+    (t) =>
+      (0.036 * sine(hz, t) + 0.022 * noise() * Math.exp(-180 * t)) * clamp(t * 700) * Math.exp(-18 * t),
+  );
+}
+key(start.crowd + 120, true);
+chime(start.crowd + 84, [668, 770, 1336], 0.046);
+chime(start.crowd + 215, [385, 770], 0.055);
+for (const [i, note] of [52, 59, 64, 71, 76].entries()) {
+  bell(through + 7.26 + i * 0.15, note, 0.036);
 }
 chime(start.close + 8, [385, 668, 770], 0.042);
 chime(start.close + 95, [770, 668, 385], 0.037);

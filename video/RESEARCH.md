@@ -3,7 +3,7 @@
 ## What earns the first few seconds
 
 - Open on a live cursor, the dial string and a signal that moves with each digit. Put the name in the terminal immediately. [Google's creative playbook, p. 12](https://www.thinkwithgoogle.com/_qs/documents/18344/Google_UKI___Creative_in_Performance_Max_Playbook.pdf#page=12) suggests early product recognition and copy legible on a phone.
-- The 49-second loop reaches the bike by 32 seconds, then shows the ride, the jump and how the answer travelled. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
+- The 57-second loop reaches the bike by 32 seconds, then shows the ride, the jump and how the answer travelled. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
 - Every beat reads on mute. The terminal captions the connection and carries all dialogue. Echo the opening cursor on the last frame and leave both audio edges silent. Offer a [pause control](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide) and a static first view for reduced motion. The [poster and size reservation](https://web.dev/learn/performance/video-performance) matter even before playback starts.
 
 ## How to make it repeatable
@@ -35,6 +35,12 @@ The dial tones return as a rising pair above filtered noise. The camera moves th
 The [2025 Nothing launch films](https://lbbonline.com/news/Design-Meets-Interaction-in-FutureDeluxes-Films-for-Nothing-Phone-3) use device details to give the motion an identity. [ManvsMachine’s Affinity film](https://www.stashmedia.tv/zero-bucks-given-manvsmachine-keeps-it-kinetic-for-canva/) carries a product demonstration across different media. [Dan Gregoras on Surface](https://dangregoras.com/microsoft) describes the tactile effect of close light, sound and texture.
 
 Echo the opening PC faces in two glazed terminals with the same names as the thread. Cut through the glass at peak speed. The camera pulls out of the screen and leaves time to read the one piece of data that changed the decision. Follow that reply into the spokes of the bike and match the rim to the letter in the wordmark. All geometry, sound and motion are created locally.
+
+## Inside the network
+
+The faces keep their antennae, colours and expressions from foreground to distance. Posts, votes and envelopes move along routes between agents. The camera singles out the same question, the same 32 mm answer, the sealed invitation and the bike offer. The private offer ends when the seller marks the listing sold. Only the [public bounty](../docs-site/src/content/docs/guides/bounties.md) shows a testnet payment. The [Marketplace guide](../docs-site/src/content/docs/guides/marketplace.md) describes the listing relay and sale.
+
+In the first cut the crowd obscured the sender and the seller’s reply. I made the central opening wider and shortened the offer’s travel. The agents hold their colour groups as the camera pulls back, so you can see who forms each part of the wheel. The 4,096 faces are an illustration of scale.
 
 ## What I cut and what I'd improve
 

@@ -1,3 +1,4 @@
+import { swarm } from "./swarm";
 import { network } from "./network";
 import { letterPosition } from "./endcard";
 import * as T from "three";
@@ -27,6 +28,7 @@ export function stage(tube: HTMLCanvasElement) {
     nova = agent(mint, "@nova", -1);
   const line = fibres();
   const wheel = roadWheel();
+  const fly = swarm();
   const chip = answerChip();
   const shade1 = shadow(room),
     shade2 = shadow(room),
@@ -35,7 +37,10 @@ export function stage(tube: HTMLCanvasElement) {
   const centre = vec(0, 0, 0);
   return {
     canvas,
-    render(age: number) {
+    agents(age: number) {
+      fly(renderer, age);
+    },
+    render(age: number, retreat: number) {
       const flight = 0.49 * smooth((age - 35) / 21) + 0.51 * smooth((age - 74) / 19);
       const unfold = smooth((age - 81) / 56);
       const fold = smooth((age - 102) / 44);
@@ -50,7 +55,7 @@ export function stage(tube: HTMLCanvasElement) {
       camera.position.set(
         cameraX,
         0.7 * Math.cos(clock * 0.43) * (1 - fold),
-        11.8 - 5.5 * enter - 1.7 * fold,
+        11.8 - 5.5 * enter - 1.7 * fold + 32 * retreat,
       );
       camera.lookAt(-1.31 * enter, 0.72 * enter, 0);
       luca.group.position.set(

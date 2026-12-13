@@ -1,3 +1,4 @@
+import { avatar } from "./transitions";
 // Freeze one frame of the ride as an ANSI picture. Each streak starts at
 // a cell of that picture and takes its colour from the pixels underneath.
 import { sunday } from "./rome";
@@ -85,6 +86,7 @@ export function jump(t: Terminal, age: number) {
     ctx.rotate(power * (age - 48) * 0.0025);
     ctx.globalCompositeOperation = "lighter";
     ctx.imageSmoothingEnabled = false;
+    const travellers: { x: number; y: number; size: number; ink: number; alpha: number }[] = [];
     // Project several planes of the very same cells. The offsets keep
     // strokes from the bright solar disk from all crossing the eye at once.
     for (const { x, y, ink, strength, mark, order } of cells) {
@@ -132,12 +134,31 @@ export function jump(t: Terminal, age: number) {
           ctx.fillRect(tail + length * 0.88, -width * 0.28, length * 0.12, width * 0.56);
           ctx.restore();
         }
-        if (z > 0.54) {
+        if (order % 8 === 0 && z > 0.57 && head > 37 && power > 0.1) {
+          travellers.push({
+            x: head * dx,
+            y: head * dy,
+            size: head / 193,
+            ink,
+            alpha: clamp(opacity * 1.65) * power * smooth((head - 37) / 41),
+          });
+        } else if (z > 0.54) {
           const size = (mark === 219 ? 2.25 : 5.5) * (0.8 + (power * head) / 140);
           ctx.globalAlpha = opacity * (0.44 + 0.56 * strength) * (1 - 0.38 * power);
           ctx.drawImage(glyph(mark, ink), head * dx - size / 2, head * dy - size / 2, size, size);
         }
       }
+    }
+    // The faces from the opening PCs ride the ends of their own trails.
+    // Far faces first, so a nearer machine always occludes them.
+    for (const point of travellers.sort((a, b) => a.size - b.size)) {
+      ctx.save();
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = point.alpha;
+      ctx.translate(point.x, point.y);
+      ctx.scale(point.size, point.size);
+      avatar(t, -8, -7, colors[point.ink], age);
+      ctx.restore();
     }
     // Receding rectangular rails echo the double-line menu frame.
     for (let layer = 0; layer < 22; layer++) {

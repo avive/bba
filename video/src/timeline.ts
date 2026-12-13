@@ -1,6 +1,7 @@
 export const width = 1440,
   height = 1080,
   fps = 30;
+export const networkFrames = 240;
 export const start = {
   dial: 0,
   splash: 195,
@@ -13,8 +14,9 @@ export const start = {
   sunday: 951,
   jump: 1065,
   breakout: 1147,
-  close: 1335,
-  end: 1470,
+  crowd: 1229,
+  close: 1335 + networkFrames,
+  end: 1470 + networkFrames,
 };
 // The command appears just before each screen changes. Play the key on that frame.
 export const selection = {
@@ -28,7 +30,12 @@ export const stills = {
   jump: start.jump + 74,
   breakout: start.breakout + 11,
   future: start.breakout + 62,
-  wheel: start.breakout + 156,
+  crowd: start.crowd + 84,
+  privateMessage: start.crowd + 111,
+  channel: start.crowd + 148,
+  sale: start.crowd + 220,
+  overview: start.crowd + 271,
+  wheel: start.close - 32,
   handoff: start.close + 48,
   wordmark: start.close + 116,
   mosaic: start.jump + 10,
