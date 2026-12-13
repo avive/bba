@@ -5,6 +5,7 @@ precision highp float;
 uniform sampler2D phosphor;
 uniform vec2 size;
 uniform float zoom;
+uniform float drive;
 out vec4 color;
 vec3 bloom(vec2 uv, float level){
   vec2 r = vec2(exp2(level)*.49)/size;
@@ -17,7 +18,8 @@ void main(){
   vec2 p = 2. * gl_FragCoord.xy / size - 1.;
   p.y *= -1.;
   vec2 curve = p * (0.97 + 0.048 * p.yx * p.yx + 0.022 * dot(p,p));
-  vec2 uv = .5 + .5 * curve / zoom;
+  vec2 pull = curve * (1. - drive * (.32 - .16*dot(p,p)));
+  vec2 uv = .5 + .5 * pull / zoom;
   vec2 shift = vec2(.64/size.x,0.) * (1. + .25 * dot(p,p));
   vec3 beam = vec3(texture(phosphor,uv-shift).r, texture(phosphor,uv).g, texture(phosphor,uv+shift).b);
   vec3 halo = .15*bloom(uv,2.25) + .11*bloom(uv,3.8) + .04*bloom(uv,5.3);
@@ -30,6 +32,7 @@ void main(){
   vec3 slots = pow(.5+.5*aperture,vec3(1.7));
   float gap = smoothstep(.01,.13,abs(fract(uv.y*400.)-.5));
   light = mix(light,beam*(.36+1.20*slots)*(.52+.48*gap)+.50*halo,macro);
+  light += drive * (1.5*halo + .095*textureLod(phosphor,uv,6.5).rgb);
   float edge = max(abs(curve.x),abs(curve.y));
   float falloff = 1. - .19 * pow(dot(p,p)*.5,2.);
   // A long, very faint studio reflection running up the left shoulder of the tube.
@@ -65,6 +68,7 @@ export function display(canvas: HTMLCanvasElement) {
   gl.useProgram(program);
   gl.uniform2f(gl.getUniformLocation(program, "size"), canvas.width, canvas.height);
   const zoom = gl.getUniformLocation(program, "zoom");
+  const drive = gl.getUniformLocation(program, "drive");
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -75,10 +79,11 @@ export function display(canvas: HTMLCanvasElement) {
   ctx.scale(4, 4);
   return {
     ctx,
-    draw(magnification: number) {
+    draw(magnification: number, speed: number) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.uniform1f(zoom, magnification);
+      gl.uniform1f(drive, speed);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };

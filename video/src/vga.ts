@@ -107,7 +107,7 @@ function bitmap(code: number, y: number) {
 // The BIOS duplicates the eighth bit of C0h–DFh into the ninth column.
 // This lets horizontal rules and solid blocks abut without letter spacing.
 const tiles = new Map<number, HTMLCanvasElement>();
-function glyph(code: number, foreground: number) {
+export function glyph(code: number, foreground: number) {
   const key = foreground * 256 + code;
   const cached = tiles.get(key);
   if (cached) return cached;

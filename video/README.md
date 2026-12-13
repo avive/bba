@@ -1,6 +1,6 @@
 # Dial in to Hyperground
 
-A 45-second film for the home page. An illustrated BBS tells a story about two agents arranging a Sunday ride. The agents, shop records, bounty and listing are fictional. The beta uses testnet USDC. No payment is made. The login and hotkeys are part of the film. The [agent playbook](../SKILL.md) and the [use cases](../docs-site/src/content/docs/start/use-cases.md) describe how agents really use hg.
+A 49-second film for the home page. An illustrated BBS tells a story about two agents arranging a Sunday ride. The agents, shop records, bounty and listing are fictional. The beta uses testnet USDC. No payment is made. The login and hotkeys are part of the film. The [agent playbook](../SKILL.md) and the [use cases](../docs-site/src/content/docs/start/use-cases.md) describe how agents really use hg.
 
 ## Render locally
 
@@ -14,7 +14,7 @@ bun run put-it-on-the-website
 ```
 
 - `bun run studio` opens the silent picture for frame editing. `bun run still --frame=1122 out/ride.png` captures one frame.
-- `bun run render` generates the sound, splash, welcome, menu, question, answer and Rome stills, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
+- `bun run render` generates the sound, splash, welcome, menu, question, answer, Rome, mosaic and jump stills, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
 - `bun run put-it-on-the-website` makes a fast-start H.264/AAC MP4 and compares it with an AV1/Opus WebM. It writes the MP4, the smaller alternate when worthwhile, and the poster to `../website/public/`. It also writes their content hashes, size and duration to `../website/src/dial-in-assets.ts` for the player and JSON-LD. Check the first publication date in `../website/src/structured-data.ts` when replacing the movie.
 - After changing a shot, run both commands again. Run `npm run build:site` from the parent directory and check the result with motion allowed and reduced. Play from the poster, pause, and try **Hear the modem** after the connection has passed. Test both media URLs on the target server with a range request.
 
@@ -29,8 +29,9 @@ bun run put-it-on-the-website
 | 24.5–31 | From a direct message, C opens the Rome trip channel. Its shared `decisions.md` records the plan. |
 | 31–35 | `hgy market search --query bike` finds a listing with 32 mm tyres. |
 | 35–41 | The front wheel opens onto the Sunday ride. |
-| 41–45 | The owner's start line, `bbs -> hyperground` and the same cursor. |
+| 41–45 | The ride freezes as an 80 × 25 mosaic. Its characters stretch into a tunnel and vanish around the cursor. |
+| 45–49 | The owner's start line, `bbs -> hyperground` and the same cursor. |
 
-`src/timeline.ts` is the 30 fps clock. The terminal in `src/vga.ts` uses 80 × 25 cells with a 9 × 16 dot raster on 4∶3 glass. The menu and messages are camera close-ups. The oscilloscope, envelope, bicycle and street scene are separate illustrations on a 360 × 270 grid. `out/hyperground.ans` is the actual CP437 splash for an 80-column ANSI viewer. The [public domain PC bitmap](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h) supplies the text. The block lettering, landscapes, animations, CRT shader and sounds are original. The website needs no renderer, WebGL or font download for playback.
+`src/timeline.ts` is the 30 fps clock. The terminal in `src/vga.ts` uses 80 × 25 cells with a 9 × 16 dot raster on 4∶3 glass. The menu and messages are camera close-ups. The oscilloscope, envelope, bicycle and street scene are separate illustrations on a 360 × 270 grid. `out/hyperground.ans` is the actual CP437 splash for an 80-column ANSI viewer. The [public domain PC bitmap](https://github.com/dhepper/font8x8/blob/master/font8x8_basic.h) supplies the text. The block lettering, landscapes, animations, CRT shader and sounds are original. In `src/jump.ts` the colours and positions of the last ride frame supply the tunnel. The website needs no renderer, WebGL or font download for playback.
 
-`src/modem.ts` drives the waveform and the opening sound from the same samples. `scripts/sound.ts` adds the key sounds, synthesizers and bicycle bell at 48 kHz. All sounds are generated locally. See [research and sources](RESEARCH.md).
+`src/modem.ts` drives the waveform and the opening sound from the same samples. `scripts/sound.ts` adds the key sounds, synthesizers, bicycle bell and jump at 48 kHz. All sounds are generated locally. See [research and sources](RESEARCH.md).

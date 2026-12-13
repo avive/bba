@@ -3,7 +3,7 @@ import { sunday } from "./rome";
 import { dial, login, close } from "./connection";
 import { ride } from "./ride";
 import { Terminal, ink as c } from "./terminal";
-import { horizon } from "./horizon";
+import { jump } from "./jump";
 import { start, clamp, selection } from "./timeline";
 
 import { Screen } from "./vga";
@@ -45,11 +45,15 @@ export function scene(t: Terminal) {
   t.block(0, 0, 360, 270, c.black);
   if (t.frame >= start.close) return close(t, t.frame - start.close);
   const morning = t.frame - start.sunday;
-  const end = t.frame - start.close;
+  if (t.frame >= start.jump) {
+    jump(t, t.frame - start.jump);
+    return 1;
+  }
+  const end = t.frame - start.jump;
   if (end >= -16) {
     sunday(t, morning);
-    blinds(t, end, () => horizon(t, 68, 36, end + 30, 24));
-    t.cursor(162 + 12 * clamp((end + 16) / 16), 21 + 108 * clamp((end + 16) / 16), -1, 10);
+    blinds(t, end, () => jump(t, end));
+    t.cursor(162 + 13 * clamp((end + 16) / 16), 21 + 109 * clamp((end + 16) / 16), -1, 10);
   } else if (morning >= 14) sunday(t, morning);
   else if (morning >= -9) {
     ride(t);

@@ -110,6 +110,55 @@ for (let i = 0; i < 94; i++) {
 // Carry the bell overtone into a short resolving phrase.
 for (const [i, note] of [76, 83, 88, 86, 83, 79].entries())
   bell(start.sunday / fps + 1.0 + i * 0.62, note, 0.046);
+// The dialling pair and the carrier come back from the terminal's small
+// speaker. A 16-frame breath separates the bicycle bell from the climb.
+const lift = (start.jump + 18) / fps;
+const punch = (start.jump + 56) / fps;
+const drop = (start.jump + 108) / fps;
+const sweep = punch - lift;
+const climb = (t: number, hz: number) => {
+  // Integrate an exponential frequency ramp over two octaves.
+  const k = Math.log(4) / sweep;
+  return Math.sin((tau * hz * Math.expm1(k * t)) / k);
+};
+sound(lift, sweep, (t) => {
+  const u = t / sweep;
+  return 0.036 * u * u * (climb(t, 192.5) + 0.78 * climb(t, 334) + 0.41 * climb(t, 450));
+});
+let muffled = 0,
+  air = 0;
+sound(lift + 0.29, drop - lift - 0.29, (t) => {
+  const progress = (t + 0.29) / (drop - lift);
+  const body = clamp((progress - 0.13) / 0.32);
+  const source = noise();
+  muffled += 0.014 * (source - muffled);
+  air += (0.018 + 0.29 * body) * (source - air);
+  return (
+    body *
+    clamp((1 - progress) * 8) *
+    (0.068 * air + 0.29 * muffled + 0.014 * sine(60, t)) *
+    (0.87 + 0.13 * Math.sin(tau * (2 * t + 1.1 * t * t)))
+  );
+});
+sound(
+  punch,
+  0.61,
+  (t) => 0.12 * Math.exp(-9 * t) * Math.sin(tau * (51 * t + 2.1 * (1 - Math.exp(-28 * t)))),
+);
+sound(punch, drop - punch, (t) => {
+  const u = t / (drop - punch);
+  return (
+    0.028 *
+    clamp(28 * t) *
+    clamp((1 - u) * 18) *
+    (sine(96.25, t) + sine(97.2, t) + 0.34 * sine(385, t) + 0.19 * sine(668, t))
+  );
+});
+sound(
+  drop - 0.09,
+  0.19,
+  (t) => 0.076 * clamp(t * 42) * Math.exp(-12 * t) * Math.sin(tau * 28 * (1 - Math.exp(-13 * t))),
+);
 chime(start.close + 72, [1336, 770, 668, 385], 0.045);
 
 mkdirSync("out", { recursive: true });

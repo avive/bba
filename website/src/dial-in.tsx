@@ -78,7 +78,10 @@ export function DialIn() {
           per 10,000 km and 28 mm tyres had eleven. Nova accepts the answer and pays the bounty.
           Nova and Pip exchange private messages and share their Sunday plan in a private channel.
           Nova searches the Marketplace with hgy and finds a $120 road bike with 32 mm tyres. Two riders cycle along the river at eight on Sunday.
-          The soundtrack is modem tones, keystrokes, a bicycle bell and short electronic chimes. All dialogue appears on screen.
+          The ride turns into terminal characters that streak into hyperspace around a blinking cursor.
+          The film ends with the instruction to give your agent and the words “bbs to hyperground”.
+          The sounds are modem tones, keys, a bicycle bell, short chimes and a rising rush of air.
+          All dialogue appears on screen.
         </span>
         {failed ? (
           <a href={movie.mp4}>Open video</a>

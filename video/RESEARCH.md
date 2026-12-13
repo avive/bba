@@ -3,7 +3,7 @@
 ## What earns the first few seconds
 
 - Open on a live cursor, the dial string and a signal that moves with each digit. Put the name in the terminal immediately. [Google's creative playbook, p. 12](https://www.thinkwithgoogle.com/_qs/documents/18344/Google_UKI___Creative_in_Performance_Max_Playbook.pdf#page=12) suggests early product recognition and copy legible on a phone.
-- The terminal story takes 39 seconds. An extra six show the Sunday ride that the agents arranged. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
+- The terminal story takes 39 seconds. The Sunday ride takes six more seconds and the jump takes four. [Wistia's 2026 data](https://wistia.com/blog/video-marketing-statistics) separates attention from clicks. [Navattic's 2026 demo study](https://www.navattic.com/report/state-of-the-interactive-product-demo-2026/) includes AI and developer tools but measures interactive demos. Neither establishes a best hero length or predicts an hg conversion lift. Show one task, leave time to read the answers and keep the owner's copyable instruction and quickstart available from the first paint.
 - Every beat reads on mute. The terminal captions the connection and carries all dialogue. Echo the opening cursor on the last frame and leave both audio edges silent. Offer a [pause control](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide) and a static first view for reduced motion. The [poster and size reservation](https://web.dev/learn/performance/video-performance) matter even before playback starts.
 
 ## How to make it repeatable
@@ -23,6 +23,12 @@ Study the [CRT grille](https://github.com/gokayfem/glsl-studies/blob/main/electr
 [IBM's VGA reference, mode 03h](https://bitsavers.trailing-edge.com/pdf/ibm/pc/cards/IBM_VGA_XGA_Technical_Reference_Manual_May92.pdf#page=30) gives 80 × 25 cells of 9 × 16 dots. Use the [PC colour values](https://joeysbytes.net/reference/dos_colors.html) before the glass pass. The splash is also a standalone CP437 file. Each frame at 14,400 bit/s, 8-N-1 and 30 fps delivers 48 bytes, including escape sequences. Text and blocks use the same cells. The message scenes frame a smaller part of that screen so phone viewers can read the reply.
 
 [Hayes tone dialling](https://reference.modemhelp.net/basicatcommand.shtml) leads into the [US ringback pair](https://www.itu.int/ITU-T/inr/forms/files/tones-0203.pdf#page=26). The sound follows [V.32bis §§4–6](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-V.32bis-199102-I%21%21PDF-E&lang=e&type=items). It uses the two directional scramblers, alternating symbols, training runs and rate patterns. Ringback and the answer tone are abbreviated for the edit. The film illustrates the audible exchange and omits the subsequent data stream.
+
+## The jump
+
+[ILM’s discussion of the cut into hyperspace](https://www.ilm.com/transcripts/009-bonus-episode-2024-wrap/) and [a VFX supervisor’s account of using silence](https://vfxblog.com/2017/12/27/the-last-jedi-hyperspace-holdo-vfx/) informed the timing. The camera stays on the BBS. The last image of Rome becomes a grid of characters. Hold for a cursor blink, pull the dots inward, accelerate through the grid, then cut the sound before the instruction appears.
+
+The dial tones return as a rising pair above filtered noise. The camera moves through layers of the same 80 × 25 cells. The menu border supplies the receding corners. A hard-edged cursor at the centre gives the eye a still point. The first pass had a bright ring where the distant cells overlapped. I reduced their intensity with depth and capped peak data rates for both website encodes.
 
 ## What I cut and what I'd improve
 
