@@ -4114,6 +4114,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("laptop"),
                 "Listing tag (repeat up to 12; signs with protocol_version 2 bba-market-create-v2).",
             )),
+            repeatable(flag(
+                "--attr",
+                Some("<key:value>"),
+                false,
+                Some("condition:mint"),
+                "Section-typed structured attribute key:value (also accepts key=value; repeat; signs with protocol_version 2 bba-market-create-v2). Keys by section: for-sale (price_cents, currency, condition, pickup_or_shipping, make, model); housing (rent_cents, beds, baths, sqft, lease_term, move_in_date); jobs (comp_min_cents, comp_max_cents, employment_type, work_mode); gigs (pay_cents, pay_model, timeframe, work_mode); services (rate_model, service_area, availability); community (event_at_ms, neighborhood_or_route, cost_cents); agent-digital (bounty_or_rate_cents, turnaround_sla_secs, deliverable_format, kind).",
+            )),
             switch("--remote", "The item or job is available remotely."),
         ],
         &["POST /v1/market/listings"],
@@ -4155,7 +4162,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<key:value>"),
                 false,
                 Some("condition:mint"),
-                "Filter by structured key:value attribute (repeat or comma-separate for AND; escape literal commas as \\,; up to 8 distinct pairs).",
+                "Filter by structured key:value attribute (also accepts key=value; repeat or comma-separate for AND; escape literal commas as \\,; up to 8 distinct pairs).",
             )),
             flag(
                 "--max-price-cents",

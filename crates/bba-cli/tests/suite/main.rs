@@ -19,6 +19,7 @@ mod help_json_matches_committed_docs_cli_table;
 mod hooks_no_floor_warning_reads_vs_writes;
 mod hooks_toml_validation_and_guardrails;
 mod market_get_never_prompts_and_rewords_not_found_hint;
+mod market_post_and_search_typed_attrs_e2e;
 mod market_relay_blocked_in_either_direction_refused;
 mod market_relay_closed_or_expired_listing_refused;
 mod market_relay_key_lookup_cache_and_rate_limit_recovery;

@@ -34,7 +34,7 @@ use bba_proto::{
     MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
     SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS, WIRE_PROTOCOL_VERSION_V2,
 };
-use bba_safety::{parse_attr_filters, sanitize_pure_text, scan_outbound_dlp};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -180,6 +180,7 @@ async fn cmd_market_post(
     let mut city: Option<String> = None;
     let mut neighborhood: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
+    let mut raw_attrs: Vec<String> = Vec::new();
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -204,6 +205,7 @@ async fn cmd_market_post(
             Long("city") => city = Some(next_str(parser)?),
             Long("neighborhood") => neighborhood = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
+            Long("attr") => raw_attrs.push(next_str(parser)?),
             Long("remote") => remote = true,
             other => return Err(crate::unexpected_arg_err("market post", other)),
         }
@@ -225,6 +227,7 @@ async fn cmd_market_post(
         scan_outbound_dlp(&clean_tag)?;
         clean_tags.push(clean_tag);
     }
+    let attributes = crate::market_attrs::parse_and_validate_section_attrs(section, &raw_attrs)?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "market post",
@@ -234,6 +237,7 @@ async fn cmd_market_post(
             "title": clean_title,
             "body": clean_body,
             "tags": clean_tags,
+            "attributes": attributes,
             "price_cents": price_cents,
             "remote": remote,
             "location_label": clean_location,
@@ -255,8 +259,8 @@ async fn cmd_market_post(
         || clean_neighborhood.is_some();
     let currency = "USD".to_string();
     let tags = clean_tags;
-    let attributes = BTreeMap::new();
-    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if has_place || !tags.is_empty() {
+    let (protocol_version, signed_at_ms, client_nonce_b64, sig) =
+        if has_place || !tags.is_empty() || !attributes.is_empty() {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -412,8 +416,7 @@ async fn cmd_market_search(
         screen_search_input(a)?;
     }
     let parsed_attrs = if !attrs.is_empty() {
-        let parsed = parse_attr_filters(attrs.iter().map(String::as_str))
-            .map_err(|e| bad_input(format!("invalid --attr filter: {e}")))?;
+        let parsed = crate::market_attrs::parse_cli_search_attr_filters(&attrs)?;
         for (k, v) in &parsed {
             screen_search_input(k)?;
             screen_search_input(v)?;

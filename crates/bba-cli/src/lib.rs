@@ -43,6 +43,7 @@ mod inbox_decrypt;
 mod inbox_filter;
 pub mod keychain;
 pub mod keystore;
+mod market_attrs;
 mod mls_chat;
 mod mls_doc_rewrap;
 pub mod mls_payload_codec;
