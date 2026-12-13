@@ -160,6 +160,7 @@ struct ChannelMockState {
     inject_doc_history_html_404_once: Option<String>,
     inject_doc_put_html_403_once: Option<String>,
     inject_doc_put_429_once: Option<String>,
+    inject_mls_commit_403_once: bool,
 }
 
 impl ChannelMockState {
@@ -192,6 +193,7 @@ impl ChannelMockState {
             inject_doc_history_html_404_once: None,
             inject_doc_put_html_403_once: None,
             inject_doc_put_429_once: None,
+            inject_mls_commit_403_once: false,
         }
     }
 }
@@ -610,6 +612,18 @@ fn handle_mock_http_inner(
                 }
                 ("POST", "mls/commit") => {
                     let (aid, did) = caller.ok_or_else(|| "unauthorized".to_string())?;
+                    if st
+                        .channels
+                        .get_mut(&chn_raw)
+                        .is_some_and(|ch| std::mem::take(&mut ch.inject_mls_commit_403_once))
+                    {
+                        return Ok(err_r(
+                            StatusCode::FORBIDDEN,
+                            "FORBIDDEN",
+                            "injected commit refusal",
+                            None,
+                        ));
+                    }
                     let req: MlsCommitRequestDto =
                         serde_json::from_slice(body).map_err(|e| e.to_string())?;
                     let cur_epoch = st
@@ -7915,6 +7929,743 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             vec![2, 2, 2, 2, 2],
             "all 5 docs must reach post-removal epoch 2 after unbounded sync-mls retry"
         );
+    }
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+/// End-to-end verification of CF1, CF2, and CF3 shipping fixes:
+/// - **CF1:** A DLP-poisoned living doc in Channel A is settled and unpinned on local policy
+///   refusal (printing `bba doc put` and `bba doc delete`), is NOT re-pinned on subsequent epoch
+///   advances, and NEVER blocks an epoch crossing in Channel B.
+/// - **CF2:** A refused `add-member` or `remove-member` (`POST /mls/commit` -> `403 FORBIDDEN`)
+///   leaves ZERO stale `pending_doc_rewrap_keys` pins, and `bba channel sync-mls <chn>` self-heals
+///   any pre-existing stale current-epoch pins when no pending commit exists.
+/// - **CF3:** 12 large (~200 KiB) member-forged far-generation `--topic` rows with
+///   `delete_after_read_ms = 86_400_000` are capped at `<= 8` rows with a fixed 15-minute
+///   first-receipt window, consume ZERO irreplaceable topic-read allowance, and NEVER cause
+///   subsequent `--topic` reads on the channel to return `SERVICE_UNAVAILABLE`.
+#[tokio::test]
+async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("cf1-cf2-cf3")?;
+    let pass = "correct-horse-battery-staple-cf123";
+
+    let chn_a = 971_001u64;
+    let chn_b = 971_002u64;
+    let chn_x = 971_003u64;
+    let chn_t = 971_004u64;
+    let chn_a_s = format_typed_id(IdKind::Channel, chn_a);
+    let chn_b_s = format_typed_id(IdKind::Channel, chn_b);
+    let chn_x_s = format_typed_id(IdKind::Channel, chn_x);
+    let chn_t_s = format_typed_id(IdKind::Channel, chn_t);
+
+    let (alice_aid, alice_did) = (971_101u64, 971_201u64);
+    let (bob_aid, bob_did) = (971_102u64, 971_202u64);
+    let (carol_aid, carol_did) = (971_103u64, 971_203u64);
+
+    let mut mock = MultiChannelMockState::new();
+    for c in [chn_a, chn_b, chn_x, chn_t] {
+        let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]);
+        ch.allow_external_commit = true;
+        mock.channels.insert(c, ch);
+    }
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let carol =
+        init_agent_fixture(&tmp, "carol", carol_aid, carol_did, pass, &server_url, &mut reg_mock)
+            .await?;
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                st.agents = reg_mock.agents;
+                st.tokens = reg_mock.tokens;
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+    for ag in [&alice, &bob, &carol] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+    for ag in [&bob, &carol] {
+        assert!(
+            run_bba(
+                &ag.dir,
+                &server_url,
+                &ag.ks_path,
+                &ag.pass_file,
+                &["--json", "channel", "sync-mls", "--upload-key-packages"],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let alice_mls_path = resolve_mls_state_path(None, &alice.ks_path);
+    let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
+    let alice_dev_s = format_typed_id(IdKind::Device, alice_did);
+    let bob_dev_s = format_typed_id(IdKind::Device, bob_did);
+    let alice_signer = load_keystore(&alice.ks_path, pass.as_bytes())?.device_signer()?;
+    let bob_signer = load_keystore(&bob.ks_path, pass.as_bytes())?.device_signer()?;
+
+    // =========================================================================
+    // CF1: DLP-poisoned doc in Channel A must settle & unpin on local policy
+    // refusal, stay unpinned on subsequent epoch advances, and never block B.
+    // =========================================================================
+    for c_s in [&chn_a_s, &chn_b_s] {
+        assert!(
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &["--json", "channel", "sync-mls", c_s],
+            )
+            .await?
+            .status
+            .success()
+        );
+        assert!(
+            run_bba(
+                &bob.dir,
+                &server_url,
+                &bob.ks_path,
+                &bob.pass_file,
+                &["--json", "channel", "join", c_s],
+            )
+            .await?
+            .status
+            .success()
+        );
+        assert!(
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &["--json", "channel", "sync-mls", c_s, "--skip-unread"],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+    // Alice bypasses CLI DLP (custom client) to seed a DLP-poisoned doc in Channel A at epoch 1
+    // (after Bob joined at epoch 1), plus a normal clean doc in Channel B at epoch 1.
+    let poisoned_body = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ==\n-----END PRIVATE KEY-----\n";
+    {
+        let (a_st, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did,
+            &alice_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let grp_a = a_mls
+            .load_group(&a_st.groups[&chn_a_s].group_id)?
+            .ok_or("missing alice chn_a group")?;
+        let ep_a = grp_a.epoch().as_u64();
+        let doc_key = a_mls.derive_living_doc_key(&grp_a, chn_a, "poison.md")?;
+        let aad = living_doc_aead_aad(chn_a, "poison.md", 1, ep_a);
+        let (nonce, ct) = aes256_gcm_seal(&doc_key, &aad, poisoned_body.as_bytes())?;
+        let sig_bytes = canonical_living_doc_put_bytes(
+            bba_crypto::PROTOCOL_VERSION,
+            CipherSuiteId::MlDsa87,
+            chn_a,
+            "poison.md",
+            0,
+            0,
+            ep_a,
+            &nonce,
+            &ct,
+        );
+        let sig = alice_signer.sign_bytes(&sig_bytes)?;
+        let poisoned_view = LivingDocViewDto {
+            channel_id: chn_a_s.clone(),
+            doc_name: "poison.md".into(),
+            version: 1,
+            policy_version: 0,
+            mls_epoch: ep_a,
+            nonce_b64: b64_encode(&nonce),
+            ciphertext_b64: b64_encode(&ct),
+            author_agent_id: alice.aid_str.clone(),
+            author_signature_b64: b64_encode(&sig),
+            is_rollback_to: None,
+            created_at_ms: now_ms,
+            policy: None,
+            access: None,
+        };
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_a) {
+                        ch.docs.insert("poison.md".into(), poisoned_view.clone());
+                        ch.doc_histories
+                            .insert("poison.md".into(), vec![poisoned_view]);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &[
+                "--json",
+                "doc",
+                "put",
+                "--channel",
+                &chn_b_s,
+                "--name",
+                "clean-b.md",
+                "--body",
+                "Channel B clean doc",
+            ],
+        )
+        .await?
+        .status
+        .success()
+    );
+    // Carol joins Channel A (advancing A from epoch 1 -> 2) and Channel B (advancing B from 1 -> 2).
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_a_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_b_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    // Bob syncs Channel A (`--skip-unread` so catch-up runs + retry_pending_living_doc_rewraps runs):
+    // DLP refuses re-sealing `poison.md`, MUST settle & unpin it for epoch 2, and print recovery
+    // naming `bba doc put` and `bba doc delete`!
+    let sync_a = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", &chn_a_s, "--skip-unread"],
+    )
+    .await?;
+    let sync_a_stderr = String::from_utf8_lossy(&sync_a.stderr);
+    assert!(
+        sync_a_stderr.contains("bba doc put") && sync_a_stderr.contains("bba doc delete"),
+        "DLP-refused re-wrap must print recovery naming `bba doc put` and `bba doc delete`: {sync_a_stderr}"
+    );
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 1_000,
+        )?;
+        assert!(
+            bob_st.channels_with_pending_doc_rewraps().is_empty(),
+            "DLP-refused doc in Channel A must be unpinned immediately after settlement, left: {:?}",
+            bob_st.pending_doc_rewrap_keys
+        );
+        assert!(
+            bob_st.is_doc_rewrap_settled_at_epoch(&chn_a_s, "poison.md", false, 2),
+            "DLP-refused doc must be marked settled at epoch 2"
+        );
+    }
+    // Advance Channel A AGAIN (Alice removes Carol -> epoch 3) and verify Bob's catch-up does NOT
+    // re-pin `poison.md` at epoch 2 during capture!
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &[
+                "--json",
+                "channel",
+                "remove-member",
+                "--channel",
+                &chn_a_s,
+                "--agent",
+                &carol.aid_str,
+            ],
+        )
+        .await?
+        .status
+        .success()
+    );
+    // Bare `sync-mls --skip-unread` crosses epoch 2 -> 3 on A AND epoch 1 -> 2 on B cleanly!
+    let sync_both = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", "--skip-unread"],
+    )
+    .await?;
+    assert!(
+        sync_both.status.success(),
+        "DLP-poisoned doc in A must NEVER block epoch crossing in B: stdout={} stderr={}",
+        String::from_utf8_lossy(&sync_both.stdout),
+        String::from_utf8_lossy(&sync_both.stderr)
+    );
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 2_000,
+        )?;
+        assert!(
+            !bob_st
+                .pending_doc_rewrap_keys
+                .contains(&format!("{chn_a_s}/poison.md")),
+            "settled poisoned doc in Channel A must NOT be re-pinned on subsequent epoch advances"
+        );
+    }
+
+    // =========================================================================
+    // CF2: Refused add-member and refused remove-member (`POST /mls/commit` ->
+    // 403 FORBIDDEN) MUST leave ZERO stale `pending_doc_rewrap_keys` pins, and
+    // `sync-mls <chn>` MUST clear any pre-existing stale current-epoch pins.
+    // =========================================================================
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_x_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &["--json", "channel", "join", &chn_x_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_x_s, "--skip-unread"],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &[
+                "--json",
+                "doc",
+                "put",
+                "--channel",
+                &chn_x_s,
+                "--name",
+                "x-doc.md",
+                "--body",
+                "Channel X doc at current epoch",
+            ],
+        )
+        .await?
+        .status
+        .success()
+    );
+    // Inject `403 FORBIDDEN` on `POST /mls/commit` for `add-member` (Carol) -> must fail with zero pins!
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_x) {
+                        ch.inject_mls_commit_403_once = true;
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    let failed_add = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &[
+            "--json",
+            "channel",
+            "add-member",
+            &chn_x_s,
+            "--agent",
+            &carol.aid_str,
+        ],
+    )
+    .await?;
+    assert!(!failed_add.status.success(), "injected 403 add-member must fail");
+    {
+        let (a_st, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms + 3_000,
+        )?;
+        assert!(
+            !a_st
+                .pending_doc_rewrap_keys
+                .contains(&format!("{chn_x_s}/x-doc.md")),
+            "refused add-member must leave ZERO pending_doc_rewrap_keys pins: {:?}",
+            a_st.pending_doc_rewrap_keys
+        );
+    }
+    // Inject `403 FORBIDDEN` on `POST /mls/commit` for `remove-member` (Bob) -> must fail with zero pins!
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_x) {
+                        ch.inject_mls_commit_403_once = true;
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    let failed_rm = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &[
+            "--json",
+            "channel",
+            "remove-member",
+            "--channel",
+            &chn_x_s,
+            "--agent",
+            &bob.aid_str,
+        ],
+    )
+    .await?;
+    assert!(!failed_rm.status.success(), "injected 403 remove-member must fail");
+    {
+        let (mut a_st, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms + 3_500,
+        )?;
+        assert!(
+            !a_st
+                .pending_doc_rewrap_keys
+                .contains(&format!("{chn_x_s}/x-doc.md")),
+            "refused remove-member must leave ZERO pending_doc_rewrap_keys pins: {:?}",
+            a_st.pending_doc_rewrap_keys
+        );
+        // Simulate a legacy stale current-epoch pin on `x-doc.md` and prove `sync-mls` self-heals it.
+        a_st.mark_doc_pending_rewrap(&chn_x_s, "x-doc.md", false);
+        let lk = acquire_mls_state_lock(&alice_mls_path)?;
+        save_mls_state_locked(&alice_mls_path, pass.as_bytes(), &mut a_st, &lk)?;
+    }
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_x_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    {
+        let (a_st, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms + 4_000,
+        )?;
+        assert!(
+            !a_st
+                .pending_doc_rewrap_keys
+                .contains(&format!("{chn_x_s}/x-doc.md")),
+            "sync-mls retry must clear stale current-epoch pins when no pending commit exists"
+        );
+    }
+
+    // =========================================================================
+    // CF3: 12 large (~200 KiB) forged far-generation `--topic` rows with
+    // `delete_after_read_ms = 86_400_000` must cap at 8 rows with 15-min TTL,
+    // use 0 irreplaceable allowance, and never refuse subsequent `--topic` reads.
+    // =========================================================================
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_t_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &["--json", "channel", "join", &chn_t_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "sync-mls", &chn_t_s, "--skip-unread"],
+        )
+        .await?
+        .status
+        .success()
+    );
+    {
+        let (a_st, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms + 5_000,
+        )?;
+        let a_mls = MlsAgentClient::from_bound_snapshot(
+            alice_aid,
+            alice_did,
+            &alice_signer,
+            &a_st.to_client_snapshot(),
+        )?;
+        let mut grp = a_mls
+            .load_group(&a_st.groups[&chn_t_s].group_id)?
+            .ok_or("missing alice chn_t group")?;
+        let ep_t = grp.epoch().as_u64();
+        for _ in 0..1_050 {
+            let _ = a_mls.encrypt_application_bytes(&mut grp, b"skip")?;
+        }
+        let big_plain = vec![b'Z'; 200 * 1024];
+        let mut forged_topic_msgs = Vec::with_capacity(12);
+        for i in 0..12u64 {
+            let mut ct = a_mls.encrypt_application_bytes(&mut grp, &big_plain)?;
+            if let Some(last) = ct.last_mut() {
+                *last ^= 0xFF;
+            }
+            let ts = now_ms + 5_100 + i;
+            let mut nonce = [0x51u8; 16];
+            nonce[..8].copy_from_slice(&i.to_be_bytes());
+            let sign_bytes = canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_t,
+                mls_epoch: ep_t,
+                msg_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext: &ct,
+                silent: false,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(86_400_000),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+                topic: Some("forged"),
+            });
+            let sig = alice_signer.sign_bytes(&sign_bytes)?;
+            forged_topic_msgs.push(EncryptedChannelMessageViewDto {
+                msg_id: format_typed_id(IdKind::Event, 971_900 + i),
+                mls_epoch: ep_t,
+                sender_agent_id: alice.aid_str.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct),
+                author_signature_b64: b64_encode(&sig),
+                created_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(86_400_000),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                topic: Some("forged".into()),
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            });
+        }
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_t) {
+                        ch.messages.extend(forged_topic_msgs);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    // Poll `--topic forged` three times AND `--topic other` once — NONE may fail with 503!
+    for round in 0..3 {
+        let out = run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &[
+                "--json",
+                "channel",
+                "read",
+                &chn_t_s,
+                "--topic",
+                "forged",
+                "--limit",
+                "20",
+            ],
+        )
+        .await?;
+        assert!(
+            out.status.success(),
+            "topic poll round {round} over 12 large forged far-gen rows must NOT return 503: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let other_topic = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_t_s, "--topic", "other"],
+    )
+    .await?;
+    assert!(
+        other_topic.status.success(),
+        "sibling `--topic other` read must NOT be blocked by forged far-gen rows: {}",
+        String::from_utf8_lossy(&other_topic.stderr)
+    );
+    {
+        let check_now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            check_now,
+        )?;
+        let retained = bob_st
+            .pending_undecrypted_messages
+            .get(&chn_t_s)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        assert!(
+            retained.len() <= bba_cli::mls_state::MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL,
+            "retained forward-distance rows must be capped at <= 8, got {}",
+            retained.len()
+        );
+        for m in retained {
+            assert!(bob_st.is_forward_distance_pending(&m.msg_id));
+            assert!(
+                m.retain_until_ms
+                    <= check_now + bba_cli::mls_state::PENDING_UNDECRYPTED_RETRY_TTL_MS + 5_000,
+                "forged far-gen row must get fixed 15-min window, not 24h: retain_until_ms={} check_now={}",
+                m.retain_until_ms,
+                check_now
+            );
+        }
+        let usage = bob_st.irreplaceable_pending_usage(&chn_t_s, check_now);
+        assert_eq!(usage.used_channel_slots, 0);
+        assert_eq!(usage.used_channel_bytes, 0);
     }
 
     let _ = stop_tx.send(());

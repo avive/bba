@@ -469,7 +469,7 @@ async fn cmd_stream_join(
                 (g, "welcome")
             }
             Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
-                session
+                let staged_doc_marks = session
                     .capture_docs_before_external_commit(
                         &client,
                         &mut ks,
@@ -494,6 +494,9 @@ async fn cmd_stream_join(
                         pre_pay_guard.take(),
                     )
                     .await?;
+                if session.apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks) {
+                    let _ = session.save(pass);
+                }
                 (g, "external_commit")
             }
             Err(err)
@@ -502,7 +505,7 @@ async fn cmd_stream_join(
                     && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
                     && !is_client_upgrade_required_error(&err) =>
             {
-                session
+                let staged_doc_marks = session
                     .capture_docs_before_external_commit(
                         &client,
                         &mut ks,
@@ -523,6 +526,9 @@ async fn cmd_stream_join(
                         pre_pay_guard.take(),
                     )
                     .await?;
+                if session.apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks) {
+                    let _ = session.save(pass);
+                }
                 (g, "external_commit")
             }
             Err(err) => return Err(err),

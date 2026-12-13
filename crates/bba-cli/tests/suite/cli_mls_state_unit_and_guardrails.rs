@@ -7,9 +7,10 @@
 //! - bounded cached MLS message pruning (expiry + count/size limits)
 
 use bba_cli::mls_state::{
-    CachedMlsMessage, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES, MAX_LOCAL_DOC_DOCS,
-    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES,
+    CachedMlsMessage, DocCacheOverflowReason, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES,
+    MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
+    MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+    MAX_TRACKED_WELCOME_FAILURES, PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingLocalMlsCommit,
     PersistedMlsGroupState, acquire_mls_state_lock, living_doc_envelope_sha384,
     load_or_init_mls_state, save_mls_state_locked,
 };
@@ -829,9 +830,37 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             upg_state.pending_doc_rewrap_keys.insert(k);
         }
         assert!(upg_state.unfiltered_read_watermarks.is_empty());
-        // Strip the trailing `0u8` empty `unfiltered_read_watermarks` Postcard map length so the
-        // sealed bytes on disk match the exact pre-watermark on-disk layout.
-        let mut legacy_plain = postcard::to_allocvec(&upg_state).expect("encode upgrade state");
+        assert!(upg_state.pending_forward_distance_msg_ids.is_empty());
+        // Strip the trailing `0u8` (`pending_forward_distance_msg_ids`) and the preceding `0u8`
+        // (`unfiltered_read_watermarks`) so we test seamless upgrade from BOTH predecessor
+        // positional Postcard layouts (`LegacyLocalMlsStateV1WithUnfilteredWatermarks` and
+        // `LegacyLocalMlsStateV1WithPendingDocRewraps`).
+        let mut legacy_plain_1 = postcard::to_allocvec(&upg_state).expect("encode upgrade state");
+        assert_eq!(legacy_plain_1.pop(), Some(0u8));
+        let sealed_legacy_1 =
+            bba_crypto::seal_mls_state(b"strong-pass", &legacy_plain_1).expect("seal legacy 1");
+        let encoded_legacy_1 = serde_json::to_vec(&sealed_legacy_1).expect("json legacy 1");
+        std::fs::write(&upg_path, &encoded_legacy_1).expect("write legacy 1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&upg_path, std::fs::Permissions::from_mode(0o600))
+                .expect("chmod 0600");
+        }
+        let (reloaded_upg_1, _, existed_upg_1) = load_or_init_mls_state(
+            &upg_path,
+            b"strong-pass",
+            &agent,
+            &dev,
+            "https://bbs.example",
+            &signer,
+            101_000,
+        )
+        .expect("load pre-forward-distance state");
+        assert!(existed_upg_1);
+        assert!(reloaded_upg_1.pending_forward_distance_msg_ids.is_empty());
+
+        let mut legacy_plain = legacy_plain_1;
         assert_eq!(legacy_plain.pop(), Some(0u8));
         let sealed_legacy =
             bba_crypto::seal_mls_state(b"strong-pass", &legacy_plain).expect("seal legacy");
@@ -1230,5 +1259,324 @@ fn mls_state_upgrades_legacy_undigested_doc_cache_and_rejects_digest_match() {
     assert!(
         !pol.matches_envelope_b64(&b64_encode(&[0u8; 12]), &b64_encode(b"anything")),
         "upgraded legacy policy without ciphertext_sha384 must fail closed on envelope match"
+    );
+}
+
+#[test]
+#[allow(clippy::expect_used, reason = "unit guardrail test assertions")]
+fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
+    let signer = RootIdentity::generate().expect("gen");
+    let agent = format_typed_id(IdKind::Agent, 7101);
+    let dev = format_typed_id(IdKind::Device, 8101);
+    let chn_a = format_typed_id(IdKind::Channel, 9101);
+    let chn_b = format_typed_id(IdKind::Channel, 9102);
+    let (mut state, _) =
+        LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer).expect("init");
+
+    // 1. CF1 per-channel 64-doc count cap across channels: Channel A pinning 64 small docs must
+    //    NOT block Channel B from pinning its own 64 small docs, while a 65th protected doc in
+    //    Channel A returns `Err(DocCacheOverflowReason::PerChannelDocLimit)` without evicting B.
+    let mut pin_a = std::collections::BTreeSet::new();
+    for i in 0..MAX_LOCAL_DOC_DOCS as u64 {
+        let name = format!("a-doc-{i:02}.md");
+        pin_a.insert(name.clone());
+        let dig = living_doc_envelope_sha384(&[i as u8; 12], b"a-small");
+        assert_eq!(
+            state.record_doc_snapshot_pinned_checked(
+                &chn_a,
+                &name,
+                1,
+                0,
+                "a".repeat(256),
+                10_000 + i,
+                Some(dig),
+                &pin_a,
+            ),
+            Ok(()),
+            "Channel A doc {i} must fit within per-channel 64-doc limit"
+        );
+        state.mark_doc_pending_rewrap(&chn_a, &name, false);
+    }
+    let mut pin_b = std::collections::BTreeSet::new();
+    for i in 0..MAX_LOCAL_DOC_DOCS as u64 {
+        let name = format!("b-doc-{i:02}.md");
+        pin_b.insert(name.clone());
+        let dig = living_doc_envelope_sha384(&[i as u8; 12], b"b-small");
+        assert_eq!(
+            state.record_doc_snapshot_pinned_checked(
+                &chn_b,
+                &name,
+                1,
+                0,
+                "b".repeat(256),
+                20_000 + i,
+                Some(dig),
+                &pin_b,
+            ),
+            Ok(()),
+            "Channel B doc {i} must fit independently of Channel A's 64 small docs"
+        );
+        state.mark_doc_pending_rewrap(&chn_b, &name, false);
+    }
+    assert!(
+        state.doc_cache_within_bounds(),
+        "64 small docs in Channel A + 64 small docs in Channel B must be within bounds"
+    );
+    pin_a.insert("a-doc-65.md".to_string());
+    let dig65 = living_doc_envelope_sha384(&[0x65u8; 12], b"a-65");
+    assert_eq!(
+        state.record_doc_snapshot_pinned_checked(
+            &chn_a,
+            "a-doc-65.md",
+            1,
+            0,
+            "a".repeat(256),
+            30_000,
+            Some(dig65),
+            &pin_a,
+        ),
+        Err(DocCacheOverflowReason::PerChannelDocLimit),
+        "65th protected doc within Channel A must return PerChannelDocLimit"
+    );
+    assert!(
+        state.get_doc_snapshot(&chn_b, "b-doc-00.md", 1).is_some(),
+        "per-channel doc limit refusal in Channel A must never evict Channel B"
+    );
+    // Settling a doc already settled at >= cur_epoch must still unpin a stray pending mark.
+    assert!(state.mark_doc_rewrap_settled_at_epoch(&chn_a, "a-doc-00.md", false, 1));
+    state.mark_doc_pending_rewrap(&chn_a, "a-doc-00.md", false);
+    assert!(
+        state.mark_doc_rewrap_settled_at_epoch(&chn_a, "a-doc-00.md", false, 1),
+        "re-settling at the same epoch must clear and report a cleared pending pin"
+    );
+    assert!(
+        !state
+            .pending_doc_rewrap_keys
+            .contains(&format!("{chn_a}/a-doc-00.md"))
+    );
+
+    // 2. CF2 stale current-epoch pin cleanup: drops marks whose cached head is at `>= cur_epoch`
+    //    when no pending commit exists, preserves older-epoch marks, and preserves current-epoch
+    //    marks while an in-flight `pending_commits` entry exists.
+    let chn_c = format_typed_id(IdKind::Channel, 9103);
+    state.record_doc_snapshot(
+        &chn_c,
+        "cur-ep.md",
+        1,
+        5,
+        "cur".into(),
+        40_000,
+        Some(living_doc_envelope_sha384(&[1u8; 12], b"cur")),
+    );
+    state.record_doc_snapshot(
+        &chn_c,
+        "old-ep.md",
+        1,
+        4,
+        "old".into(),
+        40_001,
+        Some(living_doc_envelope_sha384(&[2u8; 12], b"old")),
+    );
+    state.mark_doc_pending_rewrap(&chn_c, "cur-ep.md", false);
+    state.mark_doc_pending_rewrap(&chn_c, "old-ep.md", false);
+    state.pending_commits.insert(
+        chn_c.clone(),
+        PendingLocalMlsCommit {
+            channel_id: chn_c.clone(),
+            expected_epoch: 5,
+            target_epoch: 6,
+            commit_sha384: vec![0xAA; 48],
+        },
+    );
+    assert_eq!(
+        state.clear_stale_current_epoch_pending_doc_rewraps(&chn_c, 5),
+        0,
+        "in-flight pending commit must preserve current-epoch marks"
+    );
+    state.pending_commits.remove(&chn_c);
+    assert_eq!(
+        state.clear_stale_current_epoch_pending_doc_rewraps(&chn_c, 5),
+        1,
+        "absent pending commit must drop current-epoch mark while preserving older-epoch mark"
+    );
+    assert!(
+        !state
+            .pending_doc_rewrap_keys
+            .contains(&format!("{chn_c}/cur-ep.md"))
+    );
+    assert!(
+        state
+            .pending_doc_rewrap_keys
+            .contains(&format!("{chn_c}/old-ep.md"))
+    );
+
+    // 3. CF3 forward-distance pending cap, fixed 15-min window regardless of 24h dar, zero
+    //    irreplaceable allowance usage, and genuine burned-row protection + 15-min expiry.
+    let chn_fd = format_typed_id(IdKind::Channel, 9104);
+    let base_now = 1_000_000u64;
+    let genuine_burned = EncryptedChannelMessageViewDto {
+        msg_id: format_typed_id(IdKind::Event, 80_001),
+        mls_epoch: 2,
+        sender_agent_id: agent.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(b"genuine-burned"),
+        author_signature_b64: "c2ln".into(),
+        created_at_ms: base_now,
+        expires_at_ms: base_now + 86_400_000,
+        expires_in_ms: Some(86_400_000),
+        delete_after_read_ms: Some(0),
+        protocol_version: Some(2),
+        signed_at_ms: Some(base_now),
+        client_nonce_b64: Some("AAAAAAAAAAAAAAAAAAAAAA==".into()),
+        topic: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+    state.record_pending_undecrypted_message(&chn_fd, &genuine_burned, base_now);
+    let usage_before = state.irreplaceable_pending_usage(&chn_fd, base_now);
+    assert_eq!(usage_before.used_channel_slots, 1);
+
+    let big_forged_ct = "F".repeat(256 * 1024);
+    for i in 0..12u64 {
+        let forged = EncryptedChannelMessageViewDto {
+            msg_id: format_typed_id(IdKind::Event, 81_000 + i),
+            mls_epoch: 2,
+            sender_agent_id: agent.clone(),
+            silent: false,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: big_forged_ct.clone(),
+            author_signature_b64: "c2ln".into(),
+            created_at_ms: base_now + i,
+            expires_at_ms: base_now + 86_400_000,
+            expires_in_ms: Some(86_400_000),
+            delete_after_read_ms: Some(86_400_000),
+            protocol_version: Some(2),
+            signed_at_ms: Some(base_now + i),
+            client_nonce_b64: Some("AAAAAAAAAAAAAAAAAAAAAA==".into()),
+            topic: Some("forged".into()),
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        state.record_pending_forward_distance_message_with_headroom(
+            &chn_fd,
+            &forged,
+            base_now + i,
+            0,
+            0,
+        );
+    }
+    let fd_retained: Vec<_> = state
+        .pending_undecrypted_messages
+        .get(&chn_fd)
+        .expect("channel pending list")
+        .iter()
+        .filter(|m| state.is_forward_distance_pending(&m.msg_id))
+        .collect();
+    assert_eq!(
+        fd_retained.len(),
+        MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL,
+        "forward-distance rows must be capped to 8 per channel with oldest dropped"
+    );
+    // Oldest 4 (`81_000..81_004`) dropped, newest 8 (`81_004..81_012`) kept with fixed 15-min TTL.
+    assert!(
+        !state.is_forward_distance_pending(&format_typed_id(IdKind::Event, 81_000)),
+        "oldest forward-distance row must be evicted past cap 8"
+    );
+    for m in &fd_retained {
+        assert!(
+            m.retain_until_ms <= base_now + 12 + PENDING_UNDECRYPTED_RETRY_TTL_MS,
+            "forward-distance row must use fixed 15-min window even when dar = 24h: {}",
+            m.retain_until_ms
+        );
+    }
+    // Re-recording the same forward-distance row 5 min later must NOT extend its 15-min deadline.
+    let newest_id = format_typed_id(IdKind::Event, 81_011);
+    let before_deadline = state
+        .pending_undecrypted_messages
+        .get(&chn_fd)
+        .expect("list")
+        .iter()
+        .find(|m| m.msg_id == newest_id)
+        .expect("newest fd")
+        .retain_until_ms;
+    let re_forged = EncryptedChannelMessageViewDto {
+        msg_id: newest_id.clone(),
+        mls_epoch: 2,
+        sender_agent_id: agent.clone(),
+        silent: false,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: big_forged_ct,
+        author_signature_b64: "c2ln".into(),
+        created_at_ms: base_now + 11,
+        expires_at_ms: base_now + 86_400_000,
+        expires_in_ms: Some(86_400_000),
+        delete_after_read_ms: Some(86_400_000),
+        protocol_version: Some(2),
+        signed_at_ms: Some(base_now + 11),
+        client_nonce_b64: Some("AAAAAAAAAAAAAAAAAAAAAA==".into()),
+        topic: Some("forged".into()),
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+    };
+    state.record_pending_forward_distance_message_with_headroom(
+        &chn_fd,
+        &re_forged,
+        base_now + 300_000,
+        0,
+        0,
+    );
+    let after_deadline = state
+        .pending_undecrypted_messages
+        .get(&chn_fd)
+        .expect("list")
+        .iter()
+        .find(|m| m.msg_id == newest_id)
+        .expect("newest fd after re-record")
+        .retain_until_ms;
+    assert_eq!(
+        after_deadline, before_deadline,
+        "re-recording forward-distance row must never slide its 15-min first-receipt window"
+    );
+    // Forward-distance rows must NOT count against irreplaceable pending usage!
+    let usage_after = state.irreplaceable_pending_usage(&chn_fd, base_now + 300_000);
+    assert_eq!(
+        usage_after.used_channel_slots, usage_before.used_channel_slots,
+        "forward-distance rows must not consume irreplaceable slot allowance"
+    );
+    assert_eq!(
+        usage_after.used_channel_bytes, usage_before.used_channel_bytes,
+        "forward-distance rows must not consume irreplaceable byte allowance"
+    );
+    // Explicit eviction clears only forward-distance rows and preserves genuine burned row.
+    assert_eq!(
+        state.evict_forward_distance_pending_for_channel(&chn_fd),
+        MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL
+    );
+    assert_eq!(
+        state
+            .pending_undecrypted_for_channel(&chn_fd, base_now + 300_000)
+            .len(),
+        1,
+        "genuine burned row must survive forward-distance eviction"
+    );
+    // 15-minute expiry drops even genuine `dar = 0` burned rows behind a blocked epoch.
+    assert!(
+        state
+            .pending_undecrypted_for_channel(
+                &chn_fd,
+                base_now + PENDING_UNDECRYPTED_RETRY_TTL_MS
+            )
+            .is_empty(),
+        "burned dar=0 row behind blocked epoch must expire after fixed 15-minute window"
+    );
+    assert_eq!(
+        state
+            .irreplaceable_pending_usage(&chn_fd, base_now + PENDING_UNDECRYPTED_RETRY_TTL_MS)
+            .used_channel_slots,
+        0
     );
 }

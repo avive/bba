@@ -464,7 +464,7 @@ pub(crate) async fn cmd_channel_join(
                 (g, "welcome")
             }
             Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
-                session
+                let staged_doc_marks = session
                     .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
                     .await?;
                 eprintln!(
@@ -488,6 +488,9 @@ pub(crate) async fn cmd_channel_join(
                             format_external_commit_resync_failure(&rejoin_err),
                         )
                     })?;
+                if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
+                    let _ = session.save(pass);
+                }
                 (g, "external_commit")
             }
             Err(err)
@@ -501,7 +504,7 @@ pub(crate) async fn cmd_channel_join(
                 // at the latest epoch via External Commit. Never mask an explicit
                 // `client_upgrade_required=` gate with an External Commit resync! (Outer signature
                 // failures or unsupported signing_domain also remain fail-closed.)
-                session
+                let staged_doc_marks = session
                     .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
                     .await?;
                 let g = session
@@ -522,6 +525,9 @@ pub(crate) async fn cmd_channel_join(
                             format_external_commit_resync_failure(&rejoin_err),
                         )
                     })?;
+                if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
+                    let _ = session.save(pass);
+                }
                 (g, "external_commit")
             }
             Err(err) => return Err(err),

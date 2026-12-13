@@ -3668,3 +3668,99 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = temp_dir("dup-json-keys")?;
+    let ks_path = dir.join("keystore.json");
+    let pass_path = dir.join("pass.txt");
+    write_mode(&pass_path, b"dup-key-test-pass", 0o600)?;
+
+    let cases: [(&str, &str, &str, &str); 6] = [
+        ("pre_send", "dup-allow", r#"{"allow":false,"allow":true}"#, "fail_closed"),
+        ("pre_send", "dup-esc", r#"{"allow":false,"\u0061llow":true}"#, "fail_closed"),
+        ("pre_pay", "dup-pay", r#"{"allow":false,"allow":true}"#, "fail_closed"),
+        (
+            "post_decrypt",
+            "dup-quar",
+            r#"{"quarantine":true,"quarantine":false}"#,
+            "fail_closed",
+        ),
+        (
+            "post_decrypt",
+            "dup-pd-allow",
+            r#"{"quarantine":false,"allow":false,"allow":true}"#,
+            "fail_closed",
+        ),
+        (
+            "pre_send",
+            "dup-nested",
+            r#"{"allow":true,"meta":{"x":1,"x":2}}"#,
+            "fail_closed",
+        ),
+    ];
+
+    for (kind, name, payload, expected_verdict) in cases {
+        let script = dir.join(format!("{name}.sh"));
+        write_mode(
+            &script,
+            format!("#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{payload}'\n").as_bytes(),
+            0o700,
+        )?;
+        let hooks = dir.join(format!("{name}.toml"));
+        let toml = match kind {
+            "pre_pay" => format!(
+                "[pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 5000\nconfirm_above_cents = 100\ncommand = [\"{}\"]\n",
+                script.display()
+            ),
+            "post_decrypt" => format!(
+                "[post_decrypt]\ncommand = [\"{}\"]\n",
+                script.display()
+            ),
+            _ => format!("[pre_send]\ncommand = [\"{}\"]\n", script.display()),
+        };
+        write_mode(&hooks, toml.as_bytes(), 0o600)?;
+        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args([
+                "--json",
+                "hook-test",
+                "--kind",
+                kind,
+                "--hooks-config",
+                hooks.to_string_lossy().as_ref(),
+                "--program",
+                script.to_string_lossy().as_ref(),
+            ])
+            .env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BBA_KEYSTORE", &ks_path)
+            .env("BBA_PASSPHRASE_FILE", &pass_path)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "duplicate-key payload `{payload}` ({kind}) must exit 4: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let parsed: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        assert_eq!(
+            parsed["verdict"].as_str(),
+            Some(expected_verdict),
+            "duplicate-key payload `{payload}` ({kind}) must return fail_closed: {parsed}"
+        );
+        assert!(
+            parsed["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("duplicate JSON key")),
+            "duplicate-key payload `{payload}` ({kind}) reason must name duplicate JSON key: {parsed}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

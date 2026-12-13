@@ -447,14 +447,15 @@ impl MlsSession {
                 .map(|&id| format_typed_id(IdKind::Agent, id))
                 .collect();
             let expected_epoch = group.epoch().as_u64();
-            let verified_rewraps = if dm_peer_mode {
-                Vec::new()
+            let (verified_rewraps, staged_pending_marks) = if dm_peer_mode {
+                (Vec::new(), Vec::new())
             } else {
-                self.prepare_verified_living_doc_rewraps(
-                    client, ks, opts, passphrase, channel_id, &group, false, None,
-                )
-                .await?
-                .plan
+                let prepared = self
+                    .prepare_verified_living_doc_rewraps(
+                        client, ks, opts, passphrase, channel_id, &group, false, None,
+                    )
+                    .await?;
+                (prepared.plan, prepared.staged_pending_marks)
             };
             let new_leaves = (existing_leaves.len() + pending_targets.len()) as u32;
             let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = pending_targets
@@ -581,6 +582,7 @@ impl MlsSession {
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.state.pending_commits.remove(channel_id);
                     self.state.pending_commit_payloads.remove(channel_id);
+                    self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
                     self.save(passphrase)?;
                     let rewrapped = if dm_peer_mode {
                         Vec::new()
@@ -612,6 +614,9 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
                         let rewrapped = if dm_peer_mode {
                             Vec::new()
                         } else {
@@ -666,6 +671,9 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
                         let rewrapped = if dm_peer_mode {
                             Vec::new()
                         } else {
@@ -837,6 +845,7 @@ impl MlsSession {
                 .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
             let verified_rewraps = prepared_rewraps.plan;
             let skipped_docs = prepared_rewraps.skipped_docs;
+            let staged_pending_marks = prepared_rewraps.staged_pending_marks;
             let new_leaves = total_leaves.saturating_sub(targets.len() as u32);
             let staged = self
                 .mls
@@ -943,6 +952,7 @@ impl MlsSession {
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.state.pending_commits.remove(channel_id);
                     self.state.pending_commit_payloads.remove(channel_id);
+                    self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
                     self.save(passphrase)?;
                     // Re-seal verified live Living Doc heads and `edit_instructions` policies into
                     // the post-kick epoch with exact CAS pins so legitimate unread edits survive
@@ -985,6 +995,9 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
                         let (rewrapped, rewrap_err) = self
                             .apply_post_remove_living_doc_rewraps(
                                 client,
@@ -1053,6 +1066,9 @@ impl MlsSession {
                                 "missing group after pending commit reconciliation",
                             )
                         })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
                         let (rewrapped, rewrap_err) = self
                             .apply_post_remove_living_doc_rewraps(
                                 client,

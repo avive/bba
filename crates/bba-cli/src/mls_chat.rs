@@ -654,6 +654,16 @@ pub(crate) async fn run_mls_read(
         );
     } else if drain_local_pending_only {
         if topic_filtered_pre {
+            // Forward-distance rows are already excluded from `irreplaceable_pending_usage`; also
+            // evict any lingering forward-distance rows on this channel before refusing a topic
+            // read so forged far-generation payloads never retain space when capacity is tight.
+            if session
+                .state
+                .evict_forward_distance_pending_for_channel(channel_id)
+                > 0
+            {
+                let _ = session.save(pass);
+            }
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
                 format!(
@@ -1566,9 +1576,10 @@ pub(crate) async fn run_mls_read(
 
     let mut first_key_lookup_error: Option<CliError> = None;
     // Queue irreplaceable consumed/disappearing rows (`delete_after_read_ms == Some(0)` first,
-    // then timed `Some(ms > 0)`) ahead of refetchable ordinary rows (`None`) so a large deferred
-    // page can never evict an irreplaceable burned delivery.
-    let mut to_retain_priority: Vec<(u8, &EncryptedChannelMessageViewDto)> = Vec::new();
+    // then timed `Some(ms > 0)`) ahead of refetchable ordinary rows (`None`) and `--topic`-deferred
+    // forward-distance rows (lowest priority, capped to 8/channel + 15-min window) so a large
+    // deferred page or forged far-generation burst can never evict an irreplaceable burned delivery.
+    let mut to_retain_priority: Vec<(u8, bool, &EncryptedChannelMessageViewDto)> = Vec::new();
     for row in &decrypted_rows {
         if row.plaintext.is_some() {
             if session
@@ -1590,25 +1601,33 @@ pub(crate) async fn run_mls_read(
             // shared by all group members before inner content AEAD or signature verification runs,
             // forward-distance deferral is NEVER retained on unfiltered or `drain_local_pending_only`
             // reads (where every earlier same-epoch server row has already been processed in
-            // ascending `event_id` order), preventing any member crafting high generations from
-            // exhausting pending capacity or wedging epoch advancement while keeping `--topic` reads
-            // strictly inside `TOPIC_READ_RESERVED_*` bounds. Purge any previously retained row that
-            // permanently failed decryption once its epoch was reached.
+            // ascending `event_id` order), and on `--topic` reads is strictly bounded to
+            // `MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL` (8) rows with a fixed 15-minute
+            // first-receipt window and zero claim on irreplaceable topic-read allowance, preventing
+            // any member crafting high generations from exhausting pending capacity or wedging
+            // `--topic` reads. Purge any previously retained row that permanently failed decryption
+            // once its epoch was reached.
             let allow_ratchet_distance_retention = topic_filtered;
             let recoverable_future_epoch = row.wire.mls_epoch > group_epoch_after;
-            let recoverable_current_epoch = row.wire.mls_epoch == group_epoch_after
+            let non_distance_current_epoch = row.wire.mls_epoch == group_epoch_after
                 && (sync_error.is_some()
                     || unresolved_scheduled_dm_indices.contains(&row.idx)
-                    || key_lookup_errors.contains_key(&row.idx)
-                    || (allow_ratchet_distance_retention
-                        && ratchet_distance_deferred.contains(&row.idx)));
-            if recoverable_future_epoch || recoverable_current_epoch {
-                let rank = match row.wire.delete_after_read_ms {
-                    Some(0) => 0u8,
-                    Some(_) => 1u8,
-                    None => 2u8,
+                    || key_lookup_errors.contains_key(&row.idx));
+            let only_ratchet_distance = row.wire.mls_epoch == group_epoch_after
+                && !non_distance_current_epoch
+                && allow_ratchet_distance_retention
+                && ratchet_distance_deferred.contains(&row.idx);
+            if recoverable_future_epoch || non_distance_current_epoch || only_ratchet_distance {
+                let rank = if only_ratchet_distance {
+                    3u8
+                } else {
+                    match row.wire.delete_after_read_ms {
+                        Some(0) => 0u8,
+                        Some(_) => 1u8,
+                        None => 2u8,
+                    }
                 };
-                to_retain_priority.push((rank, &row.wire));
+                to_retain_priority.push((rank, only_ratchet_distance, &row.wire));
             } else if session
                 .state
                 .remove_pending_undecrypted_message(channel_id, &row.wire.msg_id)
@@ -1617,7 +1636,7 @@ pub(crate) async fn run_mls_read(
             }
         }
     }
-    to_retain_priority.sort_by_key(|(rank, _)| *rank);
+    to_retain_priority.sort_by_key(|(rank, _, _)| *rank);
     let (retain_extra_slots, retain_extra_bytes) =
         if legacy_unwatermarked_probe || drain_local_pending_only {
             (
@@ -1627,16 +1646,28 @@ pub(crate) async fn run_mls_read(
         } else {
             (0, 0)
         };
-    for (_, wire) in to_retain_priority {
-        session
-            .state
-            .record_pending_undecrypted_message_with_headroom(
-                channel_id,
-                wire,
-                now,
-                retain_extra_slots,
-                retain_extra_bytes,
-            );
+    for (_, is_forward_distance, wire) in to_retain_priority {
+        if is_forward_distance {
+            session
+                .state
+                .record_pending_forward_distance_message_with_headroom(
+                    channel_id,
+                    wire,
+                    now,
+                    retain_extra_slots,
+                    retain_extra_bytes,
+                );
+        } else {
+            session
+                .state
+                .record_pending_undecrypted_message_with_headroom(
+                    channel_id,
+                    wire,
+                    now,
+                    retain_extra_slots,
+                    retain_extra_bytes,
+                );
+        }
         state_mutated = true;
     }
 

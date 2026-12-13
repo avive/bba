@@ -191,6 +191,99 @@ impl HookVerdict {
     }
 }
 
+/// Parse a JSON value while rejecting duplicate object keys at every nesting level so a hook
+/// emitting unescaped text (or escaped key aliases such as `"\u0061llow"`) can never smuggle a
+/// trailing `"allow": true` or `"quarantine": false` that overrides an earlier verdict key.
+fn parse_strict_unique_json(input: &str) -> Result<Value, serde_json::Error> {
+    struct UniqueKeyJsonValue(Value);
+
+    impl<'de> serde::Deserialize<'de> for UniqueKeyJsonValue {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            struct UniqueVisitor;
+
+            impl<'de> serde::de::Visitor<'de> for UniqueVisitor {
+                type Value = UniqueKeyJsonValue;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a JSON value without duplicate object keys")
+                }
+
+                fn visit_bool<E>(self, v: bool) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::Bool(v)))
+                }
+
+                fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::Number(v.into())))
+                }
+
+                fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::Number(v.into())))
+                }
+
+                fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E>
+                where
+                    E: serde::de::Error,
+                {
+                    serde_json::Number::from_f64(v)
+                        .map(|n| UniqueKeyJsonValue(Value::Number(n)))
+                        .ok_or_else(|| E::custom("non-finite JSON number"))
+                }
+
+                fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::String(v.to_string())))
+                }
+
+                fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::String(v)))
+                }
+
+                fn visit_none<E>(self) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::Null))
+                }
+
+                fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                    Ok(UniqueKeyJsonValue(Value::Null))
+                }
+
+                fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+                where
+                    A: serde::de::SeqAccess<'de>,
+                {
+                    let mut items = Vec::new();
+                    while let Some(elem) = seq.next_element::<UniqueKeyJsonValue>()? {
+                        items.push(elem.0);
+                    }
+                    Ok(UniqueKeyJsonValue(Value::Array(items)))
+                }
+
+                fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+                where
+                    A: serde::de::MapAccess<'de>,
+                {
+                    let mut out = serde_json::Map::new();
+                    while let Some(k) = map.next_key::<String>()? {
+                        if out.contains_key(&k) {
+                            return Err(serde::de::Error::custom(format!(
+                                "duplicate JSON key `{k}`"
+                            )));
+                        }
+                        let v = map.next_value::<UniqueKeyJsonValue>()?;
+                        out.insert(k, v.0);
+                    }
+                    Ok(UniqueKeyJsonValue(Value::Object(out)))
+                }
+            }
+
+            deserializer.deserialize_any(UniqueVisitor)
+        }
+    }
+
+    serde_json::from_str::<UniqueKeyJsonValue>(input).map(|v| v.0)
+}
+
 /// Single authoritative hook-output classifier shared across `[pre_send]`, `[pre_pay]`,
 /// `[post_decrypt]`, and `bba hook-test` (with `[watch]` mirroring [`dispatch_watch_route`],
 /// which checks only exit status `0`).
@@ -198,12 +291,12 @@ impl HookVerdict {
 /// For guardrail kinds (`PreSend`, `PrePay`, `PostDecrypt`), always checks `stdout_truncated`
 /// (`> 64 KiB`) BEFORE `exit_code` so a hook terminated by `BrokenPipe` after overflowing the cap
 /// is classified as truncation rather than policy refusal.
-/// - `PreSend` / `PrePay`: non-empty exit-0 stdout MUST be a single UTF-8 JSON object carrying a
-///   boolean `allow` key.
-/// - `PostDecrypt`: non-empty exit-0 stdout MUST be a single UTF-8 JSON object carrying boolean
-///   `quarantine` (and optional boolean `allow`); `quarantine: true` or `allow: false` quarantines,
-///   and non-boolean values or a missing `quarantine` key (including `{"allow": true}` alone) fail
-///   closed.
+/// - `PreSend` / `PrePay`: non-empty exit-0 stdout MUST be a single UTF-8 JSON object with unique
+///   keys carrying a boolean `allow` key.
+/// - `PostDecrypt`: non-empty exit-0 stdout MUST be a single UTF-8 JSON object with unique keys
+///   carrying boolean `quarantine` (and optional boolean `allow`); `quarantine: true` or
+///   `allow: false` quarantines, and non-boolean values, duplicate keys, or a missing `quarantine`
+///   key (including `{"allow": true}` alone) fail closed.
 /// - `Watch`: mirrors `dispatch_watch_route`, accepting exit `0` regardless of stdout content.
 #[must_use]
 pub fn classify_hook_output(
@@ -266,7 +359,7 @@ pub fn classify_hook_output(
     if trimmed.is_empty() {
         return HookVerdict::Allow;
     }
-    let val: Value = match serde_json::from_str(trimmed) {
+    let val: Value = match parse_strict_unique_json(trimmed) {
         Ok(v) => v,
         Err(e) => {
             return HookVerdict::FailClosed {

@@ -608,6 +608,8 @@ impl MlsSession {
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state.pending_commits.remove(channel_id);
                 self.state.pending_commit_payloads.remove(channel_id);
+                self.state
+                    .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
                 self.save(passphrase)?;
                 return Ok(true);
             }
@@ -672,6 +674,8 @@ impl MlsSession {
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state.pending_commits.remove(channel_id);
                 self.state.pending_commit_payloads.remove(channel_id);
+                self.state
+                    .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
                 self.save(passphrase)?;
                 Ok(true)
             }
@@ -694,6 +698,10 @@ impl MlsSession {
                         })?;
                         self.state.pending_commits.remove(channel_id);
                         self.state.pending_commit_payloads.remove(channel_id);
+                        self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                            channel_id,
+                            group.epoch().as_u64(),
+                        );
                         self.save(passphrase)?;
                         Ok(true)
                     }
@@ -735,6 +743,10 @@ impl MlsSession {
                             })?;
                             self.state.pending_commits.remove(channel_id);
                             self.state.pending_commit_payloads.remove(channel_id);
+                            self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                                channel_id,
+                                group.epoch().as_u64(),
+                            );
                             self.save(passphrase)?;
                             return Ok(true);
                         }
@@ -2096,16 +2108,22 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none()
-                && let Err(cap_err) = self
+            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                match self
                     .capture_live_doc_heads_at_current_epoch(
                         client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
                     .await
-                && is_retryable_pre_ext_capture_err(&cap_err)
-            {
-                return Err(cap_err);
-            }
+                {
+                    Ok(marks) => marks,
+                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                        return Err(cap_err);
+                    }
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             eprintln!(
                 "bba mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
             );
@@ -2116,6 +2134,9 @@ impl MlsSession {
                 .await
             {
                 Ok(_) => {
+                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                        let _ = self.save(passphrase);
+                    }
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
                         rejoined_via_external_commit: true,
@@ -2150,16 +2171,22 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none()
-                && let Err(cap_err) = self
+            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                match self
                     .capture_live_doc_heads_at_current_epoch(
                         client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
                     .await
-                && is_retryable_pre_ext_capture_err(&cap_err)
-            {
-                return Err(cap_err);
-            }
+                {
+                    Ok(marks) => marks,
+                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                        return Err(cap_err);
+                    }
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             eprintln!(
                 "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                 c.epoch
@@ -2171,6 +2198,9 @@ impl MlsSession {
                 .await
             {
                 Ok(_) => {
+                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                        let _ = self.save(passphrase);
+                    }
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
                         rejoined_via_external_commit: true,
@@ -2296,16 +2326,22 @@ impl MlsSession {
                     ),
                 ));
             }
-            if dm_peer_agent_raw.is_none()
-                && let Err(cap_err) = self
+            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                match self
                     .capture_live_doc_heads_at_current_epoch(
                         client, ks, opts, passphrase, channel_id, &group, None, None,
                     )
                     .await
-                && is_retryable_pre_ext_capture_err(&cap_err)
-            {
-                return Err(cap_err);
-            }
+                {
+                    Ok(marks) => marks,
+                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                        return Err(cap_err);
+                    }
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
             eprintln!(
                 "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                 c.epoch
@@ -2317,6 +2353,9 @@ impl MlsSession {
                 .await
             {
                 Ok(_) => {
+                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                        let _ = self.save(passphrase);
+                    }
                     return Ok(CatchUpOutcome {
                         merged_commits: merged + 1,
                         rejoined_via_external_commit: true,
@@ -2578,8 +2617,8 @@ impl MlsSession {
                         ),
                     ));
                 }
-                if dm_peer_agent_raw.is_none()
-                    && let Err(cap_err) = self
+                let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                    match self
                         .capture_live_doc_heads_at_current_epoch(
                             client,
                             ks,
@@ -2591,10 +2630,16 @@ impl MlsSession {
                             None,
                         )
                         .await
-                    && is_retryable_pre_ext_capture_err(&cap_err)
-                {
-                    return Err(cap_err);
-                }
+                    {
+                        Ok(marks) => marks,
+                        Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                            return Err(cap_err);
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
+                };
                 // Server signaled `X-BBA-Epoch-Pruned: true` (`cur_epoch + 1` expired or was
                 // pruned while newer epochs exist, possibly returning an empty page). Recover by
                 // self-rejoining the live epoch via External Commit rather than stalling as if
@@ -2609,6 +2654,9 @@ impl MlsSession {
                     .await
                 {
                     Ok(mut rejoined) => {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let _ = self.save(passphrase);
+                        }
                         on_epoch_ready(self, &mut rejoined);
                         return Ok(CatchUpOutcome {
                             merged_commits: merged + 1,
@@ -2660,8 +2708,8 @@ impl MlsSession {
                             ),
                         ));
                     }
-                    if dm_peer_agent_raw.is_none()
-                        && let Err(cap_err) = self
+                    let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                        match self
                             .capture_live_doc_heads_at_current_epoch(
                                 client,
                                 ks,
@@ -2673,10 +2721,16 @@ impl MlsSession {
                                 Some(&mut page_docs_cache),
                             )
                             .await
-                        && is_retryable_pre_ext_capture_err(&cap_err)
-                    {
-                        return Err(cap_err);
-                    }
+                        {
+                            Ok(marks) => marks,
+                            Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                                return Err(cap_err);
+                            }
+                            Err(_) => Vec::new(),
+                        }
+                    } else {
+                        Vec::new()
+                    };
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
                     eprintln!(
@@ -2690,6 +2744,9 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                                let _ = self.save(passphrase);
+                            }
                             on_epoch_ready(self, &mut rejoined);
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
@@ -2748,7 +2805,7 @@ impl MlsSession {
                 // `remove-member` or `sync-mls` runs never lose unread edits across intervening
                 // peer commits. Retryable list/GET/key-lookup/save errors propagate before merging
                 // so outgoing epoch keys are never retired prematurely.
-                if dm_peer_agent_raw.is_none() {
+                let staged_doc_marks = if dm_peer_agent_raw.is_none() {
                     self.capture_live_doc_heads_at_current_epoch(
                         client,
                         ks,
@@ -2759,8 +2816,10 @@ impl MlsSession {
                         Some(active_breaker),
                         Some(&mut page_docs_cache),
                     )
-                    .await?;
-                }
+                    .await?
+                } else {
+                    Vec::new()
+                };
                 // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
                 let allowed_remove_device = rem_dev.and_then(|target_dev| {
                     group.members().find_map(|m| {
@@ -2825,6 +2884,9 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                                let _ = self.save(passphrase);
+                            }
                             on_epoch_ready(self, &mut rejoined);
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
@@ -2857,6 +2919,7 @@ impl MlsSession {
                                 && let Some(mut adopted_grp) = self.load_channel_group(channel_id)?
                                 && adopted_grp.is_active()
                             {
+                                self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks);
                                 on_epoch_ready(self, &mut adopted_grp);
                                 self.save(passphrase)?;
                                 merged += 1;
@@ -2912,6 +2975,9 @@ impl MlsSession {
                         .await
                     {
                         Ok(mut rejoined) => {
+                            if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                                let _ = self.save(passphrase);
+                            }
                             on_epoch_ready(self, &mut rejoined);
                             return Ok(CatchUpOutcome {
                                 merged_commits: merged + 1,
@@ -2938,6 +3004,10 @@ impl MlsSession {
                         }
                     }
                 }
+                // Apply staged outgoing-epoch pending re-wrap marks strictly AFTER the commit
+                // merged into the successor epoch so failed merges never leave current-epoch docs
+                // pinned.
+                self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks);
                 // Drain unread messages belonging to this newly entered epoch BEFORE advancing
                 // to any subsequent epoch so continuing members never lose current-epoch mail!
                 on_epoch_ready(self, &mut group);

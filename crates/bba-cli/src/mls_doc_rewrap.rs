@@ -8,7 +8,9 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::LocalKeystoreState;
-use crate::mls_state::{living_doc_envelope_b64_sha384, living_doc_envelope_sha384};
+use crate::mls_state::{
+    DocCacheOverflowReason, living_doc_envelope_b64_sha384, living_doc_envelope_sha384,
+};
 use crate::mls_sync::{MlsSession, now_unix_ms};
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -34,11 +36,14 @@ pub(crate) struct VerifiedDocRewrap {
     pub doc: Option<(u64, u64, String)>,
 }
 
-/// Output of pre-commit Living Doc verification: approved re-wrap operations plus any doc names
-/// skipped under best-effort member removal (surfaced in `remove-member` / `evict-pending` JSON).
+/// Output of pre-commit Living Doc verification: approved re-wrap operations, any doc names
+/// skipped under best-effort member removal (surfaced in `remove-member` / `evict-pending` JSON),
+/// and staged `(doc_name, is_policy)` awaiting-rewrap marks to apply strictly AFTER the commit
+/// lands and merges locally.
 pub(crate) struct PreparedDocRewraps {
     pub plan: Vec<VerifiedDocRewrap>,
     pub skipped_docs: Vec<String>,
+    pub staged_pending_marks: Vec<(String, bool)>,
 }
 
 /// Maximum `[post_decrypt]` or `[pre_send]` hook hangs/crashes (timeout, spawn/I/O error, or
@@ -357,6 +362,23 @@ impl MlsSession {
         }
     }
 
+    /// Apply staged `(doc_name, is_policy)` awaiting-rewrap marks onto `channel_id` strictly AFTER
+    /// the channel's MLS epoch has advanced past the captured epoch. Returns `true` if any new
+    /// mark was inserted.
+    pub(crate) fn apply_staged_doc_pending_marks(
+        &mut self,
+        channel_id: &str,
+        staged: &[(String, bool)],
+    ) -> bool {
+        let mut changed = false;
+        for (doc_name, is_policy) in staged {
+            changed |= self
+                .state
+                .mark_doc_pending_rewrap(channel_id, doc_name, *is_policy);
+        }
+        changed
+    }
+
     /// Capture ALL live Living Doc heads and `edit_instructions` policies sealed at `group.epoch()`
     /// (including newly created docs authored solely by another member, newer edits, same-epoch
     /// deleted-and-recreated docs at the same version, and legacy digestless caches) strictly
@@ -366,9 +388,12 @@ impl MlsSession {
     /// route-missing `404`/`405` with a stderr warning, and skipping without evicting caches on
     /// other non-retryable structured `4xx` such as `402`/`403`/`404 "channel not found"`),
     /// fetches each outgoing-epoch head/policy to compare exact SHA-384 envelope digests, pins all
-    /// live channel documents against global 64-doc LRU eviction, verifies completeness and cache
-    /// bounds before persisting `mls-state.enc`, and propagates retryable transport/server/
-    /// key-directory/local-save failures BEFORE retiring `group.epoch()`.
+    /// live channel documents against per-channel 64-doc and aggregate 12 MiB LRU eviction,
+    /// verifies completeness and cache bounds before persisting `mls-state.enc`, propagates
+    /// retryable transport/server/key-directory/local-save failures BEFORE retiring
+    /// `group.epoch()`, and returns staged `(doc_name, is_policy)` awaiting-rewrap marks for the
+    /// caller to apply strictly AFTER the epoch actually advances (so failed merges or External
+    /// Commits never leave current-epoch docs pinned).
     #[allow(
         clippy::too_many_arguments,
         reason = "pre-epoch capture of live docs and policies before outgoing epoch key retirement"
@@ -383,7 +408,7 @@ impl MlsSession {
         group: &MlsGroup,
         breaker: Option<&mut HookPassBreaker>,
         page_cache: Option<&mut Option<DocsListPageCache>>,
-    ) -> Result<(), CliError> {
+    ) -> Result<Vec<(String, bool)>, CliError> {
         let cur_epoch = group.epoch().as_u64();
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -432,7 +457,9 @@ impl MlsSession {
         let summaries_slice: Option<&[LivingDocSummaryDto]> = match cache_slot.as_ref() {
             Some(DocsListPageCache::Summaries(summaries)) => Some(summaries.as_slice()),
             Some(DocsListPageCache::RouteMissingFallback) => None,
-            Some(DocsListPageCache::SkippedNonRetryableClientError) | None => return Ok(()),
+            Some(DocsListPageCache::SkippedNonRetryableClientError) | None => {
+                return Ok(Vec::new());
+            }
         };
 
         let now = now_unix_ms();
@@ -453,12 +480,19 @@ impl MlsSession {
                     pending.push((s.doc_name.clone(), doc_needs, pol_needs));
                 }
                 // Touch and pin already-cached live docs/policies strictly from OLDER epochs
-                // (`ep < cur_epoch`, never heads already re-sealed at `ep > cur_epoch`) awaiting
-                // re-wrap so capturing a new doc in `cur_epoch` cannot evict them or trigger
-                // false refusals from already-re-sealed newer-epoch heads.
+                // (`ep < cur_epoch`, never heads already re-sealed at `ep > cur_epoch`) that are
+                // still unsettled at `cur_epoch` so capturing a new doc in `cur_epoch` cannot
+                // evict them — while NEVER re-marking entries already settled/unpinned due to a
+                // local policy refusal (DLP, pure-text, hook deny/quarantine) or 403!
                 if !doc_needs
                     && let (Some(ver), Some(ep)) = (s.head_version, s.head_mls_epoch)
                     && ep < cur_epoch
+                    && !self.state.is_doc_rewrap_settled_at_epoch(
+                        channel_id,
+                        &s.doc_name,
+                        false,
+                        cur_epoch,
+                    )
                     && let Some(c) = self.state.get_doc_snapshot(channel_id, &s.doc_name, ver)
                     && c.mls_epoch == ep
                     && let Some(dig) = c.ciphertext_sha384.clone()
@@ -475,6 +509,12 @@ impl MlsSession {
                 if !pol_needs
                     && let (Some(pv), Some(ep)) = (s.policy_version, s.policy_mls_epoch)
                     && ep < cur_epoch
+                    && !self.state.is_doc_rewrap_settled_at_epoch(
+                        channel_id,
+                        &s.doc_name,
+                        true,
+                        cur_epoch,
+                    )
                     && let Some(c) = self.state.get_doc_policy(channel_id, &s.doc_name)
                     && c.policy_version == pv
                     && c.mls_epoch == ep
@@ -507,7 +547,7 @@ impl MlsSession {
             if cache_updated {
                 self.save(passphrase)?;
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let mut local_breaker = HookPassBreaker::unbounded();
@@ -517,12 +557,14 @@ impl MlsSession {
         };
         let mut required_doc_digests: Vec<(String, u64, Vec<u8>)> = Vec::new();
         let mut required_policy_digests: Vec<(String, u64, Vec<u8>)> = Vec::new();
-        // Stage `cur_epoch` awaiting-rewrap marks and apply them strictly AFTER completeness and
-        // overflow checks pass so a refused or transiently failed capture never leaves `cur_epoch`
-        // docs pinned in `pending_doc_rewrap_keys` starving other channels.
+        // Stage `cur_epoch` awaiting-rewrap marks and return them to the caller to apply strictly
+        // AFTER the outgoing epoch actually advances (so a refused capture, failed commit merge,
+        // or failed External Commit never leaves `cur_epoch` docs pinned starving other channels).
         let mut staged_cur_epoch_pending_marks: Vec<(String, bool)> = Vec::new();
         let mut uncached_overflow_docs: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
+        let mut overflow_hit_per_channel_limit = false;
+        let mut overflow_hit_total_byte_limit = false;
 
         for (doc_name, doc_needs, pol_needs) in pending {
             let cur_key = self
@@ -585,7 +627,7 @@ impl MlsSession {
                                 .await
                             {
                                 Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                    if self.state.record_doc_policy_pinned(
+                                    match self.state.record_doc_policy_pinned_checked(
                                         channel_id,
                                         &doc_name,
                                         pol.policy_version,
@@ -595,20 +637,39 @@ impl MlsSession {
                                         Some(digest.clone()),
                                         &pinned_doc_names,
                                     ) {
-                                        staged_cur_epoch_pending_marks
-                                            .push((doc_name.clone(), true));
-                                        required_policy_digests.push((
-                                            doc_name.clone(),
-                                            pol.policy_version,
-                                            digest,
-                                        ));
-                                        cache_updated = true;
-                                    } else {
-                                        uncached_overflow_docs.insert(doc_name.clone());
-                                        eprintln!(
-                                            "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache policy `{doc_name}` (pv{})",
-                                            pol.policy_version
-                                        );
+                                        Ok(()) => {
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), true));
+                                            required_policy_digests.push((
+                                                doc_name.clone(),
+                                                pol.policy_version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        }
+                                        Err(reason) => {
+                                            match reason {
+                                                DocCacheOverflowReason::PerChannelDocLimit => {
+                                                    overflow_hit_per_channel_limit = true;
+                                                }
+                                                DocCacheOverflowReason::TotalByteLimit => {
+                                                    overflow_hit_total_byte_limit = true;
+                                                }
+                                            }
+                                            uncached_overflow_docs.insert(doc_name.clone());
+                                            let limit_label = match reason {
+                                                DocCacheOverflowReason::PerChannelDocLimit => {
+                                                    "local 64-doc-per-channel rollback cache cap"
+                                                }
+                                                DocCacheOverflowReason::TotalByteLimit => {
+                                                    "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                }
+                                            };
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                pol.policy_version
+                                            );
+                                        }
                                     }
                                 }
                                 Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
@@ -619,7 +680,7 @@ impl MlsSession {
                                     if err.hook_hang_failure {
                                         active_breaker.record_post_decrypt_hang();
                                     }
-                                    if self.state.record_doc_policy_pinned(
+                                    match self.state.record_doc_policy_pinned_checked(
                                         channel_id,
                                         &doc_name,
                                         pol.policy_version,
@@ -629,20 +690,39 @@ impl MlsSession {
                                         Some(digest.clone()),
                                         &pinned_doc_names,
                                     ) {
-                                        staged_cur_epoch_pending_marks
-                                            .push((doc_name.clone(), true));
-                                        required_policy_digests.push((
-                                            doc_name.clone(),
-                                            pol.policy_version,
-                                            digest,
-                                        ));
-                                        cache_updated = true;
-                                    } else {
-                                        uncached_overflow_docs.insert(doc_name.clone());
-                                        eprintln!(
-                                            "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache policy `{doc_name}` (pv{})",
-                                            pol.policy_version
-                                        );
+                                        Ok(()) => {
+                                            staged_cur_epoch_pending_marks
+                                                .push((doc_name.clone(), true));
+                                            required_policy_digests.push((
+                                                doc_name.clone(),
+                                                pol.policy_version,
+                                                digest,
+                                            ));
+                                            cache_updated = true;
+                                        }
+                                        Err(reason) => {
+                                            match reason {
+                                                DocCacheOverflowReason::PerChannelDocLimit => {
+                                                    overflow_hit_per_channel_limit = true;
+                                                }
+                                                DocCacheOverflowReason::TotalByteLimit => {
+                                                    overflow_hit_total_byte_limit = true;
+                                                }
+                                            }
+                                            uncached_overflow_docs.insert(doc_name.clone());
+                                            let limit_label = match reason {
+                                                DocCacheOverflowReason::PerChannelDocLimit => {
+                                                    "local 64-doc-per-channel rollback cache cap"
+                                                }
+                                                DocCacheOverflowReason::TotalByteLimit => {
+                                                    "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                }
+                                            };
+                                            eprintln!(
+                                                "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                pol.policy_version
+                                            );
+                                        }
                                     }
                                 }
                                 Err(err)
@@ -749,7 +829,7 @@ impl MlsSession {
                                     .await
                                 {
                                     Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                        if self.state.record_doc_policy_pinned(
+                                        match self.state.record_doc_policy_pinned_checked(
                                             channel_id,
                                             &doc_name,
                                             pol.policy_version,
@@ -759,20 +839,39 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            staged_cur_epoch_pending_marks
-                                                .push((doc_name.clone(), true));
-                                            required_policy_digests.push((
-                                                doc_name.clone(),
-                                                pol.policy_version,
-                                                digest,
-                                            ));
-                                            cache_updated = true;
-                                        } else {
-                                            uncached_overflow_docs.insert(doc_name.clone());
-                                            eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache policy `{doc_name}` (pv{})",
-                                                pol.policy_version
-                                            );
+                                            Ok(()) => {
+                                                staged_cur_epoch_pending_marks
+                                                    .push((doc_name.clone(), true));
+                                                required_policy_digests.push((
+                                                    doc_name.clone(),
+                                                    pol.policy_version,
+                                                    digest,
+                                                ));
+                                                cache_updated = true;
+                                            }
+                                            Err(reason) => {
+                                                match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        overflow_hit_per_channel_limit = true;
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        overflow_hit_total_byte_limit = true;
+                                                    }
+                                                }
+                                                uncached_overflow_docs.insert(doc_name.clone());
+                                                let limit_label = match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        "local 64-doc-per-channel rollback cache cap"
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                    }
+                                                };
+                                                eprintln!(
+                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                    pol.policy_version
+                                                );
+                                            }
                                         }
                                     }
                                     Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
@@ -783,7 +882,7 @@ impl MlsSession {
                                         if err.hook_hang_failure {
                                             active_breaker.record_post_decrypt_hang();
                                         }
-                                        if self.state.record_doc_policy_pinned(
+                                        match self.state.record_doc_policy_pinned_checked(
                                             channel_id,
                                             &doc_name,
                                             pol.policy_version,
@@ -793,20 +892,39 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            staged_cur_epoch_pending_marks
-                                                .push((doc_name.clone(), true));
-                                            required_policy_digests.push((
-                                                doc_name.clone(),
-                                                pol.policy_version,
-                                                digest,
-                                            ));
-                                            cache_updated = true;
-                                        } else {
-                                            uncached_overflow_docs.insert(doc_name.clone());
-                                            eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache policy `{doc_name}` (pv{})",
-                                                pol.policy_version
-                                            );
+                                            Ok(()) => {
+                                                staged_cur_epoch_pending_marks
+                                                    .push((doc_name.clone(), true));
+                                                required_policy_digests.push((
+                                                    doc_name.clone(),
+                                                    pol.policy_version,
+                                                    digest,
+                                                ));
+                                                cache_updated = true;
+                                            }
+                                            Err(reason) => {
+                                                match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        overflow_hit_per_channel_limit = true;
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        overflow_hit_total_byte_limit = true;
+                                                    }
+                                                }
+                                                uncached_overflow_docs.insert(doc_name.clone());
+                                                let limit_label = match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        "local 64-doc-per-channel rollback cache cap"
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                    }
+                                                };
+                                                eprintln!(
+                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                    pol.policy_version
+                                                );
+                                            }
                                         }
                                     }
                                     Err(err)
@@ -875,7 +993,7 @@ impl MlsSession {
                                     .await
                                 {
                                     Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                        if self.state.record_doc_snapshot_pinned(
+                                        match self.state.record_doc_snapshot_pinned_checked(
                                             channel_id,
                                             &doc_name,
                                             doc.version,
@@ -885,20 +1003,39 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            staged_cur_epoch_pending_marks
-                                                .push((doc_name.clone(), false));
-                                            required_doc_digests.push((
-                                                doc_name.clone(),
-                                                doc.version,
-                                                digest,
-                                            ));
-                                            cache_updated = true;
-                                        } else {
-                                            uncached_overflow_docs.insert(doc_name.clone());
-                                            eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache `{doc_name}` (v{})",
-                                                doc.version
-                                            );
+                                            Ok(()) => {
+                                                staged_cur_epoch_pending_marks
+                                                    .push((doc_name.clone(), false));
+                                                required_doc_digests.push((
+                                                    doc_name.clone(),
+                                                    doc.version,
+                                                    digest,
+                                                ));
+                                                cache_updated = true;
+                                            }
+                                            Err(reason) => {
+                                                match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        overflow_hit_per_channel_limit = true;
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        overflow_hit_total_byte_limit = true;
+                                                    }
+                                                }
+                                                uncached_overflow_docs.insert(doc_name.clone());
+                                                let limit_label = match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        "local 64-doc-per-channel rollback cache cap"
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                    }
+                                                };
+                                                eprintln!(
+                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    doc.version
+                                                );
+                                            }
                                         }
                                     }
                                     Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
@@ -909,7 +1046,7 @@ impl MlsSession {
                                         if err.hook_hang_failure {
                                             active_breaker.record_post_decrypt_hang();
                                         }
-                                        if self.state.record_doc_snapshot_pinned(
+                                        match self.state.record_doc_snapshot_pinned_checked(
                                             channel_id,
                                             &doc_name,
                                             doc.version,
@@ -919,20 +1056,39 @@ impl MlsSession {
                                             Some(digest.clone()),
                                             &pinned_doc_names,
                                         ) {
-                                            staged_cur_epoch_pending_marks
-                                                .push((doc_name.clone(), false));
-                                            required_doc_digests.push((
-                                                doc_name.clone(),
-                                                doc.version,
-                                                digest,
-                                            ));
-                                            cache_updated = true;
-                                        } else {
-                                            uncached_overflow_docs.insert(doc_name.clone());
-                                            eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs); could not cache `{doc_name}` (v{})",
-                                                doc.version
-                                            );
+                                            Ok(()) => {
+                                                staged_cur_epoch_pending_marks
+                                                    .push((doc_name.clone(), false));
+                                                required_doc_digests.push((
+                                                    doc_name.clone(),
+                                                    doc.version,
+                                                    digest,
+                                                ));
+                                                cache_updated = true;
+                                            }
+                                            Err(reason) => {
+                                                match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        overflow_hit_per_channel_limit = true;
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        overflow_hit_total_byte_limit = true;
+                                                    }
+                                                }
+                                                uncached_overflow_docs.insert(doc_name.clone());
+                                                let limit_label = match reason {
+                                                    DocCacheOverflowReason::PerChannelDocLimit => {
+                                                        "local 64-doc-per-channel rollback cache cap"
+                                                    }
+                                                    DocCacheOverflowReason::TotalByteLimit => {
+                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
+                                                    }
+                                                };
+                                                eprintln!(
+                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    doc.version
+                                                );
+                                            }
                                         }
                                     }
                                     Err(err)
@@ -1066,28 +1222,26 @@ impl MlsSession {
                     String::new()
                 } else {
                     format!(
-                        " (other channels holding awaiting-rewrap docs: {}; run `bba channel sync-mls <chn_id>` on them first to free cache space)",
+                        " (other channels holding awaiting-rewrap docs: {}; run `bba channel read <chn_id>` then `bba channel sync-mls <chn_id>` [or `bba channel sync-mls <chn_id> --skip-unread` if deferred], or replace/delete blocked docs via `bba doc put` / `bba doc delete`)",
                         other_pending.join(", ")
                     )
+                };
+                let cap_label = match (overflow_hit_per_channel_limit, overflow_hit_total_byte_limit)
+                {
+                    (true, false) => "local 64-doc-per-channel living-doc cache",
+                    (true, true) => "local 12 MiB / 64-doc-per-channel living-doc cache",
+                    _ => "local 12 MiB living-doc cache",
                 };
                 let mut err = CliError::local(
                     ErrorCode::PayloadTooLarge,
                     format!(
-                        "local 12 MiB living-doc cache could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch or export them via `bba doc get --channel {channel_id} --name <doc>`, or pass `bba channel sync-mls {channel_id} --skip-unread` to advance without caching them",
+                        "{cap_label} could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch, export/replace/delete them via `bba doc get` / `bba doc put` / `bba doc delete --channel {channel_id} --name <doc>`, or pass `bba channel sync-mls {channel_id} --skip-unread` to advance without caching them",
                         skipped_list.join(", ")
                     ),
                 );
                 err.body.retryable = true;
                 return Err(err);
             }
-        }
-        // Commit `cur_epoch` awaiting-rewrap marks strictly on the success path right before
-        // retiring outgoing epoch `cur_epoch` so refused/failed captures never pin `cur_epoch`
-        // docs and starve other channels.
-        for (doc_name, is_policy) in staged_cur_epoch_pending_marks {
-            cache_updated |=
-                self.state
-                    .mark_doc_pending_rewrap(channel_id, &doc_name, is_policy);
         }
         // Trim any residual unpinned doc cache entries (e.g., from a legacy state loaded above
         // 12 MiB) without wedging catch-up when pre-existing awaiting-rewrap docs alone exceed
@@ -1101,13 +1255,14 @@ impl MlsSession {
         if cache_updated {
             self.save(passphrase)?;
         }
-        Ok(())
+        Ok(staged_cur_epoch_pending_marks)
     }
 
     /// Capture live Living Doc heads/policies at the currently loaded active epoch immediately
     /// before an External Commit resync replaces the local MLS group, propagating retryable
     /// transport/rate-limit/5xx errors so the outgoing epoch is never retired during a transient
-    /// server hiccup.
+    /// server hiccup and returning staged `(doc_name, is_policy)` marks for the caller to apply
+    /// strictly AFTER `join_via_external_commit` succeeds.
     pub(crate) async fn capture_docs_before_external_commit(
         &mut self,
         client: &BbaHttpClient,
@@ -1115,15 +1270,15 @@ impl MlsSession {
         opts: &GlobalOpts,
         passphrase: &[u8],
         channel_id: &str,
-    ) -> Result<(), CliError> {
+    ) -> Result<Vec<(String, bool)>, CliError> {
         let Some(group) = self.load_channel_group(channel_id)? else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         if !group.is_active() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut unbounded = HookPassBreaker::unbounded();
-        if let Err(cap_err) = self
+        match self
             .capture_live_doc_heads_at_current_epoch(
                 client,
                 ks,
@@ -1135,13 +1290,17 @@ impl MlsSession {
                 None,
             )
             .await
-            && (cap_err.body.retryable
-                || !cap_err.parsed_from_api_error
-                || matches!(cap_err.server_http_status, Some(429 | 500..=599)))
         {
-            return Err(cap_err);
+            Ok(staged) => Ok(staged),
+            Err(cap_err)
+                if cap_err.body.retryable
+                    || !cap_err.parsed_from_api_error
+                    || matches!(cap_err.server_http_status, Some(429 | 500..=599)) =>
+            {
+                Err(cap_err)
+            }
+            Err(_) => Ok(Vec::new()),
         }
-        Ok(())
     }
 
     #[allow(
@@ -1543,6 +1702,7 @@ impl MlsSession {
                 return Ok(PreparedDocRewraps {
                     plan: Vec::new(),
                     skipped_docs: Vec::new(),
+                    staged_pending_marks: Vec::new(),
                 });
             }
             Err(err) => return Err(err),
@@ -1551,6 +1711,7 @@ impl MlsSession {
             doc_names.iter().cloned().collect();
         let mut plan = Vec::new();
         let mut skipped_docs = std::collections::BTreeSet::new();
+        let mut staged_pending_marks: Vec<(String, bool)> = Vec::new();
         let mut cache_updated = false;
         let mut local_breaker = if best_effort_for_remove {
             HookPassBreaker::new()
@@ -1620,7 +1781,7 @@ impl MlsSession {
                                     Some(digest),
                                     &pinned_doc_names,
                                 ) {
-                                    self.state.mark_doc_pending_rewrap(channel_id, &doc_name, true);
+                                    staged_pending_marks.push((doc_name.clone(), true));
                                     cache_updated = true;
                                 }
                                 planned_pol = Some((pol.policy_version, clean));
@@ -1646,7 +1807,7 @@ impl MlsSession {
                                     &pinned_doc_names,
                                 );
                                 if cached_ok {
-                                    self.state.mark_doc_pending_rewrap(channel_id, &doc_name, true);
+                                    staged_pending_marks.push((doc_name.clone(), true));
                                     cache_updated = true;
                                 }
                                 policy_skipped = true;
@@ -1873,8 +2034,7 @@ impl MlsSession {
                                     Some(digest),
                                     &pinned_doc_names,
                                 ) {
-                                    self.state
-                                        .mark_doc_pending_rewrap(channel_id, &doc_name, false);
+                                    staged_pending_marks.push((doc_name.clone(), false));
                                     cache_updated = true;
                                 }
                                 planned_doc = Some((doc.version, doc_pol_ver, clean));
@@ -1900,8 +2060,7 @@ impl MlsSession {
                                     &pinned_doc_names,
                                 );
                                 if cached_ok {
-                                    self.state
-                                        .mark_doc_pending_rewrap(channel_id, &doc_name, false);
+                                    staged_pending_marks.push((doc_name.clone(), false));
                                     cache_updated = true;
                                 }
                                 doc_skipped = true;
@@ -2122,6 +2281,12 @@ impl MlsSession {
                                 if err.hook_hang_failure {
                                     active_breaker.record_pre_send_hang();
                                 }
+                                if !err.hook_runtime_failure {
+                                    // Local policy refusal (DLP, pure-text, hook deny): do not pin
+                                    // after removal commits — operator must replace/delete via CLI.
+                                    staged_pending_marks
+                                        .retain(|(n, is_pol)| !(n == &doc_name && *is_pol));
+                                }
                                 policy_skipped = true;
                                 let cached_pol = self
                                     .state
@@ -2200,6 +2365,12 @@ impl MlsSession {
                                 if err.hook_hang_failure {
                                     active_breaker.record_pre_send_hang();
                                 }
+                                if !err.hook_runtime_failure {
+                                    // Local policy refusal (DLP, pure-text, hook deny): do not pin
+                                    // after removal commits — operator must replace/delete via CLI.
+                                    staged_pending_marks
+                                        .retain(|(n, is_pol)| !(n == &doc_name && !*is_pol));
+                                }
                                 doc_skipped = true;
                                 let cached_doc = self
                                     .state
@@ -2253,6 +2424,7 @@ impl MlsSession {
         Ok(PreparedDocRewraps {
             plan,
             skipped_docs: skipped_docs.into_iter().collect(),
+            staged_pending_marks,
         })
     }
 
@@ -2552,6 +2724,10 @@ impl MlsSession {
             return Ok(Vec::new());
         }
         let cur_epoch = group.epoch().as_u64();
+        let mut cache_updated = self
+            .state
+            .clear_stale_current_epoch_pending_doc_rewraps(channel_id, cur_epoch)
+            > 0;
         let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
         let doc_names = match self
             .discover_channel_doc_names(client, ks, opts, passphrase, channel_id)
@@ -2559,9 +2735,10 @@ impl MlsSession {
         {
             Ok(names) => names,
             Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                if matches!(err.server_http_status, Some(403 | 404))
-                    && self.state.clear_channel_pending_doc_rewraps(channel_id)
-                {
+                if matches!(err.server_http_status, Some(403 | 404)) {
+                    cache_updated |= self.state.clear_channel_pending_doc_rewraps(channel_id);
+                }
+                if cache_updated {
                     let _ = self.save(passphrase);
                 }
                 eprintln!(
@@ -2571,10 +2748,14 @@ impl MlsSession {
                 );
                 return Ok(Vec::new());
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                if cache_updated {
+                    let _ = self.save(passphrase);
+                }
+                return Err(err);
+            }
         };
         let mut plan = Vec::new();
-        let mut cache_updated = false;
         let mut first_get_err: Option<CliError> = None;
         let mut first_blocked_err: Option<CliError> = None;
         for doc_name in doc_names {
@@ -2629,8 +2810,11 @@ impl MlsSession {
                             }
                         } else if cached_pol.ciphertext_sha384.is_none() {
                             eprintln!(
-                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
+                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `bba doc policy-put` / `bba doc delete`",
                                 live_pol.policy_version
+                            );
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, true, cur_epoch,
                             );
                         }
                     }
@@ -2645,6 +2829,11 @@ impl MlsSession {
                             )
                             && !crate::mls_sync::is_client_upgrade_required_error(&err) =>
                     {
+                        if err.body.code == ErrorCode::Forbidden {
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, true, cur_epoch,
+                            );
+                        }
                         let hint_suffix = err
                             .body
                             .hint
@@ -2652,7 +2841,7 @@ impl MlsSession {
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
                         eprintln!(
-                            "bba doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {}){hint_suffix}",
+                            "bba doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `bba doc policy-put` / `bba doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -2737,8 +2926,11 @@ impl MlsSession {
                                 }
                             } else if cached_doc.ciphertext_sha384.is_none() {
                                 eprintln!(
-                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
+                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `bba doc put` / `bba doc delete`",
                                     live_doc.version
+                                );
+                                cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                    channel_id, &doc_name, false, cur_epoch,
                                 );
                             }
                         } else {
@@ -2760,6 +2952,11 @@ impl MlsSession {
                             )
                             && !crate::mls_sync::is_client_upgrade_required_error(&err) =>
                     {
+                        if err.body.code == ErrorCode::Forbidden {
+                            cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                                channel_id, &doc_name, false, cur_epoch,
+                            );
+                        }
                         let hint_suffix = err
                             .body
                             .hint
@@ -2767,7 +2964,7 @@ impl MlsSession {
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
                         eprintln!(
-                            "bba doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {}){hint_suffix}",
+                            "bba doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `bba doc put` / `bba doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -2789,10 +2986,20 @@ impl MlsSession {
                 )
                 .await
                 {
-                    eprintln!(
-                        "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
-                        err.body.message
-                    );
+                    if is_doc_content_or_policy_refusal(&err) {
+                        cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                            channel_id, &doc_name, true, cur_epoch,
+                        );
+                        eprintln!(
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            err.body.message
+                        );
+                    } else {
+                        eprintln!(
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                            err.body.message
+                        );
+                    }
                     if first_blocked_err.is_none() {
                         first_blocked_err = Some(err);
                     }
@@ -2801,10 +3008,20 @@ impl MlsSession {
                     screen_outbound_rewrap(opts, channel_id, "doc policy-put", &doc_name, pol_plain)
                         .await
                 {
-                    eprintln!(
-                        "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
-                        err.body.message
-                    );
+                    if is_doc_content_or_policy_refusal(&err) {
+                        cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                            channel_id, &doc_name, true, cur_epoch,
+                        );
+                        eprintln!(
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            err.body.message
+                        );
+                    } else {
+                        eprintln!(
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                            err.body.message
+                        );
+                    }
                     if first_blocked_err.is_none() {
                         first_blocked_err = Some(err);
                     }
@@ -2821,10 +3038,20 @@ impl MlsSession {
                 )
                 .await
                 {
-                    eprintln!(
-                        "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
-                        err.body.message
-                    );
+                    if is_doc_content_or_policy_refusal(&err) {
+                        cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                            channel_id, &doc_name, false, cur_epoch,
+                        );
+                        eprintln!(
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc put` or `bba doc delete`",
+                            err.body.message
+                        );
+                    } else {
+                        eprintln!(
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                            err.body.message
+                        );
+                    }
                     if first_blocked_err.is_none() {
                         first_blocked_err = Some(err);
                     }
@@ -2832,15 +3059,37 @@ impl MlsSession {
                 } else if let Err(err) =
                     screen_outbound_rewrap(opts, channel_id, "doc put", &doc_name, doc_plain).await
                 {
-                    eprintln!(
-                        "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
-                        err.body.message
-                    );
+                    if is_doc_content_or_policy_refusal(&err) {
+                        cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
+                            channel_id, &doc_name, false, cur_epoch,
+                        );
+                        eprintln!(
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc put` or `bba doc delete`",
+                            err.body.message
+                        );
+                    } else {
+                        eprintln!(
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                            err.body.message
+                        );
+                    }
                     if first_blocked_err.is_none() {
                         first_blocked_err = Some(err);
                     }
                     planned_doc = None;
                 }
+            }
+            if planned_pol.is_some() {
+                // Live GET and local screening succeeded; clear any stale per-epoch settlement so
+                // a transient PUT error (429/5xx/non-JSON proxy 403) stays retryable on bare sync.
+                cache_updated |= self
+                    .state
+                    .clear_doc_rewrap_settled(channel_id, &doc_name, true);
+            }
+            if planned_doc.is_some() {
+                cache_updated |= self
+                    .state
+                    .clear_doc_rewrap_settled(channel_id, &doc_name, false);
             }
             if planned_pol.is_some() || planned_doc.is_some() {
                 plan.push(VerifiedDocRewrap {
