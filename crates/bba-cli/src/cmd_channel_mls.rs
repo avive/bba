@@ -428,12 +428,7 @@ pub(crate) async fn cmd_channel_join(
                         pre_pay_guard.take(),
                     )
                     .await
-                    .map_err(|rejoin_err| {
-                        CliError::local(
-                            rejoin_err.body.code,
-                            format_external_commit_resync_failure(&rejoin_err),
-                        )
-                    })?;
+                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
                 (g, "external_commit")
             }
         }
@@ -487,12 +482,7 @@ pub(crate) async fn cmd_channel_join(
                         pre_pay_guard.take(),
                     )
                     .await
-                    .map_err(|rejoin_err| {
-                        CliError::local(
-                            rejoin_err.body.code,
-                            format_external_commit_resync_failure(&rejoin_err),
-                        )
-                    })?;
+                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
                 if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
                     let _ = session.save(pass);
                 }
@@ -524,12 +514,7 @@ pub(crate) async fn cmd_channel_join(
                         pre_pay_guard.take(),
                     )
                     .await
-                    .map_err(|rejoin_err| {
-                        CliError::local(
-                            rejoin_err.body.code,
-                            format_external_commit_resync_failure(&rejoin_err),
-                        )
-                    })?;
+                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
                 if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
                     let _ = session.save(pass);
                 }
@@ -550,12 +535,7 @@ pub(crate) async fn cmd_channel_join(
                 pre_pay_guard.take(),
             )
             .await
-            .map_err(|rejoin_err| {
-                CliError::local(
-                    rejoin_err.body.code,
-                    format_external_commit_resync_failure(&rejoin_err),
-                )
-            })?;
+            .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
         (g, "external_commit")
     };
     drop(pre_pay_guard);
@@ -570,6 +550,25 @@ pub(crate) async fn cmd_channel_join(
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
+}
+
+/// Format a `bba channel join` External Commit failure, preserving server error metadata
+/// (such as `payment_required`, `doc_url`, `retryable`, and existing hints) while adding
+/// muted-member guidance and an owner-bootstrap hint when `group_info` is missing.
+fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> CliError {
+    rejoin_err.body.message = format_external_commit_resync_failure(&rejoin_err);
+    if rejoin_err.body.code == ErrorCode::NotFound
+        && rejoin_err
+            .body
+            .message
+            .to_ascii_lowercase()
+            .contains("group_info not found")
+    {
+        rejoin_err.body = rejoin_err.body.with_hint(format!(
+            "the channel owner must run `bba channel sync-mls --channel {channel_id}` first"
+        ));
+    }
+    rejoin_err
 }
 
 /// Return `true` strictly when a prior-channel recovery rejoin failed with a structured BBA

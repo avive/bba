@@ -1925,7 +1925,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "create"],
-        "Create a private channel and invite members (signed, protocol version 2).",
+        "Create a private channel and invite members (signed, protocol version 2; next run `bba channel sync-mls --channel <chn_id>` before invited members run `bba channel join <chn_id>`).",
         AccountNeed::Session,
         &[],
         &[

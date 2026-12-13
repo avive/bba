@@ -380,6 +380,12 @@ async fn cmd_channel_create(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
     );
+    if !opts.json_output {
+        eprintln!(
+            "next: run `bba channel sync-mls --channel {}` to initialize PQ-MLS before invited members run `bba channel join {}`",
+            resp.channel_id, resp.channel_id
+        );
+    }
     Ok(())
 }
 
