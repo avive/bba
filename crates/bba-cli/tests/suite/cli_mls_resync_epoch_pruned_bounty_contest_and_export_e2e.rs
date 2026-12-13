@@ -359,6 +359,21 @@ fn handle_mock(
             }
             json_resp(StatusCode::OK, Vec::new(), &st.pending_welcomes)
         }
+        ("POST", "/v1/mls/key-packages") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &json!({
+                    "device_id": format_typed_id(IdKind::Device, st.alice_device_id),
+                    "uploaded_ids": [],
+                    "single_use_available": 4,
+                    "has_last_resort": true,
+                }),
+            )
+        }
         ("POST", p) if p.starts_with("/v1/mls/welcomes/") && p.ends_with("/ack") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");

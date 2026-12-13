@@ -1,5 +1,6 @@
-//! End-to-end regression tests for durable PQ-MLS KeyPackage pending-upload retry and outage
-//! pool bounds:
+//! End-to-end regression tests for durable PQ-MLS KeyPackage pending-upload retry, outage pool
+//! bounds, zero-usable-local-pool renewal, short-page Welcome pagination, and best-effort read
+//! resilience:
 //!
 //! 1. Failed renewal recovery across process restart: when `key_packages_uploaded == true` and
 //!    the local KeyPackage pool is low (`< 2` live single-use), a failed `POST /v1/mls/key-packages`
@@ -12,18 +13,25 @@
 //!    on `--upload-key-packages`) without ever growing the local OpenMLS KeyPackage pool beyond 5.
 //! 3. Already-claimed `409 Conflict` recovery clears `pending_key_packages_upload` and marks
 //!    `key_packages_uploaded = true` when a previous upload landed before a lost HTTP response.
+//! 4. A device with `key_packages_uploaded == true`, no pending batch, and ZERO usable local
+//!    KeyPackages (both when all stored bundles are expired and when local storage holds 0 bundles)
+//!    counts as low and publishes a fresh 5-package batch.
+//! 5. `GET /v1/mls/welcomes` pagination follows every non-empty page by its last `welcome_id` until
+//!    an empty response (never stopping early on a byte-capped `< 100`-item short page).
+//! 6. Best-effort KeyPackage top-ups on read paths (`bba channel read`) never fail the command when
+//!    `POST /v1/mls/key-packages` returns `503`.
 
 use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{
-    KeyPackageServerPoolStateV1, PendingKeyPackagesUploadV1, acquire_mls_state_lock,
-    load_or_init_mls_state, save_mls_state_locked,
+    acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked,
 };
 use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
-    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, DmListResponseDto, EncryptedChannelMessageViewDto, IdKind,
-    MlsCommitViewDto, MlsWelcomeViewDto, UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
+    AuthSessionRequestDto, AuthSessionResponseDto, DmListResponseDto,
+    EncryptedChannelMessageViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
+    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::json;
@@ -42,11 +50,6 @@ use tokio::task::JoinSet;
 enum KpUploadMode {
     Fail503,
     Ok200,
-    Ok200WithSingleUse(usize),
-    /// Simulates a server whose single-use pool was exhausted by third-party `/claim` calls:
-    /// returns `single_use_available: 0` on a 1-item last-resort probe and `4` once 4 fresh
-    /// single-use KeyPackages are uploaded.
-    ProbeEmptyThenRefill,
     ConflictAlreadyClaimed409,
 }
 
@@ -64,11 +67,18 @@ struct MockKpState {
     session_token: Option<String>,
     kp_mode: KpUploadMode,
     uploads: Vec<RecordedKpUpload>,
+    /// Optional byte-limited short-page Welcome fixture: maps `Option<since>` -> page items.
+    welcome_pages: Vec<MlsWelcomeViewDto>,
+    welcome_page_size: usize,
+    welcome_queries: Vec<String>,
+    acked_welcomes: Vec<String>,
 }
 
 enum ControlMsg {
     SetMode(KpUploadMode, oneshot::Sender<()>),
+    SetWelcomes(Vec<MlsWelcomeViewDto>, usize, oneshot::Sender<()>),
     TakeUploads(oneshot::Sender<Vec<RecordedKpUpload>>),
+    TakeWelcomeTelemetry(oneshot::Sender<(Vec<String>, Vec<String>)>),
     Shutdown,
 }
 
@@ -113,10 +123,7 @@ async fn run_bba(
     cmd.output().await
 }
 
-fn json_resp(
-    status: StatusCode,
-    body: &impl serde::Serialize,
-) -> (StatusCode, Vec<u8>) {
+fn json_resp(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
     (status, serde_json::to_vec(body).unwrap_or_default())
 }
 
@@ -127,9 +134,9 @@ fn handle_request(
     body_bytes: &[u8],
     st: &mut MockKpState,
 ) -> (StatusCode, Vec<u8>) {
-    let path = raw_target
+    let (path, query) = raw_target
         .split_once('?')
-        .map_or(raw_target, |(p, _)| p);
+        .map_or((raw_target, ""), |(p, q)| (p, q));
     let authed = auth_hdr
         .and_then(|h| h.strip_prefix("Bearer "))
         .is_some_and(|tok| st.session_token.as_deref() == Some(tok));
@@ -229,7 +236,51 @@ fn handle_request(
                     &json!({ "code": "UNAUTHORIZED", "message": "missing session", "retryable": false }),
                 );
             }
-            json_resp(StatusCode::OK, &Vec::<MlsWelcomeViewDto>::new())
+            st.welcome_queries.push(raw_target.to_string());
+            let since = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("since="))
+                .map(str::to_string);
+            let start_idx = match since {
+                None => 0,
+                Some(ref cur) => st
+                    .welcome_pages
+                    .iter()
+                    .position(|w| w.welcome_id == *cur)
+                    .map_or(st.welcome_pages.len(), |idx| idx + 1),
+            };
+            let page_cap = st.welcome_page_size.max(1);
+            let slice: Vec<MlsWelcomeViewDto> = st
+                .welcome_pages
+                .iter()
+                .skip(start_idx)
+                .take(page_cap)
+                .cloned()
+                .collect();
+            json_resp(StatusCode::OK, &slice)
+        }
+        ("POST", p) if p.starts_with("/v1/mls/welcomes/") && p.ends_with("/ack") => {
+            if !authed {
+                return json_resp(
+                    StatusCode::UNAUTHORIZED,
+                    &json!({ "code": "UNAUTHORIZED", "message": "missing session", "retryable": false }),
+                );
+            }
+            let wid = p
+                .trim_start_matches("/v1/mls/welcomes/")
+                .trim_end_matches("/ack")
+                .to_string();
+            st.acked_welcomes.push(wid.clone());
+            json_resp(
+                StatusCode::OK,
+                &AckMlsWelcomeResponseDto {
+                    welcome_id: wid,
+                    channel_id: format_typed_id(IdKind::Channel, 880_002),
+                    epoch: 1,
+                    acknowledged: true,
+                    released: true,
+                },
+            )
         }
         ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/messages") => {
             if !authed {
@@ -304,39 +355,6 @@ fn handle_request(
                         },
                     )
                 }
-                KpUploadMode::Ok200WithSingleUse(avail) => {
-                    let ids: Vec<String> = (1..=dto.key_packages.len())
-                        .map(|i| format_typed_id(IdKind::Event, 91_000 + i as u64))
-                        .collect();
-                    json_resp(
-                        StatusCode::OK,
-                        &UploadKeyPackagesResponseDto {
-                            device_id: format_typed_id(IdKind::Device, st.device_id),
-                            uploaded_ids: ids,
-                            single_use_available: avail,
-                            has_last_resort: true,
-                        },
-                    )
-                }
-                KpUploadMode::ProbeEmptyThenRefill => {
-                    let added_single_use = dto
-                        .key_packages
-                        .iter()
-                        .filter(|kp| !kp.is_last_resort)
-                        .count();
-                    let ids: Vec<String> = (1..=dto.key_packages.len())
-                        .map(|i| format_typed_id(IdKind::Event, 92_000 + i as u64))
-                        .collect();
-                    json_resp(
-                        StatusCode::OK,
-                        &UploadKeyPackagesResponseDto {
-                            device_id: format_typed_id(IdKind::Device, st.device_id),
-                            uploaded_ids: ids,
-                            single_use_available: added_single_use,
-                            has_last_resort: true,
-                        },
-                    )
-                }
             }
         }
         _ => json_resp(
@@ -362,9 +380,21 @@ async fn spawn_mock_kp_server(
                             state.kp_mode = mode;
                             let _ = ack.send(());
                         }
+                        Some(ControlMsg::SetWelcomes(pages, page_size, ack)) => {
+                            state.welcome_pages = pages;
+                            state.welcome_page_size = page_size;
+                            state.welcome_queries.clear();
+                            state.acked_welcomes.clear();
+                            let _ = ack.send(());
+                        }
                         Some(ControlMsg::TakeUploads(reply)) => {
                             let taken = std::mem::take(&mut state.uploads);
                             let _ = reply.send(taken);
+                        }
+                        Some(ControlMsg::TakeWelcomeTelemetry(reply)) => {
+                            let q = std::mem::take(&mut state.welcome_queries);
+                            let a = std::mem::take(&mut state.acked_welcomes);
+                            let _ = reply.send((q, a));
                         }
                         Some(ControlMsg::Shutdown) | None => break,
                     }
@@ -453,6 +483,18 @@ async fn set_mode(
     Ok(())
 }
 
+async fn set_welcomes(
+    ctrl: &mpsc::UnboundedSender<ControlMsg>,
+    pages: Vec<MlsWelcomeViewDto>,
+    page_size: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (tx, rx) = oneshot::channel();
+    ctrl.send(ControlMsg::SetWelcomes(pages, page_size, tx))
+        .map_err(|_| "mock server dropped before set_welcomes")?;
+    rx.await.map_err(|_| "mock server dropped welcomes ack")?;
+    Ok(())
+}
+
 async fn take_uploads(
     ctrl: &mpsc::UnboundedSender<ControlMsg>,
 ) -> Result<Vec<RecordedKpUpload>, Box<dyn std::error::Error>> {
@@ -460,6 +502,17 @@ async fn take_uploads(
     ctrl.send(ControlMsg::TakeUploads(tx))
         .map_err(|_| "mock server dropped before take_uploads")?;
     Ok(rx.await.map_err(|_| "mock server dropped uploads reply")?)
+}
+
+async fn take_welcome_telemetry(
+    ctrl: &mpsc::UnboundedSender<ControlMsg>,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
+    let (tx, rx) = oneshot::channel();
+    ctrl.send(ControlMsg::TakeWelcomeTelemetry(tx))
+        .map_err(|_| "mock server dropped before take_welcome_telemetry")?;
+    Ok(rx
+        .await
+        .map_err(|_| "mock server dropped welcome telemetry reply")?)
 }
 
 #[tokio::test]
@@ -502,6 +555,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         session_token: None,
         kp_mode: KpUploadMode::Fail503,
         uploads: Vec::new(),
+        welcome_pages: Vec::new(),
+        welcome_page_size: 100,
+        welcome_queries: Vec::new(),
+        acked_welcomes: Vec::new(),
     })
     .await?;
 
@@ -552,8 +609,6 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     let first_renewal_items = uploads_a1[0].items.clone();
     let first_renewal_nonce = uploads_a1[0].client_nonce_b64.clone();
 
-    // Verify disk state after Process 1 exits: pending batch persisted, backoff set, local pool = 7
-    // (which makes `pool_low == false` on restart!).
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -612,7 +667,6 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         "retry must sign with a fresh client nonce"
     );
 
-    // Confirm pending batch is cleared and local OpenMLS pool never grew past 7.
     {
         let (st, client, _) = load_or_init_mls_state(
             &mls_a,
@@ -623,10 +677,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &dev_signer_a,
             now_secs * 1_000,
         )?;
-        assert!(
-            st.pending_key_packages_upload.is_none(),
-            "pending_key_packages_upload must clear after server acknowledgement"
-        );
+        assert!(st.pending_key_packages_upload.is_none());
         assert!(st.key_packages_uploaded);
         assert_eq!(
             client.local_key_package_inventory_at(now_secs + 7 * 86_400),
@@ -675,6 +726,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         session_token: None,
         kp_mode: KpUploadMode::Fail503,
         uploads: Vec::new(),
+        welcome_pages: Vec::new(),
+        welcome_page_size: 100,
+        welcome_queries: Vec::new(),
+        acked_welcomes: Vec::new(),
     })
     .await?;
 
@@ -688,14 +743,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     .await?;
     assert_eq!(bind_b.status.code(), Some(0));
 
-    // Attempt 1 (`dm list`, best-effort): generates 5 bundles, gets 503.
     let out_b1 = run_bba(&home_b, &server_b, &ks_b, &pass_file, &["dm", "list"]).await?;
     assert_eq!(out_b1.status.code(), Some(0));
-    // Attempt 2 (`dm list`, immediate within backoff): 0 POSTs, 0 new bundles.
     let out_b2 = run_bba(&home_b, &server_b, &ks_b, &pass_file, &["dm", "list"]).await?;
     assert_eq!(out_b2.status.code(), Some(0));
-    // Attempts 3 & 4 (`channel sync-mls --upload-key-packages`, forced): bypass backoff, retry
-    // the EXACT same 5 bundles, fail with 503, and NEVER generate new bundles!
     let out_b3 = run_bba(
         &home_b,
         &server_b,
@@ -704,11 +755,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &["channel", "sync-mls", "--upload-key-packages"],
     )
     .await?;
-    assert_ne!(
-        out_b3.status.code(),
-        Some(0),
-        "explicit --upload-key-packages must report server 503 failure"
-    );
+    assert_ne!(out_b3.status.code(), Some(0));
     let out_b4 = run_bba(
         &home_b,
         &server_b,
@@ -720,11 +767,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     assert_ne!(out_b4.status.code(), Some(0));
 
     let uploads_b = take_uploads(&ctrl_b).await?;
-    assert_eq!(
-        uploads_b.len(),
-        3,
-        "expected 1 initial + 0 backoff-skipped + 2 forced uploads"
-    );
+    assert_eq!(uploads_b.len(), 3);
     assert_eq!(uploads_b[0].items.len(), 5);
     assert_eq!(uploads_b[1].items, uploads_b[0].items);
     assert_eq!(uploads_b[2].items, uploads_b[0].items);
@@ -747,13 +790,48 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         assert_eq!(pending.failed_attempts, 3);
         assert_eq!(
             client.local_key_package_inventory_at(now_secs + 7 * 86_400),
-            (5, 4, 1),
-            "persistent outage must NEVER grow local KeyPackage pool beyond initial 5 bundles"
+            (5, 4, 1)
         );
     }
 
-    // Lost-response recovery: server returns 409 ("already claimed") -> confirms batch landed
-    // earlier and a peer already claimed from it -> clears pending & marks uploaded!
+    // Best-effort `channel read` under 503 KeyPackage outage MUST still exit 0!
+    let chn_b = format_typed_id(IdKind::Channel, 880_001);
+    {
+        let lock = acquire_mls_state_lock(&mls_b)?;
+        let (mut st, mut client, _) = load_or_init_mls_state(
+            &mls_b,
+            pass_str.as_bytes(),
+            &agent_b,
+            &dev_b,
+            &server_b,
+            &dev_signer_b,
+            now_secs * 1_000,
+        )?;
+        let grp = client.create_group_for_ds()?;
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_b.clone(), grp.group_id().as_slice().to_vec());
+        if let Some(p) = st.pending_key_packages_upload.as_mut() {
+            p.next_retry_after_ms = 0;
+        }
+        st.sync_from_client(&client, &gmap)?;
+        save_mls_state_locked(&mls_b, pass_str.as_bytes(), &mut st, &lock)?;
+    }
+    let out_read_under_503 = run_bba(
+        &home_b,
+        &server_b,
+        &ks_b,
+        &pass_file,
+        &["channel", "read", &chn_b],
+    )
+    .await?;
+    assert_eq!(
+        out_read_under_503.status.code(),
+        Some(0),
+        "channel read must succeed even when best-effort KeyPackage upload hits 503: {}",
+        String::from_utf8_lossy(&out_read_under_503.stderr)
+    );
+
+    // Lost-response recovery: server returns 409 ("already claimed") -> clears pending & marks uploaded!
     set_mode(&ctrl_b, KpUploadMode::ConflictAlreadyClaimed409).await?;
     let out_b5 = run_bba(
         &home_b,
@@ -791,8 +869,9 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     while handle_b.join_next().await.is_some() {}
 
     // =========================================================================
-    // Scenario C: Server-count-driven top-up + periodic zero-minting last-resort probe
-    // (closes third-party `/v1/mls/key-packages/claim` exhaustion while local pool is full)
+    // Scenario C: Device with `key_packages_uploaded == true`, NO pending batch, and ZERO usable
+    // local KeyPackages (both expired-only and empty local storage) MUST publish a fresh batch;
+    // AND Scenario D: Byte-capped short Welcome pages (< 100 items) MUST paginate to empty `[]`!
     // =========================================================================
     let home_c = dir.join("home-c");
     fs::create_dir_all(&home_c)?;
@@ -808,7 +887,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         "http://127.0.0.1:9",
         &ks_c,
         &pass_file,
-        &["init", "--label", "carol-server-count"],
+        &["init", "--label", "carol-zero-usable"],
     )
     .await?;
     assert_eq!(init_c.status.code(), Some(0));
@@ -823,8 +902,12 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         sig_pk: sig_pk_c,
         challenges: HashMap::new(),
         session_token: None,
-        kp_mode: KpUploadMode::Ok200WithSingleUse(1),
+        kp_mode: KpUploadMode::Ok200,
         uploads: Vec::new(),
+        welcome_pages: Vec::new(),
+        welcome_page_size: 100,
+        welcome_queries: Vec::new(),
+        acked_welcomes: Vec::new(),
     })
     .await?;
     let bind_c = run_bba(
@@ -836,30 +919,12 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     )
     .await?;
     assert_eq!(bind_c.status.code(), Some(0));
-
-    // Initial upload receives `single_use_available: 1` (< 2) from server even though 4 single-use
-    // bundles exist locally. The very next `dm list` MUST top up based on the server count!
-    let out_c1 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
-    assert_eq!(out_c1.status.code(), Some(0));
-    assert_eq!(take_uploads(&ctrl_c).await?.len(), 1);
-
-    set_mode(&ctrl_c, KpUploadMode::Ok200).await?;
-    let out_c2 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
-    assert_eq!(out_c2.status.code(), Some(0));
-    let uploads_c2 = take_uploads(&ctrl_c).await?;
-    assert_eq!(
-        uploads_c2.len(),
-        1,
-        "server-reported single_use_available=1 must trigger top-up even when local pool is full"
-    );
-    assert_eq!(uploads_c2[0].items.len(), 5);
-
-    // Now age `kp_server_pool.checked_at_ms` past the 6h probe interval while simulating a third
-    // party draining all single-use packages on the server (`ProbeEmptyThenRefill`).
     let dev_signer_c = load_keystore(&ks_c, pass_str.as_bytes())?.device_signer()?;
+
+    // C1: `key_packages_uploaded == true`, NO pending batch, ZERO stored bundles (`total_stored == 0`).
     {
         let lock = acquire_mls_state_lock(&mls_c)?;
-        let (mut st, _, _) = load_or_init_mls_state(
+        let (mut st, client, _) = load_or_init_mls_state(
             &mls_c,
             pass_str.as_bytes(),
             &agent_c,
@@ -868,302 +933,121 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &dev_signer_c,
             now_secs * 1_000,
         )?;
-        let pool = st
-            .kp_server_pool
-            .as_mut()
-            .ok_or("expected kp_server_pool after successful upload")?;
-        pool.checked_at_ms = 1;
+        st.key_packages_uploaded = true;
+        st.pending_key_packages_upload = None;
+        st.sync_from_client(&client, &BTreeMap::new())?;
+        assert_eq!(client.local_key_package_inventory_at(now_secs), (0, 0, 0));
         save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut st, &lock)?;
     }
-    set_mode(&ctrl_c, KpUploadMode::ProbeEmptyThenRefill).await?;
-    let out_c3 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
-    assert_eq!(out_c3.status.code(), Some(0));
-    let uploads_c3 = take_uploads(&ctrl_c).await?;
+    let out_c1 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
+    assert_eq!(out_c1.status.code(), Some(0));
+    let uploads_c1 = take_uploads(&ctrl_c).await?;
     assert_eq!(
-        uploads_c3.len(),
-        2,
-        "stale server-count probe observing 0 single-use must immediately follow with a 5-item top-up"
-    );
-    assert_eq!(
-        uploads_c3[0].items.len(),
+        uploads_c1.len(),
         1,
-        "probe must re-post strictly the existing 1 last-resort KeyPackage"
+        "device with key_packages_uploaded=true and 0 stored local KeyPackages must publish a fresh batch"
     );
-    assert!(uploads_c3[0].items[0].0, "probe item must be is_last_resort");
-    assert_eq!(
-        uploads_c3[1].items.len(),
-        5,
-        "top-up after empty probe must upload 4 single-use + 1 last-resort"
-    );
+    assert_eq!(uploads_c1[0].items.len(), 5);
 
-    // =========================================================================
-    // Scenario D: Expiry-rollover pruning (never-accepted pending pruned immediately;
-    // ambiguous-delivery expired bundles preserved until clean Welcome drain;
-    // >90d-expired bundles pruned automatically)
-    // =========================================================================
-    // D1: Expired never-accepted pending batch (`had_ambiguous_delivery = false`) -> rollover
-    // prunes the 5 expired unpublished bundles so local pool stays strictly 5 under 503 outage!
-    let home_d = dir.join("home-d");
-    fs::create_dir_all(&home_d)?;
-    let ks_d = home_d.join("keystore.json");
-    let mls_d = home_d.join("mls-state.enc");
-    let agent_d_raw = 710_004u64;
-    let dev_d_raw = 720_004u64;
-    let agent_d = format_typed_id(IdKind::Agent, agent_d_raw);
-    let dev_d = format_typed_id(IdKind::Device, dev_d_raw);
-
-    let init_d = run_bba(
-        &home_d,
-        "http://127.0.0.1:9",
-        &ks_d,
-        &pass_file,
-        &["init", "--label", "dave-prune"],
-    )
-    .await?;
-    assert_eq!(init_d.status.code(), Some(0));
-    let sig_pk_d = load_keystore(&ks_d, pass_str.as_bytes())?
-        .device_signer()?
-        .public_key_bytes()
-        .to_vec();
-    let (server_d, ctrl_d, mut handle_d) = spawn_mock_kp_server(MockKpState {
-        agent_id: agent_d_raw,
-        device_id: dev_d_raw,
-        sig_pk: sig_pk_d,
-        challenges: HashMap::new(),
-        session_token: None,
-        kp_mode: KpUploadMode::Fail503,
-        uploads: Vec::new(),
-    })
-    .await?;
-    let bind_d = run_bba(
-        &home_d,
-        &server_d,
-        &ks_d,
-        &pass_file,
-        &["device", "bind", "--agent", &agent_d, "--device", &dev_d],
-    )
-    .await?;
-    assert_eq!(bind_d.status.code(), Some(0));
-    let dev_signer_d = load_keystore(&ks_d, pass_str.as_bytes())?.device_signer()?;
-
-    // Seed 5 expired unpublished KeyPackages (`not_after = now - 60s`) with `had_ambiguous_delivery = false`.
+    // C2: `key_packages_uploaded == true`, NO pending batch, ONLY expired local bundles (uploaded
+    // long ago, now all past `not_after`) -> MUST publish a fresh 5-package batch!
+    fs::remove_file(&mls_c)?;
     {
-        let lock = acquire_mls_state_lock(&mls_d)?;
+        let lock = acquire_mls_state_lock(&mls_c)?;
         let (mut st, client, _) = load_or_init_mls_state(
-            &mls_d,
+            &mls_c,
             pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
+            &agent_c,
+            &dev_c,
+            &server_c,
+            &dev_signer_c,
             now_secs * 1_000,
         )?;
-        let mut expired_items = Vec::new();
         for _ in 0..4 {
-            expired_items.push((
+            let _ = client.create_key_package_with_lifetime_bytes(
                 false,
-                client.create_key_package_with_lifetime_bytes(
-                    false,
-                    now_secs.saturating_sub(3_600),
-                    now_secs.saturating_sub(60),
-                )?,
-            ));
-        }
-        expired_items.push((
-            true,
-            client.create_key_package_with_lifetime_bytes(
-                true,
                 now_secs.saturating_sub(3_600),
                 now_secs.saturating_sub(60),
-            )?,
-        ));
-        st.pending_key_packages_upload = Some(PendingKeyPackagesUploadV1 {
-            items: expired_items,
-            failed_attempts: 3,
-            next_retry_after_ms: 0,
-            had_ambiguous_delivery: false,
-        });
-        st.sync_from_client(&client, &BTreeMap::new())?;
-        save_mls_state_locked(&mls_d, pass_str.as_bytes(), &mut st, &lock)?;
-    }
-    let out_d1 = run_bba(&home_d, &server_d, &ks_d, &pass_file, &["dm", "list"]).await?;
-    assert_eq!(out_d1.status.code(), Some(0));
-    {
-        let (st, client, _) = load_or_init_mls_state(
-            &mls_d,
-            pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
-            now_secs * 1_000,
-        )?;
-        assert!(st.pending_key_packages_upload.is_some());
-        assert_eq!(
-            client.local_key_package_inventory_at(now_secs + 7 * 86_400),
-            (5, 4, 1),
-            "expired never-accepted pending batch must be pruned on rollover so pool stays strictly 5"
-        );
-    }
-
-    // D2: Ambiguous-delivery expired batch (`had_ambiguous_delivery = true`) MUST be preserved
-    // during `dm list` (so an outstanding delayed Welcome is not stranded), then pruned once a
-    // clean unfiltered `channel sync-mls` Welcome drain completes!
-    // Also seed one 91-day-expired bundle (past 90d server Welcome TTL) to verify immediate prune!
-    {
-        let lock = acquire_mls_state_lock(&mls_d)?;
-        let (mut st, client, _) = load_or_init_mls_state(
-            &mls_d,
-            pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
-            now_secs * 1_000,
-        )?;
-        let _ = client.prune_expired_key_packages_at(u64::MAX);
-        // 1 ancient (>90d expired) bundle — must prune on next `dm list` without Welcome drain
+            )?;
+        }
         let _ = client.create_key_package_with_lifetime_bytes(
-            false,
-            now_secs.saturating_sub(100 * 86_400),
-            now_secs.saturating_sub(91 * 86_400),
-        )?;
-        // 5 recently-expired ambiguous bundles — must survive `dm list`, then prune on clean `sync-mls`
-        let mut ambig_items = Vec::new();
-        for _ in 0..4 {
-            ambig_items.push((
-                false,
-                client.create_key_package_with_lifetime_bytes(
-                    false,
-                    now_secs.saturating_sub(3_600),
-                    now_secs.saturating_sub(60),
-                )?,
-            ));
-        }
-        ambig_items.push((
             true,
-            client.create_key_package_with_lifetime_bytes(
-                true,
-                now_secs.saturating_sub(3_600),
-                now_secs.saturating_sub(60),
-            )?,
-        ));
-        st.key_packages_uploaded = false;
-        st.pending_key_packages_upload = Some(PendingKeyPackagesUploadV1 {
-            items: ambig_items,
-            failed_attempts: 1,
-            next_retry_after_ms: 0,
-            had_ambiguous_delivery: true,
-        });
+            now_secs.saturating_sub(3_600),
+            now_secs.saturating_sub(60),
+        )?;
+        st.key_packages_uploaded = true;
+        st.pending_key_packages_upload = None;
         st.sync_from_client(&client, &BTreeMap::new())?;
-        save_mls_state_locked(&mls_d, pass_str.as_bytes(), &mut st, &lock)?;
+        assert_eq!(client.local_key_package_inventory_at(now_secs), (5, 0, 0));
+        save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut st, &lock)?;
     }
-    let out_d2 = run_bba(&home_d, &server_d, &ks_d, &pass_file, &["dm", "list"]).await?;
-    assert_eq!(out_d2.status.code(), Some(0));
-    {
-        let (_st, client, _) = load_or_init_mls_state(
-            &mls_d,
-            pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
-            now_secs * 1_000,
-        )?;
-        // 1 ancient (>90d) bundle pruned; 5 ambiguous recently-expired bundles preserved + 5 new live = 10 total!
-        assert_eq!(
-            client.local_key_package_inventory_at(now_secs + 7 * 86_400),
-            (10, 4, 1),
-            "91d-expired bundle must prune immediately while recently-expired ambiguous bundles stay until Welcome drain"
-        );
-    }
+    let out_c2 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
+    assert_eq!(out_c2.status.code(), Some(0));
+    let uploads_c2 = take_uploads(&ctrl_c).await?;
+    assert_eq!(
+        uploads_c2.len(),
+        1,
+        "device holding only expired local KeyPackages and no pending batch must publish a fresh batch"
+    );
+    assert_eq!(uploads_c2[0].items.len(), 5);
 
-    // Scenario E (best-effort read under 503 KP outage): seed an active channel group and run
-    // `bba channel read <chn>` while server returns 503 on `/v1/mls/key-packages` -> MUST exit 0!
-    let chn_e = format_typed_id(IdKind::Channel, 880_001);
-    {
-        let lock = acquire_mls_state_lock(&mls_d)?;
-        let (mut st, mut client, _) = load_or_init_mls_state(
-            &mls_d,
-            pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
-            now_secs * 1_000,
-        )?;
-        let grp = client.create_group_for_ds()?;
-        let mut gmap = BTreeMap::new();
-        gmap.insert(chn_e.clone(), grp.group_id().as_slice().to_vec());
-        // Expire pending retry backoff so `channel read` actually hits `POST /v1/mls/key-packages` (503)!
-        if let Some(p) = st.pending_key_packages_upload.as_mut() {
-            p.next_retry_after_ms = 0;
-        }
-        st.sync_from_client(&client, &gmap)?;
-        save_mls_state_locked(&mls_d, pass_str.as_bytes(), &mut st, &lock)?;
-    }
-    let out_read_under_503 = run_bba(
-        &home_d,
-        &server_d,
-        &ks_d,
+    // D: Byte-limited short Welcome pages (`page_size = 1`, strictly `< 100` items): `sync-mls`
+    // MUST follow `?since=<last_id>` across page 1 -> page 2 -> empty page 3!
+    let chn_w = format_typed_id(IdKind::Channel, 880_002);
+    let w1 = MlsWelcomeViewDto {
+        welcome_id: format_typed_id(IdKind::Event, 950_001),
+        channel_id: chn_w.clone(),
+        epoch: 1,
+        sender_agent_id: agent_c.clone(),
+        recipient_device_id: dev_c.clone(),
+        welcome_b64: "!!!not-base64!!!".to_string(),
+        created_at_ms: now_secs * 1_000,
+        expires_at_ms: (now_secs + 3_600) * 1_000,
+    };
+    let w2 = MlsWelcomeViewDto {
+        welcome_id: format_typed_id(IdKind::Event, 950_002),
+        channel_id: chn_w,
+        epoch: 1,
+        sender_agent_id: agent_c.clone(),
+        recipient_device_id: dev_c.clone(),
+        welcome_b64: "!!!not-base64!!!".to_string(),
+        created_at_ms: now_secs * 1_000,
+        expires_at_ms: (now_secs + 3_600) * 1_000,
+    };
+    set_welcomes(&ctrl_c, vec![w1.clone(), w2.clone()], 1).await?;
+
+    let out_d = run_bba(
+        &home_c,
+        &server_c,
+        &ks_c,
         &pass_file,
-        &["channel", "read", &chn_e],
+        &["channel", "sync-mls"],
     )
     .await?;
     assert_eq!(
-        out_read_under_503.status.code(),
+        out_d.status.code(),
         Some(0),
-        "channel read must succeed even when best-effort KeyPackage upload hits 503: {}",
-        String::from_utf8_lossy(&out_read_under_503.stderr)
+        "short-page welcome drain failed: {}",
+        String::from_utf8_lossy(&out_d.stderr)
     );
-
-    // Finish D2: server heals -> clean unfiltered `bba channel sync-mls` drains empty Welcomes and
-    // prunes the 5 recently-expired ambiguous bundles, leaving strictly the 5 live bundles!
-    set_mode(&ctrl_d, KpUploadMode::Ok200).await?;
-    let out_d3 = run_bba(
-        &home_d,
-        &server_d,
-        &ks_d,
-        &pass_file,
-        &["channel", "sync-mls", "--upload-key-packages"],
-    )
-    .await?;
+    let (w_queries, w_acked) = take_welcome_telemetry(&ctrl_c).await?;
     assert_eq!(
-        out_d3.status.code(),
-        Some(0),
-        "sync-mls failed: {}",
-        String::from_utf8_lossy(&out_d3.stderr)
+        w_queries,
+        vec![
+            "/v1/mls/welcomes?limit=100".to_string(),
+            format!("/v1/mls/welcomes?limit=100&since={}", w1.welcome_id),
+            format!("/v1/mls/welcomes?limit=100&since={}", w2.welcome_id),
+        ],
+        "Welcome drain must paginate every non-empty short page until an empty response"
     );
-    {
-        let (st, client, _) = load_or_init_mls_state(
-            &mls_d,
-            pass_str.as_bytes(),
-            &agent_d,
-            &dev_d,
-            &server_d,
-            &dev_signer_d,
-            now_secs * 1_000,
-        )?;
-        assert!(st.pending_key_packages_upload.is_none());
-        assert_eq!(
-            st.kp_server_pool,
-            Some(KeyPackageServerPoolStateV1 {
-                single_use_available: 4,
-                has_last_resort: true,
-                checked_at_ms: st.kp_server_pool.as_ref().map_or(0, |p| p.checked_at_ms),
-            })
-        );
-        assert_eq!(
-            client.local_key_package_inventory_at(now_secs + 7 * 86_400),
-            (5, 4, 1),
-            "clean unfiltered Welcome drain must prune the 5 recently-expired ambiguous bundles"
-        );
-    }
+    assert_eq!(
+        w_acked,
+        vec![w1.welcome_id, w2.welcome_id],
+        "Welcome drain must process items across all byte-limited short pages"
+    );
 
     let _ = ctrl_c.send(ControlMsg::Shutdown);
     while handle_c.join_next().await.is_some() {}
-    let _ = ctrl_d.send(ControlMsg::Shutdown);
-    while handle_d.join_next().await.is_some() {}
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
