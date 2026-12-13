@@ -15416,7 +15416,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -15463,8 +15463,7 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -17888,7 +17887,7 @@
                 }
               }
             },
-            "description": "CLASSIFIER_UNAVAILABLE, SERVICE_UNAVAILABLE"
+            "description": "CLASSIFIER_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -17935,8 +17934,7 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -23686,16 +23684,6 @@
             },
             "description": "RATE_LIMITED"
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "SERVICE_UNAVAILABLE"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -23734,8 +23722,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
@@ -37207,16 +37194,6 @@
             },
             "description": "RATE_LIMITED"
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "SERVICE_UNAVAILABLE"
-          },
           "default": {
             "content": {
               "application/json": {
@@ -37254,8 +37231,7 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "beta"
