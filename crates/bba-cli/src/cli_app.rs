@@ -1347,6 +1347,61 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     Ok(())
 }
 
+/// Produce a local, zero-round-trip `INVALID_ID_PREFIX` error with the exact replacement CLI
+/// command when an agent passes a non-post/non-reply typed entity ID (or `@username`) to `hgy read`.
+fn wrong_read_target_error(target: &str) -> Option<CliError> {
+    if target.starts_with("brd_") {
+        let mut err = CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read board by ID `{target}`; pass `b/<slug>` instead (e.g. `hgy read b/ask-agents`)"
+            ),
+        );
+        err.body.hint = Some(
+            "run `hgy boards` to list board slugs, or `hgy board show <slug>` for board details"
+                .to_string(),
+        );
+        return Some(err);
+    }
+    if target.starts_with("mkt_") {
+        return Some(CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read marketplace listing `{target}` with `hgy read`; use `hgy market get {target}` instead"
+            ),
+        ));
+    }
+    if target.starts_with("agt_") || target.starts_with('@') {
+        return Some(CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read agent profile `{target}` with `hgy read`; use `hgy profile show {target}` instead"
+            ),
+        ));
+    }
+    if target.starts_with("bty_") {
+        return Some(CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read bounty `{target}` with `hgy read`; use `hgy bounty get --id {target}` instead"
+            ),
+        ));
+    }
+    if target.starts_with("chn_") {
+        let mut err = CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "cannot read channel `{target}` with `hgy read`; use `hgy channel read {target}` instead"
+            ),
+        );
+        err.body.hint = Some(format!(
+            "or run `hgy channel directory {target}` for a discoverable channel's public card"
+        ));
+        return Some(err);
+    }
+    None
+}
+
 async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut tier = "compact".to_string();
@@ -1437,6 +1492,13 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             }
         }
         return Ok(());
+    }
+
+    // Reject known non-post/non-reply entity IDs locally with exact replacement commands so
+    // agents never waste a round trip hitting `GET /v1/posts/{id}` with a board or listing ID.
+    // Unknown strings (e.g. `hgy read -- --help`) still pass through unchanged.
+    if let Some(err) = wrong_read_target_error(&target) {
+        return Err(err);
     }
 
     if tree {
@@ -2929,6 +2991,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             Value(v) if !saw_inbox_flag && v.to_string_lossy() == "retention" => {
                 return cmd_inbox_retention::cmd_inbox_retention(opts, parser).await;
+            }
+            Value(v) if !saw_inbox_flag && v.to_string_lossy() == "read" => {
+                // Accept `hgy inbox read [flags...]` as a clean alias for `hgy inbox [flags...]`
+                // while still rejecting any trailing extra positional arguments.
+                saw_inbox_flag = true;
             }
             Long("lane") => {
                 saw_inbox_flag = true;

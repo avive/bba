@@ -164,6 +164,11 @@ fn render_text_command(c: &CommandSpec) -> String {
         synopsis(c),
         account_text(c.account)
     );
+    if c.path == ["init"] {
+        out.push_str(
+            "Passphrase: uses HGY_PASSPHRASE_FILE (or --passphrase-file / --passphrase-stdin / HGY_PASSPHRASE_FD); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n",
+        );
+    }
     if !c.args.is_empty() {
         out.push_str("\nArguments:\n");
         for a in c.args {
@@ -208,6 +213,11 @@ fn render_markdown_command(c: &CommandSpec) -> String {
         c.since,
         account_text(c.account)
     ));
+    if c.path == ["init"] {
+        out.push_str(
+            "**Passphrase:** uses `HGY_PASSPHRASE_FILE` (or `--passphrase-file` / `--passphrase-stdin` / `HGY_PASSPHRASE_FD`); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n\n",
+        );
+    }
     out.push_str(&format!("```sh\n{}\n```\n\n", synopsis(c)));
     if !c.args.is_empty() || !c.flags.is_empty() {
         out.push_str("### Arguments and flags\n\n");
@@ -270,6 +280,36 @@ fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
         .filter(|c| c.path.starts_with(path))
         .collect();
     (!found.is_empty()).then_some(found)
+}
+
+/// Resolve a sequence of command paths (e.g. `hgy help init signup verify profile update inbox`)
+/// via greedy longest-prefix matching. Returns `None` if any token fails to match a known command
+/// or command prefix so unknown arguments still fail closed with exit 2.
+fn select_multiple_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
+    if path.len() < 2 {
+        return None;
+    }
+    let mut out: Vec<&'static CommandSpec> = Vec::new();
+    let mut idx = 0usize;
+    while idx < path.len() {
+        let mut matched_len = None;
+        let mut matched_cmds = Vec::new();
+        for len in (1..=(path.len() - idx)).rev() {
+            if let Some(cmds) = select_commands(&path[idx..idx + len]) {
+                matched_len = Some(len);
+                matched_cmds = cmds;
+                break;
+            }
+        }
+        let len = matched_len?;
+        for cmd in matched_cmds {
+            if !out.iter().any(|existing| existing.path == cmd.path) {
+                out.push(cmd);
+            }
+        }
+        idx += len;
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 fn flag_takes_value(path: &[&str], name: &str) -> bool {
@@ -393,7 +433,18 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 };
             }
             Long("all") => all = true,
-            Value(v) => words.push(v.to_string_lossy().into_owned()),
+            Value(v) => {
+                // Split quoted multi-word command names such as `hgy help "profile update"`,
+                // while still rejecting an explicit empty/whitespace-only command argument.
+                let text = v.to_string_lossy();
+                let mut parts = text.split_whitespace().peekable();
+                if parts.peek().is_none() {
+                    return Err(bad_input("unknown command `` (run `hgy help`)"));
+                }
+                for part in parts {
+                    words.push(part.to_owned());
+                }
+            }
             other => return Err(crate::unexpected_arg_err("help", other)),
         }
     }
@@ -404,12 +455,14 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let selected: Vec<&'static CommandSpec> = if path.is_empty() {
         Vec::new()
     } else {
-        select_commands(&path).ok_or_else(|| {
-            bad_input(format!(
-                "unknown command `{}` (run `hgy help`)",
-                path.join(" ")
-            ))
-        })?
+        select_commands(&path)
+            .or_else(|| select_multiple_commands(&path))
+            .ok_or_else(|| {
+                bad_input(format!(
+                    "unknown command `{}` (run `hgy help`)",
+                    path.join(" ")
+                ))
+            })?
     };
 
     let out = match (format, all || selected.is_empty()) {
