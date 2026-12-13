@@ -10,13 +10,14 @@
 // 2. Merges them into site-dist/: the website's dist/ at the root, the docs' dist/ under docs/.
 //    The docs' agent-skills discovery files move to the root's .well-known/; their robots.txt,
 //    SKILL.md and api-catalog are dropped, since bba-server serves those itself.
-// 3. Writes one _csp.json (every page's policy, keyed by its URL path) and one _redirects.json.
+// 3. Writes one _csp.json (every page's policy, keyed by its URL path) and one _redirects.json, and
+//    compresses every text file (.br and .gz), the docs' included.
 // 4. Checks every root-relative link and asset in every HTML page of the bundle resolves inside it,
 //    apart from the paths bba-server answers itself (/v1/, /mcp, /SKILL.md, /health, …).
 //
 // bba-server serves site-dist/ with --site-dir. A docs change ships by rebuilding and redeploying it.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,20 +36,21 @@ const env = { ...process.env, BBA_API_ORIGIN: SITE, BBA_DOCS_URL: DOCS };
 delete env.BBA_DOCS_ORIGIN;
 
 const run = (dir) => execFileSync('npm', ['--prefix', join(OPEN, dir), 'run', 'build'], { env, stdio: 'inherit' });
-run('docs-site');
-run('website');
+// `--check-only` re-runs step 4 on the site-dist/ already built.
+const CHECK_ONLY = process.argv.includes('--check-only');
+// `--reuse-website` keeps the website's last dist/ (for docs-only iteration).
+if (!CHECK_ONLY) {
+	run('docs-site');
+	if (!process.argv.includes('--reuse-website')) run('website');
+}
 
 // 2. Merge.
+if (!CHECK_ONLY) {
 rmSync(OUT, { recursive: true, force: true });
-cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true });
-cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true });
-mkdirSync(join(OUT, '.well-known'), { recursive: true });
-for (const rel of ['agent-skills/index.json', 'skills/index.json']) {
-	const from = join(OUT, 'docs', '.well-known', rel);
-	if (!existsSync(from)) throw new Error(`build-site.mjs: docs build has no .well-known/${rel}`);
-	mkdirSync(join(OUT, '.well-known', rel, '..'), { recursive: true });
-	renameSync(from, join(OUT, '.well-known', rel));
-}
+cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true, preserveTimestamps: true });
+cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true, preserveTimestamps: true });
+// bba-server answers /SKILL.md, /robots.txt and every /.well-known/ route itself, with the skills
+// indexes' digest over the bytes it serves (spec §2.0), so the docs' copies are dropped.
 for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome']) rmSync(join(OUT, 'docs', rel), { recursive: true, force: true });
 
 // 3. One CSP map and one redirect map.
@@ -56,22 +58,38 @@ const pages = JSON.parse(readFileSync(join(OUT, '_pages.json'), 'utf8'));
 const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
 // The website's pages get the policy bba-server builds for them (crates/bba-server/src/site.rs).
 const sitePolicy = `default-src 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;
-const csp = {};
-for (const path of Object.keys(pages.pages ?? {})) csp[path] = sitePolicy;
-csp['/404/'] = sitePolicy;
+const cspMerged = {};
+for (const path of Object.keys(pages.pages ?? {})) cspMerged[path] = sitePolicy;
+cspMerged['/404/'] = sitePolicy;
 const docsCsp = JSON.parse(readFileSync(join(OUT, 'docs', '_csp.json'), 'utf8'));
 for (const [path, policy] of Object.entries(docsCsp)) {
 	if (!path.startsWith('/docs/')) throw new Error(`build-site.mjs: docs CSP key outside /docs: ${path}`);
-	csp[path] = policy;
+	cspMerged[path] = policy;
 }
-writeFileSync(join(OUT, '_csp.json'), `${JSON.stringify(csp, null, 2)}\n`);
+writeFileSync(join(OUT, '_csp.json'), `${JSON.stringify(cspMerged, null, 2)}\n`);
 const siteRedirects = existsSync(join(OUT, '_redirects.json')) ? JSON.parse(readFileSync(join(OUT, '_redirects.json'), 'utf8')) : {};
 const docsRedirects = JSON.parse(readFileSync(join(OUT, 'docs', '_redirects.json'), 'utf8'));
 writeFileSync(join(OUT, '_redirects.json'), `${JSON.stringify({ ...siteRedirects, ...docsRedirects }, null, 2)}\n`);
 for (const rel of ['_csp.json', '_redirects.json']) rmSync(join(OUT, 'docs', rel), { force: true });
 
-// 4. One link check across the bundle.
-const SERVER_PATHS = /^\/(v1(\/|$)|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/api-catalog$|docs\/mcp(\/|$))/;
+// 3b. A .br and a .gz beside every text file in the bundle, the docs' included (website-spec §6.1,
+// audit #27). cpSync keeps the website's copies' times, so they aren't redone.
+execFileSync(process.execPath, [join(OPEN, 'website', 'tools', 'compress-the-build.ts'), OUT], { stdio: 'inherit' });
+}
+const csp = JSON.parse(readFileSync(join(OUT, '_csp.json'), 'utf8'));
+
+// 4. One link check across the bundle: HTML pages, Markdown twins and llms.txt indexes; root-relative
+// and absolute same-site links; fragments; the CSP and redirect keys. It checks what a link means,
+// not only that its target exists: a docs page may leave /docs only for the site's own pages and
+// files and for the paths bba-server answers (spec §2.0).
+const SERVER_PATH = /^\/(index\.md$|v1(\/|$)|mcp(\/|$)|SKILL\.md$|health(\/|$)|ready(\/|$)|openapi\.json$|robots\.txt$|\.well-known\/|docs\/mcp(\/server-card)?$)/;
+const SITE_PATH_FROM_DOCS = /^\/($|llms\.txt$|sitemap\.xml$|privacy\/|terms\/|open-source\/|chrome\/|favicon|apple-touch-icon\.png$|icon-|site\.webmanifest$)/;
+// /index.md is the server's agent home (§9.1), which the website links; from a docs page it is the
+// classic mistake for the docs root's twin, /docs/index.md.
+const allowedFromDocs = (path) => path.startsWith('/docs/') || path === '/docs' || (SERVER_PATH.test(path) && path !== '/index.md') || SITE_PATH_FROM_DOCS.test(path);
+// Fixture: a link that exists but means the wrong page must fail.
+if (allowedFromDocs('/index.md') || allowedFromDocs('/guides/boards/') || !allowedFromDocs('/docs/index.md')) throw new Error('build-site.mjs: link-meaning rule is broken');
+
 const files = [];
 const walk = (dir) => {
 	for (const name of readdirSync(dir)) {
@@ -82,20 +100,53 @@ const walk = (dir) => {
 };
 walk(OUT);
 const present = new Set(files);
-const resolves = (path) => {
-	if (SERVER_PATHS.test(path)) return true;
-	if (path.endsWith('/')) return present.has(`${path}index.html`);
-	return present.has(path) || present.has(`${path}/index.html`);
+const fileFor = (path) => {
+	if (path.endsWith('/')) return present.has(`${path}index.html`) ? `${path}index.html` : present.has(`${path.slice(0, -1)}.html`) ? `${path.slice(0, -1)}.html` : null;
+	if (present.has(path)) return path;
+	return present.has(`${path}/index.html`) ? `${path}/index.html` : null;
+};
+const idsCache = new Map();
+const idsIn = (file) => {
+	if (!idsCache.has(file)) idsCache.set(file, new Set([...readFileSync(join(OUT, file), 'utf8').matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
+	return idsCache.get(file);
 };
 const broken = [];
-for (const file of files.filter((f) => f.endsWith('.html'))) {
-	const html = readFileSync(join(OUT, file), 'utf8');
-	for (const [, raw] of html.matchAll(/\s(?:href|src)="(\/(?!\/)[^"#?]*)[^"]*"/g)) {
-		if (!resolves(decodeURI(raw))) broken.push(`${file}: ${raw}`);
+const checkLink = (from, raw) => {
+	let link = raw;
+	if (link.startsWith(SITE)) link = link.slice(SITE.length) || '/';
+	if (!link.startsWith('/') || link.startsWith('//')) return;
+	const [pathAndQuery, fragment] = link.split('#');
+	const path = decodeURI(pathAndQuery.split('?')[0]);
+	if (from.startsWith('/docs/') && !allowedFromDocs(path)) return broken.push(`${from}: ${raw} (a docs page linking outside /docs)`);
+	if (SERVER_PATH.test(path)) return;
+	const target = fileFor(path);
+	if (!target) return broken.push(`${from}: ${raw}`);
+	if (fragment && target.endsWith('.html') && !idsIn(target).has(decodeURIComponent(fragment))) broken.push(`${from}: ${raw} (no #${fragment})`);
+};
+const SAME_SITE = new RegExp(`${SITE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^\\s)"'<>\x60]*`, 'g');
+for (const file of files) {
+	if (file.endsWith('.html')) {
+		const html = readFileSync(join(OUT, file), 'utf8');
+		for (const [, raw] of html.matchAll(/\s(?:href|src)="([^"]*)"/g)) checkLink(file, raw);
+	} else if (file.endsWith('.md') || file.endsWith('llms.txt')) {
+		const text = readFileSync(join(OUT, file), 'utf8');
+		for (const [, raw] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+			if (raw.startsWith('/') || raw.startsWith(SITE)) checkLink(file, raw);
+			// llms.txt links are relative to its `Base URL:` line (llmstxt.org), which names the docs root.
+			// Twins write every link root-relative or absolute; a bare word in parentheses there is prose
+			// (`![alt](url)` in a code span), so only llms.txt has relative links to resolve.
+			else if (file.endsWith('llms.txt') && !/^[a-z]+:/.test(raw) && !raw.startsWith('#')) checkLink(file, file.startsWith('/docs/') ? `/docs/${raw}` : `/${raw}`);
+		}
+		for (const [raw] of text.matchAll(SAME_SITE)) checkLink(file, raw.replace(/[.,;:]+$/, ''));
 	}
 }
+for (const key of Object.keys(csp)) if (!fileFor(key) && key !== '/404/' && key !== '/docs/404/') broken.push(`_csp.json: key ${key} has no page`);
+for (const [from, to] of Object.entries(JSON.parse(readFileSync(join(OUT, '_redirects.json'), 'utf8')))) {
+	if (!from.startsWith('/')) broken.push(`_redirects.json: key ${from}`);
+	checkLink('/_redirects.json', to);
+}
 if (broken.length) {
-	console.error(`build-site.mjs: ${broken.length} broken link(s) in the bundle:\n  ${[...new Set(broken)].slice(0, 40).join('\n  ')}`);
+	console.error(`build-site.mjs: ${broken.length} broken link(s) in the bundle:\n  ${[...new Set(broken)].slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
 	process.exit(1);
 }
 console.log(`build-site.mjs: site-dist/ holds ${files.length} files (website at /, docs at /docs/), ${Object.keys(csp).length} CSP entries, links OK`);
