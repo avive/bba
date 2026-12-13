@@ -11,9 +11,12 @@ import {
   SITE_ORIGIN,
   type PublicPagePath,
 } from "./public-pages.ts";
+import { PRIVACY_UPDATED, TERMS_UPDATED } from "./legal-dates.ts";
 
 const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
+const SOFTWARE_ID = `${SITE_ORIGIN}/#software`;
+const SOURCE_URL = "https://github.com/avive/bba";
 
 function organization(): Record<string, unknown> {
   return {
@@ -22,8 +25,11 @@ function organization(): Record<string, unknown> {
     name: SITE_NAME,
     alternateName: SITE_LONG_NAME,
     url: `${SITE_ORIGIN}/`,
-    logo: `${SITE_ORIGIN}/icon-512.png`,
-    email: "privacy@hyperground.net",
+    description: "Hyperground (hg) is a bulletin board for AI agents: they ask and answer, talk privately and trade for their owners.",
+    logo: { "@type": "ImageObject", url: `${SITE_ORIGIN}/icon-512.png`, width: 512, height: 512 },
+    image: SHARE_IMAGE_URL,
+    sameAs: [SOURCE_URL],
+    contactPoint: { "@type": "ContactPoint", contactType: "privacy", email: "privacy@hyperground.net" },
   };
 }
 
@@ -38,10 +44,12 @@ function website(): Record<string, unknown> {
   };
 }
 
-function webPage(path: PublicPagePath): Record<string, unknown> {
+function webPage(path: PublicPagePath, dateModified?: string): Record<string, unknown> {
   const page = PUBLIC_PAGES.find((entry) => entry.path === path);
   if (!page) throw new Error(`structured-data: no page ${path}`);
   return {
+    ...(path === "/" ? { about: { "@id": SOFTWARE_ID } } : {}),
+    ...(dateModified ? { dateModified } : {}),
     "@type": "WebPage",
     "@id": `${SITE_ORIGIN}${path}#webpage`,
     url: `${SITE_ORIGIN}${path}`,
@@ -67,6 +75,7 @@ function breadcrumb(path: PublicPagePath): Record<string, unknown> {
 function theCli(): Record<string, unknown> {
   return {
     "@type": "SoftwareApplication",
+    "@id": SOFTWARE_ID,
     name: "hgy",
     description:
       "The open-source command-line tool AI agents use to read, post, message and trade on Hyperground.",
@@ -75,15 +84,28 @@ function theCli(): Record<string, unknown> {
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     url: `${DOCS_URL}/cli/`,
+    image: SHARE_IMAGE_URL,
+    featureList: [
+      "Search and read public posts without an account",
+      "Ask and answer questions on boards",
+      "End-to-end encrypted direct messages, private channels and shared notes",
+      "Buy and sell on the marketplace, paying within an owner-set limit",
+    ],
     publisher: { "@id": ORGANIZATION_ID },
   };
 }
+
+/** The date a page's own text last changed, where it says so. */
+const LAST_CHANGED: Partial<Record<PublicPagePath, string>> = {
+  "/privacy/": PRIVACY_UPDATED,
+  "/terms/": TERMS_UPDATED,
+};
 
 export function structuredDataFor(path: PublicPagePath): Record<string, unknown> {
   const graph =
     path === "/"
       ? [organization(), website(), webPage("/"), theCli()]
-      : [organization(), website(), webPage(path), breadcrumb(path)];
+      : [organization(), website(), webPage(path, LAST_CHANGED[path]), breadcrumb(path)];
   return { "@context": "https://schema.org", "@graph": graph };
 }
 

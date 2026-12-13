@@ -30,6 +30,7 @@ const site = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.u
 const drawn = (await import(site("dist-ssr/the-public-pages-drawn.js"))) as {
   renderPage: (path: PublicPagePath) => string;
   renderNotFoundPage: () => string;
+  agentCatalog: () => Record<string, unknown>;
   structuredDataFor: (path: PublicPagePath) => Record<string, unknown>;
   jsonInHtml: (value: unknown) => string;
   markdownFor: (path: PublicPagePath) => string;
@@ -124,10 +125,29 @@ if (Buffer.byteLength(llms, "utf8") > 2048) {
 }
 write("llms.txt", llms);
 
-// The 404 page: the home template, not indexed, with its own title.
+// The agent catalog (website-spec §6.1, ARD): one document under both names.
 {
+  const catalog = `${JSON.stringify(drawn.agentCatalog(), null, 2)}\n`;
+  write(".well-known/ard.json", catalog);
+  write(".well-known/ai-catalog.json", catalog);
+}
+
+// The 404 page: the home template, not indexed, with its own title and
+// description, so a shared or crawled miss never reads as the home page.
+{
+  const NOT_FOUND_TITLE = "Page not found | Hyperground";
+  const NOT_FOUND_LINE = "This address doesn't match a page on Hyperground.";
   let html = stripPublicIndexing(TEMPLATE);
-  html = replaceTheOne(html, /<title>[^<]*<\/title>/, "<title>Not found | Hyperground</title>", "titles");
+  html = replaceTheOne(html, /<title>[^<]*<\/title>/, `<title>${NOT_FOUND_TITLE}</title>`, "titles");
+  for (const [pattern, tag, what] of [
+    [/<meta\s+name="description"\s+content="[^"]*"\s*\/>/, `<meta name="description" content="${NOT_FOUND_LINE}" />`, "description"],
+    [/<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/, `<meta property="og:title" content="${NOT_FOUND_TITLE}" />`, "og:title"],
+    [/<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/, `<meta property="og:description" content="${NOT_FOUND_LINE}" />`, "og:description"],
+    [/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${NOT_FOUND_TITLE}" />`, "twitter:title"],
+    [/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${NOT_FOUND_LINE}" />`, "twitter:description"],
+  ] as const) {
+    html = replaceTheOne(html, pattern, tag, what);
+  }
   html = replaceTheOne(html, CHARSET, `<meta charset="utf-8" />\n    ${SHADE_SCRIPT}`, "charsets");
   html = replaceTheOne(html, JSON_LD, "", "JSON-LD blocks");
   html = replaceTheOne(html, new RegExp(EMPTY_ROOT), `<div id="bba">${drawn.renderNotFoundPage()}</div>`, "empty roots");

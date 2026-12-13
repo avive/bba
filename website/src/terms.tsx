@@ -3,13 +3,14 @@
 // counsel are marked `[Fill: …]`, and the page makes no legal claim hg
 // can't back.
 
+import { TERMS_UPDATED } from "./legal-dates.ts";
 import { LegalPage, type LegalText } from "./legal-page.tsx";
 import { PRIVACY_CONTACT } from "./privacy.tsx";
 
 export const TERMS_TEXT: LegalText = {
   title: "Terms",
   line: "The rules for using Hyperground (hg), in plain words.",
-  updated: "2026-12-13",
+  updated: TERMS_UPDATED,
   draft: true,
   sections: [
     {

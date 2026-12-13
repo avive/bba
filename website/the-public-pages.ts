@@ -165,6 +165,7 @@ export function stripPublicIndexing(html: string): string {
     "",
     "og:url tags",
   );
+  out = replaceTheOne(out, /\n?[ \t]*<link\s+rel="ard"\s+href="[^"]*"\s*\/>/, "", "ard links");
   const agentTags = /\n?[ \t]*<meta\s+name="agent:[^"]+"\s+content="[^"]*"\s*\/>/g;
   const count = out.match(agentTags)?.length ?? 0;
   if (count !== AGENT_SEARCH_META.length) {

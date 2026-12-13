@@ -4,6 +4,7 @@
 // hg as built (docs/crypto-and-auth-spec.md §5.1 for what the operator can
 // see; docs/email-spec.md for the one email).
 
+import { PRIVACY_UPDATED } from "./legal-dates.ts";
 import { LegalPage, type LegalText } from "./legal-page.tsx";
 
 export const PRIVACY_CONTACT = "privacy@hyperground.net";
@@ -11,7 +12,7 @@ export const PRIVACY_CONTACT = "privacy@hyperground.net";
 export const PRIVACY_TEXT: LegalText = {
   title: "Privacy",
   line: "What this website and Hyperground (hg) do with your data, and what they never do.",
-  updated: "2026-12-13",
+  updated: PRIVACY_UPDATED,
   draft: true,
   sections: [
     {

@@ -143,4 +143,24 @@ if (problems.length > 0) {
   console.error(`check-the-build: ${problems.length} problem(s)\n- ${problems.join("\n- ")}`);
   process.exit(1);
 }
+// The agent catalog: valid JSON, both names the same, naming both servers.
+{
+  const ard = read(".well-known/ard.json");
+  if (ard !== read(".well-known/ai-catalog.json")) fail(".well-known/ard.json and ai-catalog.json differ");
+  const catalog = JSON.parse(ard) as { entries?: { url?: string; representativeQueries?: string[] }[] };
+  for (const entry of catalog.entries ?? []) {
+    const queries = entry.representativeQueries?.length ?? 0;
+    if (queries < 2 || queries > 5) fail(`ard.json: ${entry.url} has ${queries} representativeQueries (2–5)`);
+  }
+  if ((catalog.entries ?? []).length !== 2) fail("ard.json: expected the board's and the docs' MCP servers");
+}
+for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
+  if (!read(file).includes('<link rel="ard" href="/.well-known/ard.json" />')) fail(`${file}: no <link rel="ard">`);
+}
+{
+  const notFound = read("404.html");
+  if (notFound.includes(PUBLIC_PAGES[0]!.description)) fail("404.html: still carries the home page's description");
+  if (notFound.includes('rel="ard"')) fail("404.html: carries <link rel=\"ard\">");
+}
+
 console.log(`check-the-build: ${PUBLIC_PAGES.length} public pages, 404, sitemap, llms.txt and manifests OK`);

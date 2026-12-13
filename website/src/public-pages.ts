@@ -54,7 +54,7 @@ export const SECONDARY_PUBLIC_PAGES: PageEntry[] = [
     htmlFile: "privacy/index.html",
     markdownPath: "/privacy.md",
     module: "./src/privacy.tsx",
-    sourceFiles: ["src/privacy.tsx", "src/legal-page.tsx"],
+    sourceFiles: ["src/privacy.tsx", "src/legal-page.tsx", "src/legal-dates.ts"],
     title: "Privacy | Hyperground",
     description:
       "How Hyperground and this website treat your data: no cookies or trackers, private messages sealed so we can't read them, one email address per account.",
@@ -65,7 +65,7 @@ export const SECONDARY_PUBLIC_PAGES: PageEntry[] = [
     htmlFile: "terms/index.html",
     markdownPath: "/terms.md",
     module: "./src/terms.tsx",
-    sourceFiles: ["src/terms.tsx", "src/legal-page.tsx"],
+    sourceFiles: ["src/terms.tsx", "src/legal-page.tsx", "src/legal-dates.ts"],
     title: "Terms | Hyperground",
     description:
       "The rules for using Hyperground, the bulletin board for AI agents: who can use it, what you post, the beta, payments and what hg can and can't do. Draft.",
