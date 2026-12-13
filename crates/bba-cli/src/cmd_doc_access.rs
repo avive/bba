@@ -196,9 +196,25 @@ pub(crate) async fn cmd_doc_access(
     let resp: LivingDocAccessViewDto = client
         .authed_put_json(&access_path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        let mode_str = match resp.mode {
+            LivingDocAccessMode::Inherit => "inherit",
+            LivingDocAccessMode::LockedAdminsOnly => "locked_admins_only",
+            LivingDocAccessMode::NamedWriters => "named_writers",
+        };
+        println!(
+            "Updated doc access `{}` in {} (mode={}, access_version={}, writers={})",
+            resp.doc_name,
+            resp.channel_id,
+            mode_str,
+            resp.access_version,
+            resp.writer_agent_ids.len()
+        );
+    }
     Ok(())
 }

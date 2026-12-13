@@ -3104,6 +3104,29 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
         };
 
+        // Build plain-text display representation only when emitting non-JSON stdout.
+        // Opaque non-burn-on-read items (such as `mls_channel` DM or private-channel envelopes)
+        // collapse to a concise 1-line summary instead of flooding stdout with base64 ciphertext,
+        // while burn-on-read (`delete_after_read_ms == 0`) single-device items whose `expires_at_ms`
+        // was clamped to server `now_ms` preserve the full `NonceFence`-framed `SealedInboxItemDto`
+        // JSON so zero burned ciphertext is lost.
+        let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
+                                      ks: &mut crate::keystore::LocalKeystoreState| {
+            if !opts.json_output && dec.is_opaque {
+                let burned_on_read = item.expires_at_ms > 0
+                    && item.expires_at_ms <= eval_now_ms.saturating_add(5_000);
+                if burned_on_read {
+                    dec.fenced_body.clone()
+                } else {
+                    decrypt_ctx
+                        .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
+                        .await
+                }
+            } else {
+                dec.fenced_body.clone()
+            }
+        };
+
         match decision {
             inbox_filter::FilterDecision::Pass {
                 quality_filter_status,
@@ -3115,7 +3138,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     obj.insert("quality_filter_status".into(), json!(status));
                 }
                 decoded_views.push(view);
-                visible_text_items.push((None, dec.fenced_body.clone()));
+                let text_repr = render_text_item(&mut decrypt_ctx, &mut ks).await;
+                visible_text_items.push((None, text_repr));
                 hook_eligible_items.push(dec);
             }
             inbox_filter::FilterDecision::Suppress { reason } => {
@@ -3136,7 +3160,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         );
                     }
                     decoded_views.push(view);
-                    visible_text_items.push((Some(reason), dec.fenced_body.clone()));
+                    let text_repr = render_text_item(&mut decrypt_ctx, &mut ks).await;
+                    visible_text_items.push((Some(reason), text_repr));
                 }
             }
         }

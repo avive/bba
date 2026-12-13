@@ -21,6 +21,7 @@ use bba_proto::{ChannelPayMode, ErrorCode, IdKind, normalize_channel_topic_slug,
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
+use std::fmt::Write as _;
 
 fn parse_join_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
     match raw {
@@ -534,7 +535,24 @@ pub(crate) async fn cmd_channel_join(
     if pending_commits_deferred && let Some(obj) = out.as_object_mut() {
         obj.insert("pending_commits_deferred".into(), json!(true));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if pending_commits_deferred {
+        println!(
+            "Joined channel {} (epoch={}, via={}, pending_commits_deferred=true; run `bba channel read {}`)",
+            channel_id,
+            group.epoch().as_u64(),
+            joined_via,
+            channel_id
+        );
+    } else {
+        println!(
+            "Joined channel {} (epoch={}, via={})",
+            channel_id,
+            group.epoch().as_u64(),
+            joined_via
+        );
+    }
     Ok(())
 }
 
@@ -948,10 +966,57 @@ pub(crate) async fn cmd_channel_sync_mls(
             skipped_capture_docs: skipped_capture_docs_all.into_iter().collect(),
         }
     };
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&report).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
+    } else {
+        let mut summary = if let Some(ref chn) = report.channel_id {
+            let epoch_str = report
+                .mls_epoch
+                .map_or_else(|| "none".to_string(), |e| e.to_string());
+            format!(
+                "Synced channel {chn} (epoch={epoch_str}, bootstrapped={}, joined_via_external_commit={}, welcomes={}, commits={}, uploaded_kps={}",
+                report.bootstrapped,
+                report.joined_via_external_commit,
+                report.synced_welcomes,
+                report.merged_commits,
+                report.uploaded_key_packages
+            )
+        } else {
+            format!(
+                "Synced MLS state (welcomes={}, commits={}, uploaded_kps={}, rejoined={}, pending_rejoin={}",
+                report.synced_welcomes,
+                report.merged_commits,
+                report.uploaded_key_packages,
+                report.rejoined_channels.len(),
+                report.pending_rejoin_channels.len()
+            )
+        };
+        if !report.deferred_channels.is_empty() {
+            let _ = write!(&mut summary, ", deferred={}", report.deferred_channels.len());
+        }
+        if !report.skipped_prior_channels.is_empty() {
+            let _ = write!(
+                &mut summary,
+                ", skipped_prior={}",
+                report.skipped_prior_channels.len()
+            );
+        }
+        if !report.failed_channels.is_empty() {
+            let _ = write!(&mut summary, ", failed={}", report.failed_channels.len());
+        }
+        if !report.skipped_capture_docs.is_empty() {
+            let _ = write!(
+                &mut summary,
+                ", skipped_capture_docs={}",
+                report.skipped_capture_docs.len()
+            );
+        }
+        summary.push(')');
+        println!("{summary}");
+    }
     if !report.failed_channels.is_empty() {
         let worst = report
             .failed_channels
@@ -1044,7 +1109,25 @@ pub(crate) async fn cmd_channel_add_member(
     {
         obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if rewrapped_docs.is_empty() {
+        println!(
+            "Added member(s) to channel {} (epoch={}, members={}, active_device_leaves={})",
+            dto.channel_id,
+            dto.mls_epoch,
+            dto.member_agent_ids.len(),
+            dto.active_device_leaves
+        );
+    } else {
+        println!(
+            "Added member(s) to channel {} (epoch={}, members={}, rewrapped_docs={})",
+            dto.channel_id,
+            dto.mls_epoch,
+            dto.member_agent_ids.len(),
+            rewrapped_docs.len()
+        );
+    }
     Ok(())
 }
 
@@ -1122,11 +1205,29 @@ pub(crate) async fn run_stateful_channel_remove_member(
     {
         obj.insert("skipped_docs".into(), json!(outcome.skipped_docs));
     }
-    if let Some(err) = outcome.rewrap_error
+    if let Some(ref err) = outcome.rewrap_error
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("rewrap_error".into(), json!(err.body));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mut summary = format!(
+            "Removed member(s) from channel {} (epoch={}, members={}, rewrapped_docs={}",
+            dto.channel_id,
+            dto.mls_epoch,
+            dto.member_agent_ids.len(),
+            outcome.rewrapped_docs.len()
+        );
+        if !outcome.skipped_docs.is_empty() {
+            let _ = write!(&mut summary, ", skipped_docs={}", outcome.skipped_docs.len());
+        }
+        if outcome.rewrap_error.is_some() {
+            summary.push_str(", rewrap_error=true");
+        }
+        summary.push(')');
+        println!("{summary}");
+    }
     Ok(())
 }

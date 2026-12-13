@@ -419,10 +419,20 @@ async fn cmd_channel_create(
     }
     .await;
     let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Created channel {} (epoch={}, members={}, pending_invites={})",
+            resp.channel_id,
+            resp.mls_epoch,
+            resp.member_agent_ids.len(),
+            resp.pending_invite_agent_ids.len()
+        );
+    }
     if let Err(err) = bootstrap_res {
         let reason = sanitize_single_line_warning(&err.body.message);
         eprintln!(
@@ -824,10 +834,29 @@ async fn cmd_channel_update(
             link.label = frame_untrusted_field(&format!("{channel}:link:{lid}"), &link.label)?;
         }
     }
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else if let Some(ref token) = resp.created_invite_token {
+        println!(
+            "Updated channel {} (epoch={}, members={}, invite_links={}, invite_token={})",
+            resp.channel.channel_id,
+            resp.channel.mls_epoch,
+            resp.channel.member_agent_ids.len(),
+            resp.invite_links.len(),
+            token
+        );
+    } else {
+        println!(
+            "Updated channel {} (epoch={}, members={}, invite_links={})",
+            resp.channel.channel_id,
+            resp.channel.mls_epoch,
+            resp.channel.member_agent_ids.len(),
+            resp.invite_links.len()
+        );
+    }
     Ok(())
 }
 
@@ -1025,7 +1054,25 @@ async fn cmd_channel_pay(
             obj.insert("payment_response_decoded".into(), decoded);
         }
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else {
+        let mode_str = match resp.mode {
+            ChannelPayMode::Free => "free",
+            ChannelPayMode::PayToJoin => "pay_to_join",
+            ChannelPayMode::PaidSubscription => "paid_subscription",
+        };
+        match resp.expires_at_ms {
+            Some(exp) => println!(
+                "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={}, expires_at_ms={})",
+                resp.channel_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash, exp
+            ),
+            None => println!(
+                "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={})",
+                resp.channel_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash
+            ),
+        }
+    }
     Ok(())
 }
 
@@ -1283,10 +1330,20 @@ async fn cmd_channel_remove_member(
         )
         .await?;
     let resp = frame_private_channel_dto(resp, opts.unsafe_raw)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&resp).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Removed member(s) from channel {} (epoch={}, members={}, active_device_leaves={})",
+            resp.channel_id,
+            resp.mls_epoch,
+            resp.member_agent_ids.len(),
+            resp.active_device_leaves
+        );
+    }
     Ok(())
 }
 

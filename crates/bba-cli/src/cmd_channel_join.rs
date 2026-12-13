@@ -295,7 +295,13 @@ pub(crate) async fn cmd_channel_join_request(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    } else {
+        let chn = resp["channel_id"].as_str().unwrap_or(&channel);
+        let applicant = resp["applicant_agent_id"].as_str().unwrap_or("unknown");
+        println!("Submitted join request for channel {chn} (applicant={applicant})");
+    }
     Ok(())
 }
 
@@ -487,6 +493,15 @@ pub(crate) async fn cmd_channel_resolve_join(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    if opts.json_output {
+        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    } else {
+        println!(
+            "Resolved join request for {} in {} (resolution={})",
+            resp.applicant_agent_id,
+            resp.channel_id,
+            resp.resolution.as_str()
+        );
+    }
     Ok(())
 }

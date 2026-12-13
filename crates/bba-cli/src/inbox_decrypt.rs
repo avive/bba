@@ -33,6 +33,7 @@ struct SignedInnerMarketPayload {
 
 struct DmParticipantsCache {
     map: HashMap<String, (u64, u64)>,
+    channel_to_dm: HashMap<String, String>,
     next_cursor: Option<String>,
     pages_fetched: usize,
     exhausted: bool,
@@ -91,6 +92,7 @@ impl InboxDecryptContext {
             rfq_cache: HashMap::new(),
             dm_participants_cache: DmParticipantsCache {
                 map: HashMap::new(),
+                channel_to_dm: HashMap::new(),
                 next_cursor: None,
                 pages_fetched: 0,
                 exhausted: false,
@@ -339,6 +341,11 @@ impl InboxDecryptContext {
                                 break;
                             };
                             for dm in page.dms {
+                                if let Some(ref chn_id) = dm.channel_id {
+                                    self.dm_participants_cache
+                                        .channel_to_dm
+                                        .insert(chn_id.clone(), dm.dm_id.clone());
+                                }
                                 if let (Ok(init), Ok(recip)) = (
                                     parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
                                     parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
@@ -500,6 +507,126 @@ impl InboxDecryptContext {
             quarantined_by_hook,
         })
     }
+
+    /// Resolve a backing PQ-MLS `chn_...` ID to its user-facing `dm_...` ID using the shared
+    /// paginated `/v1/dms` cache (bounded to at most 4 pages for plain-text inbox summaries so
+    /// non-DM private channels never walk deep DM histories).
+    pub async fn resolve_dm_id_for_channel(
+        &mut self,
+        channel_id: &str,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) -> Option<String> {
+        const MAX_SUMMARY_DM_PAGES: usize = 4;
+        while !self
+            .dm_participants_cache
+            .channel_to_dm
+            .contains_key(channel_id)
+            && !self.dm_participants_cache.exhausted
+            && self.dm_participants_cache.pages_fetched < MAX_SUMMARY_DM_PAGES
+        {
+            let path = match self.dm_participants_cache.next_cursor.as_deref() {
+                Some(cur) => format!("/v1/dms?limit=200&before={}", percent_encode(cur)),
+                None => "/v1/dms?limit=200".to_string(),
+            };
+            self.dm_participants_cache.pages_fetched += 1;
+            let Ok(page) = client
+                .authed_get_json::<DmListResponseDto>(&path, ks, ks_path, pass)
+                .await
+            else {
+                self.dm_participants_cache.exhausted = true;
+                break;
+            };
+            for dm in page.dms {
+                if let Some(ref chn_id) = dm.channel_id {
+                    self.dm_participants_cache
+                        .channel_to_dm
+                        .insert(chn_id.clone(), dm.dm_id.clone());
+                }
+                if let (Ok(init), Ok(recip)) = (
+                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
+                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
+                ) {
+                    self.dm_participants_cache.map.insert(dm.dm_id, (init, recip));
+                }
+            }
+            if page.next_cursor.is_none()
+                || page.next_cursor == self.dm_participants_cache.next_cursor
+            {
+                self.dm_participants_cache.exhausted = true;
+                self.dm_participants_cache.next_cursor = None;
+            } else {
+                self.dm_participants_cache.next_cursor = page.next_cursor;
+            }
+        }
+        self.dm_participants_cache
+            .channel_to_dm
+            .get(channel_id)
+            .cloned()
+    }
+
+    /// Format a concise single-line plain-text summary for an opaque, non-burn-on-read inbox item
+    /// (`envelope_kind: "mls_channel"` or any other opaque envelope) so `bba inbox` without
+    /// `--json` never floods stdout with base64 ciphertext while directing the caller to the right
+    /// read command.
+    pub async fn format_opaque_inbox_summary(
+        &mut self,
+        item: &SealedInboxItemDto,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) -> String {
+        let kind = sanitize_summary_token(item.envelope_kind.as_deref().unwrap_or("opaque"));
+        let kind = if kind.is_empty() { "opaque" } else { &kind };
+        let event_id = sanitize_summary_token(&item.event_id);
+        let ts = item.created_at_ms;
+
+        match item.context_id.as_deref() {
+            Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
+                format!("[{kind}] dm={ctx} event={event_id} ts={ts} — read with `bba dm read {ctx}`")
+            }
+            Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
+                if item.lane == "dm"
+                    && let Some(dm_id) = self
+                        .resolve_dm_id_for_channel(ctx, client, ks, ks_path, pass)
+                        .await
+                    && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
+                {
+                    return format!(
+                        "[{kind}] dm={dm_id} event={event_id} ts={ts} — read with `bba dm read {dm_id}`"
+                    );
+                }
+                format!(
+                    "[{kind}] channel={ctx} event={event_id} ts={ts} — read with `bba channel read {ctx}`"
+                )
+            }
+            Some(ctx) => {
+                let ctx_safe = sanitize_summary_token(ctx);
+                let lane_safe = sanitize_summary_token(&item.lane);
+                format!(
+                    "[{kind}] context={ctx_safe} event={event_id} ts={ts} — inspect with `bba inbox --lane {lane_safe} --json`"
+                )
+            }
+            None => {
+                let lane_safe = sanitize_summary_token(&item.lane);
+                format!(
+                    "[{kind}] event={event_id} ts={ts} — inspect with `bba inbox --lane {lane_safe} --json`"
+                )
+            }
+        }
+    }
+}
+
+/// Strip control characters and whitespace from metadata tokens printed outside `NonceFence` so
+/// plain-text inbox summaries stay strictly single-line and bounded.
+fn sanitize_summary_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(128)
+        .collect()
 }
 
 /// Convert a decrypted inbox item + raw `SealedInboxItemDto` into the `bba inbox --json` JSON

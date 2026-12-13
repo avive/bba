@@ -414,7 +414,7 @@ async fn execute_mls_payload_send(
                     session.state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.to_string(),
-                            event_id: msg_id,
+                            event_id: msg_id.clone(),
                             sender_agent_id: session.self_agent_id.clone(),
                             sender_device_id: Some(session.self_device_id.clone()),
                             mls_epoch: cur_epoch,
@@ -426,10 +426,27 @@ async fn execute_mls_payload_send(
                     );
                 }
                 session.save(pass)?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&resp_json).unwrap_or_default()
-                );
+                if !opts.json_output
+                    && let MlsChatTarget::Channel { channel_id } = target
+                {
+                    let action = if verb == "react" {
+                        "Sent reaction"
+                    } else {
+                        "Sent message"
+                    };
+                    if let Some(topic_slug) = topic {
+                        println!(
+                            "{action} {msg_id} to channel {channel_id} (topic={topic_slug}, epoch={cur_epoch})"
+                        );
+                    } else {
+                        println!("{action} {msg_id} to channel {channel_id} (epoch={cur_epoch})");
+                    }
+                } else {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&resp_json).unwrap_or_default()
+                    );
+                }
                 return Ok(());
             }
             Err(err)

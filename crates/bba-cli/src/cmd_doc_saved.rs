@@ -421,10 +421,17 @@ pub(crate) async fn cmd_doc(
                 );
                 session.save(pass)?;
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Updated doc `{}` in {} (version={}, epoch={})",
+                    view.doc_name, view.channel_id, view.version, view.mls_epoch
+                );
+            }
             Ok(())
         }
         "get" => {
@@ -962,10 +969,17 @@ pub(crate) async fn cmd_doc(
                 );
                 session.save(pass)?;
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&view).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&view).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Updated doc policy `{}` in {} (policy_version={}, epoch={})",
+                    view.doc_name, view.channel_id, view.policy_version, view.mls_epoch
+                );
+            }
             Ok(())
         }
         "policy-get" => {
@@ -1336,10 +1350,17 @@ pub(crate) async fn cmd_doc(
                     }
                 }
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&resp).unwrap_or_default()
-            );
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Deleted doc `{}` in {} (deleted_version={}, deleted_revisions={})",
+                    resp.doc_name, resp.channel_id, resp.deleted_version, resp.deleted_revisions
+                );
+            }
             Ok(())
         }
         other => Err(bad_input(format!(

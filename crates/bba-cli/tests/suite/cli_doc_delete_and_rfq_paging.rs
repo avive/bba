@@ -935,13 +935,13 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
 
-    // 1. Positional unconditional `bba doc delete <chn_id> <doc_name>` -> DELETE with verified v2 signature.
+    // 1. Positional unconditional `bba doc delete <chn_id> <doc_name> --json` -> DELETE with verified v2 signature.
     let out_del1 = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["doc", "delete", &chn_str, "roadmap.md"],
+        &["--json", "doc", "delete", &chn_str, "roadmap.md"],
     )
     .await?;
     assert_eq!(
@@ -1019,6 +1019,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &ks_path,
         &pass_file,
         &[
+            "--json",
             "doc",
             "delete",
             "--channel",

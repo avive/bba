@@ -399,9 +399,21 @@ pub(crate) async fn execute_doc_rollback(
         session.save(passphrase)?;
     }
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else if let Some(target_ver) = view.is_rollback_to {
+        println!(
+            "Rolled back doc `{}` in {} to version {} (new_version={}, epoch={})",
+            view.doc_name, view.channel_id, target_ver, view.version, view.mls_epoch
+        );
+    } else {
+        println!(
+            "Rolled back doc `{}` in {} (version={}, epoch={})",
+            view.doc_name, view.channel_id, view.version, view.mls_epoch
+        );
+    }
     Ok(())
 }

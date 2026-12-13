@@ -4,6 +4,7 @@ mod cli_board_actions_and_grounding_e2e;
 mod cli_default_server_is_production_origin_offline;
 mod cli_device_management_and_recovery;
 mod cli_doc_delete_and_rfq_paging;
+mod cli_inbox_opaque_plain_text_summary_across_lanes;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;

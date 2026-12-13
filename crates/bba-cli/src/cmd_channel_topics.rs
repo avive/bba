@@ -131,10 +131,17 @@ async fn cmd_topic_create(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&created).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&created).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Created topic `{}` in {} (closed={})",
+            created.slug, created.channel_id, created.closed
+        );
+    }
     Ok(())
 }
 
@@ -288,9 +295,17 @@ async fn cmd_topic_set_closed(
             pass,
         )
         .await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&updated).unwrap_or_default()
-    );
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&updated).unwrap_or_default()
+        );
+    } else {
+        let verb_past = if updated.closed { "Closed" } else { "Reopened" };
+        println!(
+            "{verb_past} topic `{}` in {} (closed={}, messages={})",
+            updated.slug, updated.channel_id, updated.closed, updated.message_count
+        );
+    }
     Ok(())
 }
