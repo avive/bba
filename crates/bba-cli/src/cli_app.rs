@@ -29,6 +29,7 @@ use crate::hooks_config::FloorPaths;
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{
     enforce_accountless_read_pre_send, enforce_pre_send_hook, load_hooks_config_for_opts,
+    load_hooks_config_for_read_opts,
 };
 use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
 use crate::keychain::{
@@ -2795,7 +2796,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "--include-filtered and --no-filter are mutually exclusive",
         ));
     }
-    let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
+    let hooks_cfg_opt = if run_hooks {
+        load_hooks_config_for_opts(opts)?
+    } else {
+        load_hooks_config_for_read_opts(opts)?
+    };
     let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
 
     let pass = require_passphrase(opts)?;

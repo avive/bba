@@ -3033,47 +3033,56 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 .is_some_and(|b| b.contains("Adversarial held listing body")),
             "automatic keychain fallback in `bba market get` must fetch held listing body: {via_kc:?}"
         );
-        // Interactive TTY prompt fallback (empty keychain) reads held listing!
-        let via_tty = bba_cli::run_market_get_with_keychain_for_test(
+        // Interactive TTY (with no OS keychain entry and no explicit passphrase flag) MUST NOT
+        // prompt on stdin for an accountless-capable `bba market get` read: agents running inside
+        // a PTY cannot answer interactive prompts, so it falls back cleanly to anonymous GET
+        // (returning 404 on a held listing with a hint that does not refer to founder keys).
+        struct NeverPromptTty(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl bba_cli::keychain::TtyPassphrasePrompt for NeverPromptTty {
+            fn is_tty(&self) -> bool {
+                true
+            }
+            fn prompt(
+                &self,
+                _label: &str,
+            ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(bba_cli::keychain::KeychainError::Unavailable(
+                    "prompt must not be invoked on market get".into(),
+                ))
+            }
+        }
+        let prompt_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let err_tty_no_prompt = bba_cli::run_market_get_with_keychain_for_test(
             &server_url,
             ks_path.clone(),
             &review_mkt_str,
             false,
             &MemKeychain(None),
-            &MockTty(Some(pass_str.to_string())),
-        )
-        .await?;
-        assert!(
-            via_tty
-                .markdown_body
-                .as_deref()
-                .is_some_and(|b| b.contains("Adversarial held listing body")),
-            "interactive TTY prompt fallback in `bba market get` must fetch held listing body: {via_tty:?}"
-        );
-        // Pressing Enter (empty passphrase) at the interactive TTY prompt opts into anonymous
-        // public read instead of failing locally with exit 2 InvalidInput!
-        let err_empty_tty = bba_cli::run_market_get_with_keychain_for_test(
-            &server_url,
-            ks_path.clone(),
-            &review_mkt_str,
-            false,
-            &MemKeychain(None),
-            &MockTty(Some(String::new())),
+            &NeverPromptTty(std::sync::Arc::clone(&prompt_calls)),
         )
         .await
-        .expect_err("empty TTY line on held listing should fall back to anonymous GET -> 404");
+        .expect_err("held listing without keychain or explicit passphrase should fall back to anonymous GET -> 404");
         assert_eq!(
-            err_empty_tty.body.code,
-            bba_proto::ErrorCode::NotFound,
-            "empty TTY line must fall back to anonymous GET (NotFound), not InvalidInput: {err_empty_tty:?}"
+            prompt_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "bba market get must never invoke interactive TTY passphrase prompt"
         );
+        assert_eq!(
+            err_tty_no_prompt.body.code,
+            bba_proto::ErrorCode::NotFound,
+            "anonymous fallback on held listing must return NotFound: {err_tty_no_prompt:?}"
+        );
+        let hint_str = err_tty_no_prompt
+            .body
+            .hint
+            .as_deref()
+            .expect("anonymous fallback on held listing with keystore present must carry hint");
         assert!(
-            err_empty_tty
-                .body
-                .hint
-                .as_deref()
-                .is_some_and(|h| h.contains("held listings")),
-            "anonymous fallback after empty TTY line must preserve held-listing hint: {err_empty_tty:?}"
+            hint_str.contains("held listings")
+                && !hint_str.contains("founding-seed")
+                && !hint_str.contains("founder"),
+            "market get 404 hint must explain auth for held listings without referencing founder keys: {hint_str}"
         );
     }
 

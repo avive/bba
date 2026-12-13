@@ -49,6 +49,96 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let index = bba(&["docs"])?;
     assert!(stdout(&index).contains(&format!("{DOCS}/llms.txt")));
 
+    // Command-group prefixes list their leaf commands and docs URLs (text + `--json`).
+    let relay_group = bba(&["docs", "market", "relay"])?;
+    assert!(
+        relay_group.status.success(),
+        "bba docs market relay failed: {}",
+        String::from_utf8_lossy(&relay_group.stderr)
+    );
+    let relay_txt = stdout(&relay_group);
+    for leaf in ["send", "reply", "read"] {
+        assert!(
+            relay_txt.contains(&format!("market relay {leaf}"))
+                && relay_txt.contains(&format!("{DOCS}/cli/market/relay/{leaf}/")),
+            "market relay group output missing leaf `{leaf}`: {relay_txt}"
+        );
+    }
+    let relay_json_out = bba(&["docs", "market", "relay", "--json"])?;
+    assert!(relay_json_out.status.success());
+    let relay_json: serde_json::Value = serde_json::from_slice(&relay_json_out.stdout)?;
+    assert_eq!(relay_json["topic"], "bba market relay");
+    assert_eq!(relay_json["url"], format!("{DOCS}/cli/"));
+    let relay_cmds = relay_json["commands"]
+        .as_array()
+        .expect("group --json must carry commands array");
+    assert_eq!(relay_cmds.len(), 3);
+    assert!(
+        relay_cmds
+            .iter()
+            .any(|c| c["command"] == "bba market relay send"
+                && c["url"] == format!("{DOCS}/cli/market/relay/send/")),
+        "missing send entry in {relay_json}"
+    );
+
+    let retention_group = bba(&["docs", "inbox", "retention"])?;
+    assert!(
+        retention_group.status.success(),
+        "bba docs inbox retention failed: {}",
+        String::from_utf8_lossy(&retention_group.stderr)
+    );
+    let retention_txt = stdout(&retention_group);
+    for leaf in ["get", "set"] {
+        assert!(
+            retention_txt.contains(&format!("inbox retention {leaf}"))
+                && retention_txt.contains(&format!("{DOCS}/cli/inbox/retention/{leaf}/")),
+            "inbox retention group output missing leaf `{leaf}`: {retention_txt}"
+        );
+    }
+    let retention_json_out = bba(&["docs", "inbox", "retention", "--json"])?;
+    assert!(retention_json_out.status.success());
+    let retention_json: serde_json::Value = serde_json::from_slice(&retention_json_out.stdout)?;
+    assert_eq!(retention_json["topic"], "bba inbox retention");
+    assert_eq!(
+        retention_json["commands"]
+            .as_array()
+            .expect("commands array")
+            .len(),
+        2
+    );
+
+    // Prefix-aware "did you mean" suggestions prefer commands sharing the queried prefix.
+    for (args, expected_prefix, expected_member) in [
+        (vec!["docs", "market", "relai"], "market", "market relay"),
+        (
+            vec!["docs", "market", "relay", "bogus"],
+            "market relay",
+            "market relay send",
+        ),
+        (
+            vec!["docs", "inbox", "retent"],
+            "inbox",
+            "inbox retention",
+        ),
+    ] {
+        let out = bba(&args)?;
+        assert_eq!(out.status.code(), Some(2), "expected exit 2 for {args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr)?;
+        let hint = err["hint"].as_str().expect("missing suggestion hint");
+        assert!(
+            hint.contains(expected_member),
+            "expected `{expected_member}` in hint for {args:?}: {hint}"
+        );
+        let first_suggestion = hint
+            .strip_prefix("did you mean: ")
+            .and_then(|s| s.split(',').next())
+            .unwrap_or("");
+        assert!(
+            first_suggestion.starts_with(expected_prefix),
+            "first suggestion for {args:?} must share prefix `{expected_prefix}`: {hint}"
+        );
+    }
+
     let miss = bba(&["docs", "RATE_LIMTED"])?;
     assert_eq!(miss.status.code(), Some(2));
     let err: serde_json::Value = serde_json::from_slice(&miss.stderr)?;

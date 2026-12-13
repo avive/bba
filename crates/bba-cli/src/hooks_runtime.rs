@@ -62,10 +62,30 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
 /// The owner hooks floor is strictly Layer 1 (root-owned `/etc/bba/hooks.toml`) and Layer 2
 /// (`<passwd_home>/.config/bba/hooks.toml`). Any other file (`$HOME` fallback when `$HOME` differs
 /// from passwd home, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or `--hooks-config`) is agent
-/// configuration only. Whenever no owner floor file exists, records a loud stderr warning (emitted
-/// in both default and `--json` modes).
+/// configuration only. Whenever no owner floor file exists, records a loud stderr warning on
+/// write/payment/device/watch/hook-test commands (emitted in both default and `--json` modes).
 pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
-    if let Some(cached) = opts.cached_hooks_config.get() {
+    load_hooks_config_for_opts_inner(opts, true)
+}
+
+/// Variant of [`load_hooks_config_for_opts`] for read-only commands (accountless reads and
+/// `[post_decrypt]` inbox/DM/doc reads): runs all configured hooks identically and still records
+/// the loud no-owner-floor warning whenever a non-floor Layer 3/4 hooks file is active, while
+/// staying quiet on `stderr` when no `hooks.toml` file exists anywhere so sandboxes without hooks
+/// do not repeat the banner on every read command.
+pub fn load_hooks_config_for_read_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
+    load_hooks_config_for_opts_inner(opts, false)
+}
+
+fn load_hooks_config_for_opts_inner(
+    opts: &GlobalOpts,
+    warn_when_unconfigured: bool,
+) -> Result<Option<HooksConfig>, CliError> {
+    if let Some(cached) = opts.cached_hooks_config.get()
+        && (cached.is_some()
+            || !warn_when_unconfigured
+            || opts.no_owner_floor_warning.get().is_some())
+    {
         return Ok(cached.clone());
     }
     #[cfg(feature = "test-doubles")]
@@ -74,7 +94,9 @@ pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfi
     #[cfg(not(feature = "test-doubles"))]
     let loaded = load_hooks_config_detailed(opts.hooks_config.as_deref())?;
 
-    if let Some(warning) = loaded.no_owner_floor_warning {
+    if let Some(warning) = loaded.no_owner_floor_warning
+        && (warn_when_unconfigured || loaded.config.is_some())
+    {
         let _ = opts.no_owner_floor_warning.set(warning);
     }
     let _ = opts.cached_hooks_config.set(loaded.config.clone());
@@ -653,7 +675,9 @@ pub async fn enforce_accountless_read_pre_send(
     };
     map.insert("server_origin".into(), json!(origin));
     map.insert("path".into(), json!(path));
-    enforce_pre_send_hook(opts, command, &origin, Value::Object(map)).await?;
+    enforce_pre_send_hook_inner(opts, command, &origin, Value::Object(map), None, false)
+        .await
+        .0?;
     let _ = opts.pre_screened_unauthed_origin.set(origin);
     Ok(())
 }
@@ -715,7 +739,18 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
     fields: Value,
     timeout_cap: Option<Duration>,
 ) -> (Result<(), CliError>, Duration) {
-    let cfg = match load_hooks_config_for_opts(opts) {
+    enforce_pre_send_hook_inner(opts, command, target, fields, timeout_cap, true).await
+}
+
+async fn enforce_pre_send_hook_inner(
+    opts: &GlobalOpts,
+    command: &str,
+    target: &str,
+    fields: Value,
+    timeout_cap: Option<Duration>,
+    warn_when_unconfigured: bool,
+) -> (Result<(), CliError>, Duration) {
+    let cfg = match load_hooks_config_for_opts_inner(opts, warn_when_unconfigured) {
         Ok(Some(c)) => c,
         Ok(None) => return (Ok(()), Duration::ZERO),
         Err(e) => return (Err(e), Duration::ZERO),
@@ -1330,7 +1365,7 @@ pub async fn check_pre_pay_guardrail(
 pub fn load_post_decrypt_config(
     opts: &GlobalOpts,
 ) -> Result<Option<PostDecryptHookConfig>, CliError> {
-    Ok(load_hooks_config_for_opts(opts)?.and_then(|c| c.post_decrypt))
+    Ok(load_hooks_config_for_read_opts(opts)?.and_then(|c| c.post_decrypt))
 }
 
 #[derive(Debug, Clone)]

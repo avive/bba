@@ -58,44 +58,157 @@ fn bounded_distance(a: &str, b: &str, max: usize) -> usize {
     prev[b.len()]
 }
 
-/// Resolves a topic to `(label, url)`, or returns up to 5 suggestions within distance 3.
-fn resolve(topic: &str) -> Result<(String, String), Vec<String>> {
+enum DocsMatch {
+    Single {
+        label: String,
+        url: String,
+    },
+    Group {
+        label: String,
+        commands: Vec<(String, String)>,
+    },
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct SuggestionRank {
+    tier: u8,
+    shared_prefix: std::cmp::Reverse<usize>,
+    token_dist: usize,
+    full_dist: usize,
+    cand_len: usize,
+}
+
+/// Resolves a topic to a single URL or a command-group list of leaf command URLs, or returns up
+/// to 5 suggestions preferring candidates that share a leading command-group prefix.
+fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
     let lower = topic.to_ascii_lowercase();
     if let Some((name, path)) = SECTIONS.iter().find(|(n, _)| *n == lower) {
-        return Ok(((*name).to_string(), docs_url(path)));
+        return Ok(DocsMatch::Single {
+            label: (*name).to_string(),
+            url: docs_url(path),
+        });
     }
     let wire = topic.to_ascii_uppercase().replace('-', "_");
     if let Some(code) = ErrorCode::ALL.iter().find(|c| c.wire_name() == wire) {
-        return Ok((code.wire_name().to_string(), error_doc_url(*code)));
+        return Ok(DocsMatch::Single {
+            label: code.wire_name().to_string(),
+            url: error_doc_url(*code),
+        });
     }
     let words: Vec<&str> = lower.split_whitespace().collect();
     if let Some(c) = commands::find(&words) {
-        return Ok((
-            format!("bba {}", c.path.join(" ")),
-            docs_url(&format!("/cli/{}/", c.path.join("/"))),
-        ));
+        return Ok(DocsMatch::Single {
+            label: format!("bba {}", c.path.join(" ")),
+            url: docs_url(&format!("/cli/{}/", c.path.join("/"))),
+        });
     }
-    let candidates = SECTIONS
-        .iter()
-        .map(|(n, _)| (*n).to_string())
-        .chain(ErrorCode::ALL.iter().map(|c| c.wire_name().to_string()))
-        .chain(commands::COMMANDS.iter().map(|c| c.path.join(" ")));
-    let mut hits: Vec<(usize, String)> = Vec::new();
-    for (checked, candidate) in candidates.enumerate() {
-        if checked >= 512 || hits.len() >= 5 {
-            break;
-        }
-        let probe = if candidate.chars().any(|ch| ch.is_ascii_uppercase()) {
-            wire.as_str()
-        } else {
-            lower.as_str()
-        };
-        let d = bounded_distance(probe, &candidate, 3);
-        if d <= 3 {
-            hits.push((d, candidate));
+    if !words.is_empty() {
+        let children: Vec<(String, String)> = commands::COMMANDS
+            .iter()
+            .filter(|c| c.path.len() > words.len() && c.path.starts_with(&words))
+            .map(|c| {
+                (
+                    c.path.join(" "),
+                    docs_url(&format!("/cli/{}/", c.path.join("/"))),
+                )
+            })
+            .collect();
+        if !children.is_empty() {
+            return Ok(DocsMatch::Group {
+                label: format!("bba {}", words.join(" ")),
+                commands: children,
+            });
         }
     }
-    hits.sort();
+
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut candidates: Vec<String> = Vec::new();
+    let mut push_candidate = |s: String| {
+        if candidates.len() < 512 && seen.insert(s.clone()) {
+            candidates.push(s);
+        }
+    };
+    for (n, _) in SECTIONS {
+        push_candidate(n.to_string());
+    }
+    for code in ErrorCode::ALL {
+        push_candidate(code.wire_name().to_string());
+    }
+    for c in commands::COMMANDS {
+        for prefix_len in 1..c.path.len() {
+            push_candidate(c.path[..prefix_len].join(" "));
+        }
+        push_candidate(c.path.join(" "));
+    }
+
+    let normalized_query = words.join(" ");
+    let mut hits: Vec<(SuggestionRank, String)> = Vec::new();
+    for candidate in candidates {
+        let is_error_code = candidate.chars().any(|ch| ch.is_ascii_uppercase());
+        if is_error_code {
+            let d = bounded_distance(&wire, &candidate, 3);
+            if d <= 3 {
+                hits.push((
+                    SuggestionRank {
+                        tier: 1,
+                        shared_prefix: std::cmp::Reverse(0),
+                        token_dist: d,
+                        full_dist: d,
+                        cand_len: candidate.len(),
+                    },
+                    candidate,
+                ));
+            }
+            continue;
+        }
+        let cand_words: Vec<&str> = candidate.split_whitespace().collect();
+        let shared = words
+            .iter()
+            .zip(cand_words.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let full_dist = bounded_distance(&normalized_query, &candidate, 3);
+        if shared > 0 {
+            let token_dist = match (words.get(shared), cand_words.get(shared)) {
+                (Some(q), Some(c)) => {
+                    if c.starts_with(q) {
+                        0
+                    } else {
+                        bounded_distance(q, c, 3)
+                    }
+                }
+                (Some(_), None) => 1,
+                (None, Some(_)) => 0,
+                (None, None) => 0,
+            };
+            let shares_parent_group = words.len() >= 2 && shared + 1 >= words.len();
+            if token_dist <= 3 || full_dist <= 3 || shares_parent_group {
+                hits.push((
+                    SuggestionRank {
+                        tier: 0,
+                        shared_prefix: std::cmp::Reverse(shared),
+                        token_dist,
+                        full_dist,
+                        cand_len: cand_words.len(),
+                    },
+                    candidate,
+                ));
+            }
+        } else if full_dist <= 3 {
+            hits.push((
+                SuggestionRank {
+                    tier: 1,
+                    shared_prefix: std::cmp::Reverse(0),
+                    token_dist: full_dist,
+                    full_dist,
+                    cand_len: cand_words.len(),
+                },
+                candidate,
+            ));
+        }
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    hits.truncate(5);
     Err(hits.into_iter().map(|(_, c)| c).collect())
 }
 
@@ -140,11 +253,42 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
     let topic = words.join(" ");
     match resolve(&topic) {
-        Ok((label, url)) => {
+        Ok(DocsMatch::Single { label, url }) => {
             if opts.json_output {
                 println!("{}", json!({ "topic": label, "url": url }));
             } else {
                 println!("{url}");
+            }
+            Ok(())
+        }
+        Ok(DocsMatch::Group { label, commands }) => {
+            if opts.json_output {
+                let entries: Vec<serde_json::Value> = commands
+                    .iter()
+                    .map(|(cmd_path, url)| {
+                        json!({
+                            "command": format!("bba {cmd_path}"),
+                            "url": url,
+                        })
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    json!({
+                        "topic": label,
+                        "url": docs_url("/cli/"),
+                        "commands": entries,
+                    })
+                );
+            } else {
+                let width = commands
+                    .iter()
+                    .map(|(name, _)| name.len())
+                    .max()
+                    .unwrap_or(0);
+                for (name, url) in commands {
+                    println!("{name:<width$}  {url}");
+                }
             }
             Ok(())
         }

@@ -11,7 +11,7 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_runtime::{
-    enforce_pre_send_hook, load_hooks_config_for_opts, now_unix_ms,
+    enforce_pre_send_hook, load_hooks_config_for_read_opts, now_unix_ms,
 };
 use crate::inbox_decrypt::InboxDecryptContext;
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
@@ -754,6 +754,39 @@ async fn resolve_verified_username(
     resolved
 }
 
+async fn resolve_listing_open(
+    client: &BbaHttpClient,
+    cache: &mut HashMap<String, bool>,
+    listing_id: &str,
+    now_ms: u64,
+) -> bool {
+    if let Some(&cached) = cache.get(listing_id) {
+        return cached;
+    }
+    let is_open = match client
+        .get_json::<MarketListingViewDto>(
+            &format!("/v1/market/listings/{}", percent_encode(listing_id)),
+            None,
+        )
+        .await
+    {
+        Ok(listing) => {
+            !matches!(
+                listing.status,
+                MarketListingStatus::Sold
+                    | MarketListingStatus::Filled
+                    | MarketListingStatus::Deleted
+            ) && listing.expires_at_ms > now_ms
+        }
+        Err(err) if err.body.code == ErrorCode::NotFound => false,
+        // Preserve `true` on transient lookup failures so a temporary 429/5xx does not falsely
+        // label an open verified listing thread as unreplyable.
+        Err(_) => true,
+    };
+    cache.insert(listing_id.to_string(), is_open);
+    is_open
+}
+
 async fn cmd_market_relay_read(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -795,7 +828,7 @@ async fn cmd_market_relay_read(
         ));
     }
 
-    let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
+    let hooks_cfg_opt = load_hooks_config_for_read_opts(opts)?;
     let post_decrypt_cfg = hooks_cfg_opt.as_ref().and_then(|c| c.post_decrypt.as_ref());
 
     let pass = require_passphrase(opts)?;
@@ -804,6 +837,7 @@ async fn cmd_market_relay_read(
         .agent_id
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let reader_agent_id = agent_id.clone();
 
     let client = BbaHttpClient::from_opts(opts);
     let mut filter_engine = if no_filter {
@@ -825,6 +859,7 @@ async fn cmd_market_relay_read(
     let eval_now_ms = now_unix_ms();
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id).with_sender_key_cache();
     let mut username_cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut listing_open_cache: HashMap<String, bool> = HashMap::new();
     let mut groups: Vec<RelayGroup> = Vec::new();
     let mut group_index: HashMap<(String, Option<String>), usize> = HashMap::new();
     let mut matched_count = 0usize;
@@ -960,7 +995,15 @@ async fn cmd_market_relay_read(
                     Some(id) => resolve_verified_username(&client, &mut username_cache, id).await,
                     None => None,
                 };
-                (agt, dev, uname, true)
+                let listing_open = resolve_listing_open(
+                    &client,
+                    &mut listing_open_cache,
+                    item_listing_id,
+                    eval_now_ms,
+                )
+                .await;
+                let can_reply = listing_open && agt.as_deref() != Some(reader_agent_id.as_str());
+                (agt, dev, uname, can_reply)
             } else {
                 (None, None, None, false)
             };

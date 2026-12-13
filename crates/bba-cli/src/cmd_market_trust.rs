@@ -465,10 +465,11 @@ pub(crate) async fn cmd_market_ratings(
 /// Resolve a keystore passphrase for `bba market get` when a keystore file exists on disk:
 /// - If the caller explicitly provided a passphrase source (`--passphrase-file`, `--passphrase-fd`,
 ///   `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`) or `--keychain` / `BBA_USE_KEYCHAIN`, resolve it
-///   strictly and surface any error (never silently falling back to an anonymous read).
-/// - Otherwise, attempt automatic OS keychain lookup silently first; if unavailable and running
-///   interactively on a TTY (neither `--non-interactive` nor `--json`), prompt for the passphrase
-///   while treating an empty line as opting into an anonymous public read.
+///   strictly without interactive prompting and surface any error (never silently falling back to
+///   an anonymous read).
+/// - Otherwise, attempt automatic OS keychain lookup silently (`non_interactive = true`). Never
+///   prompt interactively on stdin for an accountless-capable read so agent sandboxes (whether
+///   piped or inside a PTY) never hang.
 fn resolve_market_get_passphrase_with(
     opts: &GlobalOpts,
     backend: &dyn crate::keychain::KeychainBackend,
@@ -478,7 +479,8 @@ fn resolve_market_get_passphrase_with(
         return Ok(Some(cached.clone()));
     }
     if opts.has_explicit_passphrase_or_keychain() {
-        let input = opts.resolve_passphrase_input()?;
+        let mut input = opts.resolve_passphrase_input()?;
+        input.non_interactive = true;
         let (secret, _) = crate::keychain::resolve_passphrase_with(&input, backend, tty)
             .map_err(|e| bad_input(e.to_string()))?;
         let cached = opts.resolved_passphrase.get_or_init(|| secret);
@@ -490,18 +492,6 @@ fn resolve_market_get_passphrase_with(
             let cached = opts.resolved_passphrase.get_or_init(|| secret);
             return Ok(Some(cached.clone()));
         }
-    }
-    if !opts.non_interactive && !opts.json_output && tty.is_tty() {
-        let secret = tty
-            .prompt("Keystore passphrase (press Enter to read anonymously): ")
-            .map_err(|e| bad_input(e.to_string()))?;
-        if secret.trim().is_empty() {
-            return Ok(None);
-        }
-        crate::keychain::validate_keychain_passphrase(&secret)
-            .map_err(|e| bad_input(e.to_string()))?;
-        let cached = opts.resolved_passphrase.get_or_init(|| secret);
-        return Ok(Some(cached.clone()));
     }
     Ok(None)
 }
@@ -558,61 +548,79 @@ async fn fetch_market_listing_with_backend(
     let client = BbaHttpClient::from_opts(opts);
 
     let ks_exists = std::fs::symlink_metadata(&opts.keystore_path).is_ok_and(|m| m.is_file());
-    let anon_get = |ks_present: bool| {
-        let client = &client;
-        let path = &path;
-        async move {
-            match client.get_json::<MarketListingViewDto>(path, None).await {
-                Ok(v) => Ok(v),
-                Err(mut err) => {
-                    if ks_present
-                        && err.body.code == ErrorCode::NotFound
-                        && err.body.hint.is_none()
-                    {
-                        let auth_hint = if opts.json_output || opts.non_interactive {
-                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, or --keychain) to inspect held listings"
-                        } else {
-                            "held listings are hidden from anonymous reads; authenticate with a founding-seed keystore passphrase (via --passphrase-file, BBA_PASSPHRASE_FILE, --keychain, or an interactive prompt) to inspect held listings"
-                        };
-                        err.body = err.body.with_hint(auth_hint);
-                    }
-                    Err(err)
-                }
-            }
+    let attach_not_found_hint = |mut err: CliError, ks_present: bool| -> CliError {
+        if ks_present && err.body.code == ErrorCode::NotFound && err.body.hint.is_none() {
+            err.body = err.body.with_hint(
+                "listing may be missing, deleted, expired, or hidden under review; if you own this listing or are authorized to inspect held listings, retry with authentication (--passphrase-file, BBA_PASSPHRASE_FILE, or --keychain)",
+            );
         }
+        err
     };
 
-    if ks_exists {
-        if let Some(pass) = resolve_market_get_passphrase_with(opts, backend, tty)? {
-            let mut ks = load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
-            if ks.agent_id.is_some() && ks.device_id.is_some() {
-                match client
-                    .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
-                    .await
+    if ks_exists
+        && (opts.has_explicit_passphrase_or_keychain() || opts.resolved_passphrase.get().is_some())
+        && let Some(pass) = resolve_market_get_passphrase_with(opts, backend, tty)?
+    {
+        let mut ks = load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
+        if ks.agent_id.is_some() && ks.device_id.is_some() {
+            match client
+                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
+                .await
+            {
+                Ok(v) => return Ok(v),
+                Err(err)
+                    if matches!(
+                        err.body.code,
+                        ErrorCode::SessionExpired | ErrorCode::Unauthorized
+                    ) =>
                 {
-                    Ok(v) => Ok(v),
-                    Err(err)
-                        if matches!(
-                            err.body.code,
-                            ErrorCode::SessionExpired | ErrorCode::Unauthorized
-                        ) =>
-                    {
-                        eprintln!(
-                            "Warning: device authentication for {} was rejected; falling back to anonymous public read (held listings require founding-seed authentication).",
-                            opts.server_url
-                        );
-                        anon_get(true).await
-                    }
-                    Err(err) => Err(err),
+                    eprintln!(
+                        "Warning: device authentication for {} was rejected; falling back to anonymous public read (listings hidden under review require authentication).",
+                        opts.server_url
+                    );
+                    return client
+                        .get_json::<MarketListingViewDto>(&path, None)
+                        .await
+                        .map_err(|e| attach_not_found_hint(e, true));
                 }
-            } else {
-                anon_get(true).await
+                Err(err) => return Err(err),
             }
-        } else {
-            anon_get(true).await
         }
-    } else {
-        anon_get(false).await
+    }
+
+    match client.get_json::<MarketListingViewDto>(&path, None).await {
+        Ok(v) => Ok(v),
+        Err(err) if ks_exists && err.body.code == ErrorCode::NotFound => {
+            // Anonymous read returned 404 while a keystore exists on disk: silently check the OS
+            // keychain (never prompting on stdin) so a seller or authorized reviewer with a saved
+            // keychain passphrase can still inspect a held listing automatically.
+            if let Some(pass) = resolve_market_get_passphrase_with(opts, backend, tty)? {
+                let mut ks =
+                    load_keystore(&opts.keystore_path, pass.as_bytes()).map_err(keystore_err)?;
+                if ks.agent_id.is_some() && ks.device_id.is_some() {
+                    match client
+                        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass.as_bytes())
+                        .await
+                    {
+                        Ok(v) => return Ok(v),
+                        Err(auth_err)
+                            if matches!(
+                                auth_err.body.code,
+                                ErrorCode::SessionExpired | ErrorCode::Unauthorized
+                            ) =>
+                        {
+                            eprintln!(
+                                "Warning: device authentication for {} was rejected; falling back to anonymous public read (listings hidden under review require authentication).",
+                                opts.server_url
+                            );
+                        }
+                        Err(auth_err) => return Err(auth_err),
+                    }
+                }
+            }
+            Err(attach_not_found_hint(err, true))
+        }
+        Err(err) => Err(err),
     }
 }
 
