@@ -1276,6 +1276,100 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
             ErrorCode::InvalidInput,
             &["key:value", "missingsep"],
         ),
+        // For-sale `--attr price_cents` alone without `--price-cents` is rejected so listings
+        // are never silently unpriced for `--max-price-cents` filters / saved-search alerts.
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "for-sale",
+                "--title",
+                "Item",
+                "--body",
+                "Body",
+                "--attr",
+                "price_cents:5000",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+            &["--price-cents 5000", "--max-price-cents"],
+        ),
+        // Conflicting `--price-cents` and `--attr price_cents` are rejected locally.
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "for-sale",
+                "--title",
+                "Item",
+                "--body",
+                "Body",
+                "--price-cents",
+                "5000",
+                "--attr",
+                "price_cents:6000",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+            &["price_cents:6000", "--price-cents 5000"],
+        ),
+        // Non-USD `--attr currency` conflicts with `hgy market post`'s top-level USD currency.
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "for-sale",
+                "--title",
+                "Item",
+                "--body",
+                "Body",
+                "--attr",
+                "currency:EUR",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+            &["currency:EUR", "USD"],
+        ),
+        // Leading zeros on multi-digit integers (`beds:02`) are rejected so posted spelling
+        // always matches exact `hgy market search --attr` queries.
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "housing",
+                "--title",
+                "Loft",
+                "--body",
+                "Body",
+                "--attr",
+                "beds:02",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+            &["beds", "leading zeros", "--attr beds:2"],
+        ),
+        // Leading zeros on multi-digit decimal whole part (`baths:01.5`) are also rejected.
+        (
+            &[
+                "market",
+                "post",
+                "--section",
+                "housing",
+                "--title",
+                "Loft",
+                "--body",
+                "Body",
+                "--attr",
+                "baths:01.5",
+            ],
+            2,
+            ErrorCode::InvalidInput,
+            &["baths", "non-negative number"],
+        ),
     ];
 
     for (argv, expected_exit, expected_code, expected_substrings) in bad_cases {
@@ -1333,6 +1427,23 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
     assert!(
         mock_snapshot(&ctrl_tx).await?.requests.is_empty(),
         "local validation and DLP rejections must send zero HTTP requests"
+    );
+
+    // `hgy help market post` clarifies that only `--price-cents` (USD) feeds `--max-price-cents`.
+    let out_help = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        None,
+        &["help", "market", "post"],
+    )
+    .await?;
+    assert_eq!(out_help.status.code(), Some(0));
+    let help_text = String::from_utf8_lossy(&out_help.stdout);
+    assert!(
+        help_text.contains("--price-cents") && help_text.contains("--max-price-cents"),
+        "hgy help market post must clarify top-level --price-cents feeds --max-price-cents:\n{help_text}"
     );
 
     let _ = ctrl_tx.send(MockControl::Stop).await;

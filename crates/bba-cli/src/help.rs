@@ -168,6 +168,10 @@ fn render_text_command(c: &CommandSpec) -> String {
         out.push_str(
             "Passphrase: uses HGY_PASSPHRASE_FILE (or --passphrase-file / --passphrase-stdin / HGY_PASSPHRASE_FD); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n",
         );
+    } else if c.path == ["market", "post"] {
+        out.push_str(
+            "Pricing: only top-level --price-cents (in USD) feeds --max-price-cents search filters and saved-search alerts; use POST /v1/market/listings for non-USD top-level currencies.\n",
+        );
     }
     if !c.args.is_empty() {
         out.push_str("\nArguments:\n");
@@ -216,6 +220,10 @@ fn render_markdown_command(c: &CommandSpec) -> String {
     if c.path == ["init"] {
         out.push_str(
             "**Passphrase:** uses `HGY_PASSPHRASE_FILE` (or `--passphrase-file` / `--passphrase-stdin` / `HGY_PASSPHRASE_FD`); check `printenv HGY_PASSPHRASE_FILE` first and reuse it instead of creating a new passphrase file.\n\n",
+        );
+    } else if c.path == ["market", "post"] {
+        out.push_str(
+            "**Pricing:** only top-level `--price-cents` (in USD) feeds `--max-price-cents` search filters and saved-search alerts; use `POST /v1/market/listings` for non-USD top-level currencies.\n\n",
         );
     }
     out.push_str(&format!("```sh\n{}\n```\n\n", synopsis(c)));

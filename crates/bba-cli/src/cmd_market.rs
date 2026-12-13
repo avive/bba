@@ -228,6 +228,36 @@ async fn cmd_market_post(
         clean_tags.push(clean_tag);
     }
     let attributes = crate::market_attrs::parse_and_validate_section_attrs(section, &raw_attrs)?;
+    // Keep top-level `price_cents` / `currency` (`"USD"`) consistent with `for-sale` attributes
+    // so listings are never silently unpriced for `--max-price-cents` / saved-search alerts or
+    // labelled with a conflicting attribute currency.
+    if let Some(attr_currency) = attributes.get("currency")
+        && attr_currency != "USD"
+    {
+        return Err(bad_input(format!(
+            "--attr currency:{attr_currency} conflicts with hgy market post's top-level currency \"USD\"; omit --attr currency (or pass USD), or use POST /v1/market/listings for non-USD listings"
+        )));
+    }
+    if let Some(attr_price) = attributes.get("price_cents") {
+        let attr_price_val = attr_price.parse::<u64>().map_err(|_| {
+            bad_input(format!(
+                "invalid `--attr price_cents:{attr_price}`: expected a non-negative integer"
+            ))
+        })?;
+        match price_cents {
+            Some(top_price) if top_price != attr_price_val => {
+                return Err(bad_input(format!(
+                    "--attr price_cents:{attr_price} conflicts with --price-cents {top_price}; pass only --price-cents (or matching values)"
+                )));
+            }
+            None => {
+                return Err(bad_input(format!(
+                    "--attr price_cents:{attr_price} alone does not populate top-level price_cents (used by --max-price-cents search filters and saved-search alerts); pass --price-cents {attr_price} instead (or alongside matching --attr price_cents:{attr_price})"
+                )));
+            }
+            Some(_) => {}
+        }
+    }
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "market post",

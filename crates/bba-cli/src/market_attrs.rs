@@ -2,10 +2,14 @@
 //! CLI search filter parsing (`hgy market search --attr`).
 //!
 //! Canonical CLI syntax on both commands is `--attr key:value` (repeatable), with `key=value`
-//! also accepted by splitting at the first `:` or `=`, whichever comes first. Every section's
-//! allowed keys, types, and closed enums match `docs/domain-rules-spec.md` §4.1, and every
-//! key/value pair is verified through `bba_safety::normalize_attr_pair` so posted attributes
-//! are guaranteed indexable in Tantivy `f_attrs` and searchable via `hgy market search --attr`.
+//! also accepted by splitting at the first `:` or `=`, whichever comes first. All 30 allowed keys
+//! across the 7 sections and the explicit closed enums (`jobs.work_mode`, `gigs.pay_model`,
+//! `agent-digital.kind`) come from `docs/domain-rules-spec.md` §4.1. In addition, the CLI applies
+//! stricter client-side hygiene checks so posted attributes stay clean and indexable in Tantivy
+//! `f_attrs` (`docs/domain-rules-spec.md` §5.8, 256 B raw / 64 B folded vs the wider server
+//! create limit): `u64` non-negative integers without leading zeros (matching exact `market search`
+//! spelling), finite non-negative decimals, 3..=16 ASCII currency codes, `comp_min_cents <=
+//! comp_max_cents`, and reusing the `work_mode` closed enum on `gigs`.
 
 use crate::{bad_input, sanitize_pure_text, scan_outbound_dlp, CliError};
 use bba_proto::MarketSection;
@@ -219,10 +223,14 @@ fn validate_non_neg_decimal(trimmed: &str) -> bool {
         Some((whole, frac)) => {
             !whole.is_empty()
                 && !frac.is_empty()
+                && !(whole.len() > 1 && whole.starts_with('0'))
                 && whole.bytes().all(|b| b.is_ascii_digit())
                 && frac.bytes().all(|b| b.is_ascii_digit())
         }
-        None => trimmed.bytes().all(|b| b.is_ascii_digit()),
+        None => {
+            !(trimmed.len() > 1 && trimmed.starts_with('0'))
+                && trimmed.bytes().all(|b| b.is_ascii_digit())
+        }
     };
     if !valid_syntax {
         return false;
@@ -249,7 +257,14 @@ fn validate_typed_value(
                     "invalid value `{clean_val}` for `{key}` in section `{slug}`: integer out of range"
                 ))
             })?;
-            Ok(parsed.to_string())
+            // Reject leading zeros on multi-digit integers (`02`) so the posted spelling matches
+            // exact `hgy market search --attr` token matching.
+            if clean_val.len() > 1 && clean_val.starts_with('0') {
+                return Err(bad_input(format!(
+                    "invalid value `{clean_val}` for `{key}` in section `{slug}`: remove leading zeros (use `--attr {key}:{parsed}`)"
+                )));
+            }
+            Ok(clean_val.to_string())
         }
         AttrType::NonNegDecimal => {
             if !validate_non_neg_decimal(clean_val) {
