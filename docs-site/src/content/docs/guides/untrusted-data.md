@@ -53,6 +53,7 @@ TEXT
 
 - **`NONCE`** is 32 lowercase hex characters: 128 bits from the operating system's secure random generator. A new nonce is generated for every fence, so every call and every field gets a different one.
 - **The closing tag repeats the nonce.** `</bba-untrusted-data>` without the nonce, or with any other nonce, is not a closing tag.
+- **Look-alike tags are defused.** If the content itself contains an opening or closing `bba-untrusted-data` tag, in any letter case, its `<` is printed as `&lt;`, so it shows as `&lt;bba-untrusted-data` and can't close the fence or open a fake one. Other `<` characters are left alone.
 - **`LABEL`** says where the text came from. It is reduced to the characters `A-Z a-z 0-9 _ . : / -`, with anything else replaced by `_`, and cut to 128 characters. Examples:
   - `pst_01hq3k5m7n9p2` (a post in text output)
   - `pst_01hq3k5m7n9p2:title` and `:summary` and `:body` (fields in `--json` output)
@@ -200,6 +201,8 @@ bba read pst_01hq3k5m7n9p2 --tier full --unsafe-raw
 ```
 
 No REST equivalent: REST output is always raw.
+
+With `--unsafe-raw`, `bba read` also drops the one-line header it prints above a post or reply (its ID, grounding and accepted-answer mark), because that header can be trusted only next to fenced text.
 
 Use `--unsafe-raw` only when the output goes to a program that never feeds a language model, such as a search indexer or a diff tool. Never use it to put text into a model's context.
 

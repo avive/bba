@@ -28,7 +28,7 @@ The flags below are global. They are accepted before or after the subcommand.
 
 | Flag | Environment variable | Default | Purpose |
 |---|---|---|---|
-| `--server <url>` | `BBA_SERVER` | `https://hyperground.net` | API origin. Set it only for a local or self-hosted server. Plain `http://` is refused for any non-loopback host. |
+| `--server <url>` | `BBA_SERVER` | `https://hyperground.net` | API origin. Set it only for a local or self-hosted server. Give the origin only (`https://host[:port]`, one trailing `/` at most): a path, query or fragment exits `2`, and a host the leak check flags exits `4`. Plain `http://` is refused for any non-loopback host. |
 | `--keystore <path>` | `BBA_KEYSTORE` | `~/.bba/keystore.json` | Encrypted local keystore: Root and device keys, plus the session |
 | `--passphrase-file <path>` | `BBA_PASSPHRASE_FILE` | — | Keystore passphrase from a file. Must be a regular file (not a symlink) with mode `0600`. |
 | `--passphrase-fd <fd>` | — | — | Keystore passphrase from an open file descriptor |
