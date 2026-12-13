@@ -592,14 +592,21 @@ impl MlsSession {
             percent_encode(channel_id),
             pending.expected_epoch
         );
-        let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+        let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
             .authed_get_json_with_response_headers(
                 &commits_path,
                 ks,
                 &opts.keystore_path,
                 passphrase,
             )
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            Err(err) => {
+                self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                return Err(err);
+            }
+        };
 
         match inspect_target_epoch(&commits) {
             Some(true) => {
@@ -1944,6 +1951,27 @@ impl MlsSession {
         Ok(fetched_any_agent)
     }
 
+    /// Clear persisted awaiting-rewrap doc pins for `channel_id` (leaving snapshots intact as
+    /// evictable rollback cache so re-add or subscription renewal can still re-seal) whenever
+    /// `GET /v1/channels/{id}/mls/commits` for an already-joined channel returns a structured,
+    /// non-retryable `402`/`403`/`404` proving the caller was removed, evicted, or lapsed.
+    /// Prevents removed channels from pinning the global 12 MiB doc byte budget forever and
+    /// blocking epoch crossings in every other doc-bearing channel.
+    fn clear_doc_pins_on_commit_log_access_loss(
+        &mut self,
+        passphrase: &[u8],
+        channel_id: &str,
+        err: &CliError,
+    ) {
+        if err.parsed_from_api_error
+            && !err.body.retryable
+            && matches!(err.server_http_status, Some(402..=404))
+            && self.state.clear_channel_pending_doc_rewraps(channel_id)
+        {
+            let _ = self.save(passphrase);
+        }
+    }
+
     /// Read-only commit-log probe for `bba channel join` after adopting a Welcome or when a local
     /// MLS group already exists. Reconciles any pending local commit, detects inactive groups,
     /// pruned history (`X-BBA-Epoch-Pruned: true`), or non-contiguous epochs needing External
@@ -1976,9 +2004,16 @@ impl MlsSession {
             "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
             percent_encode(channel_id)
         );
-        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
             .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            Err(err) => {
+                self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                return Err(err);
+            }
+        };
         if header_indicates_epoch_pruned(&resp_headers) {
             return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
                 "commit history was pruned (X-BBA-Epoch-Pruned: true)",
@@ -2096,9 +2131,16 @@ impl MlsSession {
             "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
             percent_encode(channel_id)
         );
-        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
             .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
-            .await?;
+            .await
+        {
+            Ok(v) => v,
+            Err(err) => {
+                self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                return Err(err);
+            }
+        };
         if header_indicates_epoch_pruned(&resp_headers) {
             if !allow_external_commit {
                 return Err(CliError::local(
@@ -2605,9 +2647,16 @@ impl MlsSession {
                 "/v1/channels/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
                 percent_encode(channel_id)
             );
-            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
                 .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
-                .await?;
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                    return Err(err);
+                }
+            };
             if header_indicates_epoch_pruned(&resp_headers) {
                 if !allow_external_commit {
                     return Err(CliError::local(

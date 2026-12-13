@@ -4492,7 +4492,7 @@ pub fn save_mls_state_locked(
             }
             let suffix = if drain_hints.is_empty() {
                 format!(
-                    " ({} active MLS group(s) on disk; leave unused channels or start a fresh `--mls-state`)",
+                    " ({} active MLS group(s) on disk; start a fresh `--mls-state` to reset unused group state)",
                     state.groups.len()
                 )
             } else {

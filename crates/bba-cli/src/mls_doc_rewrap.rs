@@ -434,7 +434,7 @@ impl MlsSession {
                     DocsListPageCache::RouteMissingFallback
                 }
                 Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                    if matches!(err.server_http_status, Some(403 | 404))
+                    if matches!(err.server_http_status, Some(402..=404))
                         && self.state.clear_channel_pending_doc_rewraps(channel_id)
                     {
                         let _ = self.save(passphrase);
@@ -1212,12 +1212,15 @@ impl MlsSession {
                     let _ = self.save(passphrase);
                 }
                 let skipped_list: Vec<String> = uncached_overflow_docs.into_iter().collect();
-                let other_pending: Vec<String> = self
-                    .state
-                    .channels_with_pending_doc_rewraps()
-                    .into_iter()
-                    .filter(|c| c.as_str() != channel_id)
-                    .collect();
+                let other_pending: Vec<String> = if overflow_hit_total_byte_limit {
+                    self.state
+                        .channels_with_pending_doc_rewraps()
+                        .into_iter()
+                        .filter(|c| c.as_str() != channel_id)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let pending_hint = if other_pending.is_empty() {
                     String::new()
                 } else {
@@ -2735,7 +2738,7 @@ impl MlsSession {
         {
             Ok(names) => names,
             Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                if matches!(err.server_http_status, Some(403 | 404)) {
+                if matches!(err.server_http_status, Some(402..=404)) {
                     cache_updated |= self.state.clear_channel_pending_doc_rewraps(channel_id);
                 }
                 if cache_updated {
@@ -2991,7 +2994,7 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3013,7 +3016,7 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3043,7 +3046,7 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc put` or `bba doc delete`",
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc put` or `bba doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3064,7 +3067,7 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; replace or remove via `bba doc put` or `bba doc delete`",
+                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc put` or `bba doc delete`",
                             err.body.message
                         );
                     } else {

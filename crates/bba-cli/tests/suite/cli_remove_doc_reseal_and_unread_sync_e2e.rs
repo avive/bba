@@ -161,6 +161,7 @@ struct ChannelMockState {
     inject_doc_put_html_403_once: Option<String>,
     inject_doc_put_429_once: Option<String>,
     inject_mls_commit_403_once: bool,
+    inject_commits_get_status: Option<u16>,
 }
 
 impl ChannelMockState {
@@ -194,6 +195,7 @@ impl ChannelMockState {
             inject_doc_put_html_403_once: None,
             inject_doc_put_429_once: None,
             inject_mls_commit_403_once: false,
+            inject_commits_get_status: None,
         }
     }
 }
@@ -876,6 +878,28 @@ fn handle_mock_http_inner(
                         .channels
                         .get(&chn_raw)
                         .ok_or_else(|| "missing chn".to_string())?;
+                    if let Some(status_code) = ch.inject_commits_get_status {
+                        return Ok(match status_code {
+                            402 => err_r(
+                                StatusCode::PAYMENT_REQUIRED,
+                                "PAYMENT_REQUIRED",
+                                "channel subscription expired",
+                                None,
+                            ),
+                            403 => err_r(
+                                StatusCode::FORBIDDEN,
+                                "FORBIDDEN",
+                                "device removed from channel",
+                                None,
+                            ),
+                            _ => err_r(
+                                StatusCode::NOT_FOUND,
+                                "NOT_FOUND",
+                                "channel not found",
+                                None,
+                            ),
+                        });
+                    }
                     if ch.force_commits_upgrade_conflict {
                         return Ok(err_r(
                             StatusCode::CONFLICT,
@@ -8666,6 +8690,344 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         let usage = bob_st.irreplaceable_pending_usage(&chn_t_s, check_now);
         assert_eq!(usage.used_channel_slots, 0);
         assert_eq!(usage.used_channel_bytes, 0);
+    }
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+/// End-to-end verification of CF4 (removed/evicted/lapsed channel unpins its 12 MiB doc budget
+/// on structured `402`/`403`/`404` from `GET /mls/commits` while keeping snapshots evictable, so
+/// other doc-bearing channels can cross epochs cleanly) AND verification that a hook runtime
+/// failure (malformed stdout) during `sync-mls` does NOT settle or unpin a doc.
+#[tokio::test]
+async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pin_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("cf4-removed-unpin")?;
+    let pass = "correct-horse-battery-staple-cf4";
+
+    let chn_a1 = 972_001u64;
+    let chn_a2 = 972_002u64;
+    let chn_b = 972_003u64;
+    let chn_a1_s = format_typed_id(IdKind::Channel, chn_a1);
+    let chn_a2_s = format_typed_id(IdKind::Channel, chn_a2);
+    let chn_b_s = format_typed_id(IdKind::Channel, chn_b);
+
+    let (alice_aid, alice_did) = (972_101u64, 972_201u64);
+    let (bob_aid, bob_did) = (972_102u64, 972_202u64);
+    let (carol_aid, carol_did) = (972_103u64, 972_203u64);
+
+    let mut mock = MultiChannelMockState::new();
+    for c in [chn_a1, chn_a2, chn_b] {
+        let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid, carol_aid]);
+        ch.allow_external_commit = true;
+        mock.channels.insert(c, ch);
+    }
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let carol =
+        init_agent_fixture(&tmp, "carol", carol_aid, carol_did, pass, &server_url, &mut reg_mock)
+            .await?;
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                st.agents = reg_mock.agents;
+                st.tokens = reg_mock.tokens;
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+    for ag in [&alice, &bob, &carol] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
+    let bob_dev_s = format_typed_id(IdKind::Device, bob_did);
+    let bob_signer = load_keystore(&bob.ks_path, pass.as_bytes())?.device_signer()?;
+
+    // Alice creates A1, A2, B; Bob joins all three (epoch 1); Alice syncs to epoch 1.
+    for c_s in [&chn_a1_s, &chn_a2_s, &chn_b_s] {
+        assert!(
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &["--json", "channel", "sync-mls", c_s],
+            )
+            .await?
+            .status
+            .success()
+        );
+        assert!(
+            run_bba(
+                &bob.dir,
+                &server_url,
+                &bob.ks_path,
+                &bob.pass_file,
+                &["--json", "channel", "join", c_s],
+            )
+            .await?
+            .status
+            .success()
+        );
+        assert!(
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &["--json", "channel", "sync-mls", c_s, "--skip-unread"],
+            )
+            .await?
+            .status
+            .success()
+        );
+    }
+
+    // Alice writes a 60 KiB doc in Channel B at epoch 1, then Carol joins B advancing B to epoch 2.
+    assert!(
+        run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &[
+                "--json",
+                "doc",
+                "put",
+                "--channel",
+                &chn_b_s,
+                "--name",
+                "b-doc.md",
+                "--body",
+                &"B".repeat(60 * 1024),
+            ],
+        )
+        .await?
+        .status
+        .success()
+    );
+    assert!(
+        run_bba(
+            &carol.dir,
+            &server_url,
+            &carol.ks_path,
+            &carol.pass_file,
+            &["--json", "channel", "join", &chn_b_s],
+        )
+        .await?
+        .status
+        .success()
+    );
+
+    // Fill Bob's local doc cache to ~11.98 MiB of pinned awaiting-rewrap docs across A1 (8 MiB)
+    // and A2 (~3.98 MiB) so Channel B's 60 KiB doc cannot fit while A1 + A2 remain pinned!
+    {
+        let (mut bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms,
+        )?;
+        let one_mib = "A".repeat(1024 * 1024);
+        for i in 0..8u64 {
+            let name = format!("a1-{i}.md");
+            let dig = living_doc_envelope_sha384(&[i as u8; 12], b"a1");
+            bob_st.record_doc_snapshot(&chn_a1_s, &name, 1, 0, one_mib.clone(), now_ms + i, Some(dig));
+            bob_st.mark_doc_pending_rewrap(&chn_a1_s, &name, false);
+        }
+        for i in 0..3u64 {
+            let name = format!("a2-{i}.md");
+            let dig = living_doc_envelope_sha384(&[(10 + i) as u8; 12], b"a2");
+            bob_st.record_doc_snapshot(&chn_a2_s, &name, 1, 0, one_mib.clone(), now_ms + 10 + i, Some(dig));
+            bob_st.mark_doc_pending_rewrap(&chn_a2_s, &name, false);
+        }
+        let almost_mib = "A".repeat(1000 * 1024);
+        let dig = living_doc_envelope_sha384(&[99u8; 12], b"a2-3");
+        bob_st.record_doc_snapshot(&chn_a2_s, "a2-3.md", 1, 0, almost_mib, now_ms + 13, Some(dig));
+        bob_st.mark_doc_pending_rewrap(&chn_a2_s, "a2-3.md", false);
+        let lk = acquire_mls_state_lock(&bob_mls_path)?;
+        save_mls_state_locked(&bob_mls_path, pass.as_bytes(), &mut bob_st, &lk)?;
+    }
+
+    // Confirm Bob's epoch crossing on Channel B initially fails with PAYLOAD_TOO_LARGE while A1/A2
+    // are still pinned at ~11.98 MiB.
+    let blocked_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_b_s],
+    )
+    .await?;
+    assert!(
+        !blocked_b.status.success(),
+        "before removal clears A1/A2 pins, B crossing >12 MiB must fail closed"
+    );
+    assert!(
+        String::from_utf8_lossy(&blocked_b.stderr).contains("PAYLOAD_TOO_LARGE"),
+        "expected PAYLOAD_TOO_LARGE before A1/A2 unpin: {}",
+        String::from_utf8_lossy(&blocked_b.stderr)
+    );
+
+    // Simulate admin kicking Bob from A1 (commit-log GET -> 404) and Bob's pass lapsing on A2
+    // (commit-log GET -> 402).
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_a1) {
+                        ch.inject_commits_get_status = Some(404);
+                    }
+                    if let Some(ch) = st.channels.get_mut(&chn_a2) {
+                        ch.inject_commits_get_status = Some(402);
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+
+    // Bare `sync-mls` (or targeted `sync-mls` on A1/A2) hits 404/402 on commit-log GET -> MUST
+    // unpin A1 and A2 while preserving their snapshots as evictable cache!
+    let sync_a1 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", &chn_a1_s],
+    )
+    .await?;
+    assert!(!sync_a1.status.success(), "404 on kicked A1 must still surface error");
+    let sync_a2 = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", &chn_a2_s],
+    )
+    .await?;
+    assert!(!sync_a2.status.success(), "402 on lapsed A2 must still surface error");
+
+    {
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 2_000,
+        )?;
+        assert!(
+            bob_st.channels_with_pending_doc_rewraps().is_empty(),
+            "structured 404/402 on commit-log GET must release A1 and A2 doc pins: {:?}",
+            bob_st.pending_doc_rewrap_keys
+        );
+        assert!(
+            bob_st.get_doc_snapshot(&chn_a1_s, "a1-0.md", 1).is_some()
+                && bob_st.get_doc_snapshot(&chn_a2_s, "a2-0.md", 1).is_some(),
+            "unpinning removed/lapsed channels must preserve snapshots as evictable cache"
+        );
+    }
+
+    // Now Bob's epoch crossing on Channel B succeeds cleanly!
+    let unblocked_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_b_s],
+    )
+    .await?;
+    assert!(
+        unblocked_b.status.success(),
+        "after 404/402 unpins A1/A2, Channel B epoch crossing must succeed: {}",
+        String::from_utf8_lossy(&unblocked_b.stderr)
+    );
+
+    // Bonus invariant: a hook runtime failure (malformed stdout) during `sync-mls` retry on B
+    // MUST NOT settle or unpin `b-doc.md` (unlike a policy refusal)!
+    #[cfg(unix)]
+    {
+        let broken_hook = tmp.join("broken-stdout-hook.sh");
+        write_mode(
+            &broken_hook,
+            b"#!/bin/sh\ncat >/dev/null\nprintf 'not-valid-json'\n",
+            0o700,
+        )?;
+        let broken_hooks_toml = tmp.join("broken-hooks.toml");
+        write_mode(
+            &broken_hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                broken_hook.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let broken_hooks_s = broken_hooks_toml.to_string_lossy().to_string();
+        let sync_broken = run_bba(
+            &bob.dir,
+            &server_url,
+            &bob.ks_path,
+            &bob.pass_file,
+            &[
+                "--hooks-config",
+                &broken_hooks_s,
+                "--json",
+                "channel",
+                "sync-mls",
+                &chn_b_s,
+            ],
+        )
+        .await?;
+        assert_eq!(
+            sync_broken.status.code(),
+            Some(4),
+            "malformed hook stdout during re-wrap must fail closed: {}",
+            String::from_utf8_lossy(&sync_broken.stderr)
+        );
+        let (bob_st, _, _) = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob.aid_str,
+            &bob_dev_s,
+            &server_url,
+            &bob_signer,
+            now_ms + 3_000,
+        )?;
+        assert!(
+            bob_st
+                .pending_doc_rewrap_keys
+                .contains(&format!("{chn_b_s}/b-doc.md")),
+            "hook runtime failure must keep b-doc.md pinned for retry, not unpin it"
+        );
+        assert!(
+            !bob_st.is_doc_rewrap_settled_at_epoch(&chn_b_s, "b-doc.md", false, 2),
+            "hook runtime failure must NOT mark b-doc.md settled at epoch 2"
+        );
     }
 
     let _ = stop_tx.send(());
