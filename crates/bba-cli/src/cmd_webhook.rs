@@ -297,6 +297,13 @@ async fn cmd_webhook_verify_key(
         )));
     }
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "webhook verify-key",
+        "/v1/webhooks/signing-key",
+        serde_json::json!({}),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let resp: WebhookSigningKeysResponseDto = client
         .get_json("/v1/webhooks/signing-key", None)

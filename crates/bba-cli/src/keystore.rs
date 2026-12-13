@@ -1250,6 +1250,84 @@ pub fn save_keystore(
     save_keystore_unlocked(path, passphrase, state)
 }
 
+fn verify_force_replace_target_unlocked(path: &Path, passphrase: &[u8]) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing symlink keystore path {}",
+                    path.display()
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!(
+                    "keystore path {} must be a regular file",
+                    path.display()
+                ));
+            }
+            // Verify the existing file genuinely parses AND decrypts as a BBA `LocalKeystoreState`
+            // sealed under `aad = b"bba-keystore-v1"` with the supplied passphrase. This prevents
+            // `bba init --force --keystore <path>` from overwriting arbitrary files such as
+            // `spend-ledger.json`, `watch-dlq.jsonl`, `hooks.toml`, or `mls-state.enc` (which uses
+            // `aad = b"bba-mls-state-v1"`).
+            load_keystore_unlocked(path, passphrase).map_err(|e| {
+                format!(
+                    "refusing `bba init --force` on {}: target must be an existing BBA keystore decryptable with the supplied passphrase ({e})",
+                    path.display()
+                )
+            })?;
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("stat keystore path {}: {e}", path.display())),
+    }
+}
+
+/// Pre-flight check for `bba init --force` ensuring an existing target path is a valid BBA
+/// keystore decryptable with `passphrase` before writing any `--root-backup-file`.
+pub fn verify_existing_keystore_for_force_replace(
+    path: &Path,
+    passphrase: &[u8],
+) -> Result<(), String> {
+    let _lock = acquire_keystore_lock(path)?;
+    let _ = verify_force_replace_target_unlocked(path, passphrase)?;
+    Ok(())
+}
+
+/// Atomically create or replace a BBA keystore under `bba init --force`.
+///
+/// When `path` does not exist yet, creates it atomically via `hard_link` (refusing to clobber a
+/// file created concurrently by another process). When `path` already exists, verifies under the
+/// advisory keystore lock that the existing file is a regular non-symlink BBA `SealedKeystore`
+/// decryptable under `aad = b"bba-keystore-v1"` with `passphrase` before atomically renaming
+/// `state` into place.
+pub fn replace_keystore_force(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), String> {
+    let _lock = acquire_keystore_lock(path)?;
+    let existed = verify_force_replace_target_unlocked(path, passphrase)?;
+    if existed {
+        save_keystore_unlocked(path, passphrase, state)
+    } else {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let tmp_path = write_temp_keystore(parent, passphrase, state)?;
+        let link_res = std::fs::hard_link(&tmp_path, path);
+        let _ = std::fs::remove_file(&tmp_path);
+        match link_res {
+            Ok(()) => {
+                sync_parent_dir(parent);
+                Ok(())
+            }
+            Err(e) => Err(format!("link new keystore into place: {e}")),
+        }
+    }
+}
+
 /// Atomically perform a locked read-modify-write update on an existing encrypted keystore,
 /// skipping the disk rewrite when `mutate` reports `changed == false`.
 pub fn update_keystore_if_changed<F, R>(

@@ -359,6 +359,16 @@ async fn cmd_broadcast_ls(
         format!("/v1/channels/broadcast?{}", qp.join("&"))
     };
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "broadcast ls",
+        &path,
+        json!({
+            "after": after,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let resp: BroadcastChannelListResponseDto = client.get_json(&path, None).await?;
     let mut pi_seen = HashSet::new();
@@ -465,6 +475,19 @@ async fn cmd_broadcast_show(
         qp.join("&")
     );
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "broadcast show",
+        &path,
+        json!({
+            "channel_id": chn_canonical,
+            "mode": mode,
+            "tier": tier,
+            "before": before,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let resp: BroadcastChannelFeedResponseDto = client.get_json(&path, None).await?;
 

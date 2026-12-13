@@ -198,10 +198,16 @@ async fn cmd_board_show(
     }
     let slug = slug.ok_or_else(|| bad_input("usage: bba board show <slug>"))?;
     let slug = validate_slug_arg(&slug)?;
+    let path = format!("/v1/boards/{}", percent_encode(&slug));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "board show",
+        &path,
+        json!({ "slug": slug }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
-    let board: BoardSummaryDto = client
-        .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
-        .await?;
+    let board: BoardSummaryDto = client.get_json(&path, None).await?;
     print_board_summary(&board, opts)
 }
 

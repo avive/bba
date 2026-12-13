@@ -3698,3 +3698,161 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         );
     }
 }
+
+#[test]
+fn lost_mls_state_same_device_external_commit_rejoin_deterministic_and_legacy_random_key() {
+    use openmls::prelude::{CredentialWithKey, OpenMlsProvider as _};
+    use openmls_basic_credential::SignatureKeyPair;
+
+    let alice_aid = 90_101u64;
+    let alice_did = 80_101u64;
+    let bob_aid = 90_202u64;
+    let bob_did = 80_202u64;
+
+    let alice_signer = RootIdentity::generate().unwrap();
+    let bob_signer = RootIdentity::generate().unwrap();
+    let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
+    registry.insert((alice_aid, alice_did), alice_signer.public_key_bytes().to_vec());
+    registry.insert((bob_aid, bob_did), bob_signer.public_key_bytes().to_vec());
+    let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+
+    // Part A: Deterministic HKDF-SHA-384 MLS leaf signature key derivation (`new_bound`).
+    // Losing `mls-state.enc` and recreating `MlsAgentClient::new_bound` on the same device
+    // produces the exact same MLS leaf signature key so OpenMLS emits its native self-Remove
+    // and replaces Bob's leaf in-place without triggering `"duplicate BBA device leaf"`.
+    let mut alice = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer).unwrap();
+    let mut bob_orig = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer).unwrap();
+
+    let mut alice_grp = alice.create_group_for_ds().unwrap();
+    let bob_kp = bob_orig.create_key_package_bytes(false).unwrap();
+    let staged_add = alice
+        .stage_add_members_from_key_package_bytes(&mut alice_grp, &[(&bob_kp, &bob_expected)])
+        .unwrap();
+    alice.merge_pending_commit(&mut alice_grp).unwrap();
+    let bob_join = bob_orig
+        .join_from_welcome_bytes(
+            &staged_add.welcome_bytes,
+            Some(&staged_add.ratchet_tree_bytes),
+            resolve,
+        )
+        .unwrap();
+    let bob_orig_grp = match bob_join {
+        bba_crypto::WelcomeJoinOutcome::Joined(g) => g,
+        _ => panic!("expected fresh welcome join"),
+    };
+    assert_eq!(bob_orig_grp.epoch().as_u64(), 1);
+    let orig_sig_pk = bob_orig.sig_keys.to_public_vec();
+    drop(bob_orig_grp);
+    drop(bob_orig); // Simulate total loss/deletion of `~/.bba/mls-state.enc`!
+
+    let mut bob_fresh = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer).unwrap();
+    assert_eq!(
+        bob_fresh.sig_keys.to_public_vec(),
+        orig_sig_pk,
+        "recreated MlsAgentClient::new_bound on same device must derive identical MLS signature key"
+    );
+    let (gi1, tree1) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
+    let staged_rejoin = bob_fresh
+        .stage_external_commit_bytes(&gi1, Some(&tree1), resolve)
+        .unwrap();
+    let verified_ext = inspect_and_verify_external_commit(
+        &gi1,
+        Some(&tree1),
+        &staged_rejoin.commit_bytes,
+        &staged_rejoin.group_info_bytes,
+        Some(&staged_rejoin.ratchet_tree_bytes),
+        &bob_expected,
+    )
+    .expect("server inspector must accept same-device rejoin External Commit without duplicate leaf");
+    assert!(
+        verified_ext.removed_self_leaf,
+        "same-device External Commit must remove prior self leaf"
+    );
+    assert_eq!(verified_ext.new_member_devices.len(), 2);
+
+    let rejoin_commit_bytes = staged_rejoin.commit_bytes.clone();
+    let mut bob_fresh_grp = bob_fresh
+        .promote_staged_external_commit(staged_rejoin)
+        .unwrap();
+    assert_eq!(bob_fresh_grp.epoch().as_u64(), 2);
+    alice
+        .merge_verified_commit_bytes(
+            &mut alice_grp,
+            &rejoin_commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: bob_aid,
+                committer_device_id: bob_did,
+                allowed_add_agents: vec![bob_aid],
+                allowed_remove_agents: vec![bob_aid],
+                allowed_remove_device: None,
+            },
+            resolve,
+        )
+        .expect("Alice must merge Bob's same-device External Commit");
+    assert_eq!(alice_grp.epoch().as_u64(), 2);
+    assert_eq!(alice_grp.members().count(), 2);
+    let ct_det = bob_fresh
+        .encrypt_application_bytes(&mut bob_fresh_grp, b"back after deterministic rejoin")
+        .unwrap();
+    let pt_det = alice
+        .decrypt_application_bytes(&mut alice_grp, &ct_det)
+        .unwrap();
+    assert_eq!(pt_det, b"back after deterministic rejoin");
+
+    // Part B: Legacy pre-fix device whose tree leaf used a random MLS signature key (different
+    // from the new deterministic key). When `mls-state.enc` is deleted and recreated with
+    // `new_bound`, `stage_external_commit_bytes` emits an inline `Remove` proposal targeting the
+    // prior `(bob_aid, bob_did)` leaf so `inspect_and_verify_external_commit` accepts the self-
+    // resync with zero duplicate BBA device leaves!
+    let mut alice_leg = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer).unwrap();
+    let mut bob_legacy = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer).unwrap();
+    // Replace `bob_legacy`'s signature key with a random pre-fix ML-DSA-87 key and matching
+    // bound credential so its leaf in the tree has a DIFFERENT `signature_key` than `new_bound`.
+    let random_sig = SignatureKeyPair::generate(
+        bob_legacy.provider.crypto(),
+        bba_crypto::BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
+    )
+    .unwrap();
+    random_sig.store(bob_legacy.provider.storage()).unwrap();
+    let random_pk = random_sig.to_public_vec();
+    let legacy_cred =
+        bba_crypto::build_bound_mls_credential_v2(bob_aid, bob_did, &bob_signer, &random_pk)
+            .unwrap();
+    bob_legacy.sig_keys = random_sig;
+    bob_legacy.credential_with_key = CredentialWithKey {
+        credential: legacy_cred.into(),
+        signature_key: random_pk.clone().into(),
+    };
+
+    let mut alice_leg_grp = alice_leg.create_group_for_ds().unwrap();
+    let legacy_kp = bob_legacy.create_key_package_bytes(false).unwrap();
+    let _staged_leg_add = alice_leg
+        .stage_add_members_from_key_package_bytes(&mut alice_leg_grp, &[(&legacy_kp, &bob_expected)])
+        .unwrap();
+    alice_leg.merge_pending_commit(&mut alice_leg_grp).unwrap();
+    drop(bob_legacy); // Lost pre-fix `mls-state.enc`!
+
+    let bob_new_det = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer).unwrap();
+    assert_ne!(
+        bob_new_det.sig_keys.to_public_vec(),
+        random_pk,
+        "sanity check: legacy random key must differ from new deterministic key"
+    );
+    let (gi_l1, tree_l1) = alice_leg
+        .export_group_info_and_tree_bytes(&alice_leg_grp)
+        .unwrap();
+    let leg_err = bob_new_det
+        .stage_external_commit_bytes(&gi_l1, Some(&tree_l1), resolve)
+        .err()
+        .expect("legacy different-key leaf must fail closed with clear CryptoError (no panic)")
+        .to_string();
+    assert!(
+        leg_err.contains("different legacy MLS signature key"),
+        "expected actionable legacy-key error message, got: {leg_err}"
+    );
+}

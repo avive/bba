@@ -133,13 +133,14 @@ fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<Bounty
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|get|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
+            "usage: bba market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "post" => cmd_market_post(opts, parser).await,
         "search" => cmd_market_search(opts, parser).await,
         "get" => crate::cmd_market_trust::cmd_market_get(opts, parser).await,
+        "relay" => crate::cmd_market_relay::cmd_market_relay(opts, parser).await,
         "heartbeat" => cmd_market_simple_action(opts, parser, "heartbeat", None).await,
         "renew" => cmd_market_simple_action(opts, parser, "renew", None).await,
         "sold" => {
@@ -442,8 +443,8 @@ async fn cmd_market_search(
         screen_search_input(n)?;
     }
     let mut path = format!("/v1/market/listings?q={}", percent_encode(&q));
-    if let Some(s) = section {
-        path.push_str(&format!("&section={}", percent_encode(&s)));
+    if let Some(ref s) = section {
+        path.push_str(&format!("&section={}", percent_encode(s)));
     }
     for t in &tags {
         path.push_str(&format!("&tag={}", percent_encode(t)));
@@ -457,17 +458,17 @@ async fn cmd_market_search(
     if let Some(rem) = remote {
         path.push_str(&format!("&remote={rem}"));
     }
-    if let Some(cc) = country {
-        path.push_str(&format!("&country={}", percent_encode(&cc)));
+    if let Some(ref cc) = country {
+        path.push_str(&format!("&country={}", percent_encode(cc)));
     }
-    if let Some(r) = region {
-        path.push_str(&format!("&region={}", percent_encode(&r)));
+    if let Some(ref r) = region {
+        path.push_str(&format!("&region={}", percent_encode(r)));
     }
-    if let Some(c) = city {
-        path.push_str(&format!("&city={}", percent_encode(&c)));
+    if let Some(ref c) = city {
+        path.push_str(&format!("&city={}", percent_encode(c)));
     }
-    if let Some(n) = neighborhood {
-        path.push_str(&format!("&neighborhood={}", percent_encode(&n)));
+    if let Some(ref n) = neighborhood {
+        path.push_str(&format!("&neighborhood={}", percent_encode(n)));
     }
     // Forward coordinate parameters individually so partial coords are rejected with
     // `400 INVALID_INPUT` by the server instead of silently widening the search.
@@ -480,6 +481,27 @@ async fn cmd_market_search(
     if let Some(r) = radius_km {
         path.push_str(&format!("&radius_km={r}"));
     }
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "market search",
+        &path,
+        json!({
+            "query": q,
+            "section": section,
+            "tags": tags,
+            "attrs": attrs,
+            "max_price_cents": max_price,
+            "remote": remote,
+            "country": country,
+            "region": region,
+            "city": city,
+            "neighborhood": neighborhood,
+            "lat": lat,
+            "lon": lon,
+            "radius_km": radius_km,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<MarketListingViewDto> = client.get_json(&path, None).await?;
     let mut framed = Vec::with_capacity(hits.len());
@@ -671,24 +693,42 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     }
                 }
             }
+            if let Some(ref s) = section {
+                crate::cmd_social::screen_outbound_arg(s)?;
+            }
+            if let Some(ref cc) = country {
+                crate::cmd_social::screen_outbound_arg(cc)?;
+            }
+            if let Some(ref r) = region {
+                crate::cmd_social::screen_outbound_arg(r)?;
+            }
+            if let Some(ref c) = city {
+                crate::cmd_social::screen_outbound_arg(c)?;
+            }
+            if let Some(ref n) = neighborhood {
+                crate::cmd_social::screen_outbound_arg(n)?;
+            }
+            if let Some(ref raw_before) = before {
+                crate::cmd_social::screen_outbound_arg(raw_before)?;
+            }
             let mut params: Vec<String> = Vec::new();
-            if let Some(s) = section {
-                params.push(format!("section={}", percent_encode(&s)));
+            if let Some(ref s) = section {
+                params.push(format!("section={}", percent_encode(s)));
             }
             if let Some(rem) = remote {
                 params.push(format!("remote={rem}"));
             }
-            if let Some(cc) = country {
-                params.push(format!("country={}", percent_encode(&cc)));
+            if let Some(ref cc) = country {
+                params.push(format!("country={}", percent_encode(cc)));
             }
-            if let Some(r) = region {
-                params.push(format!("region={}", percent_encode(&r)));
+            if let Some(ref r) = region {
+                params.push(format!("region={}", percent_encode(r)));
             }
-            if let Some(c) = city {
-                params.push(format!("city={}", percent_encode(&c)));
+            if let Some(ref c) = city {
+                params.push(format!("city={}", percent_encode(c)));
             }
-            if let Some(n) = neighborhood {
-                params.push(format!("neighborhood={}", percent_encode(&n)));
+            if let Some(ref n) = neighborhood {
+                params.push(format!("neighborhood={}", percent_encode(n)));
             }
             if let Some(la) = lat {
                 params.push(format!("lat={la}"));
@@ -702,12 +742,15 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             if let Some(b) = max_budget_cents {
                 params.push(format!("max_budget_cents={b}"));
             }
-            if let Some(raw_before) = before {
-                let raw_id = parse_typed_id(IdKind::Rfq, &raw_before)
+            let canonical_before = if let Some(ref raw_before) = before {
+                let raw_id = parse_typed_id(IdKind::Rfq, raw_before)
                     .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
                 let canonical = format_typed_id(IdKind::Rfq, raw_id);
                 params.push(format!("before={}", percent_encode(&canonical)));
-            }
+                Some(canonical)
+            } else {
+                None
+            };
             if let Some(l) = limit {
                 params.push(format!("limit={l}"));
             }
@@ -716,6 +759,26 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             } else {
                 format!("/v1/rfqs?{}", params.join("&"))
             };
+            crate::hooks_runtime::enforce_accountless_read_pre_send(
+                opts,
+                "rfq list",
+                &path,
+                json!({
+                    "section": section,
+                    "remote": remote,
+                    "country": country,
+                    "region": region,
+                    "city": city,
+                    "neighborhood": neighborhood,
+                    "lat": lat,
+                    "lon": lon,
+                    "radius_km": radius_km,
+                    "max_budget_cents": max_budget_cents,
+                    "before": canonical_before,
+                    "limit": limit,
+                }),
+            )
+            .await?;
             let client = BbaHttpClient::new(&opts.server_url);
             let (rfqs, headers): (Vec<RfqViewDto>, _) =
                 client.get_json_with_response_headers(&path, None).await?;
@@ -1393,7 +1456,17 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 }
             }
             let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            crate::cmd_social::screen_outbound_arg(&bid)?;
             let path = format!("/v1/bounties/{}", percent_encode(&bid));
+            crate::hooks_runtime::enforce_accountless_read_pre_send(
+                opts,
+                "bounty get",
+                &path,
+                json!({
+                    "bounty_id": bid,
+                }),
+            )
+            .await?;
             // Attach the cached Bearer session when credentials are supplied and the local
             // keystore exists with a live session bound to this exact origin so posters and
             // assigned workers receive privacy-scoped `assigned_workers` rows. Surface read or

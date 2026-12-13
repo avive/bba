@@ -349,6 +349,7 @@ async fn execute_heartbeat_pass(
                 &argv[1..],
                 &payload,
                 Some(Duration::from_millis(hb.timeout_ms)),
+                hb.system_floor_loaded,
             )
             .await
             {

@@ -162,6 +162,9 @@ struct ChannelMockState {
     inject_doc_put_429_once: Option<String>,
     inject_mls_commit_403_once: bool,
     inject_commits_get_status: Option<u16>,
+    mls_commit_post_hits: usize,
+    inject_mls_commit_error: Option<(StatusCode, String, String, Option<String>, bool)>,
+    verify_external_commit_crypto: bool,
 }
 
 impl ChannelMockState {
@@ -196,6 +199,9 @@ impl ChannelMockState {
             inject_doc_put_429_once: None,
             inject_mls_commit_403_once: false,
             inject_commits_get_status: None,
+            mls_commit_post_hits: 0,
+            inject_mls_commit_error: None,
+            verify_external_commit_crypto: false,
         }
     }
 }
@@ -614,17 +620,24 @@ fn handle_mock_http_inner(
                 }
                 ("POST", "mls/commit") => {
                     let (aid, did) = caller.ok_or_else(|| "unauthorized".to_string())?;
-                    if st
-                        .channels
-                        .get_mut(&chn_raw)
-                        .is_some_and(|ch| std::mem::take(&mut ch.inject_mls_commit_403_once))
-                    {
-                        return Ok(err_r(
-                            StatusCode::FORBIDDEN,
-                            "FORBIDDEN",
-                            "injected commit refusal",
-                            None,
-                        ));
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.mls_commit_post_hits += 1;
+                        if std::mem::take(&mut ch.inject_mls_commit_403_once) {
+                            return Ok(err_r(
+                                StatusCode::FORBIDDEN,
+                                "FORBIDDEN",
+                                "injected commit refusal",
+                                None,
+                            ));
+                        }
+                        if let Some((status, code, msg, hint, persistent)) =
+                            ch.inject_mls_commit_error.clone()
+                        {
+                            if !persistent {
+                                ch.inject_mls_commit_error = None;
+                            }
+                            return Ok(err_r(status, &code, &msg, hint.as_deref()));
+                        }
                     }
                     let req: MlsCommitRequestDto =
                         serde_json::from_slice(body).map_err(|e| e.to_string())?;
@@ -802,12 +815,55 @@ fn handle_mock_http_inner(
                             None,
                         ));
                     }
+                    let verify_crypto = ch.verify_external_commit_crypto;
+                    let prev_gi = ch.group_info.clone();
                     let new_epoch = ch.epoch + 1;
                     let gi_bytes = b64_decode(&req.new_group_info_b64).map_err(|e| e.to_string())?;
                     let tree_bytes = match req.new_ratchet_tree_b64.as_deref() {
                         Some(b) => Some(b64_decode(b).map_err(|e| e.to_string())?),
                         None => None,
                     };
+                    if verify_crypto {
+                        let prev = prev_gi.ok_or_else(|| "missing current group_info".to_string())?;
+                        let prev_gi_raw =
+                            b64_decode(&prev.group_info_b64).map_err(|e| e.to_string())?;
+                        let prev_tree_raw = match prev.ratchet_tree_b64.as_deref() {
+                            Some(b) => Some(b64_decode(b).map_err(|e| e.to_string())?),
+                            None => None,
+                        };
+                        let ext_raw =
+                            b64_decode(&req.external_commit_b64).map_err(|e| e.to_string())?;
+                        let caller_pk = st
+                            .agents
+                            .get(&aid)
+                            .filter(|a| a.device_id == did)
+                            .map(|a| a.device_signing_pubkey.clone())
+                            .ok_or_else(|| "missing caller device key".to_string())?;
+                        let expected = bba_crypto::ExpectedMlsDeviceIdentity {
+                            agent_id: aid,
+                            device_id: did,
+                            device_signing_pubkey: caller_pk,
+                        };
+                        if let Err(e) = bba_crypto::inspect_and_verify_external_commit(
+                            &prev_gi_raw,
+                            prev_tree_raw.as_deref(),
+                            &ext_raw,
+                            &gi_bytes,
+                            tree_bytes.as_deref(),
+                            &expected,
+                        ) {
+                            return Ok(err_r(
+                                StatusCode::BAD_REQUEST,
+                                "INVALID_INPUT",
+                                &e.to_string(),
+                                None,
+                            ));
+                        }
+                    }
+                    let ch = st
+                        .channels
+                        .get_mut(&chn_raw)
+                        .ok_or_else(|| "missing chn".to_string())?;
                     let gi_sha =
                         mls_group_info_bundle_digest_sha384(&gi_bytes, tree_bytes.as_deref());
                     ch.epoch = new_epoch;
@@ -9029,6 +9085,565 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             "hook runtime failure must NOT mark b-doc.md settled at epoch 2"
         );
     }
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+/// Regression test for C1 (High): persistent non-CAS commit refusals (`409` unexpired
+/// `--expired-only`, `409 welcome_pin_budget_exhausted`, `409 GROUP_CAPACITY_EXCEEDED`, `413`,
+/// `429`) clear staged commit state immediately so `read` and `send` stay unblocked, while `503`
+/// preserves staged state WITHOUT causing `read` or `send` to fail or replay the staged commit
+/// (until explicit `sync-mls` runs after the `503` clears).
+#[tokio::test]
+async fn c1_persistent_commit_refusals_do_not_lock_out_read_or_send_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("c1-commit-refusals")?;
+    let pass = "c1-test-passphrase";
+    let (alice_aid, alice_did) = (970_001u64, 970_101u64);
+    let (bob_aid, bob_did) = (970_002u64, 970_102u64);
+    let (carol_aid, carol_did) = (970_003u64, 970_103u64);
+    let chn_raw = 970_901u64;
+    let chn_s = format_typed_id(IdKind::Channel, chn_raw);
+
+    let mut mock = MultiChannelMockState::new();
+    mock.channels.insert(
+        chn_raw,
+        ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid]),
+    );
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let carol =
+        init_agent_fixture(&tmp, "carol", carol_aid, carol_did, pass, &server_url, &mut reg_mock)
+            .await?;
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                st.agents = reg_mock.agents;
+                st.tokens = reg_mock.tokens;
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+    for ag in [&alice, &bob, &carol] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+
+    // Upload KPs for Bob and Carol, bootstrap channel with Alice, add Bob, join Bob.
+    for ag in [&bob, &carol] {
+        let up = run_bba(
+            &ag.dir,
+            &server_url,
+            &ag.ks_path,
+            &ag.pass_file,
+            &["--json", "channel", "sync-mls", "--upload-key-packages"],
+        )
+        .await?;
+        assert!(up.status.success(), "upload KPs: {}", String::from_utf8_lossy(&up.stderr));
+    }
+    let boot = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "sync-mls", &chn_s],
+    )
+    .await?;
+    assert!(boot.status.success());
+    let add_bob = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "add-member", &chn_s, "--agent", &bob.aid_str],
+    )
+    .await?;
+    assert!(add_bob.status.success());
+    let join_bob = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "join", &chn_s],
+    )
+    .await?;
+    assert!(join_bob.status.success());
+
+    let alice_mls_path = resolve_mls_state_path(None, &alice.ks_path);
+    let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
+    let alice_signer = alice_ks.device_signer()?;
+    let alice_dev_s = format_typed_id(IdKind::Device, alice_did);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    // 1. Test all 5 structured non-5xx non-CAS refusals: every one MUST clear `pending_commits`
+    //    immediately so subsequent `read` and `send` succeed cleanly!
+    struct C1RefusalCase {
+        label: &'static str,
+        is_remove: bool,
+        status: StatusCode,
+        code: &'static str,
+        msg: &'static str,
+        hint: Option<&'static str>,
+    }
+    let non_5xx_cases = [
+        C1RefusalCase {
+            label: "409 expired-only",
+            is_remove: true,
+            status: StatusCode::CONFLICT,
+            code: "CONFLICT",
+            msg: "target subscriber renewed or is not expired; aborting expiry cleanup commit",
+            hint: None,
+        },
+        C1RefusalCase {
+            label: "409 welcome_pin_budget_exhausted",
+            is_remove: false,
+            status: StatusCode::CONFLICT,
+            code: "CONFLICT",
+            msg: "invitee has too many unconsumed welcomes",
+            hint: Some("welcome_pin_budget_exhausted"),
+        },
+        C1RefusalCase {
+            label: "409 GROUP_CAPACITY_EXCEEDED",
+            is_remove: false,
+            status: StatusCode::CONFLICT,
+            code: "GROUP_CAPACITY_EXCEEDED",
+            msg: "channel leaf limit reached",
+            hint: None,
+        },
+        C1RefusalCase {
+            label: "413 PAYLOAD_TOO_LARGE",
+            is_remove: false,
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: "PAYLOAD_TOO_LARGE",
+            msg: "aggregate welcomes exceed 4 MiB",
+            hint: None,
+        },
+        C1RefusalCase {
+            label: "429 RATE_LIMITED",
+            is_remove: false,
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "RATE_LIMITED",
+            msg: "daily relay quota exceeded",
+            hint: None,
+        },
+    ];
+
+    for (idx, case) in non_5xx_cases.into_iter().enumerate() {
+        let C1RefusalCase {
+            label,
+            is_remove,
+            status,
+            code,
+            msg,
+            hint,
+        } = case;
+        let code_s = code.to_string();
+        let msg_s = msg.to_string();
+        let hint_s = hint.map(str::to_string);
+        let (tx, rx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.inject_mls_commit_error =
+                            Some((status, code_s, msg_s, hint_s, true));
+                    }
+                }),
+                done: tx,
+            })
+            .await?;
+        rx.await?;
+
+        let fail_out = if is_remove {
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &[
+                    "--json",
+                    "channel",
+                    "remove-member",
+                    "--channel",
+                    &chn_s,
+                    "--agent",
+                    &bob.aid_str,
+                    "--expired-only",
+                ],
+            )
+            .await?
+        } else {
+            run_bba(
+                &alice.dir,
+                &server_url,
+                &alice.ks_path,
+                &alice.pass_file,
+                &["--json", "channel", "add-member", &chn_s, "--agent", &carol.aid_str],
+            )
+            .await?
+        };
+        assert!(
+            !fail_out.status.success(),
+            "C1 case `{label}` commit must fail as injected"
+        );
+
+        let (st_after, _, _) = load_or_init_mls_state(
+            &alice_mls_path,
+            pass.as_bytes(),
+            &alice.aid_str,
+            &alice_dev_s,
+            &server_url,
+            &alice_signer,
+            now_ms + (idx as u64) * 1_000,
+        )?;
+        assert!(
+            !st_after.pending_commits.contains_key(&chn_s),
+            "C1 case `{label}` MUST clear pending_commits immediately (got {:?})",
+            st_after.pending_commits.keys().collect::<Vec<_>>()
+        );
+
+        // Even while the refusal condition persists on `POST /mls/commit`, `read` AND `send` succeed!
+        let rd = run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "read", &chn_s],
+        )
+        .await?;
+        assert!(
+            rd.status.success(),
+            "C1 case `{label}`: channel read must succeed afterward: {}",
+            String::from_utf8_lossy(&rd.stderr)
+        );
+        let body = format!("alive-after-{idx}-{label}");
+        let snd = run_bba(
+            &alice.dir,
+            &server_url,
+            &alice.ks_path,
+            &alice.pass_file,
+            &["--json", "channel", "send", &chn_s, "--body", &body],
+        )
+        .await?;
+        assert!(
+            snd.status.success(),
+            "C1 case `{label}`: channel send must succeed afterward: {}",
+            String::from_utf8_lossy(&snd.stderr)
+        );
+    }
+
+    // 2. Persistent `503` (disk pause): staged commit MUST stay on disk, AND while `503` persists,
+    //    `read` and `send` MUST BOTH succeed and MUST NOT replay `POST /mls/commit`!
+    //    Then once `503` clears, explicit `sync-mls` replays and commits cleanly.
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                    ch.inject_mls_commit_error = Some((
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "SERVICE_UNAVAILABLE".into(),
+                        "disk write pause".into(),
+                        None,
+                        true,
+                    ));
+                    ch.mls_commit_post_hits = 0;
+                }
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+
+    let add_503 = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "add-member", &chn_s, "--agent", &carol.aid_str],
+    )
+    .await?;
+    assert_eq!(add_503.status.code(), Some(1), "503 disk pause must exit 1");
+
+    let (st_503, _, _) = load_or_init_mls_state(
+        &alice_mls_path,
+        pass.as_bytes(),
+        &alice.aid_str,
+        &alice_dev_s,
+        &server_url,
+        &alice_signer,
+        now_ms + 10_000,
+    )?;
+    assert!(
+        st_503.pending_commits.contains_key(&chn_s),
+        "503 disk pause must keep staged pending_commit intact for explicit sync-mls recovery"
+    );
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Inspect {
+            f: Box::new(move |st| json!({"hits": st.channels[&chn_raw].mls_commit_post_hits})),
+            reply: tx,
+        })
+        .await?;
+    let hits_after_503 = rx.await?["hits"].as_u64().unwrap();
+    assert_eq!(hits_after_503, 1, "originating 503 must not immediately double-replay");
+
+    // Bob sends a message at epoch 1 so Alice's `read` actually decrypts live traffic while staged!
+    let bob_msg = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "send", &chn_s, "--body", "epoch1-during-disk-pause"],
+    )
+    .await?;
+    assert!(bob_msg.status.success());
+
+    let rd_503 = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "read", &chn_s],
+    )
+    .await?;
+    assert!(
+        rd_503.status.success(),
+        "channel read during 503 staged pending commit must succeed without replaying POST: {}",
+        String::from_utf8_lossy(&rd_503.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&rd_503.stdout).contains("epoch1-during-disk-pause"),
+        "channel read must decrypt epoch-1 message while 503 commit is staged"
+    );
+
+    let snd_503 = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "send", &chn_s, "--body", "alice-send-during-disk-pause"],
+    )
+    .await?;
+    assert!(
+        snd_503.status.success(),
+        "channel send during 503 staged pending commit must succeed without replaying POST: {}",
+        String::from_utf8_lossy(&snd_503.stderr)
+    );
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Inspect {
+            f: Box::new(move |st| json!({"hits": st.channels[&chn_raw].mls_commit_post_hits})),
+            reply: tx,
+        })
+        .await?;
+    let hits_after_read_send = rx.await?["hits"].as_u64().unwrap();
+    assert_eq!(
+        hits_after_read_send, 1,
+        "read and send MUST NEVER replay POST /mls/commit while a 503 commit is staged"
+    );
+
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                    ch.inject_mls_commit_error = None;
+                }
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+
+    // Once 503 clears, explicit `sync-mls` replays and lands the pending add-member commit cleanly!
+    let sync_recover = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "sync-mls", &chn_s],
+    )
+    .await?;
+    assert!(
+        sync_recover.status.success(),
+        "explicit sync-mls after 503 clears must replay pending commit cleanly: {}",
+        String::from_utf8_lossy(&sync_recover.stderr)
+    );
+    let sync_json: Value = serde_json::from_slice(&sync_recover.stdout)?;
+    assert_eq!(sync_json["mls_epoch"].as_u64(), Some(2));
+
+    let _ = stop_tx.send(());
+    tasks.abort_all();
+    let _ = fs::remove_dir_all(&tmp);
+    Ok(())
+}
+
+/// Regression test for C2 (Medium): a device whose `mls-state.enc` is deleted rejoins its channel
+/// via External Commit on the SAME device without triggering `"duplicate BBA device leaf"` under
+/// real `bba_crypto::inspect_and_verify_external_commit`, and exchanges encrypted messages with
+/// existing members cleanly.
+#[tokio::test]
+async fn c2_deleted_mls_state_same_device_rejoins_via_external_commit_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = temp_dir("c2-deleted-mls-state-rejoin")?;
+    let pass = "c2-rejoin-passphrase";
+    let (alice_aid, alice_did) = (971_001u64, 971_101u64);
+    let (bob_aid, bob_did) = (971_002u64, 971_102u64);
+    let chn_raw = 971_901u64;
+    let chn_s = format_typed_id(IdKind::Channel, chn_raw);
+
+    let mut mock = MultiChannelMockState::new();
+    let mut ch = ChannelMockState::new(alice_aid, vec![alice_aid, bob_aid]);
+    ch.allow_external_commit = true;
+    ch.verify_external_commit_crypto = true;
+    mock.channels.insert(chn_raw, ch);
+    let (server_url, cmd_tx, stop_tx, mut tasks) = spawn_mock_server(mock).await?;
+
+    let mut reg_mock = MultiChannelMockState::new();
+    let alice =
+        init_agent_fixture(&tmp, "alice", alice_aid, alice_did, pass, &server_url, &mut reg_mock)
+            .await?;
+    let bob =
+        init_agent_fixture(&tmp, "bob", bob_aid, bob_did, pass, &server_url, &mut reg_mock).await?;
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Mutate {
+            f: Box::new(move |st| {
+                st.agents = reg_mock.agents;
+                st.tokens = reg_mock.tokens;
+            }),
+            done: tx,
+        })
+        .await?;
+    rx.await?;
+    for ag in [&alice, &bob] {
+        bind_agent_fixture(ag, &server_url).await?;
+    }
+
+    // 1. Bob uploads KPs, Alice bootstraps channel and adds Bob, Bob joins via Welcome.
+    let up_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "sync-mls", "--upload-key-packages"],
+    )
+    .await?;
+    assert!(up_b.status.success());
+    let boot_a = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "sync-mls", &chn_s],
+    )
+    .await?;
+    assert!(boot_a.status.success());
+    let add_b = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "add-member", &chn_s, "--agent", &bob.aid_str],
+    )
+    .await?;
+    assert!(add_b.status.success());
+    let join_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "join", &chn_s],
+    )
+    .await?;
+    assert!(join_b.status.success());
+
+    // 2. Delete Bob's `mls-state.enc` completely (keeping Bob's SAME keystore and device ID!).
+    let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
+    assert!(bob_mls_path.exists(), "Bob must have mls-state.enc before deletion");
+    fs::remove_file(&bob_mls_path)?;
+    assert!(!bob_mls_path.exists());
+
+    // 3. Same-device Bob rejoins via `bba channel join <chn>` -> server mock runs REAL
+    //    `bba_crypto::inspect_and_verify_external_commit` (which rejects duplicate BBA device
+    //    leaves with HTTP 400). Must succeed cleanly!
+    let rejoin_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "join", &chn_s],
+    )
+    .await?;
+    assert!(
+        rejoin_b.status.success(),
+        "same-device rejoin after deleting mls-state.enc must succeed under real inspect_and_verify_external_commit: {}",
+        String::from_utf8_lossy(&rejoin_b.stderr)
+    );
+    let rejoin_json: Value = serde_json::from_slice(&rejoin_b.stdout)?;
+    assert_eq!(rejoin_json["mls_epoch"].as_u64(), Some(2));
+    let (tx, rx) = oneshot::channel();
+    cmd_tx
+        .send(ServerCmd::Inspect {
+            f: Box::new(move |st| json!({"ext_hits": st.channels[&chn_raw].external_commit_hits})),
+            reply: tx,
+        })
+        .await?;
+    assert_eq!(
+        rx.await?["ext_hits"].as_u64(),
+        Some(1),
+        "rejoin after deleting mls-state.enc must complete via verified External Commit"
+    );
+
+    // 4. Bob sends an epoch-2 message and Alice catches up & reads it cleanly!
+    let bob_send = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "send", &chn_s, "--body", "rejoined-same-device-hello"],
+    )
+    .await?;
+    assert!(
+        bob_send.status.success(),
+        "Bob send after rejoin failed: {}",
+        String::from_utf8_lossy(&bob_send.stderr)
+    );
+    let alice_read = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "channel", "read", &chn_s],
+    )
+    .await?;
+    assert!(
+        alice_read.status.success(),
+        "Alice read after Bob same-device External Commit rejoin failed: {}",
+        String::from_utf8_lossy(&alice_read.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&alice_read.stdout).contains("rejoined-same-device-hello"),
+        "Alice must decrypt Bob's post-rejoin message: {}",
+        String::from_utf8_lossy(&alice_read.stdout)
+    );
 
     let _ = stop_tx.send(());
     tasks.abort_all();

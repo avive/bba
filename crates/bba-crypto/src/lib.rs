@@ -42,6 +42,7 @@ pub use tls::*;
 use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use aws_lc_rs::digest::{self, SHA384};
+use aws_lc_rs::hkdf;
 use aws_lc_rs::hmac;
 use aws_lc_rs::signature::{
     KeyPair as _, ML_DSA_87, ML_DSA_87_SIGNING, PqdsaKeyPair, UnparsedPublicKey,
@@ -1276,8 +1277,45 @@ impl MlsAgentClient {
         })
     }
 
+    /// Derive a deterministic domain-separated ML-DSA-87 MLS leaf signature keypair from a
+    /// device's persistent signing seed and `(agent_id, device_id)` via HKDF-SHA-384 so that
+    /// recreating a lost `~/.bba/mls-state.enc` on the same device reuses the exact same MLS
+    /// signature key and OpenMLS automatically emits the RFC 9420 self-Remove on External Commit.
+    fn derive_bound_mls_sig_keys(
+        agent_id: u64,
+        device_id: u64,
+        device_signer: &RootIdentity,
+    ) -> Result<SignatureKeyPair, CryptoError> {
+        let salt = hkdf::Salt::new(hkdf::HKDF_SHA384, b"bba-mls-leaf-sig-v1");
+        let prk = salt.extract(device_signer.seed());
+        let mut info = [0u8; 16];
+        info[..8].copy_from_slice(&agent_id.to_be_bytes());
+        info[8..].copy_from_slice(&device_id.to_be_bytes());
+        let info_slices = [info.as_slice()];
+        let okm = prk
+            .expand(&info_slices, hkdf::HKDF_SHA384)
+            .map_err(|_| CryptoError::Mls("HKDF-SHA-384 MLS leaf seed expansion failed".into()))?;
+        let mut full = Zeroizing::new([0u8; 48]);
+        okm.fill(&mut *full)
+            .map_err(|_| CryptoError::Mls("HKDF-SHA-384 MLS leaf seed fill failed".into()))?;
+        let mut seed = Zeroizing::new([0u8; ML_DSA_87_SEED_BYTES]);
+        seed.copy_from_slice(&full[..ML_DSA_87_SEED_BYTES]);
+        let derived = RootIdentity::from_seed(*seed)?;
+        let mls_pk = derived.public_key_bytes().to_vec();
+        Ok(SignatureKeyPair::from_raw(
+            BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
+            seed.to_vec(),
+            mls_pk,
+        ))
+    }
+
     /// Create a PQ-MLS participant whose `BasicCredential` is cryptographically bound to a BBA
     /// `(agent_id, device_id)` via `device_signer` so peers can verify leaf authenticity.
+    ///
+    /// The MLS leaf ML-DSA-87 signature key is derived deterministically from `device_signer`'s
+    /// seed and `(agent_id, device_id)` via HKDF-SHA-384 so recreating a lost `mls-state.enc`
+    /// on the same device produces the same MLS leaf signature key for clean External Commit
+    /// self-resync.
     pub fn new_bound(
         agent_id: u64,
         device_id: u64,
@@ -1285,11 +1323,7 @@ impl MlsAgentClient {
     ) -> Result<Self, CryptoError> {
         let root = RootIdentity::from_seed(*device_signer.seed())?;
         let provider = BbaMlsProvider::new()?;
-        let sig_keys = SignatureKeyPair::generate(
-            provider.crypto(),
-            BBA_PQ_MLS_CIPHERSUITE.signature_algorithm(),
-        )
-        .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;
+        let sig_keys = Self::derive_bound_mls_sig_keys(agent_id, device_id, device_signer)?;
         sig_keys
             .store(provider.storage())
             .map_err(|e| CryptoError::Mls(format!("{e:?}")))?;

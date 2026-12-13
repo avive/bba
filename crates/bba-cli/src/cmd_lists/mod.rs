@@ -275,6 +275,13 @@ async fn optional_authed_get_json<T: serde::de::DeserializeOwned>(
             }
         }
     }
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "social list",
+        path,
+        json!({}),
+    )
+    .await?;
     let resp = client.get_json(path, None).await?;
     Ok((resp, None))
 }

@@ -1,11 +1,15 @@
 //! Safe local callback hook runner for `bba watch` and owner guardrails.
 //!
 //! Enforces every client-side defensive subprocess invariant:
-//! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, pins
-//!    `HOME` strictly to the OS passwd home directory (failing closed if OS lookup fails and never
-//!    forwarding ambient `PATH`, `HOME`, or `SHELL`), and forwards only minimal locale/terminal
-//!    variables (`LANG`, `LC_*`, `TMPDIR`, `TERM`, `TZ`, `USER`), never forwarding any `BBA_*`
-//!    variable (such as `BBA_PASSPHRASE`) or ambient credentials.
+//! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix), pins `cwd` to `/` on Unix, sets
+//!    `PYTHONNOUSERSITE=1`, isolates `HOME` to `/var/empty` (when verified root-owned and
+//!    non-writable) or `/` whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is
+//!    loaded so agent-writable dotfiles (`usercustomize.py`, `~/.zshenv`, `~/.jq`, `~/.curlrc`)
+//!    cannot hijack system-floor hooks, otherwise pins `HOME` strictly to the OS passwd home
+//!    directory (failing closed if OS lookup fails and never forwarding ambient `PATH`, `HOME`,
+//!    or `SHELL`), and forwards only minimal locale/terminal variables (`LANG`, `LC_*`, `TMPDIR`,
+//!    `TERM`, `TZ`, `USER`), never forwarding any `BBA_*` variable (such as `BBA_PASSPHRASE`) or
+//!    ambient credentials.
 //! 2. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 3. Isolates the hook in its own OS process group on Unix and enforces bounded execution
 //!    timeout and output size caps, killing the entire process group so neither the hook nor
@@ -34,14 +38,33 @@ fn is_allowed_hook_env_key(key: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn safe_kill_binary() -> &'static str {
+fn safe_kill_binary() -> Option<&'static str> {
     if std::path::Path::new("/bin/kill").is_file() {
-        "/bin/kill"
+        Some("/bin/kill")
     } else if std::path::Path::new("/usr/bin/kill").is_file() {
-        "/usr/bin/kill"
+        Some("/usr/bin/kill")
     } else {
-        "kill"
+        None
     }
+}
+
+/// Return a root-owned, non-agent-writable empty directory (`/var/empty` when present and verified
+/// root-owned with `mode & 0o022 == 0`, otherwise `/`) for `HOME` when executing hooks under an
+/// active root-owned system floor so agent-writable user dotfiles (`usercustomize.py`, `~/.zshenv`,
+/// `~/.jq`, `~/.curlrc`) cannot hijack system-floor hook interpreters.
+#[cfg(unix)]
+fn isolated_system_floor_home() -> std::path::PathBuf {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let var_empty = std::path::Path::new("/var/empty");
+    if let Ok(meta) = std::fs::symlink_metadata(var_empty)
+        && meta.file_type().is_dir()
+        && !meta.file_type().is_symlink()
+        && meta.uid() == 0
+        && (meta.permissions().mode() & 0o022) == 0
+    {
+        return var_empty.to_path_buf();
+    }
+    std::path::PathBuf::from("/")
 }
 
 /// RAII guard ensuring that if a hook future is cancelled (e.g., during `bba watch` shutdown),
@@ -75,8 +98,10 @@ impl ProcessGroupGuard {
 impl Drop for ProcessGroupGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if let Some(pid) = self.pgid.take() {
-            let _ = std::process::Command::new(safe_kill_binary())
+        if let Some(pid) = self.pgid.take()
+            && let Some(kill_bin) = safe_kill_binary()
+        {
+            let _ = std::process::Command::new(kill_bin)
                 .args(["-KILL", &format!("-{pid}")])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -90,8 +115,10 @@ impl Drop for ProcessGroupGuard {
 /// hooks cannot leave background grandchildren holding stdout pipes open.
 async fn terminate_hook_process_group(child: &mut tokio::process::Child) {
     #[cfg(unix)]
-    if let Some(pid) = child.id() {
-        let _ = Command::new(safe_kill_binary())
+    if let Some(pid) = child.id()
+        && let Some(kill_bin) = safe_kill_binary()
+    {
+        let _ = Command::new(kill_bin)
             .args(["-KILL", &format!("-{pid}")])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -123,6 +150,7 @@ pub(crate) async fn run_json_hook_command(
     args: &[String],
     payload: &Value,
     timeout: Option<Duration>,
+    system_floor_loaded: bool,
 ) -> Result<HookCommandOutput, String> {
     let payload_bytes =
         serde_json::to_vec(payload).map_err(|e| format!("encode hook payload: {e}"))?;
@@ -156,16 +184,36 @@ pub(crate) async fn run_json_hook_command(
     #[cfg(unix)]
     {
         cmd.env("PATH", SAFE_HOOK_PATH);
+        // Disable Python user site-packages (`~/.local/lib/.../usercustomize.py` /
+        // `~/Library/Python/.../usercustomize.py`) so agent-writable site-packages can never
+        // hijack Python-based guardrail hooks.
+        cmd.env("PYTHONNOUSERSITE", "1");
     }
     #[cfg(not(unix))]
     if let Some(path_val) = std::env::var_os("PATH") {
         cmd.env("PATH", path_val);
     }
+    #[cfg(unix)]
+    let child_home = if system_floor_loaded
+        || crate::hooks_config::has_valid_root_owned_system_floor()
+    {
+        // When a root-owned system floor is loaded, hook children MUST NOT receive the user's
+        // writable passwd home directory (where an agent could plant `usercustomize.py`,
+        // `~/.zshenv`, `~/.jq`, or `~/.curlrc`).
+        isolated_system_floor_home()
+    } else {
+        match crate::hooks_config::os_passwd_home_dir_strict() {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(format!(
+                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
+                ));
+            }
+        }
+    };
+    #[cfg(not(unix))]
     let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
         Ok(p) => p,
-        Err(_) if crate::hooks_config::has_valid_root_owned_system_floor() => {
-            std::path::PathBuf::from("/")
-        }
         Err(e) => {
             return Err(format!(
                 "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"

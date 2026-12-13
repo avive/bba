@@ -411,11 +411,21 @@ async fn cmd_channel_directory(
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let client = BbaHttpClient::new(&opts.server_url);
     let mut path = format!("/v1/channels/{}/directory", percent_encode(&channel));
     if mode == "facts_only" {
         path.push_str("?mode=facts_only");
     }
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "channel directory",
+        &path,
+        json!({
+            "channel_id": channel,
+            "mode": mode,
+        }),
+    )
+    .await?;
+    let client = BbaHttpClient::new(&opts.server_url);
     let card: ChannelDirectoryCardDto = client.get_json(&path, None).await?;
     if mode == "facts_only" {
         validate_facts_only_directory_card(&card)?;

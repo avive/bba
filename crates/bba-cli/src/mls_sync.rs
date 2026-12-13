@@ -157,6 +157,45 @@ pub(crate) enum CommitCatchUpMode {
     MergeAll,
 }
 
+/// Controls how [`MlsSession::reconcile_pending_commit_with_mode`] handles a staged local MLS
+/// commit when `GET /v1/channels/{id}/mls/commits` shows no entry at `target_epoch` yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PendingCommitReconcileMode {
+    /// Observe-only commit-log reconciliation: promotes our commit if `target_epoch` already holds
+    /// it, clears staged state if a rival commit or pruned history won `target_epoch`, and leaves
+    /// undecided staged state untouched without ever replaying `POST /v1/channels/{id}/mls/commit`.
+    ObserveOnly,
+    /// Explicit recovery reconciliation: when `target_epoch` is still empty on the server, replays
+    /// the persisted staged commit via `POST /v1/channels/{id}/mls/commit` and clears it on any
+    /// definitive structured non-5xx refusal without a CAS `actual=` hint.
+    ReplayIfUndecided,
+}
+
+/// Return `true` when `err` is a structured server `409 CONFLICT` epoch-CAS mismatch carrying an
+/// `actual=<epoch>` hint from `POST /v1/channels/{id}/mls/commit`.
+pub(crate) fn is_commit_cas_conflict(err: &CliError) -> bool {
+    err.parsed_from_api_error
+        && err.body.code == ErrorCode::Conflict
+        && err
+            .body
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("actual="))
+}
+
+/// Return `true` when `err` is a structured non-5xx server API refusal (`400..=499`) without an
+/// epoch-CAS `actual=` hint (e.g. `400`, `401`, `402`, `403`, `404`, non-CAS `409` such as
+/// `welcome_pin_budget_exhausted` / `GROUP_CAPACITY_EXCEEDED` / unexpired subscriber, `413`,
+/// `422`, or `429`). Non-JSON proxy/CDN replies (`!parsed_from_api_error`), transport errors,
+/// and `5xx` responses return `false` so staged state is preserved for reconciliation.
+pub(crate) fn is_definitive_non_cas_commit_refusal(err: &CliError) -> bool {
+    err.parsed_from_api_error
+        && err
+            .server_http_status
+            .is_some_and(|s| (400..500).contains(&s))
+        && !is_commit_cas_conflict(err)
+}
+
 /// Result of catching up missed MLS commits on a single channel.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CatchUpOutcome {
@@ -541,18 +580,10 @@ impl MlsSession {
     }
 
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
-    /// against `GET /v1/channels/{id}/mls/commits`:
-    /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
-    ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
-    ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
-    /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384),
-    ///   `target_epoch` is definitively closed to our original POST; safely clears OpenMLS's
-    ///   staged pending commit + pending record, saves, and returns `Ok(false)`.
-    /// - If the server log has NO commit at `target_epoch` yet (an empty point-in-time list that
-    ///   may precede an in-flight original POST committing on the server), NEVER discards staged
-    ///   state: replays the persisted staged commit via `POST /mls/commit` (re-signed fresh) until
-    ///   `target_epoch` reaches a definitive outcome (`200 OK` -> merge, `409 Conflict` -> recheck
-    ///   commit log for ours vs rival, transient error -> preserve staged state for next retry).
+    /// against `GET /v1/channels/{id}/mls/commits`, replaying an undecided commit via
+    /// `POST /v1/channels/{id}/mls/commit`. Used strictly by explicit recovery/admin-commit paths
+    /// (`sync-mls`, `add-member`, `remove-member`); read-only and ordinary messaging commands MUST
+    /// call [`Self::reconcile_pending_commit_observe_only`] instead.
     pub async fn reconcile_pending_commit(
         &mut self,
         client: &BbaHttpClient,
@@ -560,6 +591,67 @@ impl MlsSession {
         opts: &GlobalOpts,
         passphrase: &[u8],
         channel_id: &str,
+    ) -> Result<bool, CliError> {
+        self.reconcile_pending_commit_with_mode(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            PendingCommitReconcileMode::ReplayIfUndecided,
+        )
+        .await
+    }
+
+    /// Read-only commit-log reconciliation for any staged [`PendingLocalMlsCommit`]: promotes our
+    /// commit if `target_epoch` already holds it, clears staged state if a rival commit or pruned
+    /// history won `target_epoch`, and returns `Ok(false)` without ever replaying `POST /mls/commit`
+    /// when `target_epoch` is still empty on the server.
+    pub(crate) async fn reconcile_pending_commit_observe_only(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+    ) -> Result<bool, CliError> {
+        self.reconcile_pending_commit_with_mode(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            PendingCommitReconcileMode::ObserveOnly,
+        )
+        .await
+    }
+
+    /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
+    /// against `GET /v1/channels/{id}/mls/commits`:
+    /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
+    ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
+    ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
+    /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384)
+    ///   or pruned `target_epoch`, `target_epoch` is definitively closed to our original POST;
+    ///   safely clears OpenMLS's staged pending commit + pending record, saves, and returns
+    ///   `Ok(false)`.
+    /// - If the server log has NO commit at `target_epoch` yet:
+    ///   - Under [`PendingCommitReconcileMode::ObserveOnly`], leaves staged state intact without
+    ///     replaying and returns `Ok(false)` so read-only / non-commit commands never replay stale
+    ///     admin commits or fail on a paused commit endpoint.
+    ///   - Under [`PendingCommitReconcileMode::ReplayIfUndecided`], replays the persisted staged
+    ///     commit via `POST /mls/commit` (re-signed fresh): `200 OK` merges; CAS `409` (`actual=`)
+    ///     rechecks the commit log; any structured non-5xx refusal without `actual=` rechecks the
+    ///     commit log and clears staged state when `target_epoch` remains empty; transport errors,
+    ///     `5xx`, and non-JSON replies preserve staged state for the next explicit retry.
+    pub(crate) async fn reconcile_pending_commit_with_mode(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        mode: PendingCommitReconcileMode,
     ) -> Result<bool, CliError> {
         let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
             return Ok(false);
@@ -641,12 +733,18 @@ impl MlsSession {
                 self.save(passphrase)?;
                 return Ok(false);
             }
+            None if mode == PendingCommitReconcileMode::ObserveOnly => {
+                // Read-only / non-commit callers never replay an undecided staged commit: keep
+                // staged state intact for explicit `sync-mls` / admin retry and let the caller
+                // continue at the current epoch without advancing or mutating membership.
+                return Ok(false);
+            }
             None => {}
         }
 
         // `target_epoch` is still empty on the server (the original in-flight POST may still be
-        // executing or may have been lost before reaching the server). Keep staged private state
-        // intact and replay the exact staged commit until `target_epoch` has a definitive outcome.
+        // executing or may have been lost before reaching the server). Under `ReplayIfUndecided`,
+        // replay the exact staged commit until `target_epoch` reaches a definitive outcome.
         let Some(replay_payload) = self.state.pending_commit_payloads.get(channel_id).cloned()
         else {
             return Err(CliError::local(
@@ -686,18 +784,31 @@ impl MlsSession {
                 self.save(passphrase)?;
                 Ok(true)
             }
-            Err(err) if err.body.code == ErrorCode::Conflict => {
-                // Either our original in-flight POST committed right before this replay, a rival
-                // commit won `target_epoch`, or `target_epoch` was already pruned. Re-check the
-                // authoritative commit log and `X-BBA-Epoch-Pruned` header.
-                let (recheck, recheck_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                    .authed_get_json_with_response_headers(
-                        &commits_path,
-                        ks,
-                        &opts.keystore_path,
-                        passphrase,
-                    )
-                    .await?;
+            Err(err) if is_commit_cas_conflict(&err) => {
+                // Genuine CAS `409 Conflict` (`actual=<epoch>`): either our original in-flight
+                // POST committed right before this replay, a rival commit won `target_epoch`, or
+                // `target_epoch` was already pruned. Re-check the authoritative commit log and
+                // `X-BBA-Epoch-Pruned` header.
+                let (recheck, recheck_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) =
+                    match client
+                        .authed_get_json_with_response_headers(
+                            &commits_path,
+                            ks,
+                            &opts.keystore_path,
+                            passphrase,
+                        )
+                        .await
+                    {
+                        Ok(v) => v,
+                        Err(get_err) => {
+                            self.clear_doc_pins_on_commit_log_access_loss(
+                                passphrase,
+                                channel_id,
+                                &get_err,
+                            );
+                            return Err(get_err);
+                        }
+                    };
                 match inspect_target_epoch(&recheck) {
                     Some(true) => {
                         self.mls.merge_pending_commit(&mut group).map_err(|e| {
@@ -731,11 +842,15 @@ impl MlsSession {
                     None => Err(err),
                 }
             }
-            Err(err) if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) => {
-                // Re-check commit log once in case the original POST committed concurrently before
-                // a state-dependent rejection (e.g. target already removed or caller evicted).
-                if let Ok(recheck) = client
-                    .authed_get_json::<Vec<MlsCommitViewDto>>(
+            Err(err) if is_definitive_non_cas_commit_refusal(&err) => {
+                // Any structured non-5xx server refusal without a CAS `actual=` hint (including
+                // `400`, `401`, `402`, `403`, `404`, non-CAS `409` such as unexpired `--expired-only`,
+                // `welcome_pin_budget_exhausted`, or `GROUP_CAPACITY_EXCEEDED`, `413`, `422`, and
+                // `429`): re-check the commit log once in case the original POST committed
+                // concurrently before this replay was rejected; otherwise clear the staged commit
+                // and pending record so the device is never locked out of the channel.
+                match client
+                    .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
                         &commits_path,
                         ks,
                         &opts.keystore_path,
@@ -743,7 +858,7 @@ impl MlsSession {
                     )
                     .await
                 {
-                    match inspect_target_epoch(&recheck) {
+                    Ok((recheck, recheck_headers)) => match inspect_target_epoch(&recheck) {
                         Some(true) => {
                             self.mls.merge_pending_commit(&mut group).map_err(|e| {
                                 CliError::local(ErrorCode::InternalError, e.to_string())
@@ -764,7 +879,31 @@ impl MlsSession {
                             self.save(passphrase)?;
                             return Ok(false);
                         }
+                        None if header_indicates_epoch_pruned(&recheck_headers)
+                            || recheck.iter().any(|c| c.epoch > pending.target_epoch) =>
+                        {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.state.pending_commits.remove(channel_id);
+                            self.state.pending_commit_payloads.remove(channel_id);
+                            self.save(passphrase)?;
+                            return Ok(false);
+                        }
                         None => {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.state.pending_commits.remove(channel_id);
+                            self.state.pending_commit_payloads.remove(channel_id);
+                            self.save(passphrase)?;
+                        }
+                    },
+                    Err(get_err) => {
+                        self.clear_doc_pins_on_commit_log_access_loss(
+                            passphrase,
+                            channel_id,
+                            &get_err,
+                        );
+                        if get_err.parsed_from_api_error
+                            && matches!(get_err.server_http_status, Some(402..=404))
+                        {
                             let _ = self.mls.clear_pending_commit(&mut group);
                             self.state.pending_commits.remove(channel_id);
                             self.state.pending_commit_payloads.remove(channel_id);
@@ -775,11 +914,82 @@ impl MlsSession {
                 Err(err)
             }
             Err(err) => {
-                // Transient/transport failure during replay: preserve staged pending commit state
-                // untouched on disk so a subsequent sync-mls / retry reconciles cleanly.
+                // Transient transport, `5xx`, or non-JSON proxy failure during replay: preserve
+                // staged pending commit state untouched on disk so a subsequent explicit `sync-mls`
+                // or admin retry reconciles cleanly.
                 Err(err)
             }
         }
+    }
+
+    /// Settle a structured non-5xx, non-CAS refusal received directly from an originating
+    /// `POST /v1/channels/{id}/mls/commit` (`add-member` / `remove-member`). Verifies the commit
+    /// log at `target_epoch`: if our commit somehow landed, promotes it (`Ok(true)`); otherwise
+    /// drops the staged OpenMLS pending commit + persisted pending record so later reads, sends,
+    /// and syncs on the channel are never blocked by an un-committable staged commit.
+    pub(crate) async fn settle_originating_non_cas_commit_refusal(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &mut MlsGroup,
+    ) -> Result<bool, CliError> {
+        let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
+            let _ = self.mls.clear_pending_commit(group);
+            return Ok(false);
+        };
+        let commits_path = format!(
+            "/v1/channels/{}/mls/commits?since_epoch={}&limit=10",
+            percent_encode(channel_id),
+            pending.expected_epoch
+        );
+        match client
+            .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
+                &commits_path,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
+        {
+            Ok((recheck, _headers)) => {
+                let is_ours = recheck
+                    .iter()
+                    .find(|c| c.epoch == pending.target_epoch)
+                    .is_some_and(|at_target| {
+                        at_target.committer_device_id == self.self_device_id
+                            && b64_decode(&at_target.commit_ciphertext_b64)
+                                .map(|raw| sha384(&raw).as_slice() == pending.commit_sha384.as_slice())
+                                .unwrap_or(false)
+                    });
+                if is_ours {
+                    self.mls
+                        .merge_pending_commit(group)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    self.state.pending_commits.remove(channel_id);
+                    self.state.pending_commit_payloads.remove(channel_id);
+                    self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                        channel_id,
+                        group.epoch().as_u64(),
+                    );
+                    self.save(passphrase)?;
+                    return Ok(true);
+                }
+            }
+            Err(get_err) => {
+                self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &get_err);
+            }
+        }
+        // Originating POST itself returned a structured non-5xx server API error without a CAS
+        // `actual=` hint and the commit log shows nothing ours at `target_epoch`: clear staged
+        // commit state immediately so the channel never locks out.
+        let _ = self.mls.clear_pending_commit(group);
+        self.state.pending_commits.remove(channel_id);
+        self.state.pending_commit_payloads.remove(channel_id);
+        self.save(passphrase)?;
+        Ok(false)
     }
 
     /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort)
@@ -1987,7 +2197,7 @@ impl MlsSession {
         channel_id: &str,
     ) -> Result<JoinCommitProbeOutcome, CliError> {
         let _ = self
-            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .reconcile_pending_commit_observe_only(client, ks, opts, passphrase, channel_id)
             .await?;
         let Some(group) = self.load_channel_group(channel_id)? else {
             return Ok(JoinCommitProbeOutcome::NeedsExternalResync(
@@ -2052,7 +2262,7 @@ impl MlsSession {
         channel_id: &str,
         dm_peer_agent_raw: Option<u64>,
     ) -> Result<CatchUpOutcome, CliError> {
-        self.sync_channel_commits_defer_unread_with_options(
+        self.sync_channel_commits_defer_unread_with_mode(
             client,
             ks,
             opts,
@@ -2060,6 +2270,7 @@ impl MlsSession {
             channel_id,
             dm_peer_agent_raw,
             true,
+            PendingCommitReconcileMode::ObserveOnly,
         )
         .await
     }
@@ -2081,8 +2292,46 @@ impl MlsSession {
         dm_peer_agent_raw: Option<u64>,
         allow_external_commit: bool,
     ) -> Result<CatchUpOutcome, CliError> {
+        self.sync_channel_commits_defer_unread_with_mode(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            allow_external_commit,
+            PendingCommitReconcileMode::ObserveOnly,
+        )
+        .await
+    }
+
+    /// Variant of [`Self::sync_channel_commits_defer_unread_with_options`] with explicit control
+    /// over whether undecided pending commits are replayed (`sync-mls`) or observed read-only
+    /// (`doc get`, `doc policy-get`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates unread-safe commit deferral with External Commit and pending-commit replay controls"
+    )]
+    pub(crate) async fn sync_channel_commits_defer_unread_with_mode(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+        reconcile_mode: PendingCommitReconcileMode,
+    ) -> Result<CatchUpOutcome, CliError> {
         let reconciled = self
-            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .reconcile_pending_commit_with_mode(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                reconcile_mode,
+            )
             .await?;
         let Some(group) = self.load_channel_group(channel_id)? else {
             return Ok(CatchUpOutcome::default());
@@ -2464,7 +2713,9 @@ impl MlsSession {
 
     /// Variant of [`Self::catch_up_commits`] accepting External Commit suppression and an optional
     /// shared per-pass hook circuit breaker (passed by `remove-member`, `evict-pending`, and
-    /// `ensure_channel_group_with_breaker`; bare `sync-mls` passes `None`).
+    /// `ensure_channel_group_with_breaker`; bare `sync-mls` passes `None`). Uses observe-only
+    /// pending-commit reconciliation by default; explicit `sync-mls --skip-unread` passes
+    /// [`PendingCommitReconcileMode::ReplayIfUndecided`] via [`Self::catch_up_commits_with_mode`].
     #[allow(
         clippy::too_many_arguments,
         reason = "orchestrates full commit catch-up with optional External Commit suppression and shared hook circuit breaker"
@@ -2479,6 +2730,36 @@ impl MlsSession {
         dm_peer_agent_raw: Option<u64>,
         allow_external_commit: bool,
         breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+    ) -> Result<CatchUpOutcome, CliError> {
+        self.catch_up_commits_with_mode(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            allow_external_commit,
+            breaker,
+            PendingCommitReconcileMode::ObserveOnly,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates full commit catch-up with External Commit, hook breaker, and pending-commit replay controls"
+    )]
+    pub(crate) async fn catch_up_commits_with_mode(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+        breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+        reconcile_mode: PendingCommitReconcileMode,
     ) -> Result<CatchUpOutcome, CliError> {
         let start_epoch = self
             .load_channel_group(channel_id)?
@@ -2495,6 +2776,7 @@ impl MlsSession {
                 None,
                 allow_external_commit,
                 breaker,
+                reconcile_mode,
                 |_, _| {},
             )
             .await?;
@@ -2550,6 +2832,7 @@ impl MlsSession {
             max_target_epoch,
             true,
             None,
+            PendingCommitReconcileMode::ObserveOnly,
             on_epoch_ready,
         )
         .await
@@ -2570,6 +2853,7 @@ impl MlsSession {
         max_target_epoch: Option<u64>,
         allow_external_commit: bool,
         breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
+        reconcile_mode: PendingCommitReconcileMode,
         mut on_epoch_ready: F,
     ) -> Result<CatchUpOutcome, CliError>
     where
@@ -2581,7 +2865,14 @@ impl MlsSession {
             None => &mut fallback_breaker,
         };
         let reconciled = self
-            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .reconcile_pending_commit_with_mode(
+                client,
+                ks,
+                opts,
+                passphrase,
+                channel_id,
+                reconcile_mode,
+            )
             .await?;
         let Some(mut group) = self.load_channel_group(channel_id)? else {
             return Ok(CatchUpOutcome::default());

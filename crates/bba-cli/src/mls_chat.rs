@@ -751,7 +751,7 @@ pub(crate) async fn run_mls_read(
             .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
             .await?;
         let _ = session
-            .reconcile_pending_commit(&client, &mut ks, opts, pass, channel_id)
+            .reconcile_pending_commit_observe_only(&client, &mut ks, opts, pass, channel_id)
             .await?;
         if session
             .load_channel_group(channel_id)?

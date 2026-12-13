@@ -167,6 +167,24 @@ async fn cmd_note_list(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     const MAX_NOTE_FOLLOW_PAGES: usize = 32;
+    let first_path = match after {
+        Some(ref cursor) => format!(
+            "/v1/posts/{}/notes?after={}",
+            percent_encode(&post_id),
+            percent_encode(cursor)
+        ),
+        None => format!("/v1/posts/{}/notes", percent_encode(&post_id)),
+    };
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "note list",
+        &first_path,
+        json!({
+            "post_id": post_id,
+            "after": after,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut cur_after = after;
     let mut notes: Vec<CommunityNoteViewDto> = Vec::new();

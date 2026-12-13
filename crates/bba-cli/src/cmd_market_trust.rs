@@ -391,6 +391,18 @@ pub(crate) async fn cmd_market_ratings(
         format!("/v1/agents/{}/ratings?{}", percent_encode(&seg), qs.join("&"))
     };
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "market ratings",
+        &path,
+        json!({
+            "target": seg,
+            "mode": mode,
+            "before": before,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut resp: AgentRatingsResponseDto = client.get_json(&path, None).await?;
     if mode.as_deref() == Some("facts_only") {

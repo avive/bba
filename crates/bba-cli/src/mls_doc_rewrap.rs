@@ -271,7 +271,7 @@ fn is_non_retryable_structured_client_skip(err: &CliError) -> bool {
 /// Return `true` strictly when an error is a structured `404 NotFound` for a missing document or
 /// policy (matching positive living-doc/policy not-found messages rather than an anti-oracle
 /// `"channel not found"` response), so kicking a member never evicts their local cached snapshots.
-fn is_doc_or_policy_not_found(err: &CliError) -> bool {
+pub(crate) fn is_doc_or_policy_not_found(err: &CliError) -> bool {
     if !(err.parsed_from_api_error && err.server_http_status == Some(404)) {
         return false;
     }
@@ -283,6 +283,7 @@ fn is_doc_or_policy_not_found(err: &CliError) -> bool {
         || msg.contains("policy missing")
         || msg.contains("policy deleted")
         || msg.contains("policy not found")
+        || msg.contains("no policy")
 }
 
 /// Per-commit-page cache of `GET /v1/channels/{id}/docs` scoped strictly to one channel's current

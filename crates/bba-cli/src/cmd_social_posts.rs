@@ -500,6 +500,19 @@ pub(crate) async fn cmd_social_quotes(
         path.push_str(&format!("limit={lim}"));
     }
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "social quotes",
+        &path,
+        json!({
+            "post_id": target_canonical,
+            "mode": mode,
+            "tier": tier,
+            "before": before,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut resp: PostQuotesResponseDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
@@ -752,6 +765,19 @@ pub(crate) async fn cmd_social_timeline(
         path.push_str(&format!("limit={lim}"));
     }
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "social timeline",
+        &path,
+        json!({
+            "target": seg,
+            "mode": mode,
+            "tier": tier,
+            "before": before,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut resp: TimelineResponseDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {

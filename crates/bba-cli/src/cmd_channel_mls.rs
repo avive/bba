@@ -9,8 +9,9 @@ use crate::mls_chat::{
     run_mls_send,
 };
 use crate::mls_sync::{
-    CommitCatchUpMode, InlinePayOpts, JoinCommitProbeOutcome, MlsSession, SyncChannelFailure,
-    SyncMlsReport, format_external_commit_resync_failure, is_client_upgrade_required_error,
+    CommitCatchUpMode, InlinePayOpts, JoinCommitProbeOutcome, MlsSession,
+    PendingCommitReconcileMode, SyncChannelFailure, SyncMlsReport,
+    format_external_commit_resync_failure, is_client_upgrade_required_error,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -666,6 +667,9 @@ pub(crate) async fn cmd_channel_sync_mls(
         } else {
             0
         };
+        let replayed_pending = session
+            .reconcile_pending_commit(&client, &mut ks, opts, pass, chn)
+            .await?;
         let (_g, mut rep) = if skip_unread {
             let mut skip_breaker =
                 crate::mls_doc_rewrap::HookPassBreaker::unbounded_allow_capture_overflow();
@@ -735,6 +739,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             };
             let _ = rewrapped_docs;
         }
+        rep.merged_commits = rep.merged_commits.saturating_add(usize::from(replayed_pending));
         rep.uploaded_key_packages = rep.uploaded_key_packages.saturating_add(forced_kps);
         rep
     } else {
@@ -762,7 +767,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 let mut skip_breaker =
                     crate::mls_doc_rewrap::HookPassBreaker::unbounded_allow_capture_overflow();
                 let res = session
-                    .catch_up_commits_with_options(
+                    .catch_up_commits_with_mode(
                         &client,
                         &mut ks,
                         opts,
@@ -771,6 +776,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                         None,
                         allow_external_commit,
                         Some(&mut skip_breaker),
+                        PendingCommitReconcileMode::ReplayIfUndecided,
                     )
                     .await;
                 for name in skip_breaker.skipped_capture_docs {
@@ -779,7 +785,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 res
             } else {
                 session
-                    .sync_channel_commits_defer_unread_with_options(
+                    .sync_channel_commits_defer_unread_with_mode(
                         &client,
                         &mut ks,
                         opts,
@@ -787,6 +793,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                         &chn,
                         None,
                         allow_external_commit,
+                        PendingCommitReconcileMode::ReplayIfUndecided,
                     )
                     .await
             };

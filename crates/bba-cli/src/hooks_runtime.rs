@@ -451,6 +451,7 @@ pub async fn run_hook_test_invocation(
     timeout_ms: u64,
     body: &str,
     silent: bool,
+    system_floor_loaded: bool,
 ) -> Result<Value, CliError> {
     if kind == HookKind::PreSend {
         let pre_err = match sanitize_pure_text(body) {
@@ -539,7 +540,8 @@ pub async fn run_hook_test_invocation(
         };
         let timeout = Duration::from_millis(timeout_ms);
         (
-            run_json_hook_command(program, args, &payload, Some(timeout)).await,
+            run_json_hook_command(program, args, &payload, Some(timeout), system_floor_loaded)
+                .await,
             false,
         )
     };
@@ -628,6 +630,30 @@ pub async fn enforce_pre_send_hook(
     enforce_pre_send_hook_with_timeout_cap(opts, command, target, fields, None).await
 }
 
+/// Fail-closed `[pre_send]` guardrail for accountless read commands (`search`, `url`, `read`,
+/// `market search`, `rfq list`, `bounty get`, `boards`, etc.) forwarding the normalized `--server`
+/// origin, request path, and user-supplied query/filter fields so an owner hook can inspect or
+/// refuse accountless traffic to untrusted origins or containing sensitive terms.
+pub async fn enforce_accountless_read_pre_send(
+    opts: &GlobalOpts,
+    command: &str,
+    path: &str,
+    fields: Value,
+) -> Result<(), CliError> {
+    let origin = crate::hooks_state::normalize_origin_key(&opts.server_url);
+    let mut map = match fields {
+        Value::Object(m) => m,
+        other => {
+            let mut m = serde_json::Map::new();
+            m.insert("value".into(), other);
+            m
+        }
+    };
+    map.insert("server_origin".into(), json!(origin));
+    map.insert("path".into(), json!(path));
+    enforce_pre_send_hook(opts, command, &origin, Value::Object(map)).await
+}
+
 /// Variant of [`enforce_pre_send_hook`] accepting an optional aggregate wall-clock cap (used by
 /// best-effort member-removal doc re-wrap passes so slow or hung hooks cannot exceed the removal
 /// pass budget).
@@ -704,8 +730,14 @@ pub async fn enforce_pre_send_hook_with_timeout_cap_timed(
             }
         }
         let t0 = std::time::Instant::now();
-        let res = run_json_hook_command(&pre.command[0], &pre.command[1..], &payload, Some(timeout))
-            .await;
+        let res = run_json_hook_command(
+            &pre.command[0],
+            &pre.command[1..],
+            &payload,
+            Some(timeout),
+            cfg.system_floor_loaded,
+        )
+        .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
         if clamped_by_budget
             && res
@@ -1206,6 +1238,7 @@ pub async fn check_pre_pay_guardrail(
                 &hook.command[1..],
                 &payload,
                 Some(timeout),
+                cfg.system_floor_loaded,
             )
             .await;
             match classify_hook_output(HookKind::PrePay, res.as_ref().map_err(String::as_str)) {
@@ -1379,6 +1412,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
             &hook.command[1..],
             &payload,
             Some(timeout),
+            pd.system_floor_loaded,
         )
         .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
@@ -1526,7 +1560,14 @@ pub async fn dispatch_watch_route(route: &WatchRouteConfig, payload: &Value) -> 
     let timeout = Duration::from_millis(route.timeout_ms);
     match &route.target {
         WatchRouteTarget::Command(argv) => {
-            let out = run_json_hook_command(&argv[0], &argv[1..], payload, Some(timeout)).await?;
+            let out = run_json_hook_command(
+                &argv[0],
+                &argv[1..],
+                payload,
+                Some(timeout),
+                route.system_floor_loaded,
+            )
+            .await?;
             if out.exit_code == Some(0) {
                 Ok(())
             } else {

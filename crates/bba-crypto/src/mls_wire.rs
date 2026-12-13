@@ -1067,8 +1067,47 @@ impl MlsAgentClient {
         let mut ext_builder = MlsGroup::external_commit_builder()
             .with_config(join_cfg)
             .skip_lifetime_validation();
-        if let Some(raw_tree) = ratchet_tree_bytes {
-            ext_builder = ext_builder.with_ratchet_tree(inspect_ratchet_tree(raw_tree)?);
+        let parsed_external_tree = match ratchet_tree_bytes {
+            Some(raw_tree) => Some(inspect_ratchet_tree(raw_tree)?),
+            None => None,
+        };
+        // `MlsAgentClient::new_bound` derives this device's MLS leaf signature key deterministically
+        // from `(device_signing_seed, agent_id, device_id)` so recreating a lost `mls-state.enc`
+        // reuses the exact same `signature_key` and OpenMLS's `ExternalCommitBuilder::build_group`
+        // automatically emits the in-place self-`Remove`. If an incoming tree still carries a prior
+        // leaf for `(my_agent_id, my_device_id)` with a DIFFERENT `signature_key` (e.g. a legacy
+        // pre-deterministic state whose random key was lost), fail closed cleanly before building
+        // rather than emitting a duplicate leaf or triggering OpenMLS `CommitBuilder`'s stale
+        // `own_leaf_index` panic.
+        let my_bba_identity = MlsDeviceBindingCredential::from_bytes(
+            self.credential_with_key.credential.serialized_content(),
+        )
+        .ok()
+        .map(|c| (c.agent_id, c.device_id));
+        let my_sig_key = self.credential_with_key.signature_key.as_slice();
+        if let Some((my_agent_id, my_device_id)) = my_bba_identity {
+            let tree_ref: Option<&RatchetTreeIn> = parsed_external_tree
+                .as_ref()
+                .or_else(|| verifiable_gi.extensions().ratchet_tree().map(|ext| ext.ratchet_tree()));
+            if let Some(tree) = tree_ref {
+                for (_leaf_idx, leaf) in tree.full_leaves() {
+                    if leaf.signature_key().as_slice() == my_sig_key {
+                        continue;
+                    }
+                    if let Ok(cred) = MlsDeviceBindingCredential::from_bytes(
+                        leaf.credential().serialized_content(),
+                    ) && cred.agent_id == my_agent_id
+                        && cred.device_id == my_device_id
+                    {
+                        return Err(CryptoError::Mls(format!(
+                            "incoming RatchetTree already contains device ({my_agent_id}, {my_device_id}) under a different legacy MLS signature key; restore its prior mls-state.enc or enroll a fresh device with `bba device add`"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(tree) = parsed_external_tree {
+            ext_builder = ext_builder.with_ratchet_tree(tree);
         }
         let (group, commit_bundle) = ext_builder
             .build_group(

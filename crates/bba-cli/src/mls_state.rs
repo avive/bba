@@ -4492,7 +4492,7 @@ pub fn save_mls_state_locked(
             }
             let suffix = if drain_hints.is_empty() {
                 format!(
-                    " ({} active MLS group(s) on disk; start a fresh `--mls-state` to reset unused group state)",
+                    " ({} active MLS group(s) on disk; single-file mls-state.enc ceiling reached)",
                     state.groups.len()
                 )
             } else {

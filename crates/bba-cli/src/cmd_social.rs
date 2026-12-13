@@ -441,6 +441,17 @@ async fn cmd_social_edges(
         path.push_str(&format!("limit={lim}"));
     }
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        &format!("social {edge}"),
+        &path,
+        json!({
+            "target": seg,
+            "after": after,
+            "limit": limit,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut resp: SocialEdgeListResponseDto = client.get_json(&path, None).await?;
     let mut pi_warnings: Vec<String> = Vec::new();

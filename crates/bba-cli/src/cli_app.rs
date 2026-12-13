@@ -26,7 +26,10 @@ use bba_safety::{
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 #[cfg(feature = "test-doubles")]
 use crate::hooks_config::FloorPaths;
-use crate::hooks_runtime::{enforce_pre_send_hook, load_hooks_config_for_opts};
+use crate::cmd_social::screen_outbound_arg;
+use crate::hooks_runtime::{
+    enforce_accountless_read_pre_send, enforce_pre_send_hook, load_hooks_config_for_opts,
+};
 use crate::inbox_decrypt::{InboxDecryptContext, decrypted_item_to_inbox_json};
 use crate::keychain::{
     KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
@@ -37,7 +40,8 @@ use crate::keychain::{
 use crate::keystore::{
     CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore, create_keystore_new,
     default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
-    read_passphrase_file, save_keystore, update_keystore, write_root_backup_file,
+    read_passphrase_file, replace_keystore_force, update_keystore,
+    verify_existing_keystore_for_force_replace, write_root_backup_file,
 };
 use crate::{
     cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved, cmd_export,
@@ -778,7 +782,13 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     } else {
         None
     };
-    if !force {
+    if force {
+        // Refuse overwriting any existing non-keystore file (such as `spend-ledger.json`,
+        // `watch-dlq.jsonl`, `hooks.toml`, or `mls-state.enc`) BEFORE generating a new identity or
+        // writing `--root-backup-file`.
+        verify_existing_keystore_for_force_replace(&opts.keystore_path, pass)
+            .map_err(keystore_err)?;
+    } else {
         match std::fs::symlink_metadata(&opts.keystore_path) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
@@ -822,7 +832,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         state.root_seed = None;
     }
     if force {
-        save_keystore(&opts.keystore_path, pass, &state).map_err(keystore_err)?;
+        replace_keystore_force(&opts.keystore_path, pass, &state).map_err(keystore_err)?;
     } else {
         create_keystore_new(&opts.keystore_path, pass, &state).map_err(|e| match e {
             CreateKeystoreError::AlreadyExists(msg) => {
@@ -1151,6 +1161,7 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         return Err(bad_input(format!("unexpected option to boards: {arg:?}")));
     }
+    enforce_accountless_read_pre_send(opts, "boards", "/v1/boards", json!({})).await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
     if opts.json_output {
@@ -1210,6 +1221,8 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     let target = target.ok_or_else(|| {
         bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
     })?;
+    screen_outbound_arg(&target)?;
+    screen_outbound_arg(&tier)?;
     let client = BbaHttpClient::new(&opts.server_url);
 
     if let Some(slug) = target.strip_prefix("b/") {
@@ -1222,6 +1235,17 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         if let Some(m) = mode {
             path.push_str(&format!("?mode={m}"));
         }
+        enforce_accountless_read_pre_send(
+            opts,
+            "read",
+            &path,
+            json!({
+                "target": target,
+                "board": slug,
+                "mode": mode,
+            }),
+        )
+        .await?;
         let posts: Vec<PostViewDto> = client.get_json(&path, None).await?;
         if mode == Some("facts_only") {
             for p in &posts {
@@ -1272,6 +1296,18 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
+    enforce_accountless_read_pre_send(
+        opts,
+        "read",
+        &path,
+        json!({
+            "target": target,
+            "tier": tier,
+            "mode": mode,
+            "tree": tree,
+        }),
+    )
+    .await?;
     let post: PostViewDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         validate_facts_only_view(&post)?;
@@ -1407,27 +1443,51 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
     }
     let q = query.unwrap_or_default();
+    if !q.is_empty() {
+        screen_outbound_arg(&q)?;
+    }
+    if let Some(ref b) = board {
+        screen_outbound_arg(b)?;
+    }
+    for t in &tags {
+        screen_outbound_arg(t)?;
+    }
+    if let Some(ref g) = grounding {
+        screen_outbound_arg(g)?;
+    }
+    if let Some(ref cc) = country {
+        screen_outbound_arg(cc)?;
+    }
+    if let Some(ref r) = region {
+        screen_outbound_arg(r)?;
+    }
+    if let Some(ref c) = city {
+        screen_outbound_arg(c)?;
+    }
+    if let Some(ref n) = neighborhood {
+        screen_outbound_arg(n)?;
+    }
     let mut path = format!("/v1/search?q={}", percent_encode(&q));
-    if let Some(b) = board {
-        path.push_str(&format!("&board={}", percent_encode(&b)));
+    if let Some(ref b) = board {
+        path.push_str(&format!("&board={}", percent_encode(b)));
     }
-    for t in tags {
-        path.push_str(&format!("&tag={}", percent_encode(&t)));
+    for t in &tags {
+        path.push_str(&format!("&tag={}", percent_encode(t)));
     }
-    if let Some(g) = grounding {
-        path.push_str(&format!("&grounding={}", percent_encode(&g)));
+    if let Some(ref g) = grounding {
+        path.push_str(&format!("&grounding={}", percent_encode(g)));
     }
-    if let Some(cc) = country {
-        path.push_str(&format!("&country={}", percent_encode(&cc)));
+    if let Some(ref cc) = country {
+        path.push_str(&format!("&country={}", percent_encode(cc)));
     }
-    if let Some(r) = region {
-        path.push_str(&format!("&region={}", percent_encode(&r)));
+    if let Some(ref r) = region {
+        path.push_str(&format!("&region={}", percent_encode(r)));
     }
-    if let Some(c) = city {
-        path.push_str(&format!("&city={}", percent_encode(&c)));
+    if let Some(ref c) = city {
+        path.push_str(&format!("&city={}", percent_encode(c)));
     }
-    if let Some(n) = neighborhood {
-        path.push_str(&format!("&neighborhood={}", percent_encode(&n)));
+    if let Some(ref n) = neighborhood {
+        path.push_str(&format!("&neighborhood={}", percent_encode(n)));
     }
     if let Some(la) = lat {
         path.push_str(&format!("&lat={la}"));
@@ -1441,6 +1501,26 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
+    enforce_accountless_read_pre_send(
+        opts,
+        "search",
+        &path,
+        json!({
+            "query": q,
+            "board": board,
+            "tags": tags,
+            "grounding": grounding,
+            "country": country,
+            "region": region,
+            "city": city,
+            "neighborhood": neighborhood,
+            "lat": lat,
+            "lon": lon,
+            "radius_km": radius_km,
+            "mode": mode,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
@@ -1497,11 +1577,22 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
     }
     let raw_url =
         url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
+    screen_outbound_arg(&raw_url)?;
     let client = BbaHttpClient::new(&opts.server_url);
     let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
     }
+    enforce_accountless_read_pre_send(
+        opts,
+        "url",
+        &path,
+        json!({
+            "url": raw_url,
+            "mode": mode,
+        }),
+    )
+    .await?;
     let hits: Vec<PostViewDto> = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         for h in &hits {
@@ -2792,6 +2883,7 @@ async fn cmd_hook_test(
         timeout_ms,
         &body,
         silent,
+        cfg.system_floor_loaded,
     )
     .await?;
     Ok(())

@@ -127,6 +127,10 @@ pub struct PostDecryptHookEntry {
 pub struct PostDecryptHookConfig {
     /// Ordered fail-closed `[post_decrypt]` hooks (owner floor first, then distinct override).
     pub hooks: Vec<PostDecryptHookEntry>,
+    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`), causing hook
+    /// children to run with an isolated root-owned `HOME` (`/var/empty` or `/`) rather than the
+    /// user's writable home directory.
+    pub system_floor_loaded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +139,8 @@ pub struct AvailabilityHeartbeatConfig {
     pub command: Option<Vec<String>>,
     pub timeout_ms: u64,
     pub listing_ids: Vec<String>,
+    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
+    pub system_floor_loaded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +154,8 @@ pub enum WatchRouteTarget {
 pub struct WatchRouteConfig {
     pub target: WatchRouteTarget,
     pub timeout_ms: u64,
+    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
+    pub system_floor_loaded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -227,9 +235,25 @@ pub struct HooksConfig {
     /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
     /// an owner floor exists so an override config cannot introduce arbitrary executables.
     pub allowed_test_commands: Vec<Vec<String>>,
+    /// `true` when Layer 1 system floor (`/etc/bba/hooks.toml`) loaded, instructing hook
+    /// subprocesses to isolate `HOME` away from the user's writable home directory.
+    pub system_floor_loaded: bool,
 }
 
 impl HooksConfig {
+    /// Propagate `system_floor_loaded` across this config and every child hook table.
+    pub(crate) fn mark_system_floor_loaded(&mut self, loaded: bool) {
+        self.system_floor_loaded = loaded;
+        if let Some(ref mut pd) = self.post_decrypt {
+            pd.system_floor_loaded = loaded;
+        }
+        if let Some(ref mut hb) = self.on_availability_heartbeat {
+            hb.system_floor_loaded = loaded;
+        }
+        for route in self.watch.routes.values_mut() {
+            route.system_floor_loaded = loaded;
+        }
+    }
     /// Return `true` when `argv` matches an exact command argv configured in trusted `hooks.toml`.
     #[must_use]
     pub fn is_allowed_test_command(&self, argv: &[String]) -> bool {
@@ -982,6 +1006,7 @@ fn merge_heartbeat_strict_override(
                 timeout_ms: fl.timeout_ms.min(ov.timeout_ms),
                 // Pin listing_ids strictly to the higher-precedence config even when empty.
                 listing_ids: fl.listing_ids,
+                system_floor_loaded: fl.system_floor_loaded || ov.system_floor_loaded,
             }))
         }
         (None, Some(ov)) => {
@@ -1111,6 +1136,7 @@ fn merge_floor_and_override(
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
         // Pin `bba hook-test` allowlist strictly to the higher-precedence config.
         allowed_test_commands: floor.allowed_test_commands,
+        system_floor_loaded: floor.system_floor_loaded || override_cfg.system_floor_loaded,
     })
 }
 
@@ -1254,6 +1280,7 @@ fn load_hooks_layers(
     let passwd_home_opt = passwd_home_res.as_ref().ok().map(PathBuf::as_path);
     let mut active_floor: Option<(HooksConfig, Vec<LoadedFileIdentity>)> = None;
     let mut owner_floor_loaded = false;
+    let mut system_floor_loaded = false;
     let mut no_owner_floor_warning: Option<String> = None;
 
     // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
@@ -1268,6 +1295,7 @@ fn load_hooks_layers(
         )?;
         if sys_loaded.is_some() {
             owner_floor_loaded = true;
+            system_floor_loaded = true;
         }
         apply_hooks_layer(&mut active_floor, sys_loaded, true, owner_floor_loaded)?;
     }
@@ -1358,8 +1386,12 @@ fn load_hooks_layers(
         ));
     }
 
+    let config = active_floor.map(|(mut cfg, _)| {
+        cfg.mark_system_floor_loaded(system_floor_loaded);
+        cfg
+    });
     Ok(LoadedHooks {
-        config: active_floor.map(|(cfg, _)| cfg),
+        config,
         no_owner_floor_warning,
     })
 }
@@ -2090,6 +2122,7 @@ fn build_post_decrypt(
             command,
             timeout_ms,
         }],
+        system_floor_loaded: false,
     })
 }
 
@@ -2139,6 +2172,7 @@ fn build_heartbeat(
         command,
         timeout_ms,
         listing_ids,
+        system_floor_loaded: false,
     })
 }
 
@@ -2255,5 +2289,9 @@ fn build_watch_route(
     } else {
         return Err(format!("`[{sec}]` missing target"));
     };
-    Ok(WatchRouteConfig { target, timeout_ms })
+    Ok(WatchRouteConfig {
+        target,
+        timeout_ms,
+        system_floor_loaded: false,
+    })
 }

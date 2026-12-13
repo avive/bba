@@ -458,8 +458,9 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(v) => v,
-                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
-                    // Evict only doc head snapshots (preserving any policy-only doc cache entry).
+                Err(err) if crate::mls_doc_rewrap::is_doc_or_policy_not_found(&err) => {
+                    // Evict only doc head snapshots (preserving any policy-only doc cache entry
+                    // and never evicting local rollback cache on uniform channel-not-found 404).
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_snapshots_only(&channel, &name)
                     {
@@ -998,7 +999,7 @@ pub(crate) async fn cmd_doc(
                 .await
             {
                 Ok(p) => p,
-                Err(err) if err.parsed_from_api_error && err.server_http_status == Some(404) => {
+                Err(err) if crate::mls_doc_rewrap::is_doc_or_policy_not_found(&err) => {
                     if let Some(ref mut session) = resolved.session
                         && session.state.evict_doc_policy_cache(&channel, &name)
                     {

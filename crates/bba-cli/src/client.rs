@@ -29,6 +29,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// Sustained minimum transfer rate (`256 KiB/s`) used to scale large MLS upload/download
+/// deadlines, matching `bba-server`'s size-proportional MLS transfer cap (`15 s` base +
+/// `bytes / 256 KiB/s`, capped at `240 s`).
+const LARGE_TRANSFER_MIN_BYTES_PER_SEC: usize = 256 * 1024;
+const MAX_LARGE_TRANSFER_TIMEOUT: Duration = Duration::from_secs(240);
+
+fn scaled_transfer_timeout(base: Duration, expected_bytes: usize) -> Duration {
+    if expected_bytes <= LARGE_TRANSFER_MIN_BYTES_PER_SEC {
+        return base;
+    }
+    let extra_secs = expected_bytes.div_ceil(LARGE_TRANSFER_MIN_BYTES_PER_SEC) as u64;
+    base.saturating_add(Duration::from_secs(extra_secs))
+        .min(MAX_LARGE_TRANSFER_TIMEOUT)
+}
 
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
 /// every failure emits machine-parseable JSON on `stderr` and a deterministic exit code.
@@ -54,6 +68,10 @@ pub struct CliError {
     /// or signal termination) so circuit breakers count only process hangs and never allow
     /// content-induced bad stdout to trip the breaker for remaining documents.
     pub hook_hang_failure: bool,
+    /// `true` when an HTTP request reached an established transport (or returned a `5xx` or
+    /// unreadable/undecodable response) such that server-side commit state is uncertain.
+    /// `false` for local validation, pre-connect failures (`is_connect()`), and definite `4xx`.
+    pub delivery_uncertain: bool,
 }
 
 impl CliError {
@@ -66,6 +84,7 @@ impl CliError {
             hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
+            delivery_uncertain: false,
         }
     }
 
@@ -94,6 +113,7 @@ impl CliError {
             hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
+            delivery_uncertain: false,
         }
     }
 
@@ -485,7 +505,12 @@ impl BbaHttpClient {
         }
         if !status.is_success() {
             let bytes =
-                read_bounded_body_with_cap(resp.into_body(), self.timeout, MAX_RESPONSE_BYTES)
+                read_bounded_body_with_cap(
+                    resp.into_body(),
+                    self.timeout,
+                    self.timeout,
+                    MAX_RESPONSE_BYTES,
+                )
                     .await?;
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
                 return Err(CliError::from_api_with_payment_required(err, None));
@@ -898,6 +923,7 @@ impl BbaHttpClient {
         for (k, v) in extra_headers {
             builder = builder.header(*k, *v);
         }
+        let payload_len = payload.len();
         let req = builder.body(Full::new(Bytes::from(payload))).map_err(|e| {
             CliError::local(ErrorCode::InvalidInput, format!("build HTTP request: {e}"))
         })?;
@@ -906,19 +932,26 @@ impl BbaHttpClient {
             .client
             .as_ref()
             .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.clone()))?;
-        let resp = tokio::time::timeout(self.timeout, client.request(req))
+        let req_timeout = scaled_transfer_timeout(self.timeout, payload_len);
+        let resp = tokio::time::timeout(req_timeout, client.request(req))
             .await
             .map_err(|_| {
-                CliError::local(
+                let mut err = CliError::local(
                     ErrorCode::ServiceUnavailable,
-                    format!("HTTP request timed out after {}s", self.timeout.as_secs()),
-                )
+                    format!("HTTP request timed out after {}s", req_timeout.as_secs()),
+                );
+                err.delivery_uncertain = true;
+                err
             })?
             .map_err(|e| {
-                CliError::local(
+                let mut err = CliError::local(
                     ErrorCode::ServiceUnavailable,
                     format!("HTTP transport error ({url}): {e}"),
-                )
+                );
+                if !e.is_connect() {
+                    err.delivery_uncertain = true;
+                }
+                err
             })?;
 
         let status = resp.status();
@@ -933,8 +966,30 @@ impl BbaHttpClient {
                 ),
             ));
         }
-        let bytes =
-            read_bounded_body_with_cap(resp.into_body(), self.timeout, max_response_bytes).await?;
+        let body_timeout = if max_response_bytes > MAX_RESPONSE_BYTES {
+            let expected_bytes = resp_headers
+                .get(http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .map(|cl| cl.min(max_response_bytes))
+                .unwrap_or(max_response_bytes);
+            scaled_transfer_timeout(self.timeout, expected_bytes)
+        } else {
+            self.timeout
+        };
+        let bytes = read_bounded_body_with_cap(
+            resp.into_body(),
+            body_timeout,
+            self.timeout,
+            max_response_bytes,
+        )
+        .await
+        .map_err(|mut err| {
+            if status.is_success() || status.is_server_error() {
+                err.delivery_uncertain = true;
+            }
+            err
+        })?;
 
         if !status.is_success() {
             let payment_required = (status == StatusCode::PAYMENT_REQUIRED)
@@ -950,6 +1005,9 @@ impl BbaHttpClient {
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
                 let mut cli_err = CliError::from_api_with_payment_required(err, payment_required);
                 cli_err.server_http_status = Some(status.as_u16());
+                if status.is_server_error() {
+                    cli_err.delivery_uncertain = true;
+                }
                 return Err(cli_err);
             }
             let mut fallback = CliError::local(
@@ -962,6 +1020,9 @@ impl BbaHttpClient {
             );
             fallback.payment_required = payment_required.map(Box::new);
             fallback.server_http_status = Some(status.as_u16());
+            if status.is_server_error() {
+                fallback.delivery_uncertain = true;
+            }
             return Err(fallback);
         }
 
@@ -971,10 +1032,12 @@ impl BbaHttpClient {
             return Ok((parsed, resp_headers));
         }
         let parsed = serde_json::from_slice(&bytes).map_err(|e| {
-            CliError::local(
+            let mut err = CliError::local(
                 ErrorCode::InternalError,
                 format!("decode response JSON: {e}"),
-            )
+            );
+            err.delivery_uncertain = true;
+            err
         })?;
         Ok((parsed, resp_headers))
     }
@@ -982,20 +1045,32 @@ impl BbaHttpClient {
 
 async fn read_bounded_body_with_cap(
     mut body: hyper::body::Incoming,
-    timeout: Duration,
+    total_timeout: Duration,
+    frame_idle_timeout: Duration,
     max_bytes: usize,
 ) -> Result<Vec<u8>, CliError> {
     let mut out = Vec::new();
-    let deadline = tokio::time::Instant::now() + timeout;
-    while let Some(frame_res) = tokio::time::timeout_at(deadline, body.frame())
-        .await
-        .map_err(|_| {
-            CliError::local(
+    let deadline = tokio::time::Instant::now() + total_timeout;
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
                 "timed out reading HTTP response body",
-            )
-        })?
-    {
+            ));
+        }
+        let next_step_deadline = (now + frame_idle_timeout).min(deadline);
+        let Some(frame_res) = tokio::time::timeout_at(next_step_deadline, body.frame())
+            .await
+            .map_err(|_| {
+                CliError::local(
+                    ErrorCode::ServiceUnavailable,
+                    "timed out reading HTTP response body",
+                )
+            })?
+        else {
+            break;
+        };
         let frame = frame_res.map_err(|e| {
             CliError::local(
                 ErrorCode::ServiceUnavailable,

@@ -335,6 +335,16 @@ async fn cmd_folder_show(
         path.push_str(&format!("?mode={m}"));
     }
 
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "folder show",
+        &path,
+        json!({
+            "folder_id": canonical,
+            "mode": mode,
+        }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
     let resp: ShareableFolderViewDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {

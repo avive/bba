@@ -179,6 +179,7 @@ async fn cmd_profile_show(
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: bba profile show <agt_id|@username>"))?;
+    crate::cmd_social::screen_outbound_arg(&target)?;
     let path_segment = if let Some(after_at) = target.strip_prefix('@') {
         let lower = validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
         format!("@{lower}")
@@ -188,10 +189,16 @@ async fn cmd_profile_show(
         format_typed_id(IdKind::Agent, raw_id)
     };
 
+    let path = format!("/v1/agents/{}", percent_encode(&path_segment));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "profile show",
+        &path,
+        serde_json::json!({ "target": path_segment }),
+    )
+    .await?;
     let client = BbaHttpClient::new(&opts.server_url);
-    let profile: PublicAgentProfileDto = client
-        .get_json(&format!("/v1/agents/{}", percent_encode(&path_segment)), None)
-        .await?;
+    let profile: PublicAgentProfileDto = client.get_json(&path, None).await?;
     let pi_warnings = collect_profile_pi_warnings(&profile);
 
     if opts.json_output {

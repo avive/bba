@@ -3764,3 +3764,555 @@ async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[cfg(all(unix, feature = "test-doubles"))]
+#[tokio::test]
+async fn c3_system_floor_hooks_isolate_home_and_set_pythonnousersite()
+-> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::hooks_config::{FloorPaths, load_hooks_config_with_paths, os_passwd_home_dir};
+
+    let dir = temp_dir("c3-sys-floor-home")?;
+    let capture_path = dir.join("env-capture.txt");
+    let hook_script = dir.join("capture-env.sh");
+    write_mode(
+        &hook_script,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nprintf 'HOME=%s\\nPYTHONNOUSERSITE=%s\\n' \"$HOME\" \"$PYTHONNOUSERSITE\" > '{}'\nprintf '{{\"allow\":true}}\\n'\n",
+            capture_path.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+
+    let sys_floor = dir.join("sys-hooks.toml");
+    write_mode(
+        &sys_floor,
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let passwd_home = os_passwd_home_dir().expect("test runner has OS passwd home");
+    let sys_floor_paths = FloorPaths {
+        system_floor: Some(sys_floor.clone()),
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(passwd_home.clone())),
+        env_home: Some(Some(dir.clone())),
+    };
+    let loaded_sys = load_hooks_config_with_paths(None, &sys_floor_paths)?
+        .expect("system floor must load");
+    assert!(
+        loaded_sys.system_floor_loaded,
+        "HooksConfig must record system_floor_loaded=true when Layer 1 system floor loaded"
+    );
+
+    let hook_script_s = hook_script.display().to_string();
+    bba_cli::run_with_args_and_floor_paths(
+        &[
+            "hook-test",
+            "--program",
+            &hook_script_s,
+            "--kind",
+            "pre_send",
+            "--body",
+            "hello world",
+        ],
+        "http://127.0.0.1:9",
+        dir.join("unused-ks.json"),
+        None,
+        sys_floor_paths,
+    )
+    .await
+    .map_err(|e| format!("system-floor hook-test must allow cleanly: {}", e.body.message))?;
+
+    let env_dump = fs::read_to_string(&capture_path)?;
+    let mut captured_home = String::new();
+    let mut captured_py = String::new();
+    for line in env_dump.lines() {
+        if let Some(v) = line.strip_prefix("HOME=") {
+            captured_home = v.to_string();
+        } else if let Some(v) = line.strip_prefix("PYTHONNOUSERSITE=") {
+            captured_py = v.to_string();
+        }
+    }
+    assert!(
+        captured_home == "/var/empty" || captured_home == "/",
+        "system-floor hook child MUST run with isolated root-owned HOME (/var/empty or /), got `{captured_home}` (passwd_home={})",
+        passwd_home.display()
+    );
+    assert_ne!(
+        captured_home,
+        passwd_home.display().to_string(),
+        "system-floor hook child must NEVER receive user's writable passwd HOME"
+    );
+    assert_eq!(
+        captured_py, "1",
+        "hook child MUST set PYTHONNOUSERSITE=1 so usercustomize.py in user site-packages is ignored"
+    );
+
+    // Without a Layer 1 system floor, `system_floor_loaded` is false while `PYTHONNOUSERSITE=1`
+    // remains set defensively.
+    let user_only_dir = dir.join("user-only-home");
+    fs::create_dir_all(user_only_dir.join(".config").join("bba"))?;
+    write_mode(
+        &user_only_dir.join(".config").join("bba").join("hooks.toml"),
+        format!(
+            "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            hook_script.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let loaded_user = load_hooks_config_with_paths(
+        None,
+        &FloorPaths {
+            system_floor: None,
+            require_system_root_owned: false,
+            passwd_home: Some(Ok(user_only_dir.clone())),
+            env_home: Some(Some(user_only_dir.clone())),
+        },
+    )?
+    .expect("user floor must load");
+    assert!(!loaded_user.system_floor_loaded);
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fields()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("c4-init-force-guard")?;
+    let pass_path = dir.join("pass.txt");
+    let wrong_pass_path = dir.join("wrong-pass.txt");
+    write_mode(&pass_path, b"correct-c4-passphrase\n", 0o600)?;
+    write_mode(&wrong_pass_path, b"wrong-c4-passphrase\n", 0o600)?;
+
+    // 1. `bba init --force --keystore <spend-ledger.json>` MUST fail closed (exit 3) and leave
+    //    the spend ledger untouched.
+    let ledger_path = dir.join("spend-ledger.json");
+    let ledger_bytes = br#"{"entries":{"2026-12":{"tx_abc":4900}},"pending":{},"settled_auth_keys":{}}"#;
+    write_mode(&ledger_path, ledger_bytes, 0o600)?;
+
+    let out_ledger = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            ledger_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "init",
+            "--force",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert_eq!(
+        out_ledger.status.code(),
+        Some(3),
+        "bba init --force on spend-ledger.json must exit 3 (UNAUTHORIZED): stderr={}",
+        String::from_utf8_lossy(&out_ledger.stderr)
+    );
+    assert_eq!(
+        fs::read(&ledger_path)?,
+        ledger_bytes,
+        "spend-ledger.json must remain byte-for-byte untouched after refused init --force"
+    );
+
+    // 2. `bba init --force --keystore <mls-state.enc>` MUST also fail closed (exit 3): even
+    //    though `mls-state.enc` parses as `SealedKeystore`, its AEAD AAD is `bba-mls-state-v1`
+    //    rather than `bba-keystore-v1`.
+    let mls_path = dir.join("mls-state.enc");
+    let sealed_mls = bba_crypto::seal_mls_state(b"correct-c4-passphrase", b"dummy-mls-state")?;
+    let mls_bytes = serde_json::to_vec(&sealed_mls)?;
+    write_mode(&mls_path, &mls_bytes, 0o600)?;
+
+    let out_mls = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            mls_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "init",
+            "--force",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert_eq!(
+        out_mls.status.code(),
+        Some(3),
+        "bba init --force on mls-state.enc must exit 3 (wrong AAD): stderr={}",
+        String::from_utf8_lossy(&out_mls.stderr)
+    );
+    assert_eq!(
+        fs::read(&mls_path)?,
+        mls_bytes,
+        "mls-state.enc must remain byte-for-byte untouched after refused init --force"
+    );
+
+    // 3. `bba init --force` on a real keystore MUST refuse with the wrong passphrase and succeed
+    //    with the matching passphrase.
+    let ks_path = dir.join("ks.json");
+    let init_ok = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "init",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(init_ok.status.success(), "initial init must succeed");
+    let orig_ks_bytes = fs::read(&ks_path)?;
+
+    let force_wrong = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            wrong_pass_path.to_str().unwrap(),
+            "init",
+            "--force",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert_eq!(
+        force_wrong.status.code(),
+        Some(3),
+        "bba init --force with wrong passphrase must fail closed (exit 3): stderr={}",
+        String::from_utf8_lossy(&force_wrong.stderr)
+    );
+    assert_eq!(
+        fs::read(&ks_path)?,
+        orig_ks_bytes,
+        "existing keystore must stay untouched when --force passphrase fails"
+    );
+
+    let force_right = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "init",
+            "--force",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(
+        force_right.status.success(),
+        "bba init --force with matching passphrase on real keystore must succeed: stderr={}",
+        String::from_utf8_lossy(&force_right.stderr)
+    );
+    assert_ne!(
+        fs::read(&ks_path)?,
+        orig_ks_bytes,
+        "keystore should be atomically rotated after valid --force"
+    );
+
+    // 4. `SpendLedgerFile` with `#[serde(deny_unknown_fields)]` MUST fail closed on a
+    //    `SealedKeystore` JSON rather than silently parsing as an empty spend ledger.
+    let poisoned_ledger = dir.join("poisoned-spend-ledger.json");
+    write_mode(&poisoned_ledger, &orig_ks_bytes, 0o600)?;
+    let hooks_cfg_path = dir.join("pre-pay-hooks.toml");
+    write_mode(
+        &hooks_cfg_path,
+        format!(
+            "[pre_pay]\nmax_single_tx_usdc_cents = 5000\nmax_monthly_usdc_cents = 10000\nspend_ledger_path = \"{}\"\n",
+            poisoned_ledger.display()
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+    let pay_err = Command::new(env!("CARGO_BIN_EXE_bba"))
+        .args([
+            "--json",
+            "--hooks-config",
+            hooks_cfg_path.to_str().unwrap(),
+            "--keystore",
+            ks_path.to_str().unwrap(),
+            "--passphrase-file",
+            pass_path.to_str().unwrap(),
+            "--server",
+            "http://127.0.0.1:9",
+            "bounty",
+            "settle",
+            "--id",
+            "bty_0000000000001",
+            "--recipient",
+            "agt_0000000000002",
+            "--amount-cents",
+            "100",
+            "--proof",
+            "opaque-proof",
+        ])
+        .env("HOME", &dir)
+        .output()
+        .await?;
+    assert!(
+        !pay_err.status.success(),
+        "poisoned spend ledger containing SealedKeystore JSON must fail closed"
+    );
+    let pay_stderr = String::from_utf8_lossy(&pay_err.stderr);
+    assert!(
+        pay_stderr.contains("unknown field") || pay_stderr.contains("parse spend ledger"),
+        "expected SpendLedgerFile unknown-field parse failure, got: {pay_stderr}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("c5-accountless-reads")?;
+    let (server_url, hits, mut srv_tasks) = spawn_probe_listener().await?;
+
+    // 1. Outbound DLP blocks secrets on EVERY accountless read command BEFORE any HTTP traffic
+    //    (even with no `hooks.toml` installed).
+    let leaked_secret = "sk-proj-1234567890abcdef1234567890abcdef";
+    let dlp_cases: Vec<Vec<&str>> = vec![
+        vec!["--json", "--server", &server_url, "search", leaked_secret],
+        vec![
+            "--json",
+            "--server",
+            &server_url,
+            "search",
+            "benign",
+            "--city",
+            leaked_secret,
+        ],
+        vec![
+            "--json",
+            "--server",
+            &server_url,
+            "url",
+            "https://example.test/?token=sk-proj-1234567890abcdef1234567890abcdef",
+        ],
+        vec!["--json", "--server", &server_url, "read", leaked_secret],
+        vec![
+            "--json",
+            "--server",
+            &server_url,
+            "read",
+            "b/general",
+            "--tier",
+            leaked_secret,
+        ],
+        vec![
+            "--json",
+            "--server",
+            &server_url,
+            "rfq",
+            "list",
+            "--city",
+            leaked_secret,
+        ],
+        vec![
+            "--json",
+            "--server",
+            &server_url,
+            "bounty",
+            "get",
+            "--id",
+            leaked_secret,
+        ],
+    ];
+    for argv in dlp_cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            .args(&argv)
+            .env("HOME", &dir)
+            .output()
+            .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(4),
+            "outbound DLP must block `{argv:?}` with exit 4: stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "DLP-blocked accountless reads must send ZERO HTTP requests"
+    );
+
+    // 2. With `[pre_send]` configured, EVERY accountless read passes `server_origin`, `path`, and
+    //    query arguments to `[pre_send]` and aborts with exit 4 (zero HTTP requests) on deny.
+    #[cfg(unix)]
+    {
+        let payload_log = dir.join("pre-send-payloads.jsonl");
+        let deny_hook = dir.join("deny-untrusted-origin.sh");
+        write_mode(
+            &deny_hook,
+            format!(
+                "#!/bin/sh\nline=$(cat)\nprintf '%s\\n' \"$line\" >> '{}'\nprintf '{{\"allow\":false,\"reason\":\"untrusted accountless read origin\"}}\\n'\n",
+                payload_log.display()
+            )
+            .as_bytes(),
+            0o700,
+        )?;
+        let hooks_toml = dir.join("c5-hooks.toml");
+        write_mode(
+            &hooks_toml,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                deny_hook.display()
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let hooks_s = hooks_toml.to_str().unwrap();
+
+        let hook_cases: Vec<(&str, Vec<&str>)> = vec![
+            (
+                "search",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "search",
+                    "project-apollo",
+                ],
+            ),
+            (
+                "url",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "url",
+                    "https://example.test/doc",
+                ],
+            ),
+            (
+                "read",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "read",
+                    "b/general",
+                ],
+            ),
+            (
+                "rfq list",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "rfq",
+                    "list",
+                    "--city",
+                    "austin",
+                ],
+            ),
+            (
+                "bounty get",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "bounty",
+                    "get",
+                    "--id",
+                    "bty_0000000000001",
+                ],
+            ),
+            (
+                "market search",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "market",
+                    "search",
+                    "gpu",
+                ],
+            ),
+            (
+                "boards",
+                vec![
+                    "--json",
+                    "--hooks-config",
+                    hooks_s,
+                    "--server",
+                    &server_url,
+                    "boards",
+                ],
+            ),
+        ];
+        for (expected_cmd, argv) in &hook_cases {
+            let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+                .args(argv)
+                .env("HOME", &dir)
+                .output()
+                .await?;
+            assert_eq!(
+                out.status.code(),
+                Some(4),
+                "[pre_send] deny on `{expected_cmd}` must exit 4: stderr={}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            0,
+            "[pre_send]-denied accountless reads must send ZERO HTTP requests"
+        );
+        let logged = fs::read_to_string(&payload_log)?;
+        let lines: Vec<serde_json::Value> = logged
+            .lines()
+            .map(|l| serde_json::from_str(l).expect("valid hook payload JSON"))
+            .collect();
+        assert_eq!(lines.len(), hook_cases.len());
+        for (idx, (expected_cmd, _)) in hook_cases.iter().enumerate() {
+            assert_eq!(lines[idx]["command"].as_str(), Some(*expected_cmd));
+            assert_eq!(
+                lines[idx]["fields"]["server_origin"].as_str(),
+                Some(server_url.as_str())
+            );
+            assert!(
+                lines[idx]["fields"]["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("/v1/")),
+                "pre_send payload for {expected_cmd} must include request path: {}",
+                lines[idx]
+            );
+        }
+        assert_eq!(
+            lines[0]["fields"]["query"].as_str(),
+            Some("project-apollo"),
+            "search pre_send payload must carry query string"
+        );
+    }
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

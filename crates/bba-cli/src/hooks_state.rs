@@ -328,6 +328,7 @@ pub fn with_private_file_lock<T>(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PendingSpendReservation {
     amount_cents: u64,
     command: String,
@@ -347,6 +348,7 @@ struct PendingSpendReservation {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SpendLedgerFile {
     /// Confirmed settled transactions per UTC `YYYY-MM`: `tx_hash -> amount_cents`.
     #[serde(default)]

@@ -323,6 +323,9 @@ impl MlsSession {
         target_agents: &[String],
         dm_peer_mode: bool,
     ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
+        let _ = self
+            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .await?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut target_raws = Vec::with_capacity(target_agents.len());
@@ -601,11 +604,13 @@ impl MlsSession {
                     return Ok((dto, rewrapped));
                 }
                 Err(err)
-                    if err.body.code == ErrorCode::Conflict
+                    if crate::mls_sync::is_commit_cas_conflict(&err)
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
                     if self
-                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
                         .await?
                     {
                         group = self.load_channel_group(channel_id)?.ok_or_else(|| {
@@ -639,6 +644,9 @@ impl MlsSession {
                         );
                         return Ok((synth, rewrapped));
                     }
+                    if self.state.pending_commits.contains_key(channel_id) {
+                        return Err(err);
+                    }
                     let _ = self
                         .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
                         .await?;
@@ -647,21 +655,59 @@ impl MlsSession {
                     })?;
                     continue;
                 }
-                Err(err) => {
-                    // Explicit server 4xx client rejections (other than 409) prove the server
-                    // refused our request without committing; clear staged state immediately.
-                    if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) {
-                        let _ = self.mls.clear_pending_commit(&mut group);
-                        self.state.pending_commits.remove(channel_id);
-                        self.state.pending_commit_payloads.remove(channel_id);
-                        self.save(passphrase)?;
-                        return Err(err);
+                Err(err) if crate::mls_sync::is_definitive_non_cas_commit_refusal(&err) => {
+                    // Any structured non-5xx server API refusal without a CAS `actual=` hint
+                    // (`400`, `401`, `402`, `403`, `404`, non-CAS `409` like
+                    // `welcome_pin_budget_exhausted` / `GROUP_CAPACITY_EXCEEDED`, `413`, `422`,
+                    // `429`): confirm `target_epoch` is empty on the commit log and drop the
+                    // staged commit immediately so subsequent reads and sends stay unblocked.
+                    if self
+                        .settle_originating_non_cas_commit_refusal(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            &mut group,
+                        )
+                        .await?
+                    {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok((synth, rewrapped));
                     }
-                    // Ambiguous transport/5xx failure: reconcile against the server (replaying if
-                    // target_epoch is still empty); if reconciliation itself fails transiently,
-                    // staged state remains intact on disk for the next invocation.
+                    return Err(err);
+                }
+                Err(err) => {
+                    // Ambiguous transport, `5xx` (e.g. `503` disk pause), or non-JSON reply:
+                    // inspect the commit log read-only in case the POST actually committed before
+                    // the drop; otherwise preserve staged state on disk without replaying so
+                    // read/send commands stay unblocked and explicit `sync-mls` / retry settles it.
                     if let Ok(reconciled) = self
-                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
                         .await
                         && reconciled
                     {
@@ -790,6 +836,10 @@ impl MlsSession {
     ) -> Result<RemoveCommitOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let _ = self
+            .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+            .await
+            .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
         let _ = self
             .catch_up_commits_with_options(
                 client,
@@ -982,11 +1032,13 @@ impl MlsSession {
                     });
                 }
                 Err(err)
-                    if err.body.code == ErrorCode::Conflict
+                    if crate::mls_sync::is_commit_cas_conflict(&err)
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
                     if self
-                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
                         .await?
                     {
                         group = self.load_channel_group(channel_id)?.ok_or_else(|| {
@@ -1024,6 +1076,9 @@ impl MlsSession {
                             rewrap_error: rewrap_err,
                         });
                     }
+                    if self.state.pending_commits.contains_key(channel_id) {
+                        return Err(hook_breaker.attach_skipped_capture_hint(err));
+                    }
                     let _ = self
                         .catch_up_commits_with_options(
                             client,
@@ -1045,18 +1100,61 @@ impl MlsSession {
                     })?;
                     continue;
                 }
-                Err(err) => {
-                    if matches!(err.server_http_status, Some(400 | 403 | 404 | 422)) {
-                        let _ = self.mls.clear_pending_commit(&mut group);
-                        self.state.pending_commits.remove(channel_id);
-                        self.state.pending_commit_payloads.remove(channel_id);
-                        self.save(passphrase)?;
-                        return Err(hook_breaker.attach_skipped_capture_hint(err));
+                Err(err) if crate::mls_sync::is_definitive_non_cas_commit_refusal(&err) => {
+                    // Any structured non-5xx server API refusal without a CAS `actual=` hint
+                    // (including `409` unexpired `--expired-only`, `413`, `429`, `400`, `403`,
+                    // `404`, `422`): verify `target_epoch` is empty on the commit log and clear
+                    // staged state immediately so reads and sends on the channel stay unblocked.
+                    if self
+                        .settle_originating_non_cas_commit_refusal(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            &mut group,
+                        )
+                        .await?
+                    {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        let (rewrapped, rewrap_err) = self
+                            .apply_post_remove_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                &group,
+                                &verified_rewraps,
+                            )
+                            .await;
+                        let mut all_skipped: std::collections::BTreeSet<String> =
+                            skipped_docs.into_iter().collect();
+                        all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
+                        return Ok(RemoveCommitOutcome {
+                            channel: reconciled_channel_dto(
+                                channel_id,
+                                &self.self_agent_id,
+                                group.epoch().as_u64(),
+                                new_leaves,
+                            ),
+                            rewrapped_docs: rewrapped,
+                            skipped_docs: all_skipped.into_iter().collect(),
+                            rewrap_error: rewrap_err,
+                        });
                     }
-                    // Ambiguous transport/5xx failure: reconcile against the server (replaying if
-                    // target_epoch is still empty); if unreachable, staged state stays on disk.
+                    return Err(hook_breaker.attach_skipped_capture_hint(err));
+                }
+                Err(err) => {
+                    // Ambiguous transport, `5xx` (e.g. `503` disk pause), or non-JSON reply:
+                    // inspect the commit log read-only in case the POST actually committed;
+                    // otherwise leave staged state on disk without replaying.
                     if let Ok(reconciled) = self
-                        .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
                         .await
                         && reconciled
                     {
