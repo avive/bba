@@ -452,17 +452,6 @@ async fn cmd_market_relay_reply(
         return Err(bad_input("--body cannot be empty"));
     }
     scan_outbound_dlp(&clean_body)?;
-    enforce_pre_send_hook(
-        opts,
-        "market relay reply",
-        &canonical_evt_id,
-        json!({
-            "event_id": canonical_evt_id,
-            "body": clean_body,
-            "silent": silent,
-        }),
-    )
-    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -597,6 +586,24 @@ async fn cmd_market_relay_reply(
         }
         ("to_seller", listing.author_agent_id.clone(), None)
     };
+
+    // Run `[pre_send]` strictly after resolving the canonical listing, verified recipient, and
+    // direction (and before sealing or transmitting) so owner policies can gate replies by
+    // `listing_id`, `recipient_agent_id`, or `direction`.
+    enforce_pre_send_hook(
+        opts,
+        "market relay reply",
+        &canonical_mkt_id,
+        json!({
+            "listing_id": canonical_mkt_id,
+            "recipient_agent_id": recipient_agent_id,
+            "direction": direction,
+            "event_id": canonical_evt_id,
+            "body": clean_body,
+            "silent": silent,
+        }),
+    )
+    .await?;
 
     let recip_keys: AgentDeviceKeysDto = client
         .authed_get_json(
