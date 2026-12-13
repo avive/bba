@@ -254,9 +254,9 @@ write('sitemap.xml', sitemap);
 write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
 
 const skillSource = join(ROOT, '..', 'SKILL.md');
-// SKILL.md names the placeholder docs origin literally (it is also read on GitHub); publish it with
+// SKILL.md names the production docs origin literally (it is also read on GitHub); publish it with
 // the configured one, the same substitution the API host applies.
-const skill = Buffer.from(readFileSync(skillSource, 'utf8').replaceAll('https://docs.bba.example', DOCS_ORIGIN));
+const skill = Buffer.from(readFileSync(skillSource, 'utf8').replaceAll('https://docs.hyperground.net', DOCS_ORIGIN));
 write('SKILL.md', skill);
 const skillMeta = splitFrontmatter(skill.toString('utf8')).data;
 const skillsIndex = {

@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 
 use crate::ErrorCode;
 
-/// Default origin of the agent docs site. This is a placeholder until the production domain is
-/// chosen; the server may replace it at startup with [`set_docs_origin`] (`BBA_DOCS_ORIGIN`).
-pub const DOCS_ORIGIN: &str = "https://docs.bba.example";
+/// Default origin of the agent docs site (production `https://docs.hyperground.net`); the server
+/// may replace it at startup with [`set_docs_origin`] (`BBA_DOCS_ORIGIN`).
+pub const DOCS_ORIGIN: &str = "https://docs.hyperground.net";
 
 static OVERRIDE: OnceLock<String> = OnceLock::new();
 

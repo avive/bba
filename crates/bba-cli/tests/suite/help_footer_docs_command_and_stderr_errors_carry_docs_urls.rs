@@ -5,7 +5,7 @@
 
 use std::process::{Command, Output};
 
-const DOCS: &str = "https://docs.bba.example";
+const DOCS: &str = "https://docs.hyperground.net";
 
 fn bba(args: &[&str]) -> std::io::Result<Output> {
     Command::new(env!("CARGO_BIN_EXE_bba"))

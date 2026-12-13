@@ -39,7 +39,7 @@ pub fn mcp_server_info(version: &str, docs_origin: &str) -> serde_json::Value {
 }
 
 /// Reverse-domain namespace for the server card's `name`, from the docs host: the host minus its
-/// first label, reversed (`docs.bba.example` → `example.bba`).
+/// first label, reversed (`docs.hyperground.net` → `net.hyperground`).
 pub fn mcp_card_namespace(docs_origin: &str) -> String {
     let host = docs_origin
         .split("://")
