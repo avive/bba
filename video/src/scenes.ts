@@ -4,7 +4,7 @@ import { dial, login, close } from "./connection";
 import { ride } from "./ride";
 import { Terminal, ink as c } from "./terminal";
 import { horizon } from "./horizon";
-import { start, clamp } from "./timeline";
+import { start, clamp, selection } from "./timeline";
 
 import { Screen } from "./vga";
 import { welcome } from "./splash";
@@ -35,10 +35,11 @@ function menu(t: Terminal, age: number) {
     screen.write(33, y, name, 15, selected ? 1 : 0);
     if (selected) screen.write(52, y, "<", 11, 1);
   }
-  const x = screen.write(26, 16, age >= 80 ? "Command: B" : "Command: ", 7);
+  const chosen = t.frame >= selection.B;
+  const x = screen.write(26, 16, chosen ? "Command: B" : "Command: ", 7);
   screen.write(49, 16, "@nova", 10);
   screen.draw(t, 2);
-  screen.cursor(t, x, 16, age >= 80 ? -1 : age, 2);
+  screen.cursor(t, x, 16, chosen ? -1 : age, 2);
 }
 export function scene(t: Terminal) {
   t.block(0, 0, 360, 270, c.black);

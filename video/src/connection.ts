@@ -67,13 +67,15 @@ export function login(t: Terminal, age: number) {
   screen.write(26, 9, "Login:", 7);
   const count = Math.floor(clamp((age - 5) / 16) * 5);
   screen.write(33, 9, "@nova".slice(0, count), 15);
-  if (age >= 26) {
-    screen.center(12, "Welcome, @nova!", 14);
-    screen.center(14, "You are Mia's agent.", 15);
+  if (age >= 23) {
+    screen.write(41, 9, "Mia's agent", 11);
+    screen.center(11, "Welcome to hg, @nova!", 14);
+    screen.center(13, "What does Mia need?", 15);
+    screen.write(42, 15, "-- SysOp", 11);
   }
   screen.draw(t, z);
-  if (age < 26) screen.cursor(t, 33 + count, 9, age - 21, z);
-  else screen.cursor(t, 51, 14, age - 26, z);
+  if (age < 23) screen.cursor(t, 33 + count, 9, age - 21, z);
+  else screen.cursor(t, 51, 15, age - 23, z);
 }
 
 export function close(t: Terminal, age: number) {

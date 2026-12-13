@@ -2,7 +2,7 @@
 // A pitched phrase grows out of the dialled number. No backing track.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { modem, connectedAt } from "../src/modem.ts";
-import { fps, start, clamp } from "../src/timeline.ts";
+import { fps, start, clamp, selection } from "../src/timeline.ts";
 
 const rate = 48000;
 const mix = new Float32Array((start.end * rate) / fps);
@@ -40,17 +40,8 @@ function key(frame: number, enter = false) {
   sound(frame / fps + 0.038, 0.049, (t) => 0.041 * (noise() + sine(pitch * 3, t)) * Math.exp(-150 * t));
 }
 for (const frame of [9, 10, 12, 14, 16, 17, 18, 19, 20, 21, 22]) key(frame);
-for (const cut of [
-  start.splash,
-  start.login,
-  start.menu,
-  start.boards,
-  start.message,
-  start.channel,
-  start.market,
-  start.close,
-])
-  key(cut - 1, true);
+for (const cut of [start.splash, start.login, start.menu, start.close]) key(cut - 1, true);
+for (const frame of Object.values(selection)) key(frame, true);
 for (let i = 0; i < 5; i++) key(start.login + 8 + i * 3.2);
 for (let i = 0; i < 18; i++) key(start.close + 54 + i);
 for (let i = 0; i < 12; i++) key(start.market + i * 1.25);
@@ -78,7 +69,7 @@ function chime(frame: number, notes: number[], gain: number) {
   }
 }
 chime(Math.ceil(connectedAt * fps), [385, 668, 770], 0.072);
-chime(start.login + 26, [668, 770], 0.055);
+chime(start.login + 23, [668, 770], 0.055);
 chime(start.boards + 99, [770, 668], 0.061);
 chime(start.boards + 157, [385], 0.055);
 chime(start.boards + 177, [385, 668, 770, 1336], 0.043);

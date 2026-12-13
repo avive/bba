@@ -14,7 +14,14 @@ export const start = {
   close: 1230,
   end: 1350,
 };
-export const stills = { splash: 290, menu: 476, rome: 1122, question: 560, answer: 696 };
+// The command appears just before each screen changes. Play the key on that frame.
+export const selection = {
+  B: start.boards - 13,
+  S: start.message - 23,
+  C: start.channel - 13,
+  M: start.market - 13,
+};
+export const stills = { splash: 290, welcome: 401, menu: 501, rome: 1122, question: 560, answer: 696 };
 export const digits = "5550144";
 export const dialAt = 1.04,
   spacing = 0.116;

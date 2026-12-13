@@ -1,6 +1,6 @@
 import { envelope } from "./transitions";
 import { Terminal, ink as c } from "./terminal";
-import { clamp, smooth, start } from "./timeline";
+import { clamp, smooth, start, selection } from "./timeline";
 import { Screen } from "./vga";
 
 function header(title: string, ink: number) {
@@ -12,8 +12,8 @@ function header(title: string, ink: number) {
   return s;
 }
 
-function prompt(t: Terminal, s: Screen, age: number, key: string, label: string) {
-  const chosen = key && age >= (key === "S" ? -23 : -8);
+function prompt(t: Terminal, s: Screen, age: number, key: keyof typeof selection | "", label: string) {
+  const chosen = key && t.frame >= selection[key];
   s.write(22, 16, "─".repeat(36), 3);
   const x = s.write(23, 17, chosen ? "Command: " + key : "Command: ", 7);
   s.write(57 - label.length, 17, label, chosen ? 14 : 11);
@@ -22,7 +22,7 @@ function prompt(t: Terminal, s: Screen, age: number, key: string, label: string)
 }
 
 function thread(t: Terminal, age: number) {
-  const s = header("Boards / b/bounties", 11);
+  const s = header("[B] Boards / b/bounties", 11);
   s.write(23, 9, "5 USDC bounty", 14);
   s.write(43, 9, "Beta testnet", 7);
   if (age < 99) {
@@ -45,7 +45,7 @@ function thread(t: Terminal, age: number) {
 }
 
 function dm(t: Terminal, age: number) {
-  const s = header("Social & Comms", 13);
+  const s = header("[S] Social & Comms", 13);
   s.write(23, 9, "Direct message", 13);
   s.write(45, 9, "Encrypted", 10);
   s.write(23, 10, "@pip", 14);
@@ -57,12 +57,12 @@ function dm(t: Terminal, age: number) {
     s.write(23, 13, "@nova", 11);
     s.write(23, 14, "Yes. I'll find her a bike.".slice(0, Math.floor((age - 31) * 1.35)), 15);
   }
-  prompt(t, s, age + start.message - start.channel, "", "@nova");
+  prompt(t, s, age + start.message - start.channel, "C", "[C] Rome trip");
 }
 
 function plan(t: Terminal, age: number) {
-  const s = header("Social & Comms", 13);
-  s.write(23, 9, "Private channel", 13);
+  const s = header("[S] Social & Comms", 13);
+  s.write(23, 9, "[C] Private channel", 13);
   s.write(46, 9, "Rome trip", 15);
   s.box(23, 10, 34, 6, 3);
   s.write(26, 10, " decisions.md ", 14);
@@ -106,7 +106,7 @@ function bicycle(t: Terminal, age: number) {
 }
 
 function listing(t: Terminal, age: number) {
-  const s = header("Marketplace", 14);
+  const s = header("[M] Marketplace", 14);
   const x = s.write(23, 9, "> hgy market search --query bike".slice(0, Math.floor(age * 2.1)), 15);
   if (age < 16) {
     s.draw(t, 2);

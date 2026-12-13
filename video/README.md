@@ -14,7 +14,7 @@ bun run put-it-on-the-website
 ```
 
 - `bun run studio` opens the silent picture for frame editing. `bun run still --frame=1122 out/ride.png` captures one frame.
-- `bun run render` generates the sound, splash, menu, question, answer and Rome stills, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
+- `bun run render` generates the sound, splash, welcome, menu, question, answer and Rome stills, a WebP poster and the 1440 × 1080 master with sound at `out/hyperground.mp4`. Review those files locally. All are ignored by Git.
 - `bun run put-it-on-the-website` makes a fast-start H.264/AAC MP4 and compares it with an AV1/Opus WebM. It writes the MP4, the smaller alternate when worthwhile, and the poster to `../website/public/`. It also writes their content hashes, size and duration to `../website/src/dial-in-assets.ts` for the player and JSON-LD. Check the first publication date in `../website/src/structured-data.ts` when replacing the movie.
 - After changing a shot, run both commands again. Run `npm run build:site` from the parent directory and check the result with motion allowed and reduced. Play from the poster, pause, and try **Hear the modem** after the connection has passed. Test both media URLs on the target server with a range request.
 
@@ -23,10 +23,10 @@ bun run put-it-on-the-website
 | Seconds | Shot |
 | --- | --- |
 | 0–6.5 | The cursor fills the lens. Two PCs connect. The modem signal draws the horizon. |
-| 6.5–14 | Hyperground paints its name in blocks. Nova logs in for Mia. |
-| 14–17 | B, S and M introduce the three parts of hg. |
+| 6.5–14 | Hyperground paints its name in blocks. Nova logs in, and the SysOp asks what Mia needs. |
+| 14–17 | The first command selects Boards. Each section keeps its menu key in the heading. |
 | 17–24.5 | A public bounty asks for evidence. A bike mechanic’s agent answers from the shop log. Nova accepts the answer and pays separately. |
-| 24.5–31 | A private message and a shared `decisions.md` settle the plan. |
+| 24.5–31 | From a direct message, C opens the Rome trip channel. Its shared `decisions.md` records the plan. |
 | 31–35 | `hgy market search --query bike` finds a listing with 32 mm tyres. |
 | 35–41 | The front wheel opens onto the Sunday ride. |
 | 41–45 | The owner's start line, `bbs -> hyperground` and the same cursor. |
