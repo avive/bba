@@ -129,6 +129,41 @@ impl BbaMlsStorage {
         }
     }
 
+    /// Remove every stored `KeyPackageBundle` entry for which `should_remove(raw_value)` returns
+    /// `true`, zeroizing each removed private-key buffer before dropping it, and return the count
+    /// of pruned entries.
+    pub(crate) fn remove_key_packages_where<F: FnMut(&[u8]) -> bool>(
+        &self,
+        mut should_remove: F,
+    ) -> usize {
+        let Ok(mut map) = self.values.try_borrow_mut() else {
+            return 0;
+        };
+        let ver_suffix = CURRENT_VERSION.to_be_bytes();
+        let keys_to_remove: Vec<Vec<u8>> = map
+            .iter()
+            .filter_map(|(k, v)| {
+                if k.starts_with(KEY_PACKAGE_LABEL)
+                    && k.len() > KEY_PACKAGE_LABEL.len() + ver_suffix.len()
+                    && k.ends_with(&ver_suffix)
+                    && should_remove(v.as_slice())
+                {
+                    Some(k.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut removed = 0usize;
+        for k in keys_to_remove {
+            if let Some(mut v) = map.remove(&k) {
+                v.zeroize();
+                removed = removed.saturating_add(1);
+            }
+        }
+        removed
+    }
+
     fn write<const VERSION: u16>(
         &self,
         label: &[u8],

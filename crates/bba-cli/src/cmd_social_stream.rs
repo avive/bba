@@ -426,9 +426,11 @@ async fn cmd_stream_join(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
+    // Best-effort KeyPackage publication/top-up: joining a stream via Welcome or External Commit
+    // must never fail solely because the KeyPackage upload endpoint is transiently unavailable.
     let _ = session
         .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
-        .await?;
+        .await;
 
     let adopted = session
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))

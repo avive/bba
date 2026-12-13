@@ -2214,15 +2214,42 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 
     // Publish initial PQ-MLS KeyPackages immediately after verification so peers can start a 1:1
     // encrypted DM without requiring a separate manual sync step. Keep best-effort so a transient
-    // network error after verification never hides the already-persisted account credentials.
+    // network error after verification never hides the already-persisted account credentials, and
+    // sanitize/frame the warning so untrusted server text never injects raw newlines or breaks the
+    // single-line JSON stderr contract under `--json`.
     if let Err(kp_err) =
         mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut updated_ks, pass)
             .await
     {
-        eprintln!(
-            "warning: account verified, but initial PQ-MLS KeyPackage upload failed ({}); run `bba channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry",
-            kp_err.body.message
+        let safe_code = kp_err.body.code.wire_name();
+        let safe_detail: String = kp_err
+            .body
+            .message
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(240)
+            .collect();
+        let hint = "run `bba channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry";
+        let warning_text = format!(
+            "account verified, but initial PQ-MLS KeyPackage upload failed ({safe_code}: {safe_detail}); {hint}"
         );
+        if opts.json_output {
+            let line = serde_json::to_string(&json!({
+                "warning": true,
+                "code": kp_err.body.code,
+                "message": warning_text,
+                "retryable": kp_err.body.retryable,
+                "hint": hint,
+            }))
+            .unwrap_or_else(|_| {
+                format!(
+                    "{{\"warning\":true,\"code\":\"{safe_code}\",\"message\":\"account verified, but initial PQ-MLS KeyPackage upload failed\"}}"
+                )
+            });
+            eprintln!("{line}");
+        } else {
+            eprintln!("warning: {warning_text}");
+        }
     }
 
     // Never emit the raw Bearer `session_token` onto stdout (which may be captured in LLM tool

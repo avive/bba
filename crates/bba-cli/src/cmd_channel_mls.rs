@@ -367,9 +367,11 @@ pub(crate) async fn cmd_channel_join(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
     let mut session = MlsSession::open(opts, &ks, pass)?;
+    // Best-effort KeyPackage publication/top-up: joining a channel via Welcome or External Commit
+    // must never fail solely because the KeyPackage upload endpoint is transiently unavailable.
     let _ = session
         .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
-        .await?;
+        .await;
 
     // Check if an admin already welcomed this device before issuing an External Commit.
     // Never eagerly merge valid contiguous commits past the Welcome or existing local epoch during

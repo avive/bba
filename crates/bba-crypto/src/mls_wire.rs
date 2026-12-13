@@ -401,6 +401,71 @@ impl MlsAgentClient {
         (total_stored, live_single_use, live_last_resort)
     }
 
+    /// Remove and zeroize every locally stored `KeyPackageBundle` whose RFC 9420 `not_after`
+    /// timestamp is `<= at_unix_secs`, returning the number of pruned bundles.
+    ///
+    /// Keeps `mls-state.enc` bounded over long lifetimes without touching live or future-dated
+    /// KeyPackages.
+    #[must_use]
+    pub fn prune_expired_key_packages_at(&self, at_unix_secs: u64) -> usize {
+        self.provider.storage().remove_key_packages_where(|raw| {
+            serde_json::from_slice::<KeyPackageBundle>(raw)
+                .map(|bundle| bundle.key_package().life_time().not_after() <= at_unix_secs)
+                .unwrap_or(false)
+        })
+    }
+
+    /// Remove and zeroize every locally stored `KeyPackageBundle` whose TLS-serialized public
+    /// `KeyPackage` matches an entry in `serialized_key_packages`, returning the number of pruned
+    /// bundles.
+    ///
+    /// Used when an unacknowledged pending upload batch expires before ever being accepted by the
+    /// server so expired unpublished private init keys do not accumulate across outages.
+    #[must_use]
+    pub fn prune_key_packages_by_bytes(&self, serialized_key_packages: &[&[u8]]) -> usize {
+        if serialized_key_packages.is_empty() {
+            return 0;
+        }
+        let targets: HashSet<&[u8]> = serialized_key_packages.iter().copied().collect();
+        self.provider.storage().remove_key_packages_where(|raw| {
+            serde_json::from_slice::<KeyPackageBundle>(raw)
+                .ok()
+                .and_then(|bundle| {
+                    MlsMessageOut::from(bundle.key_package().clone())
+                        .tls_serialize_detached()
+                        .ok()
+                })
+                .is_some_and(|bytes| targets.contains(bytes.as_slice()))
+        })
+    }
+
+    /// Return the TLS-serialized public `KeyPackage` bytes for the longest-lived locally stored
+    /// last-resort `KeyPackage` still valid at `at_unix_secs`, if any.
+    ///
+    /// Allows the CLI to idempotently probe server KeyPackage pool availability (`POST
+    /// /v1/mls/key-packages` with `[last_resort]`) without minting new local KeyPackages.
+    #[must_use]
+    pub fn latest_live_last_resort_key_package_bytes_at(&self, at_unix_secs: u64) -> Option<Vec<u8>> {
+        let check_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at_unix_secs);
+        let mut best: Option<(u64, Vec<u8>)> = None;
+        self.provider.storage().visit_key_package_values(|raw| {
+            let Ok(bundle) = serde_json::from_slice::<KeyPackageBundle>(raw) else {
+                return;
+            };
+            let kp = bundle.key_package();
+            if !kp.last_resort() || kp.life_time().validate_with_time(check_time).is_err() {
+                return;
+            }
+            let not_after = kp.life_time().not_after();
+            if best.as_ref().is_none_or(|(best_na, _)| not_after > *best_na)
+                && let Ok(bytes) = MlsMessageOut::from(kp.clone()).tls_serialize_detached()
+            {
+                best = Some((not_after, bytes));
+            }
+        });
+        best.map(|(_, bytes)| bytes)
+    }
+
     /// Export a TLS-serialized RFC 9420 `GroupInfo` (with `external_pub`, without inline ratchet
     /// tree) paired with its separate TLS-serialized out-of-band `RatchetTree` for
     /// `PUT /v1/channels/{id}/mls/group-info`.

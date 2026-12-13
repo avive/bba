@@ -754,9 +754,11 @@ pub(crate) async fn run_mls_read(
             )
             .await?;
     } else {
+        // Best-effort KeyPackage publication/top-up: reading encrypted messages must never fail
+        // solely because the KeyPackage upload endpoint is transiently unavailable.
         let _ = session
             .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
-            .await?;
+            .await;
         let _ = session
             .reconcile_pending_commit_observe_only(&client, &mut ks, opts, pass, channel_id)
             .await?;

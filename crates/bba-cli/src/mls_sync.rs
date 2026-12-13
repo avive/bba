@@ -9,9 +9,9 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, normalize_server_origin};
 use crate::mls_state::{
-    LocalMlsStateV1, MlsStateError, MlsStateLock, PendingCommitReplayPayload,
-    PendingKeyPackagesUploadV1, acquire_mls_state_lock, load_or_init_mls_state,
-    resolve_mls_state_path, save_mls_state_locked,
+    KeyPackageServerPoolStateV1, LocalMlsStateV1, MlsStateError, MlsStateLock,
+    PendingCommitReplayPayload, PendingKeyPackagesUploadV1, acquire_mls_state_lock,
+    load_or_init_mls_state, resolve_mls_state_path, save_mls_state_locked,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -58,6 +58,15 @@ const KEY_PACKAGE_RENEW_MARGIN_SECS: u64 = 7 * 86_400;
 const KEY_PACKAGE_RETRY_BASE_BACKOFF_MS: u64 = 2_000;
 /// Maximum backoff cap for retrying a persisted pending `POST /v1/mls/key-packages` batch.
 const KEY_PACKAGE_RETRY_MAX_BACKOFF_MS: u64 = 300_000;
+/// Maximum server retention window for unacknowledged MLS Welcomes (`DEFAULT_RELAY_RETENTION_MS`,
+/// 90 days): any local KeyPackage whose `not_after` is older than `now - 90 days` cannot be
+/// referenced by any live server Welcome and is safe to prune even without a Welcome drain.
+const KEY_PACKAGE_EXPIRED_WELCOME_PRUNE_GRACE_SECS: u64 =
+    bba_proto::DEFAULT_RELAY_RETENTION_MS / 1_000;
+/// Periodic interval between zero-minting last-resort probes refreshing server-side
+/// `(single_use_available, has_last_resort)` so third-party `/v1/mls/key-packages/claim`
+/// exhaustion triggers top-ups even while local single-use KeyPackages stay unconsumed.
+const KEY_PACKAGE_SERVER_PROBE_INTERVAL_MS: u64 = 6 * 3_600 * 1_000;
 
 fn key_package_retry_backoff_ms(failed_attempts: u32, server_retry_after_ms: Option<u64>) -> u64 {
     let exp = failed_attempts.saturating_sub(1).min(5);
@@ -901,6 +910,7 @@ impl MlsSession {
             ));
         };
 
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let replay_req = Self::build_replay_commit_request(
             ks,
             channel_id,
@@ -1137,92 +1147,17 @@ impl MlsSession {
         Ok(false)
     }
 
-    /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort) when
-    /// not yet uploaded, when a persisted pending upload batch is awaiting server acknowledgement,
-    /// when the live local KeyPackage pool is low (`< 2` unexpired single-use or missing unexpired
-    /// last-resort within 7 days of expiry), or when `force == true`.
-    ///
-    /// Persists BOTH the local OpenMLS private init keys and `pending_key_packages_upload` before
-    /// `POST /v1/mls/key-packages` so:
-    /// - an interruption right after upload can never strand incoming Welcomes,
-    /// - a failed renewal still retries that exact batch across process restarts even though the
-    ///   fresh local bundles now appear in `local_key_package_inventory_at`, and
-    /// - a persistent outage retries that exact batch with bounded exponential backoff instead of
-    ///   generating unbounded duplicate KeyPackages locally.
-    pub async fn ensure_key_packages_uploaded(
-        &mut self,
+    /// Sign and POST an explicit `(is_last_resort, key_package_bytes)` batch to
+    /// `POST /v1/mls/key-packages`.
+    async fn post_key_packages_batch(
+        &self,
         client: &BbaHttpClient,
         ks: &mut LocalKeystoreState,
         opts: &GlobalOpts,
         passphrase: &[u8],
-        force: bool,
-    ) -> Result<usize, CliError> {
-        let now_ms = now_unix_ms();
-        let now_secs = now_ms / 1_000;
-
-        // Discard any persisted pending batch that is empty or whose KeyPackages already expired
-        // locally (e.g. after months offline) so we never loop forever on an un-uploadable batch.
-        // Live pending batches are always reused verbatim without generating new KeyPackages.
-        let mut cleared_expired_pending = false;
-        if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
-            let batch_input: Vec<(&[u8], bool)> = pending
-                .items
-                .iter()
-                .map(|(is_lr, bytes)| (bytes.as_slice(), *is_lr))
-                .collect();
-            let batch_valid = !batch_input.is_empty()
-                && inspect_mls_key_packages_batch(&batch_input, None, now_secs).is_ok();
-            if !batch_valid {
-                self.state.pending_key_packages_upload = None;
-                cleared_expired_pending = true;
-            }
-        }
-
-        let raw_kps: Vec<(bool, Vec<u8>)> =
-            if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
-                if !force && now_ms < pending.next_retry_after_ms {
-                    return Ok(0);
-                }
-                pending.items.clone()
-            } else {
-                let renew_horizon_secs = now_secs.saturating_add(KEY_PACKAGE_RENEW_MARGIN_SECS);
-                let (total_stored, live_single_use, live_last_resort) =
-                    self.mls.local_key_package_inventory_at(renew_horizon_secs);
-                let pool_low = total_stored > 0
-                    && (live_single_use < MIN_LIVE_SINGLE_USE_KEY_PACKAGES
-                        || live_last_resort == 0);
-                if self.state.key_packages_uploaded && !force && !pool_low {
-                    if cleared_expired_pending {
-                        self.save(passphrase)?;
-                    }
-                    return Ok(0);
-                }
-                let mut generated: Vec<(bool, Vec<u8>)> =
-                    Vec::with_capacity(INITIAL_SINGLE_USE_KEY_PACKAGES + 1);
-                for _ in 0..INITIAL_SINGLE_USE_KEY_PACKAGES {
-                    let kp = self
-                        .mls
-                        .create_key_package_bytes(false)
-                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    generated.push((false, kp));
-                }
-                let lr = self
-                    .mls
-                    .create_key_package_bytes(true)
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                generated.push((true, lr));
-                self.state.pending_key_packages_upload = Some(PendingKeyPackagesUploadV1 {
-                    items: generated.clone(),
-                    failed_attempts: 0,
-                    next_retry_after_ms: 0,
-                });
-                // Persist local KeyPackage private init keys AND the pending-upload batch BEFORE
-                // uploading public KeyPackages so an interruption right after upload can never
-                // strand incoming Welcomes and retries reuse this exact batch.
-                self.save(passphrase)?;
-                generated
-            };
-
+        raw_kps: &[(bool, Vec<u8>)],
+    ) -> Result<UploadKeyPackagesResponseDto, CliError> {
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let sign_items: Vec<KeyPackageSignItem<'_>> = raw_kps
             .iter()
             .map(|(is_lr, bytes)| KeyPackageSignItem {
@@ -1262,7 +1197,7 @@ impl MlsSession {
             client_nonce_b64: b64_encode(&nonce),
             signature_b64: b64_encode(&sig),
         };
-        match client
+        client
             .authed_post_json::<_, UploadKeyPackagesResponseDto>(
                 "/v1/mls/key-packages",
                 &req,
@@ -1271,10 +1206,186 @@ impl MlsSession {
                 passphrase,
             )
             .await
+    }
+
+    /// Upload a batch of fresh CNSA 2.0 Level-5 KeyPackages (4 single-use + 1 last-resort) when
+    /// not yet uploaded, when a persisted pending upload batch is awaiting server acknowledgement,
+    /// when the server-reported or local live KeyPackage pool is low (`< 2` unexpired single-use
+    /// or missing unexpired last-resort within 7 days of expiry), or when `force == true`.
+    ///
+    /// Persists BOTH the local OpenMLS private init keys and `pending_key_packages_upload` before
+    /// `POST /v1/mls/key-packages` so:
+    /// - an interruption right after upload can never strand incoming Welcomes,
+    /// - a failed renewal still retries that exact batch across process restarts even though the
+    ///   fresh local bundles now appear in `local_key_package_inventory_at`,
+    /// - a persistent outage retries that exact batch with bounded exponential backoff instead of
+    ///   generating unbounded duplicate KeyPackages locally, and
+    /// - expired private init keys that can no longer be referenced by any live server Welcome (or
+    ///   expired pending batches that never reached the server) are pruned and zeroized cleanly.
+    pub async fn ensure_key_packages_uploaded(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        force: bool,
+    ) -> Result<usize, CliError> {
+        let now_ms = now_unix_ms();
+        let now_secs = now_ms / 1_000;
+        let mut state_dirty = false;
+
+        // Always prune KeyPackages expired beyond the maximum server Welcome retention window
+        // (90 days past `not_after`): no live Welcome on the server can reference them.
+        let safe_prune_cutoff_secs =
+            now_secs.saturating_sub(KEY_PACKAGE_EXPIRED_WELCOME_PRUNE_GRACE_SECS);
+        if safe_prune_cutoff_secs > 0
+            && self.mls.prune_expired_key_packages_at(safe_prune_cutoff_secs) > 0
+        {
+            state_dirty = true;
+        }
+
+        // Discard any persisted pending batch that is empty or whose KeyPackages already expired
+        // locally (e.g. an outage spanning an entire KeyPackage lifetime) so we never loop forever
+        // retrying an un-uploadable batch. When every prior attempt failed with a structured
+        // pre-storage server refusal (`!had_ambiguous_delivery`), immediately prune and zeroize
+        // those expired unpublished bundles from local OpenMLS storage so multi-lifetime outages
+        // never grow `mls-state.enc` by 5 bundles per expired lifetime; when delivery was
+        // ambiguous, keep them until a full Welcome drain or the 90-day Welcome-retention cutoff.
+        if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
+            let batch_input: Vec<(&[u8], bool)> = pending
+                .items
+                .iter()
+                .map(|(is_lr, bytes)| (bytes.as_slice(), *is_lr))
+                .collect();
+            let batch_valid = !batch_input.is_empty()
+                && inspect_mls_key_packages_batch(&batch_input, None, now_secs).is_ok();
+            if !batch_valid {
+                if !pending.had_ambiguous_delivery {
+                    let expired_bytes: Vec<&[u8]> = pending
+                        .items
+                        .iter()
+                        .map(|(_, bytes)| bytes.as_slice())
+                        .collect();
+                    let _ = self.mls.prune_key_packages_by_bytes(&expired_bytes);
+                }
+                self.state.pending_key_packages_upload = None;
+                state_dirty = true;
+            }
+        }
+
+        let raw_kps: Vec<(bool, Vec<u8>)> =
+            if let Some(pending) = self.state.pending_key_packages_upload.as_ref() {
+                if !force && now_ms < pending.next_retry_after_ms {
+                    if state_dirty {
+                        self.save(passphrase)?;
+                    }
+                    return Ok(0);
+                }
+                pending.items.clone()
+            } else {
+                let renew_horizon_secs = now_secs.saturating_add(KEY_PACKAGE_RENEW_MARGIN_SECS);
+                let (total_stored, live_single_use, live_last_resort) =
+                    self.mls.local_key_package_inventory_at(renew_horizon_secs);
+                let local_pool_low = total_stored > 0
+                    && (live_single_use < MIN_LIVE_SINGLE_USE_KEY_PACKAGES
+                        || live_last_resort == 0);
+                let mut server_pool_low = self.state.kp_server_pool.as_ref().is_some_and(|p| {
+                    (p.single_use_available as usize) < MIN_LIVE_SINGLE_USE_KEY_PACKAGES
+                        || !p.has_last_resort
+                });
+
+                // Periodically refresh server-side `(single_use_available, has_last_resort)` by
+                // idempotently re-posting our existing live last-resort KeyPackage (zero new
+                // bundles minted, zero single-use slots added) so silent third-party
+                // `/v1/mls/key-packages/claim` exhaustion still triggers top-ups.
+                let needs_server_probe = self.state.key_packages_uploaded
+                    && !force
+                    && !local_pool_low
+                    && !server_pool_low
+                    && self.state.kp_server_pool.as_ref().is_some_and(|p| {
+                        p.checked_at_ms > 0
+                            && now_ms.saturating_sub(p.checked_at_ms)
+                                >= KEY_PACKAGE_SERVER_PROBE_INTERVAL_MS
+                    });
+                if needs_server_probe
+                    && let Some(lr_bytes) = self
+                        .mls
+                        .latest_live_last_resort_key_package_bytes_at(renew_horizon_secs)
+                {
+                    match self
+                        .post_key_packages_batch(client, ks, opts, passphrase, &[(true, lr_bytes)])
+                        .await
+                    {
+                        Ok(probe_resp) => {
+                            let updated = KeyPackageServerPoolStateV1 {
+                                single_use_available: probe_resp
+                                    .single_use_available
+                                    .min(u32::MAX as usize)
+                                    as u32,
+                                has_last_resort: probe_resp.has_last_resort,
+                                checked_at_ms: now_unix_ms(),
+                            };
+                            server_pool_low = (updated.single_use_available as usize)
+                                < MIN_LIVE_SINGLE_USE_KEY_PACKAGES
+                                || !updated.has_last_resort;
+                            self.state.kp_server_pool = Some(updated);
+                            state_dirty = true;
+                        }
+                        Err(err) => {
+                            if state_dirty {
+                                let _ = self.save(passphrase);
+                            }
+                            return Err(err);
+                        }
+                    }
+                }
+
+                if self.state.key_packages_uploaded && !force && !local_pool_low && !server_pool_low
+                {
+                    if state_dirty {
+                        self.save(passphrase)?;
+                    }
+                    return Ok(0);
+                }
+                let mut generated: Vec<(bool, Vec<u8>)> =
+                    Vec::with_capacity(INITIAL_SINGLE_USE_KEY_PACKAGES + 1);
+                for _ in 0..INITIAL_SINGLE_USE_KEY_PACKAGES {
+                    let kp = self
+                        .mls
+                        .create_key_package_bytes(false)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    generated.push((false, kp));
+                }
+                let lr = self
+                    .mls
+                    .create_key_package_bytes(true)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                generated.push((true, lr));
+                self.state.pending_key_packages_upload = Some(PendingKeyPackagesUploadV1 {
+                    items: generated.clone(),
+                    failed_attempts: 0,
+                    next_retry_after_ms: 0,
+                    had_ambiguous_delivery: false,
+                });
+                // Persist local KeyPackage private init keys AND the pending-upload batch BEFORE
+                // uploading public KeyPackages so an interruption right after upload can never
+                // strand incoming Welcomes and retries reuse this exact batch.
+                self.save(passphrase)?;
+                generated
+            };
+
+        match self
+            .post_key_packages_batch(client, ks, opts, passphrase, &raw_kps)
+            .await
         {
             Ok(resp) => {
                 self.state.pending_key_packages_upload = None;
                 self.state.key_packages_uploaded = true;
+                self.state.kp_server_pool = Some(KeyPackageServerPoolStateV1 {
+                    single_use_available: resp.single_use_available.min(u32::MAX as usize) as u32,
+                    has_last_resort: resp.has_last_resort,
+                    checked_at_ms: now_unix_ms(),
+                });
                 self.save(passphrase)?;
                 Ok(resp.uploaded_ids.len())
             }
@@ -1291,10 +1402,20 @@ impl MlsSession {
                 {
                     self.state.pending_key_packages_upload = None;
                     self.state.key_packages_uploaded = true;
+                    // Schedule an immediate zero-minting last-resort probe on the next command to
+                    // read the exact remaining server `single_use_available` count.
+                    self.state.kp_server_pool = Some(KeyPackageServerPoolStateV1 {
+                        single_use_available: MIN_LIVE_SINGLE_USE_KEY_PACKAGES as u32,
+                        has_last_resort: true,
+                        checked_at_ms: 1,
+                    });
                     self.save(passphrase)?;
                     return Ok(0);
                 }
                 if let Some(pending) = self.state.pending_key_packages_upload.as_mut() {
+                    if !err.parsed_from_api_error {
+                        pending.had_ambiguous_delivery = true;
+                    }
                     pending.failed_attempts = pending.failed_attempts.saturating_add(1);
                     let backoff_ms = key_package_retry_backoff_ms(
                         pending.failed_attempts,
@@ -1813,6 +1934,7 @@ impl MlsSession {
         passphrase: &[u8],
         welcome_id: &str,
     ) -> Result<(), CliError> {
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let w_raw = parse_typed_id(IdKind::Event, welcome_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let ts = now_unix_ms();
@@ -1890,6 +2012,8 @@ impl MlsSession {
         let mut adopted = 0usize;
         let mut paused_channels: HashMap<String, CliError> = HashMap::new();
         let mut early_stop_channels: BTreeMap<String, CliError> = BTreeMap::new();
+        let mut any_unacked_welcome = false;
+        let mut reached_end = false;
         for _ in 0..8 {
             let mut path = "/v1/mls/welcomes?limit=100".to_string();
             if let Some(ref cur) = since {
@@ -1899,6 +2023,7 @@ impl MlsSession {
                 .authed_get_json(&path, ks, &opts.keystore_path, passphrase)
                 .await?;
             if page.is_empty() {
+                reached_end = true;
                 break;
             }
             let last_id = page.last().map(|w| w.welcome_id.clone());
@@ -1910,6 +2035,7 @@ impl MlsSession {
                 if let Some(target_chn) = filter_channel
                     && w.channel_id != target_chn
                 {
+                    any_unacked_welcome = true;
                     continue;
                 }
                 let welcome_bytes = match b64_decode(&w.welcome_b64) {
@@ -1991,6 +2117,7 @@ impl MlsSession {
                             );
                             let _ = self.save(passphrase);
                             paused_channels.entry(w.channel_id.clone()).or_insert(err);
+                            any_unacked_welcome = true;
                         }
                         continue;
                     }
@@ -2046,6 +2173,7 @@ impl MlsSession {
                         .load_channel_group(&w.channel_id)?
                         .is_some_and(|existing_grp| existing_grp.epoch().as_u64() < w.epoch);
                 let keys_snapshot = self.device_keys.clone();
+                let (_, before_single_use, _) = self.mls.local_key_package_inventory_at(0);
                 let join_res = if allow_newer_rejoin {
                     self.mls.rejoin_from_welcome_bytes_for_group_at(
                         &welcome_bytes,
@@ -2091,6 +2219,8 @@ impl MlsSession {
                             let _ = self
                                 .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                                 .await;
+                        } else {
+                            any_unacked_welcome = true;
                         }
                         continue;
                     }
@@ -2102,6 +2232,31 @@ impl MlsSession {
                         self.channel_group_ids.insert(w.channel_id.clone(), gid);
                         self.state.pending_rejoin_channels.remove(&w.channel_id);
                         self.state.clear_welcome_transient_failure(&w.welcome_id);
+                        // Keep tracked server single-use availability in step with Welcome
+                        // adoption: if a single-use KeyPackage was consumed, decrement; if ZERO
+                        // single-use KeyPackages were consumed (`Joined` matched our last-resort
+                        // KeyPackage), the server's single-use pool was empty when this peer
+                        // claimed -> mark `single_use_available = 0` so the next command tops up
+                        // immediately.
+                        let (_, after_single_use, _) = self.mls.local_key_package_inventory_at(0);
+                        let consumed_single_use = before_single_use.saturating_sub(after_single_use);
+                        if consumed_single_use > 0 {
+                            if let Some(pool) = self.state.kp_server_pool.as_mut() {
+                                pool.single_use_available = pool
+                                    .single_use_available
+                                    .saturating_sub(consumed_single_use as u32);
+                            }
+                        } else if before_single_use > 0 {
+                            if let Some(pool) = self.state.kp_server_pool.as_mut() {
+                                pool.single_use_available = 0;
+                            } else {
+                                self.state.kp_server_pool = Some(KeyPackageServerPoolStateV1 {
+                                    single_use_available: 0,
+                                    has_last_resort: true,
+                                    checked_at_ms: now_unix_ms(),
+                                });
+                            }
+                        }
                         self.save(passphrase)?;
                         let _ = self
                             .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
@@ -2119,9 +2274,24 @@ impl MlsSession {
                 }
             }
             if page_len < 100 {
+                reached_end = true;
                 break;
             }
             since = last_id;
+        }
+        // After a complete unfiltered Welcome drain with zero remaining unacknowledged Welcomes,
+        // no live server Welcome can reference any already-expired KeyPackage (since the server
+        // never claims expired KeyPackages). Prune and zeroize all expired local bundles now.
+        if reached_end
+            && filter_channel.is_none()
+            && paused_channels.is_empty()
+            && !any_unacked_welcome
+            && self
+                .mls
+                .prune_expired_key_packages_at(now_unix_ms() / 1_000)
+                > 0
+        {
+            self.save(passphrase)?;
         }
         Ok(WelcomeSyncResult {
             adopted,
@@ -3631,6 +3801,7 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
     ) -> Result<MlsGroup, CliError> {
+        crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let group = self
@@ -3825,7 +3996,8 @@ impl MlsSession {
         };
         let uploaded_key_packages = self
             .ensure_key_packages_uploaded(client, ks, opts, passphrase, false)
-            .await?;
+            .await
+            .unwrap_or(0);
         let mut welcome_res = self
             .sync_welcomes_detailed(client, ks, opts, passphrase, Some(channel_id))
             .await?;
