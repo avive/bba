@@ -3,7 +3,7 @@
 // read (docs/website-spec.md §6.1).
 
 import {
-  DOCS_ORIGIN,
+  DOCS_URL,
   PUBLIC_PAGES,
   SHARE_IMAGE_URL,
   SITE_LONG_NAME,
@@ -74,7 +74,7 @@ function theCli(): Record<string, unknown> {
     operatingSystem: "macOS, Linux",
     isAccessibleForFree: true,
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
-    url: `${DOCS_ORIGIN}/cli/`,
+    url: `${DOCS_URL}/cli/`,
     publisher: { "@id": ORGANIZATION_ID },
   };
 }

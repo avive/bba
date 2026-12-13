@@ -124,7 +124,9 @@ fetch /robots.txt '*/*'
 expect_body "/robots.txt" "Sitemap: $ORIGIN/sitemap.xml"
 fetch /sitemap.xml '*/*'
 expect_header "/sitemap.xml" content-type "xml"
-expect_body "/sitemap.xml" '<lastmod>'
+expect_body "/sitemap.xml" "<sitemapindex"
+fetch /sitemap-site.xml '*/*'
+expect_body "/sitemap-site.xml" "<lastmod>"
 fetch /site.webmanifest '*/*'
 expect_header "/site.webmanifest" content-type "manifest+json"
 fetch /share.png '*/*'

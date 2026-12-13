@@ -18,7 +18,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { replaceTheOne, stripPublicIndexing } from "../the-public-pages.ts";
 import {
-  DOCS_ORIGIN,
+  DOCS_URL,
   SITE_ORIGIN,
   PUBLIC_PAGES,
   SECONDARY_PUBLIC_PAGES,
@@ -143,7 +143,7 @@ write(
   `${JSON.stringify(
     {
       version: 1,
-      origins: { site: SITE_ORIGIN, docs: DOCS_ORIGIN },
+      origins: { site: SITE_ORIGIN, docs: DOCS_URL },
       scriptHashes: SCRIPT_HASHES,
       pages: pagesManifest,
       notFound: "404.html",

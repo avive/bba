@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Plugin, Rollup } from "vite";
 import { AGENT_SEARCH_META } from "./src/agent-search.ts";
-import { DOCS_ORIGIN, SITE_ORIGIN } from "./src/origins.ts";
+import { DOCS_URL, SITE_ORIGIN } from "./src/origins.ts";
 import { PUBLIC_PAGES, SECONDARY_PUBLIC_PAGES, type PageEntry } from "./src/public-pages.ts";
 
 const WEBSITE_ROOT = fileURLToPath(new URL(".", import.meta.url));
@@ -189,6 +189,20 @@ function lastModifiedFor(page: PageEntry): string | undefined {
   }
 }
 
+/** `/sitemap.xml`: the one sitemap index for the whole site, naming the
+ *  website's own sitemap and the docs' (agent-docs-site-spec §2.0). */
+function sitemapIndex(): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    `<sitemap><loc>${SITE_ORIGIN}/sitemap-site.xml</loc></sitemap>`,
+    `<sitemap><loc>${DOCS_URL}/sitemap.xml</loc></sitemap>`,
+    "</sitemapindex>",
+    "",
+  ].join("\n");
+}
+
+/** `/sitemap-site.xml`: the website's own pages. */
 function sitemap(): string {
   const entries = PUBLIC_PAGES.map((page) => {
     const lastmod = lastModifiedFor(page);
@@ -221,7 +235,7 @@ export function thePublicPages(): Plugin {
       );
       return withTags
         .replaceAll("%SITE_ORIGIN%", SITE_ORIGIN)
-        .replaceAll("%DOCS_ORIGIN%", DOCS_ORIGIN);
+        .replaceAll("%DOCS_URL%", DOCS_URL);
     },
     generateBundle(_options, bundle) {
       const home = bundle["index.html"];
@@ -235,7 +249,8 @@ export function thePublicPages(): Plugin {
           source: headFor(home.source, page, scriptsFor(page, bundle), true),
         });
       }
-      this.emitFile({ type: "asset", fileName: "sitemap.xml", source: sitemap() });
+      this.emitFile({ type: "asset", fileName: "sitemap-site.xml", source: sitemap() });
+      this.emitFile({ type: "asset", fileName: "sitemap.xml", source: sitemapIndex() });
     },
   };
 }

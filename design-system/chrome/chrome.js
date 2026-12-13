@@ -4,11 +4,8 @@
 // `chrome.css`. Loaded with `defer` from `/chrome/chrome.js` on each host.
 //
 // The theme is kept as `THEME_FIRST` reads it: `localStorage
-// ["starlight-theme"]` ("light", "dark", or "" for the computer's), and,
-// where the page names a shared domain (`<meta name="hg-theme-domain">`),
-// the `hg-theme` cookie on that domain, which carries the choice between
-// the website and the docs. The cookie holds only "light" or "dark" and is
-// removed when the visitor goes back to following the computer.
+// ["starlight-theme"]` ("light", "dark", or "" for the computer's). The
+// website and the docs are one origin, so one switch sets both. No cookie.
 
 (() => {
   const root = document.documentElement;
@@ -19,8 +16,6 @@
     light: "Theme: light. Switch to dark",
     dark: "Theme: dark. Follow your computer",
   };
-  const domainMeta = document.querySelector('meta[name="hg-theme-domain"]');
-  const domain = domainMeta ? domainMeta.getAttribute("content") : null;
   const systemLight = window.matchMedia("(prefers-color-scheme: light)");
 
   function choiceNow() {
@@ -48,12 +43,6 @@
     } catch {
       // A browser that won't remember still shows the choice for this visit.
     }
-    if (domain) {
-      const secure = location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = value
-        ? `hg-theme=${value}; Domain=${domain}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`
-        : `hg-theme=; Domain=${domain}; Path=/; Max-Age=0; SameSite=Lax${secure}`;
-    }
   }
 
   show(choiceNow());
@@ -69,7 +58,7 @@
   });
   // Another tab of the same host changed it.
   window.addEventListener("storage", (event) => {
-    if (event.key !== KEY || domain) return;
+    if (event.key !== KEY) return;
     show(event.newValue === "light" || event.newValue === "dark" ? event.newValue : "follow");
   });
 

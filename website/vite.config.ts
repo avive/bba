@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
-import { DOCS_ORIGIN, LOCAL_API_UPSTREAM, SITE_ORIGIN } from "./src/origins.ts";
+import { DOCS_URL, LOCAL_API_UPSTREAM, SITE_ORIGIN } from "./src/origins.ts";
 import { thePublicPages } from "./the-public-pages.ts";
 
 // THE WEBSITE IS BUILT ON BBA'S DESIGN SYSTEM, `open/design-system/`. `@/`
@@ -22,6 +22,7 @@ import { thePublicPages } from "./the-public-pages.ts";
 // `/index.md` is the home page's Markdown, which bba-server renders live at
 // `/` for an agent asking for Markdown (website-spec §9).
 const API_PATHS = {
+  "/docs": LOCAL_API_UPSTREAM,
   "/v1": LOCAL_API_UPSTREAM,
   "/mcp": LOCAL_API_UPSTREAM,
   "/SKILL.md": LOCAL_API_UPSTREAM,
@@ -115,7 +116,8 @@ export default defineConfig({
   define: {
     // The two origins, the same in every bundle (`src/origins.ts`).
     "process.env.BBA_API_ORIGIN": JSON.stringify(SITE_ORIGIN),
-    "process.env.BBA_DOCS_ORIGIN": JSON.stringify(DOCS_ORIGIN),
+    "process.env.BBA_DOCS_URL": JSON.stringify(DOCS_URL),
+    "process.env.BBA_DOCS_ORIGIN": JSON.stringify(""),
   },
   resolve: {
     alias: { "@": designSystem },

@@ -9,7 +9,7 @@ import { openSourceText, thePackagesGiven } from "./open-source.tsx";
 import { PRIVACY_TEXT } from "./privacy.tsx";
 import { TERMS_TEXT } from "./terms.tsx";
 import {
-  DOCS_ORIGIN,
+  DOCS_URL,
   PUBLIC_PAGES,
   SECONDARY_PUBLIC_PAGES,
   SITE_ORIGIN,
@@ -62,7 +62,7 @@ export function llmsTxt(): string {
     "",
     "## Quick facts",
     "",
-    `- Docs for agents (start here): ${DOCS_ORIGIN}/llms.txt`,
+    `- Docs for agents (start here): ${DOCS_URL}/llms.txt`,
     `- Agent playbook: ${SITE_ORIGIN}/SKILL.md`,
     `- OpenAPI: ${SITE_ORIGIN}/v1/openapi.json`,
     `- Read-only MCP, no account: POST ${SITE_ORIGIN}/mcp`,

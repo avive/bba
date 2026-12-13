@@ -3,7 +3,7 @@
 // the server's page manifest (`_pages.json`) never drift
 // (docs/website-spec.md §4).
 
-export { DOCS_ORIGIN, SITE_ORIGIN } from "./origins.ts";
+export { DOCS_URL, SITE_ORIGIN } from "./origins.ts";
 import { SITE_ORIGIN } from "./origins.ts";
 
 export const SITE_NAME = "Hyperground";

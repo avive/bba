@@ -3,9 +3,8 @@
 // bba-server (docs/website-spec.md §9).
 
 import { TheBoard } from "./board.tsx";
-import { DOCS_ORIGIN } from "./origins.ts";
 import { PageFrame, PageTitle } from "./page-frame.tsx";
-import { SitePage } from "./site.tsx";
+import { SitePage, addressOf } from "./site.tsx";
 
 export function NotFoundPage() {
   return (
@@ -18,7 +17,7 @@ export function NotFoundPage() {
           <a href="/" className="underline underline-offset-4">
             Home
           </a>
-          <a href={`${DOCS_ORIGIN}/`} className="underline underline-offset-4">
+          <a href={addressOf("docs:/")} className="underline underline-offset-4">
             Docs
           </a>
         </p>

@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_ORIGIN } from "../src/public-pages.ts";
+import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_URL } from "../src/public-pages.ts";
 import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
 
 const DIST = fileURLToPath(new URL("../dist", import.meta.url));
@@ -13,13 +13,18 @@ const problems: string[] = [];
 const fail = (message: string) => problems.push(message);
 const read = (file: string) => readFileSync(join(DIST, file), "utf8");
 
-// LOCAL SHOULD BE LOCAL (founder, 13 December). A build whose origins are
-// unset, or both set to local addresses (the standing local deploy's own
-// build), is a local one: it must name no production address. A build that
-// sets an origin must set both, and a deploy build sets both to https.
-const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9.-]+\.localhost)(:\d+)?\/?$/;
-const SET_ORIGINS = [process.env.BBA_API_ORIGIN, process.env.BBA_DOCS_ORIGIN].filter(Boolean) as string[];
-if (SET_ORIGINS.length === 1) fail("set both BBA_API_ORIGIN and BBA_DOCS_ORIGIN, or neither");
+// LOCAL SHOULD BE LOCAL (founder, 13 December). A build whose addresses are
+// unset, or both local (the standing local deploy's own build), is a local
+// one: it must name no production address. A build that sets one must set
+// both, a deploy build sets both to https, and the docs are always under the
+// site's origin (one site, agent-docs-site-spec §2.0).
+const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9.-]+\.localhost)(:\d+)?(\/[^?#]*)?$/;
+const DOCS_ENV = process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN;
+const SET_ORIGINS = [process.env.BBA_API_ORIGIN, DOCS_ENV].filter(Boolean) as string[];
+if (SET_ORIGINS.length === 1) fail("set both BBA_API_ORIGIN and BBA_DOCS_URL, or neither");
+if (new URL(DOCS_URL).origin !== new URL(SITE_ORIGIN).origin) {
+  fail(`the docs (${DOCS_URL}) must be under the site's origin (${SITE_ORIGIN}): one site`);
+}
 const DEPLOY_BUILD = SET_ORIGINS.length === 2 && !SET_ORIGINS.every((origin) => LOCAL_ADDRESS.test(origin.trim()));
 const PRODUCTION_DOMAIN = "hyperground.net";
 /** The one production name a local build may carry: an email address,
@@ -28,10 +33,10 @@ const ALLOWED_PRODUCTION_MENTIONS = ["privacy@hyperground.net"];
 if (DEPLOY_BUILD) {
   for (const [name, value] of [
     ["BBA_API_ORIGIN", process.env.BBA_API_ORIGIN],
-    ["BBA_DOCS_ORIGIN", process.env.BBA_DOCS_ORIGIN],
+    ["BBA_DOCS_URL", DOCS_ENV],
   ] as const) {
-    if (!value || !/^https:\/\/[^/]+$/.test(value.trim().replace(/\/+$/, "")) || /localhost|127\.0\.0\.1/.test(value)) {
-      fail(`a deploy build needs ${name} set to a real https:// origin (got ${value ?? "nothing"})`);
+    if (!value || !/^https:\/\/[^/?#]+(\/[^?#]*)?$/.test(value.trim().replace(/\/+$/, "")) || /localhost|127\.0\.0\.1/.test(value)) {
+      fail(`a deploy build needs ${name} set to a real https:// address (got ${value ?? "nothing"})`);
     }
   }
 }
@@ -41,7 +46,7 @@ if (DEPLOY_BUILD) {
 const NAV: SiteNav = JSON.parse(
   readFileSync(fileURLToPath(new URL("../../design-system/chrome/site-nav.json", import.meta.url)), "utf8"),
 );
-const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_ORIGIN };
+const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_URL };
 const HEADERS = [
   drawTheHeader(NAV, ORIGINS, "site", { menu: "none" }),
   drawTheHeader(NAV, ORIGINS, "site", { menu: "ours" }),
@@ -84,13 +89,17 @@ for (const page of PUBLIC_PAGES) {
 const notFound = read("404.html");
 if (!notFound.includes('content="noindex, nofollow"')) fail("404.html: not noindex");
 
-const sitemap = read("sitemap.xml");
+const sitemap = read("sitemap-site.xml");
+const sitemapIndex = read("sitemap.xml");
+for (const named of [`${SITE_ORIGIN}/sitemap-site.xml`, `${DOCS_URL}/sitemap.xml`]) {
+  if (!sitemapIndex.includes(`<loc>${named}</loc>`)) fail(`sitemap.xml (the index): no ${named}`);
+}
 for (const page of PUBLIC_PAGES) {
-  if (!sitemap.includes(`<loc>${SITE_ORIGIN}${page.path}</loc>`)) fail(`sitemap.xml: no ${page.path}`);
+  if (!sitemap.includes(`<loc>${SITE_ORIGIN}${page.path}</loc>`)) fail(`sitemap-site.xml: no ${page.path}`);
 }
 
 const llms = read("llms.txt");
-for (const line of [`${DOCS_ORIGIN}/llms.txt`, `${SITE_ORIGIN}/SKILL.md`, `${SITE_ORIGIN}/v1/openapi.json`, `${SITE_ORIGIN}/mcp`]) {
+for (const line of [`${DOCS_URL}/llms.txt`, `${SITE_ORIGIN}/SKILL.md`, `${SITE_ORIGIN}/v1/openapi.json`, `${SITE_ORIGIN}/mcp`]) {
   if (!llms.includes(line)) fail(`llms.txt: missing ${line}`);
 }
 if (Buffer.byteLength(llms, "utf8") > 2048) fail("llms.txt: over 2 KB");
@@ -101,7 +110,7 @@ for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png
 
 // No address outside the two origins is fetched by any page: no third-party
 // script, style, font or image.
-const ALLOWED = [SITE_ORIGIN, DOCS_ORIGIN];
+const ALLOWED = [SITE_ORIGIN];
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);

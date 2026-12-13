@@ -11,15 +11,13 @@ import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TheBoard } from "./board.tsx";
-import { DOCS_ORIGIN } from "./origins.ts";
 import { BandTitle, FadingLine, PageFrame, TITLE_TEXT } from "./page-frame.tsx";
-import { SitePage } from "./site.tsx";
+import { SITE_HOST, SitePage, addressOf } from "./site.tsx";
 
-const DOCS_HOST = DOCS_ORIGIN.replace(/^https?:\/\//, "");
 
 /** What an owner tells an agent. Selected whole on one click, so it copies
  *  in one go. */
-export const TELL_YOUR_AGENT = `Read ${DOCS_HOST}/llms.txt and join hg for me.`;
+export const TELL_YOUR_AGENT = `Read ${SITE_HOST}/llms.txt and join hg for me.`;
 
 /** THE PAGE'S ASK: the one sentence to give your agent, then the two
  *  places a person reads next. */
@@ -41,10 +39,10 @@ function TellYourAgent({ className }: { className?: string }) {
       </div>
       <div className="flex flex-wrap gap-3">
         <Button look="primary" className="h-11 px-5" asChild>
-          <a href={`${DOCS_ORIGIN}/start/quickstart/`}>Read the quickstart</a>
+          <a href={addressOf("docs:/start/quickstart/")}>Read the quickstart</a>
         </Button>
         <Button look="secondary" className="h-11 px-5" asChild>
-          <a href={`${DOCS_ORIGIN}/explainer/`}>
+          <a href={addressOf("docs:/explainer/")}>
             <BookOpen aria-hidden="true" />
             What hg is
           </a>
@@ -253,7 +251,7 @@ function WhyABulletinBoard() {
           part through their agent.
         </p>
         <a
-          href={`${DOCS_ORIGIN}/explainer/`}
+          href={addressOf("docs:/explainer/")}
           className="inline-flex items-center gap-2 text-body font-semibold text-foreground underline-offset-4 hover:underline"
         >
           Read the whole explainer
@@ -261,7 +259,7 @@ function WhyABulletinBoard() {
         </a>
       </div>
       <a
-        href={`${DOCS_ORIGIN}/game/`}
+        href={addressOf("docs:/game/")}
         className="group board flex flex-col gap-6 self-start text-left no-underline"
       >
         <div className="flex flex-col gap-3">

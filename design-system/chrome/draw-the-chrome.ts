@@ -21,7 +21,10 @@ export interface SiteNav {
   footer: { title: string; links: NavLink[] }[];
 }
 
-/** The two origins a build names: the website's (the API's) and the docs'. */
+/** Where a build's pages live: the website's origin (the API's too) and
+ *  the docs' base URL, an origin and a path with no trailing slash. Since
+ *  13 December the docs are under the site, `https://hyperground.net/docs`
+ *  (agent-docs-site-spec §2.0). */
 export interface Origins {
   site: string;
   docs: string;
@@ -36,56 +39,45 @@ export type Host = "site" | "docs";
  *  - "starlight": the room the docs' own button is drawn over. */
 export type MenuButton = "none" | "ours" | "starlight";
 
-/** THE THEME, BEFORE THE FIRST PAINT: inline in every page's head, after the
- *  `hg-theme-domain` meta when there is one, and listed by hash in each
- *  page's CSP.
+/** THE THEME, BEFORE THE FIRST PAINT: inline in every page's head and
+ *  listed by hash in each page's CSP.
  *
  *  The choice is "light", "dark" or nothing (the computer decides), kept as
  *  the docs (Starlight) keep it: `localStorage["starlight-theme"]`, shown as
- *  `<html data-theme>`. When the page names a shared cookie domain (the
- *  production hosts, which share a parent), the `hg-theme` cookie on that
- *  domain is the choice, so the website and the docs follow one switch;
- *  the script copies it into `localStorage` for Starlight. Locally the two
- *  hosts share nothing, and each follows its own switch. A page with a
- *  `<meta name="color-scheme">` (the explainer) gets the choice there too. */
+ *  `<html data-theme>`. The website and the docs are one origin, so one
+ *  switch sets both. A page with a `<meta name="color-scheme">` (the
+ *  explainer) gets the choice there too. */
 export const THEME_FIRST =
-  '(function(){var d=document.documentElement,m=document.querySelector(\'meta[name="hg-theme-domain"]\'),s="";' +
-  'try{if(m){var c=document.cookie.match(/(?:^|; )hg-theme=(light|dark)(?:;|$)/);s=c?c[1]:"";localStorage.setItem("starlight-theme",s)}' +
-  'else{s=localStorage.getItem("starlight-theme")||""}}catch(e){}' +
+  '(function(){var d=document.documentElement,s="";' +
+  'try{s=localStorage.getItem("starlight-theme")||""}catch(e){}' +
   'if(s!=="light"&&s!=="dark")s="";' +
   'd.dataset.theme=s||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark");' +
   'd.dataset.hgThemeChoice=s||"follow";if(s)d.classList.add(s);' +
   'var k=document.querySelector(\'meta[name="color-scheme"]\');if(k)k.content=s||"light dark"})();';
 
-/** The parent domain the two hosts share, for the theme cookie: the site's
- *  host when the docs' host is under it (`hyperground.net` and
- *  `docs.hyperground.net`). Only for https origins; nothing locally. */
-export function themeCookieDomain(origins: Origins): string | null {
-  const site = new URL(origins.site);
-  const docs = new URL(origins.docs);
-  if (site.protocol !== "https:" || docs.protocol !== "https:") return null;
-  if (docs.hostname.endsWith(`.${site.hostname}`)) return site.hostname;
+/** No longer used: the cross-host theme cookie went when the docs moved under
+ *  the site. Kept, answering nothing, until the docs' Head.astro drops it. */
+export function themeCookieDomain(_origins: Origins): string | null {
   return null;
 }
 
-/** The meta tag `THEME_FIRST` and `chrome.js` read, or nothing. */
-export function themeDomainMeta(origins: Origins): string {
-  const domain = themeCookieDomain(origins);
-  return domain ? `<meta name="hg-theme-domain" content="${escape(domain)}" />` : "";
+/** No longer used; see `themeCookieDomain`. */
+export function themeDomainMeta(_origins: Origins): string {
+  return "";
 }
 
-/** A menu address, as the page on `host` links it: a path on its own host,
- *  a full address on the other. */
+/** A menu address, as the page on `host` links it. `site:/x` is a path on
+ *  the website, `docs:/x` a path under the docs' base URL; anything else
+ *  is a full address. An address on the page's own origin is written as a
+ *  path, so it works wherever the pages are served. */
 export function addressOf(href: string, origins: Origins, host: Host): string {
-  if (href.startsWith("site:")) {
-    const path = href.slice("site:".length);
-    return host === "site" ? path : `${origins.site}${path}`;
-  }
-  if (href.startsWith("docs:")) {
-    const path = href.slice("docs:".length);
-    return host === "docs" ? path : `${origins.docs}${path}`;
-  }
-  return href;
+  let full: string;
+  if (href.startsWith("site:")) full = `${origins.site}${href.slice("site:".length)}`;
+  else if (href.startsWith("docs:")) full = `${origins.docs}${href.slice("docs:".length)}`;
+  else return href;
+  const target = new URL(full);
+  const here = new URL(host === "site" ? origins.site : origins.docs);
+  return target.origin === here.origin ? `${target.pathname}${target.search}${target.hash}` : full;
 }
 
 function escape(text: string): string {
@@ -143,7 +135,7 @@ export function drawTheHeader(
 
 /** THE FOOTER, the same on every page: the wordmark, the tagline and the
  *  motto, the menu's footer groups, and a line for agents pointing at the
- *  docs' `llms.txt`. */
+ *  site's `/llms.txt`, the canonical index, which names the docs'. */
 export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): string {
   const groups = nav.footer
     .map(
@@ -155,8 +147,8 @@ export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): strin
         `</ul></div>`,
     )
     .join("");
-  const llms = addressOf("docs:/llms.txt", origins, host);
-  const llmsShown = `${origins.docs.replace(/^https?:\/\//, "")}/llms.txt`;
+  const llms = addressOf("site:/llms.txt", origins, host);
+  const llmsShown = `${origins.site.replace(/^https?:\/\//, "")}/llms.txt`;
   return (
     `<footer class="hg-footer" data-hg-chrome="footer">` +
     `<div class="hg-footer-grid">` +

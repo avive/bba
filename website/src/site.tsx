@@ -13,12 +13,12 @@ import {
 } from "@/chrome/draw-the-chrome.ts";
 import NAV_FILE from "@/chrome/site-nav.json";
 import { cn } from "@/lib/utils";
-import { DOCS_ORIGIN, SITE_ORIGIN } from "./origins.ts";
+import { DOCS_URL, SITE_ORIGIN } from "./origins.ts";
 
 export const NAV: SiteNav = NAV_FILE;
 
 /** The two origins this build names, as the shared chrome takes them. */
-export const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_ORIGIN };
+export const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_URL };
 
 /** A menu address as this site links it: a path for its own pages, a full
  *  address for the docs. */

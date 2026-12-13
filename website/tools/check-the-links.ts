@@ -40,6 +40,7 @@ const sources = ASKED.length > 0 ? ASKED : [
   "/index.md",
   "/llms.txt",
   "/sitemap.xml",
+  "/sitemap-site.xml",
   "/this-page-does-not-exist/",
 ];
 
