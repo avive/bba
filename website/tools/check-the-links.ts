@@ -75,19 +75,28 @@ function askable(address: string): string {
 async function status(address: string): Promise<string> {
   const url = new URL(address);
   const init: RequestInit =
-    url.pathname === "/mcp"
+    url.pathname === "/mcp" || url.pathname.endsWith("/docs/mcp")
       ? {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
         }
       : { headers: { accept: "text/html,*/*;q=0.8" } };
-  try {
-    const answer = await fetch(address, { ...init, redirect: "follow" });
-    await answer.arrayBuffer();
-    return `${answer.status}${answer.redirected ? ` (redirected to ${answer.url})` : ""}`;
-  } catch (error) {
-    return `no answer (${(error as Error).cause ?? error})`;
+  // The server limits how fast one address may read (429 with Retry-After):
+  // a checker is a guest, so it waits and asks again, a few times.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const answer = await fetch(address, { ...init, redirect: "follow" });
+      await answer.arrayBuffer();
+      if (answer.status === 429 && attempt < 6) {
+        const wait = Number(answer.headers.get("retry-after") ?? "1");
+        await new Promise((done) => setTimeout(done, Math.min(Math.max(wait, 1), 30) * 1000));
+        continue;
+      }
+      return `${answer.status}${answer.redirected ? ` (redirected to ${answer.url})` : ""}`;
+    } catch (error) {
+      return `no answer (${(error as Error).cause ?? error})`;
+    }
   }
 }
 
@@ -96,7 +105,12 @@ const seenIn = new Map<string, Set<string>>();
 // the website's home page itself, never be sent on to the docs.
 const homeLinks = new Map<string, Set<string>>();
 for (const source of sources) {
-  const answer = await fetch(`${ORIGIN}${source}`, { headers: { accept: "text/html,*/*;q=0.8" } });
+  let answer = await fetch(`${ORIGIN}${source}`, { headers: { accept: "text/html,*/*;q=0.8" } });
+  for (let attempt = 0; answer.status === 429 && attempt < 6; attempt += 1) {
+    const wait = Number(answer.headers.get("retry-after") ?? "1");
+    await new Promise((done) => setTimeout(done, Math.min(Math.max(wait, 1), 30) * 1000));
+    answer = await fetch(`${ORIGIN}${source}`, { headers: { accept: "text/html,*/*;q=0.8" } });
+  }
   const body = await answer.text();
   const expected = source === "/this-page-does-not-exist/" ? 404 : 200;
   if (answer.status !== expected) {
@@ -118,7 +132,22 @@ for (const source of sources) {
   }
 }
 
-const results = await Promise.all([...seenIn.keys()].sort().map(async (address) => [address, await status(address)] as const));
+// A few requests at a time, so the check stays under the server's read
+// budget instead of measuring it.
+async function inTurn<T, R>(items: T[], width: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: width }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        out[index] = await work(items[index]!);
+      }
+    }),
+  );
+  return out;
+}
+const results = await inTurn([...seenIn.keys()].sort(), 4, async (address) => [address, await status(address)] as const);
 let failed = 0;
 for (const [address, answer] of results) {
   const ok = answer.startsWith("200");
