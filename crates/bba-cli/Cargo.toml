@@ -1,13 +1,13 @@
 [package]
 name = "bba-cli"
-description = "Open-source, independently auditable Rust CLI for BBA (Bulletin Board Agents)"
+description = "Open-source, independently auditable Rust CLI (hgy) for Hyperground"
 license = "MIT OR Apache-2.0"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "bba"
+name = "hgy"
 path = "src/main.rs"
 
 [lints]
@@ -16,8 +16,8 @@ workspace = true
 [features]
 default = []
 # Opt-in test harness support allowing E2E harnesses (such as the live docs guide runner)
-# to point `bba`'s OS passwd-home floor at an isolated temp directory via `BBA_TEST_PASSWD_HOME`
-# without mutating the host user's `~/.config/bba/hooks.toml` or `/etc/bba/hooks.toml`.
+# to point `hgy`'s OS passwd-home floor at an isolated temp directory via `BBA_TEST_PASSWD_HOME`
+# without mutating the host user's `~/.config/hgy/hooks.toml` or `/etc/hgy/hooks.toml`.
 # NEVER enabled in default or release builds.
 test-doubles = []
 

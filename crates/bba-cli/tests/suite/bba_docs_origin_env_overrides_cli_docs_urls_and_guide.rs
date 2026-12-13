@@ -1,6 +1,6 @@
-//! Contract (`docs/api-spec.md` §9, `docs/agent-docs-site-spec.md` §9.6): `BBA_DOCS_ORIGIN`
-//! overrides the compiled-in `https://docs.hyperground.net` docs origin across `bba docs`,
-//! `--help` / `bba help` footers, `bba guide`, `bba version --json`, and CLI-local error
+//! Contract (`docs/api-spec.md` §9, `docs/agent-docs-site-spec.md` §9.6): `HGY_DOCS_ORIGIN`
+//! overrides the compiled-in `https://docs.hyperground.net` docs origin across `hgy docs`,
+//! `--help` / `hgy help` footers, `hgy guide`, `hgy version --json`, and CLI-local error
 //! `doc_url`s, while preserving server-returned `doc_url`s unchanged, rejecting invalid or
 //! non-loopback `http://` origins with exit `2`, and falling back to `https://docs.hyperground.net`
 //! when unset or empty.
@@ -15,12 +15,12 @@ use tokio::task::JoinSet;
 const DEFAULT_DOCS: &str = "https://docs.hyperground.net";
 
 async fn run_bba(docs_origin: Option<&str>, args: &[&str]) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
-        .env_remove("BBA_SERVER")
-        .env_remove("BBA_DOCS_ORIGIN");
+        .env_remove("HGY_SERVER")
+        .env_remove("HGY_DOCS_ORIGIN");
     if let Some(origin) = docs_origin {
-        cmd.env("BBA_DOCS_ORIGIN", origin);
+        cmd.env("HGY_DOCS_ORIGIN", origin);
     }
     cmd.output().await
 }
@@ -67,7 +67,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     let local_docs = "http://docs.localhost:18080";
 
     // 1. With a loopback `*.localhost` override (the exact form used by `evals/owner-tasks/`),
-    //    `bba docs`, help footers, `bba guide`, `bba version --json`, and CLI-local errors all
+    //    `hgy docs`, help footers, `hgy guide`, `hgy version --json`, and CLI-local errors all
     //    use the override and never point at production `https://docs.hyperground.net`.
     let docs_idx = run_bba(Some(local_docs), &["docs"]).await?;
     assert!(docs_idx.status.success());
@@ -75,7 +75,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     assert!(
         docs_idx_txt.contains(&format!("{local_docs}/llms.txt"))
             && !docs_idx_txt.contains(DEFAULT_DOCS),
-        "bba docs index did not apply BBA_DOCS_ORIGIN: {docs_idx_txt}"
+        "hgy docs index did not apply HGY_DOCS_ORIGIN: {docs_idx_txt}"
     );
 
     let docs_idx_json_out = run_bba(Some(local_docs), &["docs", "--json"]).await?;
@@ -111,11 +111,11 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         relay_cmds
             .iter()
             .any(|c| c["url"] == format!("{local_docs}/cli/market/relay/send/")),
-        "group command URL did not apply BBA_DOCS_ORIGIN: {relay_json}"
+        "group command URL did not apply HGY_DOCS_ORIGIN: {relay_json}"
     );
 
     let expected_footer = format!(
-        "Docs: {local_docs}/cli/ · Exit codes: {local_docs}/cli/exit-codes/ · Agent playbook: bba guide"
+        "Docs: {local_docs}/cli/ · Exit codes: {local_docs}/cli/exit-codes/ · Agent playbook: hgy guide"
     );
     for help_args in [
         vec!["--help"],
@@ -142,15 +142,15 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         guide_txt.contains(&format!("{local_docs}/"))
             && guide_txt.contains(&format!("{local_docs}/llms.txt"))
             && guide_txt.contains(&format!("{local_docs}/errors/<code-kebab>/")),
-        "bba guide did not rewrite docs links to `{local_docs}`"
+        "hgy guide did not rewrite docs links to `{local_docs}`"
     );
     assert!(
         !guide_txt.contains(DEFAULT_DOCS),
-        "bba guide still contained literal `{DEFAULT_DOCS}` under BBA_DOCS_ORIGIN"
+        "hgy guide still contained literal `{DEFAULT_DOCS}` under HGY_DOCS_ORIGIN"
     );
     assert!(
         guide_txt.contains("https://hyperground.net"),
-        "bba guide must keep the default API origin text intact"
+        "hgy guide must keep the default API origin text intact"
     );
 
     let version = run_bba(Some(local_docs), &["version", "--json"]).await?;
@@ -186,14 +186,14 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         let out = run_bba(Some(raw), &["docs", "api"]).await?;
         assert!(
             out.status.success(),
-            "valid BBA_DOCS_ORIGIN `{raw}` failed: {}",
+            "valid HGY_DOCS_ORIGIN `{raw}` failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(stdout_trimmed(&out), format!("{canonical}/api/"));
     }
 
     // 3. Server-returned `doc_url` stays as the server sent it; an older server omitting
-    //    `doc_url` derives it from `BBA_DOCS_ORIGIN`.
+    //    `doc_url` derives it from `HGY_DOCS_ORIGIN`.
     let mut tasks: JoinSet<()> = JoinSet::new();
     let authoritative_url = "https://docs.server-authoritative.example/errors/not-found/";
     let srv_with_doc = spawn_single_error_server(
@@ -241,7 +241,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     );
     tasks.abort_all();
 
-    // 4. Invalid `BBA_DOCS_ORIGIN` values (path, query, fragment, userinfo, non-loopback http,
+    // 4. Invalid `HGY_DOCS_ORIGIN` values (path, query, fragment, userinfo, non-loopback http,
     //    unsupported/missing scheme, invalid port, bad host, whitespace) all exit 2 even on
     //    `--help` and `docs`.
     for bad in [
@@ -266,7 +266,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
             assert_eq!(
                 out.status.code(),
                 Some(2),
-                "bad BBA_DOCS_ORIGIN `{bad}` on {args:?} must exit 2, stderr={}",
+                "bad HGY_DOCS_ORIGIN `{bad}` on {args:?} must exit 2, stderr={}",
                 String::from_utf8_lossy(&out.stderr)
             );
             let err = stderr_json(&out)?;
@@ -279,7 +279,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         }
     }
 
-    // 5. Unset and empty `BBA_DOCS_ORIGIN` keep the compiled production default.
+    // 5. Unset and empty `HGY_DOCS_ORIGIN` keep the compiled production default.
     for val in [None, Some("")] {
         let out_docs = run_bba(val, &["docs", "api"]).await?;
         assert!(out_docs.status.success());
@@ -288,7 +288,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         let out_help = run_bba(val, &["--help"]).await?;
         assert!(out_help.status.success());
         assert!(stdout_trimmed(&out_help).ends_with(&format!(
-            "Docs: {DEFAULT_DOCS}/cli/ · Exit codes: {DEFAULT_DOCS}/cli/exit-codes/ · Agent playbook: bba guide"
+            "Docs: {DEFAULT_DOCS}/cli/ · Exit codes: {DEFAULT_DOCS}/cli/exit-codes/ · Agent playbook: hgy guide"
         )));
 
         let out_guide = run_bba(val, &["guide"]).await?;

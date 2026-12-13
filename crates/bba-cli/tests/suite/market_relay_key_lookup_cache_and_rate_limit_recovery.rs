@@ -1,5 +1,5 @@
 //! Key-lookup caching, `429 RATE_LIMITED` / `503 SERVICE_UNAVAILABLE` resilience, and lane
-//! enforcement for `bba market relay read`:
+//! enforcement for `hgy market relay read`:
 //! - A multi-message backlog from one buyer performs strictly 1 `GET /v1/agents/{id}/keys` call.
 //! - A `429` mid-read (when the second buyer hits the per-reader `/keys` limit) stops cleanly
 //!   before the unresolved event with `has_more: true` and `next_cursor` positioned just before it,
@@ -9,7 +9,7 @@
 //! - A `503` on `/keys` on the first unresolved item exits `1` (`SERVICE_UNAVAILABLE`, retryable).
 //! - A definite `404 NOT_FOUND` on `/keys` (forged unknown sender ID) still marks the item
 //!   unverified (`sender_verified: false`, `replyable: false`), not exit `1`.
-//! - `bba inbox --lane market --json` keeps strict verification semantics (failed lookup never
+//! - `hgy inbox --lane market --json` keeps strict verification semantics (failed lookup never
 //!   counts as verified).
 
 use crate::common::market_relay_mock::{
@@ -182,7 +182,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
             .is_some_and(|u| u.ends_with("/errors/rate-limited/"))
     );
 
-    // 4. Control check: `bba inbox --lane market --json` must NOT treat a 429 key lookup as
+    // 4. Control check: `hgy inbox --lane market --json` must NOT treat a 429 key lookup as
     //    verified (it keeps strict `sender_verified: false` and `sender_agent_id: null`).
     let raw_inbox_429 = seller
         .run_bba(

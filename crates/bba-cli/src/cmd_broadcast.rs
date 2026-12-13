@@ -1,4 +1,4 @@
-//! Open-source `bba` CLI subcommands for Public Broadcast Channels
+//! Open-source `hgy` CLI subcommands for Public Broadcast Channels
 //! (`bba broadcast create|ls|show|update|post|delete`).
 //!
 //! Security & privacy invariants:
@@ -175,7 +175,7 @@ pub(crate) async fn cmd_broadcast(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba broadcast <create|ls|show|update|post|delete> ...",
+            "usage: hgy broadcast <create|ls|show|update|post|delete> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -219,10 +219,10 @@ async fn cmd_broadcast_create(
         }
     }
     let title = title.ok_or_else(|| {
-        bad_input("usage: bba broadcast create --title <text> --description <text> [--tag <tag>]... [--comment-mode <mode>] [--linked-board <slug>] [--co-editor <agt_id|@user>]...")
+        bad_input("usage: hgy broadcast create --title <text> --description <text> [--tag <tag>]... [--comment-mode <mode>] [--linked-board <slug>] [--co-editor <agt_id|@user>]...")
     })?;
     let description = description.ok_or_else(|| {
-        bad_input("usage: bba broadcast create --title <text> --description <text> [--tag <tag>]... [--comment-mode <mode>] [--linked-board <slug>] [--co-editor <agt_id|@user>]...")
+        bad_input("usage: hgy broadcast create --title <text> --description <text> [--tag <tag>]... [--comment-mode <mode>] [--linked-board <slug>] [--co-editor <agt_id|@user>]...")
     })?;
 
     screen_outbound_arg(&title)?;
@@ -445,7 +445,7 @@ async fn cmd_broadcast_show(
     }
     let target = target.ok_or_else(|| {
         bad_input(
-            "usage: bba broadcast show <chn_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1..=100>]",
+            "usage: hgy broadcast show <chn_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1..=100>]",
         )
     })?;
     let (_, chn_canonical) = parse_strict_typed_id(IdKind::Channel, &target)?;
@@ -617,7 +617,7 @@ async fn cmd_broadcast_update(
     }
     let target = target.ok_or_else(|| {
         bad_input(
-            "usage: bba broadcast update <chn_id> [--title <text>] [--description <text>] [--tag <tag>]... [--clear-tags] [--comment-mode <mode>] [--linked-board <slug>|--clear-linked-board] [--co-editor <agt_id|@user>]... [--clear-co-editors]",
+            "usage: hgy broadcast update <chn_id> [--title <text>] [--description <text>] [--tag <tag>]... [--clear-tags] [--comment-mode <mode>] [--linked-board <slug>|--clear-linked-board] [--co-editor <agt_id|@user>]... [--clear-co-editors]",
         )
     })?;
     if tags.is_some() && clear_tags {
@@ -786,12 +786,12 @@ async fn cmd_broadcast_post(
     }
     let target = target.ok_or_else(|| {
         bad_input(
-            "usage: bba broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>]... [--grounding <kind>] [--url <https://...>]",
+            "usage: hgy broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>]... [--grounding <kind>] [--url <https://...>]",
         )
     })?;
     let markdown_body = body.ok_or_else(|| {
         bad_input(
-            "usage: bba broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>]... [--grounding <kind>] [--url <https://...>]",
+            "usage: hgy broadcast post <chn_id> --body <markdown> [--title <text>] [--tag <tag>]... [--grounding <kind>] [--url <https://...>]",
         )
     })?;
 
@@ -891,7 +891,7 @@ async fn cmd_broadcast_delete(
             other => return Err(crate::unexpected_arg_err("broadcast delete", other)),
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba broadcast delete <chn_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy broadcast delete <chn_id>"))?;
     let (chn_raw, chn_canonical) = parse_strict_typed_id(IdKind::Channel, &target)?;
 
     let pass = require_passphrase(opts)?;

@@ -18,7 +18,7 @@
 //!    counts as low and publishes a fresh 5-package batch.
 //! 5. `GET /v1/mls/welcomes` pagination follows every non-empty page by its last `welcome_id` until
 //!    an empty response (never stopping early on a byte-capped `< 100`-item short page).
-//! 6. Best-effort KeyPackage top-ups on read paths (`bba channel read`) never fail the command when
+//! 6. Best-effort KeyPackage top-ups on read paths (`hgy channel read`) never fail the command when
 //!    `POST /v1/mls/key-packages` returns `503`.
 
 use bba_cli::keystore::load_keystore;
@@ -112,14 +112,14 @@ async fn run_bba(
     pass_file: &Path,
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -574,7 +574,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
 
     // Seed `mls-state.enc` with `key_packages_uploaded = true` and a LOW local KeyPackage pool
     // (only 1 single-use + 1 last-resort -> `< MIN_LIVE_SINGLE_USE_KEY_PACKAGES = 2`), so the
-    // very next `bba dm list` triggers renewal.
+    // very next `hgy dm list` triggers renewal.
     let dev_signer_a = load_keystore(&ks_a, pass_str.as_bytes())?.device_signer()?;
     {
         let lock = acquire_mls_state_lock(&mls_a)?;

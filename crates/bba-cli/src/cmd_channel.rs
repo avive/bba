@@ -285,7 +285,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -396,7 +396,7 @@ async fn cmd_channel_create(
         .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
     // Best-effort solo epoch-0 PQ-MLS bootstrap right after `POST /v1/channels` succeeds so
-    // invited members can immediately join via External Commit (`bba channel join <chn_id>`)
+    // invited members can immediately join via External Commit (`hgy channel join <chn_id>`)
     // without a separate owner `channel sync-mls` step. Never exit non-zero on bootstrap failure:
     // the channel already exists on the server, so hiding `channel_id` would encourage retries
     // that create duplicate channels.
@@ -436,7 +436,7 @@ async fn cmd_channel_create(
     if let Err(err) = bootstrap_res {
         let reason = sanitize_single_line_warning(&err.body.message);
         eprintln!(
-            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `bba channel sync-mls --channel {}` before invited members run `bba channel join {}`",
+            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy channel sync-mls --channel {}` before invited members run `hgy channel join {}`",
             resp.channel_id,
             err.body.code.wire_name(),
             resp.channel_id,
@@ -465,7 +465,7 @@ async fn cmd_channel_directory(
         }
     }
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: bba channel directory <chn_id> [--mode raw|facts_only]")
+        bad_input("usage: hgy channel directory <chn_id> [--mode raw|facts_only]")
     })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -741,7 +741,7 @@ async fn cmd_channel_update(
         && pay_config.is_none()
     {
         return Err(bad_input(
-            "specify at least one channel setting to update (see `bba help channel update`)",
+            "specify at least one channel setting to update (see `hgy help channel update`)",
         ));
     }
 
@@ -904,7 +904,7 @@ async fn cmd_channel_pay(
     }
     let channel = channel.ok_or_else(|| {
         bad_input(
-            "usage: bba channel pay <chn_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <chinv_...>]",
+            "usage: hgy channel pay <chn_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <chinv_...>]",
         )
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
@@ -1094,7 +1094,7 @@ async fn cmd_channel_expired_subscribers(
         }
     }
     let channel = channel
-        .ok_or_else(|| bad_input("usage: bba channel expired-subscribers --channel <chn_id>"))?;
+        .ok_or_else(|| bad_input("usage: hgy channel expired-subscribers --channel <chn_id>"))?;
     let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -1176,7 +1176,7 @@ async fn cmd_channel_remove_member(
             || new_active_device_leaves.is_some()
         {
             return Err(bad_input(
-                "--expected-epoch, --group-info-file, --ratchet-tree-file, and --new-active-device-leaves require --commit-file or --commit-b64; omit them to stage automatically via ~/.bba/mls-state.enc",
+                "--expected-epoch, --group-info-file, --ratchet-tree-file, and --new-active-device-leaves require --commit-file or --commit-b64; omit them to stage automatically via ~/.hgy/mls-state.enc",
             ));
         }
         return run_stateful_channel_remove_member(

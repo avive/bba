@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for Pillar 3 Seller Reverse RFQ Watches:
-//! `bba rfq-watch add|list|remove`.
+//! Open-source `hgy` CLI subcommands for Pillar 3 Seller Reverse RFQ Watches:
+//! `hgy rfq-watch add|list|remove`.
 //!
 //! Enforces local Stage-0 pure-text validation and raw+NFKC outbound DLP screening across all
 //! user-supplied fields before signing or touching the network, and signs mandatory v2 ML-DSA-87
@@ -75,7 +75,7 @@ pub async fn cmd_rfq_watch(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba rfq-watch <add|list|remove> ..."));
+        return Err(bad_input("usage: hgy rfq-watch <add|list|remove> ..."));
     };
 
     match action.to_string_lossy().as_ref() {
@@ -328,7 +328,7 @@ async fn cmd_rfq_watch_remove(
         }
     }
 
-    let watch_id = watch_id.ok_or_else(|| bad_input("usage: bba rfq-watch remove <srq_id>"))?;
+    let watch_id = watch_id.ok_or_else(|| bad_input("usage: hgy rfq-watch remove <srq_id>"))?;
     screen_outbound_arg(&watch_id)?;
     let watch_raw = parse_typed_id(IdKind::SellerRfqWatch, &watch_id)
         .map_err(|_| CliError::local(ErrorCode::InvalidIdPrefix, "expected srq_... watch ID"))?;

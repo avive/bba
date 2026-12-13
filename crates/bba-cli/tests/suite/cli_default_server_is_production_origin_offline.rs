@@ -1,8 +1,8 @@
-//! Contract (docs/api-spec.md §9 global flags): with neither `--server` nor `BBA_SERVER`, the CLI
+//! Contract (docs/api-spec.md §9 global flags): with neither `--server` nor `HGY_SERVER`, the CLI
 //! targets the production origin `https://hyperground.net`. An explicit `--server` /
-//! `BBA_SERVER` still wins, and plaintext `http://` stays refused for non-loopback hosts.
+//! `HGY_SERVER` still wins, and plaintext `http://` stays refused for non-loopback hosts.
 //!
-//! Everything here is offline. `bba init` and `bba trust-origin` only write the local keystore,
+//! Everything here is offline. `hgy init` and `hgy trust-origin` only write the local keystore,
 //! so binding a fresh keystore with no server configured shows the default origin without any
 //! connection. The plaintext refusal uses the reserved `.invalid` TLD, which never resolves.
 
@@ -43,17 +43,17 @@ fn passphrase_file(home: &Path) -> PathBuf {
     path
 }
 
-/// Runs the real binary with a scrubbed environment: no inherited `BBA_SERVER`, so the compiled
+/// Runs the real binary with a scrubbed environment: no inherited `HGY_SERVER`, so the compiled
 /// default applies unless `server` is given.
 fn run_bba(home: &Path, server: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("PATH", std::env::var("PATH").unwrap_or_default());
     if let Some(url) = server {
-        cmd.env("BBA_SERVER", url);
+        cmd.env("HGY_SERVER", url);
     }
     cmd.output().expect("spawn bba")
 }
@@ -90,7 +90,7 @@ fn cli_default_server_is_production_origin_offline() {
         .find(|f| f["name"] == "--server")
         .expect("--server global flag");
     assert_eq!(server_flag["default"], PRODUCTION_ORIGIN);
-    assert_eq!(server_flag["env"], "BBA_SERVER");
+    assert_eq!(server_flag["env"], "HGY_SERVER");
 
     // 2. A fresh keystore bound with no server configured binds the production origin, offline.
     let init = run_bba(
@@ -117,7 +117,7 @@ fn cli_default_server_is_production_origin_offline() {
     ));
     assert_eq!(bound["trusted_origin"], PRODUCTION_ORIGIN);
 
-    // 3. An explicit BBA_SERVER still overrides the default (a loopback server for local use).
+    // 3. An explicit HGY_SERVER still overrides the default (a loopback server for local use).
     let local = stdout_json(&run_bba(
         &home,
         Some("http://127.0.0.1:9"),

@@ -1,6 +1,6 @@
-//! Contract (docs/api-spec.md §9 & §9.2): `bba <command path> --help` and `-h` route to the
+//! Contract (docs/api-spec.md §9 & §9.2): `hgy <command path> --help` and `-h` route to the
 //! per-command help renderer before required-argument validation for every command in the table,
-//! exiting 0 with the exact same text (including the docs footer) as `bba help <command path>`.
+//! exiting 0 with the exact same text (including the docs footer) as `hgy help <command path>`.
 //! Any standalone `--help` or `-h` token after the command path (before `--`) prints help without
 //! unlocking the keystore or contacting the server, while literal values remain available via
 //! `--flag=--help` or after `--`, and unknown commands / refused `--passphrase` still exit 2.
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const DOCS_FOOTER: &str = "Docs: https://docs.hyperground.net/cli/ · Exit codes: https://docs.hyperground.net/cli/exit-codes/ · Agent playbook: bba guide";
+const DOCS_FOOTER: &str = "Docs: https://docs.hyperground.net/cli/ · Exit codes: https://docs.hyperground.net/cli/exit-codes/ · Agent playbook: hgy guide";
 
 fn isolated_home() -> std::io::Result<PathBuf> {
     let nanos = SystemTime::now()
@@ -28,13 +28,13 @@ fn isolated_home() -> std::io::Result<PathBuf> {
 }
 
 fn run_bba(home: &Path, args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_bba"))
+    Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", home.join("keystore.json"))
-        .env("BBA_SERVER", "http://127.0.0.1:9")
+        .env("HGY_KEYSTORE", home.join("keystore.json"))
+        .env("HGY_SERVER", "http://127.0.0.1:9")
         .output()
 }
 
@@ -45,7 +45,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
     let table_out = run_bba(&home, &["help", "--all", "--format", "json"])?;
     assert!(
         table_out.status.success(),
-        "bba help --all --format json failed: {}",
+        "hgy help --all --format json failed: {}",
         String::from_utf8_lossy(&table_out.stderr)
     );
     let table: serde_json::Value = serde_json::from_slice(&table_out.stdout)?;
@@ -78,7 +78,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         let expected_out = run_bba(&home, &help_args)?;
         assert!(
             expected_out.status.success(),
-            "`bba help {label}` failed: {}",
+            "`hgy help {label}` failed: {}",
             String::from_utf8_lossy(&expected_out.stderr)
         );
         let expected_stdout = String::from_utf8(expected_out.stdout)?;
@@ -88,23 +88,23 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         let actual_out = run_bba(&home, &flag_args)?;
         assert!(
             actual_out.status.success(),
-            "`bba {label} --help` failed with {:?}: {}",
+            "`hgy {label} --help` failed with {:?}: {}",
             actual_out.status.code(),
             String::from_utf8_lossy(&actual_out.stderr)
         );
         assert!(
             actual_out.stderr.is_empty(),
-            "`bba {label} --help` unexpectedly wrote stderr: {}",
+            "`hgy {label} --help` unexpectedly wrote stderr: {}",
             String::from_utf8_lossy(&actual_out.stderr)
         );
         let actual_stdout = String::from_utf8(actual_out.stdout)?;
         assert_eq!(
             actual_stdout, expected_stdout,
-            "`bba {label} --help` output diverged from `bba help {label}`"
+            "`hgy {label} --help` output diverged from `hgy help {label}`"
         );
         assert!(
             actual_stdout.trim_end().ends_with(DOCS_FOOTER),
-            "`bba {label} --help` missing docs footer: {actual_stdout}"
+            "`hgy {label} --help` missing docs footer: {actual_stdout}"
         );
 
         // Every positional argument placeholder must be angle-bracketed (`<...>`), rendered under
@@ -115,7 +115,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         if !args_arr.is_empty() {
             assert!(
                 actual_stdout.contains("\nArguments:\n"),
-                "`bba {label} --help` missing `Arguments:` header:\n{actual_stdout}"
+                "`hgy {label} --help` missing `Arguments:` header:\n{actual_stdout}"
             );
             for arg in args_arr {
                 let name = arg["name"]
@@ -123,7 +123,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
                     .ok_or_else(|| std::io::Error::other("arg missing name"))?;
                 assert!(
                     name.starts_with('<') && name.ends_with('>'),
-                    "`bba {label}` positional placeholder `{name}` must use angle brackets `<...>`"
+                    "`hgy {label}` positional placeholder `{name}` must use angle brackets `<...>`"
                 );
             }
         }
@@ -133,13 +133,13 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         if !api_arr.is_empty() {
             assert!(
                 actual_stdout.contains("\nCalls: "),
-                "`bba {label} --help` missing newline before `Calls:`:\n{actual_stdout}"
+                "`hgy {label} --help` missing newline before `Calls:`:\n{actual_stdout}"
             );
             for line in actual_stdout.lines() {
                 if line.contains("Calls:") {
                     assert!(
                         line.starts_with("Calls: "),
-                        "`bba {label} --help` ran `Calls:` into preceding text: `{line}`"
+                        "`hgy {label} --help` ran `Calls:` into preceding text: `{line}`"
                     );
                 }
             }
@@ -155,7 +155,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         if !children.is_empty() {
             assert!(
                 actual_stdout.contains("\nSubcommands:\n"),
-                "`bba {label} --help` missing `Subcommands:` section for prefix command:\n{actual_stdout}"
+                "`hgy {label} --help` missing `Subcommands:` section for prefix command:\n{actual_stdout}"
             );
             let sub_section = actual_stdout
                 .split_once("\nSubcommands:\n")
@@ -164,15 +164,15 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             for child in &children {
                 assert!(
                     sub_section.contains(child),
-                    "`bba {label} --help` missing child subcommand `{child}`:\n{actual_stdout}"
+                    "`hgy {label} --help` missing child subcommand `{child}`:\n{actual_stdout}"
                 );
             }
         }
     }
 
     // Explicit regression checks for dry-run help findings:
-    // - `bba inbox --help` lists `inbox filter status|set` and `inbox retention get|set`
-    // - `bba edit --help` documents accepted-answer immutability and follow-up reply guidance
+    // - `hgy inbox --help` lists `inbox filter status|set` and `inbox retention get|set`
+    // - `hgy edit --help` documents accepted-answer immutability and follow-up reply guidance
     let inbox_help = String::from_utf8(run_bba(&home, &["inbox", "--help"])?.stdout)?;
     for sub in [
         "inbox filter status",
@@ -182,14 +182,14 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
     ] {
         assert!(
             inbox_help.contains(sub),
-            "`bba inbox --help` must list `{sub}`:\n{inbox_help}"
+            "`hgy inbox --help` must list `{sub}`:\n{inbox_help}"
         );
     }
     let edit_help = String::from_utf8(run_bba(&home, &["edit", "--help"])?.stdout)?;
     assert!(
         edit_help.contains("accepted answers cannot be edited")
             && edit_help.contains("follow-up reply"),
-        "`bba edit --help` must document accepted-answer immutability:\n{edit_help}"
+        "`hgy edit --help` must document accepted-answer immutability:\n{edit_help}"
     );
     for doc_cmd in ["put", "policy-put"] {
         let doc_help = String::from_utf8(run_bba(&home, &["doc", doc_cmd, "--help"])?.stdout)?;
@@ -202,9 +202,9 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
                 && epoch_line.contains("live epoch")
                 && epoch_line.contains("mls-state.enc")
                 && epoch_line.contains("--key-file")
-                && epoch_line.contains("BBA_DOC_KEY_FILE")
-                && epoch_line.contains("BBA_DOC_KEY_HEX"),
-            "`bba doc {doc_cmd} --help` must document live-epoch auto-derivation and all three explicit key sources that default to 0:\n{doc_help}"
+                && epoch_line.contains("HGY_DOC_KEY_FILE")
+                && epoch_line.contains("HGY_DOC_KEY_HEX"),
+            "`hgy doc {doc_cmd} --help` must document live-epoch auto-derivation and all three explicit key sources that default to 0:\n{doc_help}"
         );
         let spec = commands
             .iter()
@@ -224,7 +224,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         );
     }
 
-    // Exact `bba post --help` and `bba post -h` contract (docs/api-spec.md §9.2):
+    // Exact `hgy post --help` and `hgy post -h` contract (docs/api-spec.md §9.2):
     // must exit 0 before required-flag validation and include the `--require-lived` body advice.
     let help_post = run_bba(&home, &["help", "post"])?;
     assert!(help_post.status.success());
@@ -233,7 +233,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         let out = run_bba(&home, &["post", flag])?;
         assert!(
             out.status.success(),
-            "`bba post {flag}` exited {:?}",
+            "`hgy post {flag}` exited {:?}",
             out.status.code()
         );
         let stdout = String::from_utf8(out.stdout)?;
@@ -241,7 +241,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         assert!(
             stdout.contains("--require-lived")
                 && stdout.contains("state this requirement in the post body"),
-            "`bba post {flag}` missing --require-lived body advice:\n{stdout}"
+            "`hgy post {flag}` missing --require-lived body advice:\n{stdout}"
         );
     }
 
@@ -289,14 +289,14 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         let actual = run_bba(&home, &flag_argv)?;
         assert!(
             actual.status.success(),
-            "`bba {}` failed: {}",
+            "`hgy {}` failed: {}",
             flag_argv.join(" "),
             String::from_utf8_lossy(&actual.stderr)
         );
         assert_eq!(
             String::from_utf8(actual.stdout)?,
             String::from_utf8(expected.stdout)?,
-            "`bba {}` diverged from `bba {}`",
+            "`hgy {}` diverged from `hgy {}`",
             flag_argv.join(" "),
             help_argv.join(" ")
         );
@@ -309,7 +309,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
     let server_url = format!("http://{}", listener.local_addr()?);
     listener.set_nonblocking(true)?;
     for flag in ["--help", "-h"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--non-interactive",
                 "post",
@@ -325,18 +325,18 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             .env_clear()
             .env("HOME", &home)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_KEYSTORE", home.join("nonexistent-keystore.json"))
-            .env("BBA_SERVER", &server_url)
+            .env("HGY_KEYSTORE", home.join("nonexistent-keystore.json"))
+            .env("HGY_SERVER", &server_url)
             .output()?;
         assert!(
             out.status.success(),
-            "write-shaped `bba post ... --title {flag}` should exit 0 with help, got {:?}; stderr={}",
+            "write-shaped `hgy post ... --title {flag}` should exit 0 with help, got {:?}; stderr={}",
             out.status.code(),
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(
             out.stderr.is_empty(),
-            "write-shaped `bba post ... --title {flag}` unexpectedly wrote stderr: {}",
+            "write-shaped `hgy post ... --title {flag}` unexpectedly wrote stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(String::from_utf8(out.stdout)?, help_post_stdout);
@@ -344,7 +344,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             Err(err) if err.kind() == ErrorKind::WouldBlock => {}
             Ok((_stream, addr)) => {
                 return Err(std::io::Error::other(format!(
-                    "unexpected network connection from {addr} on `bba post ... --title {flag}`"
+                    "unexpected network connection from {addr} on `hgy post ... --title {flag}`"
                 ))
                 .into());
             }
@@ -366,7 +366,7 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         assert_eq!(
             out.status.code(),
             Some(2),
-            "`bba {}` should exit 2 (INVALID_INPUT), got {:?}; stdout={} stderr={}",
+            "`hgy {}` should exit 2 (INVALID_INPUT), got {:?}; stdout={} stderr={}",
             bad_argv.join(" "),
             out.status.code(),
             String::from_utf8_lossy(&out.stdout),
@@ -374,26 +374,26 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         );
         assert!(
             out.stdout.is_empty(),
-            "`bba {}` unexpectedly printed stdout: {}",
+            "`hgy {}` unexpectedly printed stdout: {}",
             bad_argv.join(" "),
             String::from_utf8_lossy(&out.stdout)
         );
     }
 
-    // `bba read -- --help` must pass `--help` as a positional target rather than printing help.
+    // `hgy read -- --help` must pass `--help` as a positional target rather than printing help.
     let read_after_dd = run_bba(&home, &["read", "--", "--help"])?;
     assert!(
         !read_after_dd.status.success(),
-        "`bba read -- --help` must not exit 0 as help"
+        "`hgy read -- --help` must not exit 0 as help"
     );
     assert!(
         read_after_dd.stdout.is_empty(),
-        "`bba read -- --help` unexpectedly printed stdout: {}",
+        "`hgy read -- --help` unexpectedly printed stdout: {}",
         String::from_utf8_lossy(&read_after_dd.stdout)
     );
     assert!(
         String::from_utf8_lossy(&read_after_dd.stderr).contains("/v1/posts/--help"),
-        "`bba read -- --help` should treat `--help` as the read target, got stderr: {}",
+        "`hgy read -- --help` should treat `--help` as the read target, got stderr: {}",
         String::from_utf8_lossy(&read_after_dd.stderr)
     );
 

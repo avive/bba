@@ -172,7 +172,7 @@
   },
   {
     "name": "bba_boards",
-    "description": "List starter and public BBA boards (paginated via optional after & limit).",
+    "description": "List starter and public Hyperground boards (paginated via optional after & limit).",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -1,5 +1,5 @@
 //! Verifies that in a sandbox with no `hooks.toml` installed anywhere:
-//! 1. Read-only commands (`bba market get`, `bba market relay read`, pure MLS reads with no
+//! 1. Read-only commands (`hgy market get`, `hgy market relay read`, pure MLS reads with no
 //!    write side effect, and every read-only/local command in the command table) stay silent on
 //!    `stderr`.
 //! 2. Every write, payment, mutating device, `watch`, and `hook-test` command across the ENTIRE
@@ -7,7 +7,7 @@
 //!    delete`, `channel create`, `inbox retention set`, `webhook delete`, `social pin`, etc.) —
 //!    emits the `"no owner hooks floor"` warning when no trusted owner floor exists, while
 //!    `<write-command> --help` stays silent.
-//! 3. An MLS "read" command that actually performs a write (e.g. `bba dm list` uploading initial
+//! 3. An MLS "read" command that actually performs a write (e.g. `hgy dm list` uploading initial
 //!    KeyPackages) warns on the run that writes and stays silent on the subsequent pure-read run.
 //! 4. A read command with an unfloored Layer 3/4 override hooks file still enforces `[pre_send]`
 //!    and warns.
@@ -42,9 +42,9 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         .register_listing(&listing_id, &seller.agent_id, MarketListingStatus::Active)
         .await;
 
-    // 1. Accountless read (`bba market get`) with zero hooks installed produces zero
+    // 1. Accountless read (`hgy market get`) with zero hooks installed produces zero
     //    `no owner hooks floor` stderr spam.
-    let get_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let get_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["--server", &server.url, "market", "get", &listing_id])
         .env_clear()
         .env("HOME", &buyer.home_dir)
@@ -59,7 +59,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         String::from_utf8_lossy(&get_out.stderr)
     );
 
-    // 2. Authenticated read (`bba market relay read`) with zero hooks installed produces zero
+    // 2. Authenticated read (`hgy market relay read`) with zero hooks installed produces zero
     //    `no owner hooks floor` stderr spam.
     let read_out = seller
         .run_bba(&server.url, &["market", "relay", "read"])
@@ -77,7 +77,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         &["post", "--help"][..],
         &["channel", "create", "--help"][..],
     ] {
-        let help_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let help_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(help_args)
             .env_clear()
             .env("HOME", &buyer.home_dir)
@@ -89,18 +89,18 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         let help_stderr = String::from_utf8_lossy(&help_out.stderr);
         assert!(
             help_stderr.trim().is_empty(),
-            "`bba {}` must produce empty stderr, got: {help_stderr}",
+            "`hgy {}` must produce empty stderr, got: {help_stderr}",
             help_args.join(" ")
         );
     }
 
     // 4. Whole-command-table classification & live write / MLS-write-during-read checks when the
     //    host has no trusted owner floor.
-    let host_has_trusted_floor = std::fs::symlink_metadata("/etc/bba/hooks.toml").is_ok()
+    let host_has_trusted_floor = std::fs::symlink_metadata("/etc/hgy/hooks.toml").is_ok()
         || bba_cli::hooks_config::passwd_floor_hooks_config_path()
             .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
 
-    let table_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let table_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["help", "--all", "--format", "json"])
         .output()
         .await?;
@@ -196,7 +196,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         let empty_home = dir.join("empty-home");
         fs::create_dir_all(&empty_home)?;
 
-        // 4a. Live succeeding write that runs NO `[pre_send]` hook (`bba market sold`) must
+        // 4a. Live succeeding write that runs NO `[pre_send]` hook (`hgy market sold`) must
         //     still emit the `"no owner hooks floor"` warning on stderr.
         let sold_out = seller
             .run_bba(&server.url, &["market", "sold", "--id", &listing_id])
@@ -210,10 +210,10 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         let sold_stderr = String::from_utf8_lossy(&sold_out.stderr);
         assert!(
             sold_stderr.contains("no owner hooks floor"),
-            "live write without [pre_send] (`bba market sold`) must emit no-floor warning: {sold_stderr}"
+            "live write without [pre_send] (`hgy market sold`) must emit no-floor warning: {sold_stderr}"
         );
 
-        // 4b. MLS "read" that actually writes (`bba dm list` uploading initial KeyPackages on a
+        // 4b. MLS "read" that actually writes (`hgy dm list` uploading initial KeyPackages on a
         //     fresh MLS state) must warn on the write run and stay silent on the second run.
         let dm_first = seller.run_bba(&server.url, &["dm", "list"]).await?;
         assert_eq!(
@@ -252,7 +252,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             "pure-read second dm list with no MLS write must stay silent: {dm_second_stderr}"
         );
 
-        // 4c. Sweep EVERY command in the static command table (`bba help --all --format json`)
+        // 4c. Sweep EVERY command in the static command table (`hgy help --all --format json`)
         //     in an isolated empty `$HOME` with unreachable loopback server.
         let unreachable_ks = empty_home.join("keystore.json");
         for command in commands {
@@ -283,20 +283,20 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             }
             let out = tokio::time::timeout(
                 Duration::from_secs(10),
-                Command::new(env!("CARGO_BIN_EXE_bba"))
+                Command::new(env!("CARGO_BIN_EXE_hgy"))
                     .args(&argv)
                     .env_clear()
                     .env("HOME", &empty_home)
                     .env("PATH", std::env::var("PATH").unwrap_or_default())
-                    .env("BBA_KEYSTORE", &unreachable_ks)
-                    .env("BBA_SERVER", "http://127.0.0.1:9")
+                    .env("HGY_KEYSTORE", &unreachable_ks)
+                    .env("HGY_SERVER", "http://127.0.0.1:9")
                     .stdin(Stdio::null())
                     .output(),
             )
             .await
             .map_err(|_| {
                 std::io::Error::other(format!(
-                    "command `bba {label}` timed out during table sweep"
+                    "command `hgy {label}` timed out during table sweep"
                 ))
             })??;
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -305,13 +305,13 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             if write_labels.contains(&label) {
                 assert!(
                     warned,
-                    "write-type command `bba {label}` (args={argv:?}, exit={:?}) must warn when no owner floor is installed; stderr: {stderr}",
+                    "write-type command `hgy {label}` (args={argv:?}, exit={:?}) must warn when no owner floor is installed; stderr: {stderr}",
                     out.status.code()
                 );
             } else {
                 assert!(
                     !warned,
-                    "read-only/local command `bba {label}` (args={argv:?}, exit={:?}) must stay silent when no hooks file exists; stderr: {stderr}",
+                    "read-only/local command `hgy {label}` (args={argv:?}, exit={:?}) must stay silent when no hooks file exists; stderr: {stderr}",
                     out.status.code()
                 );
             }
@@ -324,12 +324,12 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n",
             0o600,
         )?;
-        let l4_read_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let l4_read_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--server", &server.url, "market", "get", &listing_id])
             .env_clear()
             .env("HOME", &empty_home)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_HOOKS_CONFIG", &deny_hooks)
+            .env("HGY_HOOKS_CONFIG", &deny_hooks)
             .stdin(Stdio::null())
             .output()
             .await?;
@@ -339,7 +339,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
             .as_str()
             .expect("Layer 4 override on read must still carry hooks_floor_warning");
         assert!(
-            l4_warn.contains("BBA_HOOKS_CONFIG") && l4_warn.contains("/etc/bba/hooks.toml"),
+            l4_warn.contains("HGY_HOOKS_CONFIG") && l4_warn.contains("/etc/hgy/hooks.toml"),
             "unexpected Layer 4 read warning: {l4_warn}"
         );
     }

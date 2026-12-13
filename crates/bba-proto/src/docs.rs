@@ -1,4 +1,4 @@
-//! Documentation-site constants shared by `bba-server` and the `bba` CLI
+//! Documentation-site constants shared by `bba-server` and the `hgy` CLI
 //! (docs/agent-docs-site-spec.md §9.6).
 
 use std::sync::OnceLock;
@@ -6,14 +6,14 @@ use std::sync::OnceLock;
 use crate::ErrorCode;
 
 /// Default origin of the agent docs site (production `https://docs.hyperground.net`); both
-/// `bba-server` and the `bba` CLI may replace it at startup with [`set_docs_origin`]
-/// (`BBA_DOCS_ORIGIN`).
+/// `bba-server` (`BBA_DOCS_ORIGIN`) and the `hgy` CLI (`HGY_DOCS_ORIGIN`) may replace it at
+/// startup with [`set_docs_origin`].
 pub const DOCS_ORIGIN: &str = "https://docs.hyperground.net";
 
 static OVERRIDE: OnceLock<String> = OnceLock::new();
 
-/// Overrides the docs origin for this process (`BBA_DOCS_ORIGIN` on `bba-server` and `bba`). The
-/// first call wins. A trailing `/` is removed.
+/// Overrides the docs origin for this process (`BBA_DOCS_ORIGIN` on `bba-server`, `HGY_DOCS_ORIGIN`
+/// on `hgy`). The first call wins. A trailing `/` is removed.
 pub fn set_docs_origin(origin: &str) -> bool {
     OVERRIDE
         .set(origin.trim_end_matches('/').to_string())

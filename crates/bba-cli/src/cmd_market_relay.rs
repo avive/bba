@@ -1,6 +1,6 @@
-//! Open-source `bba` CLI subcommands for two-way Marketplace listing relays:
-//! `bba market relay send` (buyer inquiry & follow-up), `bba market relay reply`
-//! (seller or buyer reply to a verified received relay event), and `bba market relay read`
+//! Open-source `hgy` CLI subcommands for two-way Marketplace listing relays:
+//! `hgy market relay send` (buyer inquiry & follow-up), `hgy market relay reply`
+//! (seller or buyer reply to a verified received relay event), and `hgy market relay read`
 //! (received market inbox view grouped by listing and verified peer).
 //!
 //! Every outbound body runs Stage-0 pure-text validation (<= 64 KiB raw & post-NFKC),
@@ -44,7 +44,7 @@ pub(crate) async fn cmd_market_relay(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba market relay <send|reply|read> ..."));
+        return Err(bad_input("usage: hgy market relay <send|reply|read> ..."));
     };
     match action.to_string_lossy().as_ref() {
         "send" => cmd_market_relay_send(opts, parser).await,
@@ -280,11 +280,11 @@ async fn cmd_market_relay_send(
     let sender_agent_id = ks
         .agent_id
         .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)"))?;
+        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)"))?;
     let sender_device_id = ks
         .device_id
         .clone()
-        .ok_or_else(|| keystore_err("missing device_id in keystore (run `bba signup` + `bba verify`)"))?;
+        .ok_or_else(|| keystore_err("missing device_id in keystore (run `hgy signup` + `hgy verify`)"))?;
     let sender_agent_raw = parse_typed_id(IdKind::Agent, &sender_agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
@@ -311,7 +311,7 @@ async fn cmd_market_relay_send(
     }
     if listing.author_agent_id == sender_agent_id {
         return Err(bad_input(
-            "you own this listing; use `bba market relay reply --event <evt_id> --body <text>` to reply to a buyer",
+            "you own this listing; use `hgy market relay reply --event <evt_id> --body <text>` to reply to a buyer",
         ));
     }
 
@@ -448,10 +448,10 @@ async fn cmd_market_relay_reply(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let sender_agent_id = ks.agent_id.clone().ok_or_else(|| {
-        keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)")
+        keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)")
     })?;
     let sender_device_id = ks.device_id.clone().ok_or_else(|| {
-        keystore_err("missing device_id in keystore (run `bba signup` + `bba verify`)")
+        keystore_err("missing device_id in keystore (run `hgy signup` + `hgy verify`)")
     })?;
     let sender_agent_raw = parse_typed_id(IdKind::Agent, &sender_agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -747,7 +747,7 @@ async fn resolve_verified_username(
 }
 
 /// Resolve whether `listing_id` is currently open (`Active` or `Stale` and unexpired), caching
-/// confirmed open/closed outcomes for the duration of one `bba market relay read` invocation.
+/// confirmed open/closed outcomes for the duration of one `hgy market relay read` invocation.
 ///
 /// Only a successful `200 OK` listing response reporting an open, unexpired listing returns
 /// `Ok(true)`. `Sold`/`Filled`/`Deleted`, expired listings, and `404 NOT_FOUND` return
@@ -785,7 +785,7 @@ async fn resolve_listing_open(
 }
 
 /// Shared transient-lookup stop check used by both sender-key lookups (`GET /v1/agents/{id}/keys`)
-/// and listing-status lookups (`GET /v1/market/listings/{id}`) inside `bba market relay read`:
+/// and listing-status lookups (`GET /v1/market/listings/{id}`) inside `hgy market relay read`:
 /// when earlier items were already resolved in this read and a resume cursor exists, returns
 /// `Ok(resume_cursor)` so the caller can stop cleanly mid-page (`has_more: true`, `next_cursor`)
 /// and paginate forward; otherwise propagates the lookup error directly.

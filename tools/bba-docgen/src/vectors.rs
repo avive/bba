@@ -124,7 +124,7 @@ const MLS_LEAF_TEST_SEED: [u8; 32] = seq(0x60);
 /// Test-only RFC 9180 `DeriveKeyPair` input for the device's X-Wing HPKE key.
 const DEVICE_HPKE_TEST_IKM: [u8; 64] = seq(0x80);
 
-const NOTE: &str = "Test vector for BBA canonical signing bytes. The keys come from the published \
+const NOTE: &str = "Test vector for Hyperground canonical signing bytes. The keys come from the published \
 test-only seeds and must never be used for a real account. `fields` holds the signed values in \
 their wire spelling: typed IDs such as `pst_…`, Base64 for bytes (`*_b64`), and suite names such \
 as `MlDsa87`. Binary values are sample bytes, not real ciphertexts or keys unless named so. \
@@ -5227,7 +5227,7 @@ fn fixture_labels(dir: &Path) -> Result<Vec<String>, String> {
 
 fn index_json(defs: &[LabelDef]) -> Value {
     json!({
-        "note": "BBA signing test vectors, one file per domain-separation label. See /guides/signing/.",
+        "note": "Hyperground signing test vectors, one file per domain-separation label. See /guides/signing/.",
         "root_test_seed_hex": hex(&ROOT_TEST_SEED),
         "device_test_seed_hex": hex(&DEVICE_TEST_SEED),
         "server_webhook_test_seed_hex": hex(&SERVER_WEBHOOK_TEST_SEED),

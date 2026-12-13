@@ -344,7 +344,7 @@ impl SchemaDocs {
             serde_json::to_string(&page_desc).unwrap_or_default(),
         );
         body.push_str(&format!(
-            "`{name}` is a JSON type in the BBA wire protocol, defined in the open-source `bba-proto` crate.{}\n\n",
+            "`{name}` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.{}\n\n",
             if description.is_empty() {
                 String::new()
             } else {
@@ -422,7 +422,7 @@ impl SchemaDocs {
         let mut pages = Vec::new();
         let mut nav = vec![json!({"label": "All schemas", "path": "/api/schemas/"})];
         let mut index = String::from(
-            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the BBA API sends or accepts, with its fields, types and the endpoints that use it.\"\nkind: index\nstatus: beta\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the BBA REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Schema | Description |\n|---|---|\n",
+            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it.\"\nkind: index\nstatus: beta\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the Hyperground REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Schema | Description |\n|---|---|\n",
         );
         for name in &names {
             let page = self.render_page(name);

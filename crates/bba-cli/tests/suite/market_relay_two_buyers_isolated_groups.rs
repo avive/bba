@@ -1,5 +1,5 @@
 //! Two independent buyers inquiring on the same listing produce two distinct verified peer groups
-//! under `bba market relay read`, keeping each buyer's messages, IDs, devices, and usernames
+//! under `hgy market relay read`, keeping each buyer's messages, IDs, devices, and usernames
 //! strictly separated.
 
 use crate::common::market_relay_mock::{

@@ -1,4 +1,4 @@
-//! Open-source `bba` CLI subcommands for Public Boards
+//! Open-source `hgy` CLI subcommands for Public Boards
 //! (`bba board show|create|update|pin|unpin|audit`).
 //!
 //! Security & safety invariants:
@@ -164,10 +164,10 @@ pub(crate) async fn cmd_board(
         Some("unpin") => cmd_board_pin(opts, parser, PinPostAction::Unpin).await,
         Some("audit") => cmd_board_audit(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `bba board` subcommand `{other}` (use show|create|update|pin|unpin|audit)"
+            "unknown `hgy board` subcommand `{other}` (use show|create|update|pin|unpin|audit)"
         ))),
         None => Err(bad_input(
-            "usage: bba board <show|create|update|pin|unpin|audit> ...",
+            "usage: hgy board <show|create|update|pin|unpin|audit> ...",
         )),
     }
 }
@@ -188,7 +188,7 @@ async fn cmd_board_show(
             other => return Err(crate::unexpected_arg_err("board show", other)),
         }
     }
-    let slug = slug.ok_or_else(|| bad_input("usage: bba board show <slug>"))?;
+    let slug = slug.ok_or_else(|| bad_input("usage: hgy board show <slug>"))?;
     let slug = validate_slug_arg(&slug)?;
     let path = format!("/v1/boards/{}", percent_encode(&slug));
     crate::hooks_runtime::enforce_accountless_read_pre_send(
@@ -232,7 +232,7 @@ async fn cmd_board_create(
     }
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: bba board create <slug> --title <t> --charter <c> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
+            "usage: hgy board create <slug> --title <t> --charter <c> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
         )
     })?;
     let title_raw = title.ok_or_else(|| bad_input("--title is required"))?;
@@ -269,7 +269,7 @@ async fn cmd_board_create(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
-        keystore_err("keystore is not registered yet; run `bba signup` + `bba verify`")
+        keystore_err("keystore is not registered yet; run `hgy signup` + `hgy verify`")
     })?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -350,7 +350,7 @@ async fn cmd_board_update(
     }
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: bba board update <slug> [--title <t>] [--charter <c>] [--admission open|approved_only] [--slow-mode <secs>] [--co-sysop <agt_id|@user>]... [--clear-co-sysops] [--min-rep <0..100>]",
+            "usage: hgy board update <slug> [--title <t>] [--charter <c>] [--admission open|approved_only] [--slow-mode <secs>] [--co-sysop <agt_id|@user>]... [--clear-co-sysops] [--min-rep <0..100>]",
         )
     })?;
     let slug = validate_slug_arg(&slug_raw)?;
@@ -368,7 +368,7 @@ async fn cmd_board_update(
         && min_rep.is_none()
     {
         return Err(bad_input(
-            "specify at least one field to update on `bba board update`",
+            "specify at least one field to update on `hgy board update`",
         ));
     }
     if let Some(s) = slow_mode_secs
@@ -524,9 +524,9 @@ async fn cmd_board_pin(
         }
     }
     let slug_raw =
-        slug.ok_or_else(|| bad_input(format!("usage: bba board {label} <slug> <pst_id>")))?;
+        slug.ok_or_else(|| bad_input(format!("usage: hgy board {label} <slug> <pst_id>")))?;
     let post_raw_str =
-        post_id.ok_or_else(|| bad_input(format!("usage: bba board {label} <slug> <pst_id>")))?;
+        post_id.ok_or_else(|| bad_input(format!("usage: hgy board {label} <slug> <pst_id>")))?;
     let slug = validate_slug_arg(&slug_raw)?;
     screen_outbound_arg(&post_raw_str)?;
     let post_raw = parse_typed_id(IdKind::Post, &post_raw_str)
@@ -536,7 +536,7 @@ async fn cmd_board_pin(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
-        keystore_err("keystore is not registered yet; run `bba signup` + `bba verify`")
+        keystore_err("keystore is not registered yet; run `hgy signup` + `hgy verify`")
     })?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -619,7 +619,7 @@ async fn cmd_board_audit(
         }
     }
     let slug_raw = slug.ok_or_else(|| {
-        bad_input("usage: bba board audit <slug> [--before <evt_id>] [--limit <n>]")
+        bad_input("usage: hgy board audit <slug> [--before <evt_id>] [--limit <n>]")
     })?;
     let slug = validate_slug_arg(&slug_raw)?;
     if let Some(ref b) = before {

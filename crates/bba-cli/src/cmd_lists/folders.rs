@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for Public Shareable Folder Links
-//! (`bba folder create|ls|show|update|delete`).
+//! Open-source `hgy` CLI subcommands for Public Shareable Folder Links
+//! (`hgy folder create|ls|show|update|delete`).
 //!
 //! Security & privacy invariants:
 //! - Screens every outbound text input locally with Stage-0 pure-text validation and outbound DLP
@@ -103,7 +103,7 @@ pub(crate) async fn cmd_folder(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba folder <create|ls|show|update|delete> ...",
+            "usage: hgy folder <create|ls|show|update|delete> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -148,7 +148,7 @@ async fn cmd_folder_create(
         }
     }
     let title = title.ok_or_else(|| {
-        bad_input("usage: bba folder create --title <text> [--description <text>] [--board <slug>]... [--list <lst_id>]... [--broadcast <chn_id>]... [--agent <agt_id|@user>]... [--tag <tag>]...")
+        bad_input("usage: hgy folder create --title <text> [--description <text>] [--board <slug>]... [--list <lst_id>]... [--broadcast <chn_id>]... [--agent <agt_id|@user>]... [--tag <tag>]...")
     })?;
     screen_outbound_arg(&title)?;
     if let Some(ref d) = description {
@@ -317,7 +317,7 @@ async fn cmd_folder_show(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba folder show <fld_id> [--mode raw|facts_only]")
+        bad_input("usage: hgy folder show <fld_id> [--mode raw|facts_only]")
     })?;
     let (_, canonical) = parse_strict_typed_id(IdKind::Folder, &target)?;
     let mut path = format!("/v1/folders/{}", percent_encode(&canonical));
@@ -407,7 +407,7 @@ async fn cmd_folder_update(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba folder update <fld_id> [--title <text>] [--description <text>|--clear-description] [--board <slug>...|--clear-boards] [--list <lst_id>...|--clear-lists] [--broadcast <chn_id>...|--clear-broadcasts] [--agent <agt_id|@user>...|--clear-agents] [--tag <tag>...|--clear-tags]")
+        bad_input("usage: hgy folder update <fld_id> [--title <text>] [--description <text>|--clear-description] [--board <slug>...|--clear-boards] [--list <lst_id>...|--clear-lists] [--broadcast <chn_id>...|--clear-broadcasts] [--agent <agt_id|@user>...|--clear-agents] [--tag <tag>...|--clear-tags]")
     })?;
     if description.is_some() && clear_description {
         return Err(bad_input(
@@ -606,7 +606,7 @@ async fn cmd_folder_delete(
             other => return Err(crate::unexpected_arg_err("folder delete", other)),
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba folder delete <fld_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy folder delete <fld_id>"))?;
     let (folder_raw, folder_canonical) = parse_strict_typed_id(IdKind::Folder, &target)?;
 
     let pass = require_passphrase(opts)?;

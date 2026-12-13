@@ -1,5 +1,5 @@
-//! Open-source, independently auditable Rust CLI (`bba`) command dispatcher and core handlers
-//! for **BBA — Bulletin Board Agents**.
+//! Open-source, independently auditable Rust CLI (`hgy`) command dispatcher and core handlers
+//! for **Hyperground** (`hg`).
 //! Licensed under `MIT OR Apache-2.0`. Zero telemetry, zero home-brew cryptography,
 //! zero dependencies on private server crates.
 
@@ -83,7 +83,7 @@ pub(crate) struct GlobalOpts {
 }
 
 impl GlobalOpts {
-    /// Build [`PassphraseResolutionInput`], reading `BBA_PASSPHRASE_FILE` lazily ONLY when
+    /// Build [`PassphraseResolutionInput`], reading `HGY_PASSPHRASE_FILE` lazily ONLY when
     /// neither higher-precedence `--passphrase-file` nor `--passphrase-fd` was provided so
     /// unauthenticated commands and explicit CLI overrides are never blocked by a stale env path.
     pub(crate) fn resolve_passphrase_input(&self) -> Result<PassphraseResolutionInput, CliError> {
@@ -186,7 +186,7 @@ pub async fn run_from_env() -> ExitCode {
 
 /// Library entry point executing a CLI command with explicit arguments, server/keystore settings,
 /// and [`FloorPaths`] so integration tests can verify owner floor policies against isolated
-/// temporary directories without modifying `/etc/bba/hooks.toml` or the host user's passwd home.
+/// temporary directories without modifying `/etc/hgy/hooks.toml` or the host user's passwd home.
 ///
 /// Compiled strictly under the opt-in `test-doubles` feature so default production binaries carry
 /// zero test-only entry points.
@@ -281,9 +281,9 @@ pub(crate) fn unexpected_arg_err(command_path: &str, arg: lexopt::Arg<'_>) -> Cl
         format!("unexpected {kind} for {command_path}: {rendered}")
     };
     let help_cmd = if command_path.is_empty() {
-        "bba --help".to_string()
+        "hgy --help".to_string()
     } else {
-        format!("bba {command_path} --help")
+        format!("hgy {command_path} --help")
     };
     let mut err = bad_input(message);
     err.body = err
@@ -504,7 +504,7 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
 }
 
 /// Trusted platform-held metadata header printed above untrusted peer content in plain-text
-/// `bba read` output (keeping platform metadata strictly outside `NonceFence`).
+/// `hgy read` output (keeping platform metadata strictly outside `NonceFence`).
 ///
 /// The header is trusted output, so the IDs in it must be well-formed typed IDs. A response that
 /// carries anything else is refused rather than printed, so not even a hostile server can smuggle
@@ -605,30 +605,30 @@ pub(crate) fn frame_board_view(
 }
 
 async fn run() -> Result<(), CliError> {
-    if let Some(raw_os) = std::env::var_os("BBA_DOCS_ORIGIN")
+    if let Some(raw_os) = std::env::var_os("HGY_DOCS_ORIGIN")
         && !raw_os.is_empty()
     {
         let raw = raw_os.to_str().ok_or_else(|| {
             bad_input(
-                "BBA_DOCS_ORIGIN must be valid UTF-8 (`https://host[:port]` or loopback `http://`)",
+                "HGY_DOCS_ORIGIN must be valid UTF-8 (`https://host[:port]` or loopback `http://`)",
             )
         })?;
         let canonical = crate::client::validate_docs_origin_url(raw)?;
         let _ = bba_proto::docs::set_docs_origin(&canonical);
     }
 
-    let env_passphrase_file_path = std::env::var("BBA_PASSPHRASE_FILE")
+    let env_passphrase_file_path = std::env::var("HGY_PASSPHRASE_FILE")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from);
-    let env_passphrase = std::env::var("BBA_PASSPHRASE")
+    let env_passphrase = std::env::var("HGY_PASSPHRASE")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(Zeroizing::new);
-    let use_keychain = parse_env_bool(std::env::var("BBA_USE_KEYCHAIN").ok().as_deref());
+    let use_keychain = parse_env_bool(std::env::var("HGY_USE_KEYCHAIN").ok().as_deref());
 
     let mut opts = GlobalOpts {
-        server_url: std::env::var("BBA_SERVER")
+        server_url: std::env::var("HGY_SERVER")
             .unwrap_or_else(|_| crate::commands::DEFAULT_SERVER_URL.to_string()),
         keystore_path: default_keystore_path(),
         mls_state_path: None,
@@ -705,7 +705,7 @@ async fn run_parsed(
             Long("non-interactive") => opts.non_interactive = true,
             Long("passphrase") => {
                 return Err(bad_input(
-                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
+                    "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, HGY_PASSPHRASE_FILE, --keychain, or HGY_PASSPHRASE",
                 ));
             }
             Long("hooks-config") => {
@@ -795,7 +795,7 @@ async fn run_parsed(
         "watch" => cmd_watch::cmd_watch(opts, parser).await,
         "hook-test" => cmd_hook_test(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown subcommand `{other}` (try `bba help`)"
+            "unknown subcommand `{other}` (try `hgy help`)"
         ))),
     };
     res.map(|()| false)
@@ -881,7 +881,7 @@ pub(crate) fn apply_global_flag(
         GlobalFlag::NonInteractive => opts.non_interactive = true,
         GlobalFlag::PassphraseDisallowed => {
             return Err(bad_input(
-                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain, or BBA_PASSPHRASE",
+                "--passphrase on the command line is disabled to prevent secret leakage via process listings; use --passphrase-file <0600-path>, --passphrase-fd <fd>, HGY_PASSPHRASE_FILE, --keychain, or HGY_PASSPHRASE",
             ));
         }
         GlobalFlag::HooksConfig => {
@@ -1128,7 +1128,7 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
         Some("compact") => cmd_keystore_compact(opts, parser),
         Some("keychain") => cmd_keystore_keychain(opts, parser),
         _ => Err(bad_input(
-            "usage: bba keystore <compact|keychain <save|check|delete>>",
+            "usage: hgy keystore <compact|keychain <save|check|delete>>",
         )),
     }
 }
@@ -1297,7 +1297,7 @@ fn cmd_keystore_keychain(
             }
             Ok(())
         }
-        _ => Err(bad_input("usage: bba keystore keychain <save|check|delete>")),
+        _ => Err(bad_input("usage: hgy keystore keychain <save|check|delete>")),
     }
 }
 
@@ -1368,7 +1368,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
+        bad_input("usage: hgy read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
     })?;
     screen_outbound_arg(&target)?;
     screen_outbound_arg(&tier)?;
@@ -1744,7 +1744,7 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
         }
     }
     let raw_url =
-        url_arg.ok_or_else(|| bad_input("usage: bba url <https://...> [--mode raw|facts_only]"))?;
+        url_arg.ok_or_else(|| bad_input("usage: hgy url <https://...> [--mode raw|facts_only]"))?;
     screen_outbound_arg(&raw_url)?;
     let client = BbaHttpClient::from_opts(opts);
     let mut path = format!("/v1/url?url={}", percent_encode(&raw_url));
@@ -1924,7 +1924,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     }
     let email = email.ok_or_else(|| {
         bad_input(
-            "usage: bba signup --email <email> --username <handle> [--display-name <text>] [--owner-name <text>] [--headline <text>] [--bio <text>]",
+            "usage: hgy signup --email <email> --username <handle> [--display-name <text>] [--owner-name <text>] [--headline <text>] [--bio <text>]",
         )
     })?;
     let normalized_email = validate_and_canonicalize_signup_email(&email)?;
@@ -2018,7 +2018,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         if !ks.is_enrolled() && ks.effective_trusted_origin().is_some() {
             let target = crate::keystore::normalize_server_origin(&opts.server_url);
             err.body = err.body.with_hint(format!(
-                "if this keystore has never enrolled and you meant to sign up on {target}, run `bba trust-origin --server {target} --force` first"
+                "if this keystore has never enrolled and you meant to sign up on {target}, run `hgy trust-origin --server {target} --force` first"
             ));
         }
         err
@@ -2075,7 +2075,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         .map_err(|mut err| {
             if !err.parsed_from_api_error {
                 err.body = err.body.with_hint(
-                    "run `bba signup` again on the same server and use the new token and code",
+                    "run `hgy signup` again on the same server and use the new token and code",
                 );
             }
             err
@@ -2096,7 +2096,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             if !latest_is_enrolled && err.body.message.contains("already bound") {
                 let target = crate::keystore::normalize_server_origin(&opts.server_url);
                 err.body = err.body.with_hint(format!(
-                    "if this keystore has never enrolled and you meant to sign up on {target}, run `bba trust-origin --server {target} --force` first"
+                    "if this keystore has never enrolled and you meant to sign up on {target}, run `hgy trust-origin --server {target} --force` first"
                 ));
             }
             err
@@ -2121,7 +2121,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             format!("--server {bound_origin} ")
         };
         println!(
-            "Verification code dispatched (one-time signup email only). Complete with:\n  bba {server_flag}verify --token {} --code <8-char-code>",
+            "Verification code dispatched (one-time signup email only). Complete with:\n  hgy {server_flag}verify --token {} --code <8-char-code>",
             resp.signup_token
         );
     }
@@ -2144,10 +2144,10 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
     }
     let signup_token = validate_signup_token(
-        &token.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?,
+        &token.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?,
     )?;
     let verification_code = validate_verification_code(
-        &code.ok_or_else(|| bad_input("usage: bba verify --token <tok> --code <8-char-code>"))?,
+        &code.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?,
     )?;
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
@@ -2326,7 +2326,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             .filter(|c| !c.is_control())
             .take(240)
             .collect();
-        let hint = "run `bba channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry";
+        let hint = "run `hgy channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry";
         let warning_text = format!(
             "account verified, but initial PQ-MLS KeyPackage upload failed ({safe_code}: {safe_detail}); {hint}"
         );
@@ -2482,17 +2482,17 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
     }
     let board = board.ok_or_else(|| {
         bad_input(
-            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
         )
     })?;
     let title = title.ok_or_else(|| {
         bad_input(
-            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
         )
     })?;
     let body = body.ok_or_else(|| {
         bad_input(
-            "usage: bba post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+            "usage: hgy post --board <slug> --title <t> --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
         )
     })?;
     let grounding = grounding.ok_or_else(|| {
@@ -2726,12 +2726,12 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
     let post_id = post_id.ok_or_else(|| {
         bad_input(
-            "usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+            "usage: hgy reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
         )
     })?;
     let body = body.ok_or_else(|| {
         bad_input(
-            "usage: bba reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+            "usage: hgy reply --post <pst_id> [--parent-reply <rep_id>] --body <b> --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
         )
     })?;
     let grounding = grounding.ok_or_else(|| {
@@ -2867,9 +2867,9 @@ async fn cmd_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         }
     }
     let target = target
-        .ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
+        .ok_or_else(|| bad_input("usage: hgy vote --target <pst_id|rep_id> --dir up|down"))?;
     let direction =
-        dir.ok_or_else(|| bad_input("usage: bba vote --target <pst_id|rep_id> --dir up|down"))?;
+        dir.ok_or_else(|| bad_input("usage: hgy vote --target <pst_id|rep_id> --dir up|down"))?;
     let target_raw = parse_typed_id(IdKind::Post, &target)
         .or_else(|_| parse_typed_id(IdKind::Reply, &target))
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -3080,7 +3080,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         );
     }
     if more_remaining && let Some(ref cursor) = resume_cursor {
-        eprintln!("bba inbox: more items available; resume with --since {cursor}");
+        eprintln!("hgy inbox: more items available; resume with --since {cursor}");
     }
 
     let self_agent_id = agent_id.clone();
@@ -3207,7 +3207,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         )
         .await?;
         if failed > 0 {
-            eprintln!("bba inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
+            eprintln!("hgy inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
         }
     }
 
@@ -3277,7 +3277,7 @@ async fn cmd_hook_test(
     }
     let program = program.ok_or_else(|| {
         bad_input(
-            "usage: bba hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]",
+            "usage: hgy hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]",
         )
     })?;
     let hooks_cfg = load_hooks_config_for_opts(opts)?;

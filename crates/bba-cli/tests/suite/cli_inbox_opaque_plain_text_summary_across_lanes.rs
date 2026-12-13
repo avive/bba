@@ -1,13 +1,13 @@
-//! End-to-end CLI tests proving `bba inbox` in default plain-text mode:
+//! End-to-end CLI tests proving `hgy inbox` in default plain-text mode:
 //! - Preserves full `NonceFence`-framed `SealedInboxItemDto` JSON (including `ciphertext_b64`)
 //!   for every MLS envelope (`mls_channel` / `MlsPqCnsa2Level5`) regardless of `expires_at_ms`, so
 //!   multi-member `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry
 //!   until the final member reads) and skewed-clock clients can never lose ciphertext.
 //! - Summarizes non-MLS opaque envelopes on one compact `< 250`-byte line across every lane (`dm`,
 //!   `social`, `admin`, `market`, `saved`), resolving backing DM `chn_...` IDs via `/v1/dms` on
-//!   `dm` and directing `bba dm read <dm_id>` / `bba channel read <chn_id>` / `bba inbox --json`.
+//!   `dm` and directing `hgy dm read <dm_id>` / `hgy channel read <chn_id>` / `hgy inbox --json`.
 //! - Preserves decrypted PQ-HPKE `channel_invite` alerts alongside summaries, keeps `--json`
-//!   lossless across all items, and renders `bba channel pay` concisely in plain-text mode.
+//!   lossless across all items, and renders `hgy channel pay` concisely in plain-text mode.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::seal_ephemeral_inbox_alert;
@@ -64,14 +64,14 @@ async fn run_bba(
     pass_file: &Path,
     extra_args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(extra_args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -460,10 +460,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "plain-text dm inbox must summarize non-MLS opaque envelopes without dumping ciphertext_b64:\n{dm_stdout}"
     );
     let expected_dm_line = format!(
-        "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_val} — read with `bba dm read {dm_id}`"
+        "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_val} — read with `hgy dm read {dm_id}`"
     );
     let expected_room_line = format!(
-        "[opaque_room_blob] channel={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `bba channel read {room_chn}`"
+        "[opaque_room_blob] channel={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `hgy channel read {room_chn}`"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_dm_line),
@@ -513,25 +513,25 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         (
             "social",
             format!(
-                "[opaque_channel_blob] channel={social_chn} event={evt_social} ts={ts_val} — read with `bba channel read {social_chn}`"
+                "[opaque_channel_blob] channel={social_chn} event={evt_social} ts={ts_val} — read with `hgy channel read {social_chn}`"
             ),
         ),
         (
             "admin",
             format!(
-                "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_val} — read with `bba dm read {admin_dm}`"
+                "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_val} — read with `hgy dm read {admin_dm}`"
             ),
         ),
         (
             "market",
             format!(
-                "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `bba inbox --lane market --json`"
+                "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `hgy inbox --lane market --json`"
             ),
         ),
         (
             "saved",
             format!(
-                "[opaque] event={evt_saved} ts={ts_val} — inspect with `bba inbox --lane saved --json`"
+                "[opaque] event={evt_saved} ts={ts_val} — inspect with `hgy inbox --lane saved --json`"
             ),
         ),
     ];
@@ -574,7 +574,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         );
     }
 
-    // 4. `bba channel pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
+    // 4. `hgy channel pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
     let pay_plain = run_bba(
         &dir,
         &server_url,

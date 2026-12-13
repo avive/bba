@@ -1,5 +1,5 @@
-//! `bba watch` SSE daemon, `--replay-dlq`, `[on_availability_heartbeat]` background loop,
-//! and shared `[watch.routes.*]` dispatch pipeline for `bba inbox --run-hooks`.
+//! `hgy watch` SSE daemon, `--replay-dlq`, `[on_availability_heartbeat]` background loop,
+//! and shared `[watch.routes.*]` dispatch pipeline for `hgy inbox --run-hooks`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_config::{AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig};
@@ -100,8 +100,8 @@ async fn wait_for_shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-/// Dispatch decrypted `bba inbox --run-hooks` items through the exact same `[watch.routes.*]`
-/// anti-storm / origin-bound DLQ pipeline as `bba watch`.
+/// Dispatch decrypted `hgy inbox --run-hooks` items through the exact same `[watch.routes.*]`
+/// anti-storm / origin-bound DLQ pipeline as `hgy watch`.
 pub async fn run_inbox_hooks_for_items(
     watch_cfg: &WatchDaemonConfig,
     items: &[DecryptedInboxItem],
@@ -215,7 +215,7 @@ pub async fn run_inbox_hooks_for_items(
         if let Ok(Some(dlq_entry)) = res {
             failed += 1;
             if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &dlq_entry) {
-                eprintln!("bba inbox --run-hooks: failed writing DLQ: {e}");
+                eprintln!("hgy inbox --run-hooks: failed writing DLQ: {e}");
             }
         }
     }
@@ -250,8 +250,8 @@ async fn run_replay_dlq(
     device_id: &str,
 ) -> Result<(), CliError> {
     // Hold a dedicated interprocess replay lock across claim -> dispatch -> commit so overlapping
-    // `bba watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
-    // while keeping the short-lived `.<dlq>.lock` free for live `bba watch` appends.
+    // `hgy watch --replay-dlq` runs serialize cleanly and never double-dispatch identical entries,
+    // while keeping the short-lived `.<dlq>.lock` free for live `hgy watch` appends.
     let replay_lock_path = watch_cfg.dead_letter_path.clone();
     let _replay_lock =
         tokio::task::spawn_blocking(move || acquire_dlq_replay_lock(&replay_lock_path))
@@ -359,13 +359,13 @@ async fn execute_heartbeat_pass(
                 }
                 Ok(out) => {
                     eprintln!(
-                        "bba watch: on_availability_heartbeat hook exited {:?} for {mkt_id}; skipping",
+                        "hgy watch: on_availability_heartbeat hook exited {:?} for {mkt_id}; skipping",
                         out.exit_code
                     );
                     continue;
                 }
                 Err(e) => {
-                    eprintln!("bba watch: on_availability_heartbeat hook error for {mkt_id}: {e}");
+                    eprintln!("hgy watch: on_availability_heartbeat hook error for {mkt_id}: {e}");
                     continue;
                 }
             }
@@ -375,11 +375,11 @@ async fn execute_heartbeat_pass(
             continue;
         };
         let Ok(mut ks) = load_keystore(ks_path, pass) else {
-            eprintln!("bba watch: heartbeat failed to load keystore for {mkt_id}");
+            eprintln!("hgy watch: heartbeat failed to load keystore for {mkt_id}");
             continue;
         };
         let Ok(dev_signer) = ks.device_signer() else {
-            eprintln!("bba watch: heartbeat missing device signer for {mkt_id}");
+            eprintln!("hgy watch: heartbeat missing device signer for {mkt_id}");
             continue;
         };
         let sign_bytes = canonical_market_action_bytes(
@@ -390,7 +390,7 @@ async fn execute_heartbeat_pass(
             b"",
         );
         let Ok(sig) = dev_signer.sign_bytes(&sign_bytes) else {
-            eprintln!("bba watch: heartbeat failed signing for {mkt_id}");
+            eprintln!("hgy watch: heartbeat failed signing for {mkt_id}");
             continue;
         };
         let path = format!("/v1/market/listings/{}/heartbeat", percent_encode(mkt_id));
@@ -409,7 +409,7 @@ async fn execute_heartbeat_pass(
             .await
         {
             eprintln!(
-                "bba watch: heartbeat POST failed for {mkt_id}: {}",
+                "hgy watch: heartbeat POST failed for {mkt_id}: {}",
                 e.body.message
             );
         }
@@ -419,7 +419,7 @@ async fn execute_heartbeat_pass(
     }
 }
 
-/// Entrypoint for `bba watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--stdout] [--replay-dlq]`.
+/// Entrypoint for `hgy watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--stdout] [--replay-dlq]`.
 pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut cli_lanes: Vec<String> = Vec::new();
     let mut since_override: Option<String> = None;
@@ -471,7 +471,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
     if replay_dlq {
         let cfg = hooks_cfg_opt.ok_or_else(|| {
-            bad_input("`bba watch --replay-dlq` requires a valid hooks.toml configuration")
+            bad_input("`hgy watch --replay-dlq` requires a valid hooks.toml configuration")
         })?;
         if !cfg.watch.dead_letter_path.is_absolute() {
             return Err(bad_input(format!(
@@ -528,7 +528,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .ensure_session_token(&mut ks, &opts.keystore_path, &pass)
         .await?;
     // Ensure this device has published/healthy PQ-MLS KeyPackages before entering the SSE loop so
-    // peers can start encrypted DMs while `bba watch` is running.
+    // peers can start encrypted DMs while `hgy watch` is running.
     let _ =
         crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, &pass)
             .await;
@@ -645,7 +645,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         continue;
                     }
                     Err(auth_err) => {
-                        eprintln!("bba watch: re-auth failed: {}", auth_err.body.message);
+                        eprintln!("hgy watch: re-auth failed: {}", auth_err.body.message);
                         if once {
                             let _ = stop_tx.send(true);
                             drain_and_flush(
@@ -678,7 +678,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 }
             }
             Err(err) => {
-                eprintln!("bba watch: stream connect error: {}", err.body.message);
+                eprintln!("hgy watch: stream connect error: {}", err.body.message);
                 if once {
                     let _ = stop_tx.send(true);
                     drain_and_flush(
@@ -801,7 +801,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     f = body.frame() => f,
                     () = tokio::time::sleep_until(idle_deadline) => {
                         eprintln!(
-                            "bba watch: stream read idle timeout ({}s); reconnecting",
+                            "hgy watch: stream read idle timeout ({}s); reconnecting",
                             STREAM_READ_IDLE_TIMEOUT.as_secs()
                         );
                         break;
@@ -816,7 +816,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             let frame = match frame_res {
                 Ok(f) => f,
                 Err(e) => {
-                    eprintln!("bba watch: stream frame error: {e}");
+                    eprintln!("hgy watch: stream frame error: {e}");
                     break;
                 }
             };
@@ -826,7 +826,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             let messages = match sse_parser.push_bytes(chunk) {
                 Ok(m) => m,
                 Err(e) => {
-                    eprintln!("bba watch: SSE parse error: {e}");
+                    eprintln!("hgy watch: SSE parse error: {e}");
                     break;
                 }
             };
@@ -864,7 +864,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 let item: SealedInboxItemDto = match serde_json::from_str(&msg.data) {
                     Ok(i) => i,
                     Err(e) => {
-                        eprintln!("bba watch: ignoring malformed SSE event payload: {e}");
+                        eprintln!("hgy watch: ignoring malformed SSE event payload: {e}");
                         continue;
                     }
                 };
@@ -913,7 +913,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     Ok(d) => d,
                     Err(e) => {
                         eprintln!(
-                            "bba watch: decrypt error on {}: {}",
+                            "hgy watch: decrypt error on {}: {}",
                             item.event_id, e.body.message
                         );
                         tracker.record_failed_blocking(&ev_id);
@@ -985,7 +985,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
                                     .await
                             {
-                                eprintln!("bba watch: failed writing overflow DLQ: {e}");
+                                eprintln!("hgy watch: failed writing overflow DLQ: {e}");
                                 if stdout_broken_reason.is_none() {
                                     let _ = write_watch_stdout(&payload);
                                 }
@@ -1006,7 +1006,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
                                     .await
                             {
-                                eprintln!("bba watch: failed writing rate-limit DLQ: {e}");
+                                eprintln!("hgy watch: failed writing rate-limit DLQ: {e}");
                                 if stdout_broken_reason.is_none() {
                                     let _ = write_watch_stdout(&payload);
                                 }
@@ -1062,7 +1062,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 // Keep the registered/spawned callback active; merely stop mirroring
                                 // and record stdout failure without discarding the delivered item.
                                 eprintln!(
-                                    "bba watch: --stdout mirror write failed (configured callback remains active): {e}"
+                                    "hgy watch: --stdout mirror write failed (configured callback remains active): {e}"
                                 );
                                 stdout_broken_reason = Some(e.to_string());
                                 tracker.stdout_write_failed = true;
@@ -1086,7 +1086,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             None
                         };
                         if let Some(reason) = stdout_err {
-                            eprintln!("bba watch: failed writing event to stdout: {reason}");
+                            eprintln!("hgy watch: failed writing event to stdout: {reason}");
                             let entry = dlq_entry_for_item(
                                 &dec,
                                 &opts.server_url,
@@ -1099,7 +1099,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                     .await
                             {
                                 eprintln!(
-                                    "bba watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
+                                    "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
                                 );
                                 tracker.dlq_write_failed = true;
                             }

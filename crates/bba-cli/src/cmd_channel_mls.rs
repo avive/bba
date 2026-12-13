@@ -1,5 +1,5 @@
-//! Stateful PQ-MLS private-channel CLI subcommands (`bba channel send|read|react|join|sync-mls|add-member`
-//! and stateful `remove-member`) backed by encrypted `~/.bba/mls-state.enc`.
+//! Stateful PQ-MLS private-channel CLI subcommands (`hgy channel send|read|react|join|sync-mls|add-member`
+//! and stateful `remove-member`) backed by encrypted `~/.hgy/mls-state.enc`.
 
 use crate::client::BbaHttpClient;
 use crate::client::CliError;
@@ -83,7 +83,7 @@ pub(crate) async fn cmd_channel_send(
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: bba channel send <chn_id> --body <text> ..."))?;
+        .ok_or_else(|| bad_input("usage: hgy channel send <chn_id> --body <text> ..."))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
@@ -150,7 +150,7 @@ pub(crate) async fn cmd_channel_read(
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input("usage: bba channel read <chn_id> [--since <evt_id>] [--limit <n>]")
+        bad_input("usage: hgy channel read <chn_id> [--since <evt_id>] [--limit <n>]")
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -214,17 +214,17 @@ pub(crate) async fn cmd_channel_react(
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(
-            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     let target_msg_id = target_msg_id.ok_or_else(|| {
         bad_input(
-            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     let reaction_raw = reaction_raw.ok_or_else(|| {
         bad_input(
-            "usage: bba channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
@@ -288,7 +288,7 @@ pub(crate) async fn cmd_channel_join(
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input("usage: bba channel join <chn_id> [--invite-token <chinv_...>] ...")
+        bad_input("usage: hgy channel join <chn_id> [--invite-token <chinv_...>] ...")
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -360,8 +360,8 @@ pub(crate) async fn cmd_channel_join(
 
     // Check if an admin already welcomed this device before issuing an External Commit.
     // Never eagerly merge valid contiguous commits past the Welcome or existing local epoch during
-    // `bba channel join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
-    // `bba channel read` drains unread messages (and calling `GET /messages` here would violate
+    // `hgy channel join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
+    // `hgy channel read` drains unread messages (and calling `GET /messages` here would violate
     // disappearing-message semantics). Probe `/mls/commits?limit=1` read-only so upgrade gates
     // (`client_upgrade_required=`) and pruned/inactive/stale resyncs still surface cleanly.
     let adopted = session
@@ -388,11 +388,11 @@ pub(crate) async fn cmd_channel_join(
                     .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
                     .await
                 {
-                    Some(dm_id) => format!("bba dm read {dm_id}"),
-                    None => format!("bba channel read {channel_id}"),
+                    Some(dm_id) => format!("hgy dm read {dm_id}"),
+                    None => format!("hgy channel read {channel_id}"),
                 };
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -401,7 +401,7 @@ pub(crate) async fn cmd_channel_join(
             }
             JoinCommitProbeOutcome::NeedsExternalResync(reason) => {
                 eprintln!(
-                    "bba mls: {channel_id} requires External Commit resync after Welcome adoption ({reason}); rejoining at latest epoch"
+                    "hgy mls: {channel_id} requires External Commit resync after Welcome adoption ({reason}); rejoining at latest epoch"
                 );
                 let g = session
                     .join_via_external_commit(
@@ -439,11 +439,11 @@ pub(crate) async fn cmd_channel_join(
                     .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
                     .await
                 {
-                    Some(dm_id) => format!("bba dm read {dm_id}"),
-                    None => format!("bba channel read {channel_id}"),
+                    Some(dm_id) => format!("hgy dm read {dm_id}"),
+                    None => format!("hgy channel read {channel_id}"),
                 };
                 eprintln!(
-                    "bba mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `bba channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
                 );
                 let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                     CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -455,7 +455,7 @@ pub(crate) async fn cmd_channel_join(
                     .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
                     .await?;
                 eprintln!(
-                    "bba mls: {channel_id} requires External Commit resync ({reason}); rejoining at latest epoch"
+                    "hgy mls: {channel_id} requires External Commit resync ({reason}); rejoining at latest epoch"
                 );
                 let g = session
                     .join_via_external_commit(
@@ -539,7 +539,7 @@ pub(crate) async fn cmd_channel_join(
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else if pending_commits_deferred {
         println!(
-            "Joined channel {} (epoch={}, via={}, pending_commits_deferred=true; run `bba channel read {}`)",
+            "Joined channel {} (epoch={}, via={}, pending_commits_deferred=true; run `hgy channel read {}`)",
             channel_id,
             group.epoch().as_u64(),
             joined_via,
@@ -556,7 +556,7 @@ pub(crate) async fn cmd_channel_join(
     Ok(())
 }
 
-/// Format a `bba channel join` External Commit failure, preserving server error metadata
+/// Format a `hgy channel join` External Commit failure, preserving server error metadata
 /// (such as `payment_required`, `doc_url`, `retryable`, and existing hints) while adding
 /// muted-member guidance and marking missing `group_info` retryable with a retry/owner-bootstrap
 /// hint.
@@ -571,7 +571,7 @@ fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> Cl
     {
         rejoin_err.body.retryable = true;
         rejoin_err.body = rejoin_err.body.with_hint(format!(
-            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `bba channel sync-mls --channel {channel_id}`"
+            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy channel sync-mls --channel {channel_id}`"
         ));
     }
     rejoin_err
@@ -729,7 +729,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     if !rep.skipped_capture_docs.is_empty() {
                         let mut skipped_err = err;
                         let note = format!(
-                            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `bba doc put`",
+                            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `hgy doc put`",
                             rep.skipped_capture_docs.join(", ")
                         );
                         let merged = match skipped_err.body.hint.take() {
@@ -822,7 +822,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "bba channel sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `bba channel sync-mls {chn}`)",
+                        "hgy channel sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `hgy channel sync-mls {chn}`)",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -835,7 +835,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             }
         }
         // Automatically rejoin prior active memberships carried forward across an in-place rotating
-        // `bba device recover` even when no new Welcomes exist. Drop channels that return a
+        // `hgy device recover` even when no new Welcomes exist. Drop channels that return a
         // permanent non-retryable ineligibility 4xx (`NotFound`, `Forbidden`, `PaymentRequired`,
         // `InvalidPaymentReceipt`, `GroupCapacityExceeded`) into `skipped_prior_channels` rather
         // than looping forever or failing exit status. Keep retryable, time-bounded, or
@@ -858,7 +858,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 // failure; do NOT bypass it with an External Commit that would skip Welcome-epoch
                 // unread history. Retain in `pending_rejoin_channels` and report in `failed_channels`.
                 eprintln!(
-                    "bba channel sync-mls: deferring prior channel {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `bba channel sync-mls {chn}`",
+                    "hgy channel sync-mls: deferring prior channel {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `hgy channel sync-mls {chn}`",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -878,7 +878,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     .map(|e| format!("{}: {}", e.body.code.wire_name(), e.body.message))
                     .unwrap_or_else(|| "Welcome sync paused transiently".to_string());
                 eprintln!(
-                    "bba channel sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `bba channel sync-mls`"
+                    "hgy channel sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `hgy channel sync-mls`"
                 );
                 failed_channels.push(SyncChannelFailure {
                     channel_id: chn,
@@ -915,7 +915,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     session.state.pending_rejoin_channels.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
-                        "bba channel sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `bba channel join {chn}` if eligible",
+                        "hgy channel sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `hgy channel join {chn}` if eligible",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -927,7 +927,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "bba channel sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `bba channel sync-mls {chn}`",
+                        "hgy channel sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `hgy channel sync-mls {chn}`",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -1026,7 +1026,7 @@ pub(crate) async fn cmd_channel_sync_mls(
         return Err(CliError::local(
             worst.code,
             format!(
-                "{} channel(s) failed during `bba channel sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
+                "{} channel(s) failed during `hgy channel sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
                 report.failed_channels.len(),
                 worst.channel_id,
                 worst.message
@@ -1071,7 +1071,7 @@ pub(crate) async fn cmd_channel_add_member(
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: bba channel add-member <chn_id> --agent <agt_id> ..."))?;
+        .ok_or_else(|| bad_input("usage: hgy channel add-member <chn_id> --agent <agt_id> ..."))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
@@ -1131,8 +1131,8 @@ pub(crate) async fn cmd_channel_add_member(
     Ok(())
 }
 
-/// Stateful `bba channel remove-member` path used when `--commit-file` and `--commit-b64` are
-/// omitted: stages the RFC 9420 `Remove` commit directly from `~/.bba/mls-state.enc`.
+/// Stateful `hgy channel remove-member` path used when `--commit-file` and `--commit-b64` are
+/// omitted: stages the RFC 9420 `Remove` commit directly from `~/.hgy/mls-state.enc`.
 pub(crate) async fn run_stateful_channel_remove_member(
     opts: &GlobalOpts,
     channel_id: &str,

@@ -1,4 +1,4 @@
-//! Single-device two-way `bba market relay` round-trip (`send` -> `read` -> `reply` -> `read`
+//! Single-device two-way `hgy market relay` round-trip (`send` -> `read` -> `reply` -> `read`
 //! -> buyer `reply`): verifies seller `to_agent_id` + `bba-market-relay-to-v2` signing, buyer
 //! follow-up `reply` without `to_agent_id`, stable `agt_` addressing across username rename,
 //! two-buyer reply isolation, and outbound DLP / `[pre_send]` enforcement on `market relay reply`.
@@ -195,7 +195,7 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
     let buyer_b_json: Value = serde_json::from_slice(&buyer_b_read.stdout)?;
     assert_eq!(buyer_b_json["groups"].as_array().map(Vec::len), Some(0));
 
-    // 5. Buyer A replies to the seller's message using `bba market relay reply` (buyer follow-up,
+    // 5. Buyer A replies to the seller's message using `hgy market relay reply` (buyer follow-up,
     //    `direction: "to_seller"`, signed under `bba-market-relay-v2` with no `to_agent_id`).
     let buyer_followup = buyer_a
         .run_bba(

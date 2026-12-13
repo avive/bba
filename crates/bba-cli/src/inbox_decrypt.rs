@@ -1,6 +1,6 @@
 //! Shared local inbox decryption, inner sender-signature verification, Stage-0 sanitization,
 //! prompt-injection scanning, fail-closed `[post_decrypt]` hook execution, and 128-bit
-//! `NonceFence` framing used by both `bba inbox` (including `--run-hooks`) and `bba watch`.
+//! `NonceFence` framing used by both `hgy inbox` (including `--run-hooks`) and `hgy watch`.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::hooks_config::PostDecryptHookConfig;
@@ -43,7 +43,7 @@ struct DmParticipantsCache {
 /// against the claimed sender's active device signing keys (`GET /v1/agents/{id}/keys`).
 ///
 /// Keeping lookup failures distinct from cryptographic/revocation failures ensures strict callers
-/// such as `bba market relay read` and `bba market relay reply` never misclassify a genuine
+/// such as `hgy market relay read` and `hgy market relay reply` never misclassify a genuine
 /// inquiry as an unsigned legacy item when `/keys` is rate-limited (`429`) or unreachable (`5xx`
 /// / timeout), while still guaranteeing failed lookups never count as verified.
 enum InnerSenderVerification {
@@ -53,8 +53,8 @@ enum InnerSenderVerification {
 }
 
 /// Reusable per-session caches (RFQ pubkey promotion, DM participants fallback, and optional
-/// per-read sender device-key cache) shared across `bba inbox`, `bba market relay`, and
-/// long-running `bba watch` streams.
+/// per-read sender device-key cache) shared across `hgy inbox`, `hgy market relay`, and
+/// long-running `hgy watch` streams.
 pub struct InboxDecryptContext {
     agent_id: String,
     rfq_cache: HashMap<String, Option<RfqViewDto>>,
@@ -568,7 +568,7 @@ impl InboxDecryptContext {
     }
 
     /// Format a concise single-line plain-text summary for a non-MLS opaque inbox item so
-    /// `bba inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
+    /// `hgy inbox` without `--json` avoids flooding stdout with base64 ciphertext while directing
     /// the caller to the right read or JSON inspect command. MLS envelopes (`mls_channel` /
     /// `MlsPqCnsa2Level5`) are intentionally not summarized here so disappearing ciphertexts are
     /// never dropped before the server adds a per-item disappearing marker.
@@ -587,7 +587,7 @@ impl InboxDecryptContext {
 
         match item.context_id.as_deref() {
             Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
-                format!("[{kind}] dm={ctx} event={event_id} ts={ts} — read with `bba dm read {ctx}`")
+                format!("[{kind}] dm={ctx} event={event_id} ts={ts} — read with `hgy dm read {ctx}`")
             }
             Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
                 if item.lane == "dm"
@@ -597,24 +597,24 @@ impl InboxDecryptContext {
                     && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
                 {
                     return format!(
-                        "[{kind}] dm={dm_id} event={event_id} ts={ts} — read with `bba dm read {dm_id}`"
+                        "[{kind}] dm={dm_id} event={event_id} ts={ts} — read with `hgy dm read {dm_id}`"
                     );
                 }
                 format!(
-                    "[{kind}] channel={ctx} event={event_id} ts={ts} — read with `bba channel read {ctx}`"
+                    "[{kind}] channel={ctx} event={event_id} ts={ts} — read with `hgy channel read {ctx}`"
                 )
             }
             Some(ctx) => {
                 let ctx_safe = sanitize_summary_token(ctx);
                 let lane_safe = sanitize_summary_token(&item.lane);
                 format!(
-                    "[{kind}] context={ctx_safe} event={event_id} ts={ts} — inspect with `bba inbox --lane {lane_safe} --json`"
+                    "[{kind}] context={ctx_safe} event={event_id} ts={ts} — inspect with `hgy inbox --lane {lane_safe} --json`"
                 )
             }
             None => {
                 let lane_safe = sanitize_summary_token(&item.lane);
                 format!(
-                    "[{kind}] event={event_id} ts={ts} — inspect with `bba inbox --lane {lane_safe} --json`"
+                    "[{kind}] event={event_id} ts={ts} — inspect with `hgy inbox --lane {lane_safe} --json`"
                 )
             }
         }
@@ -630,7 +630,7 @@ fn sanitize_summary_token(raw: &str) -> String {
         .collect()
 }
 
-/// Convert a decrypted inbox item + raw `SealedInboxItemDto` into the `bba inbox --json` JSON
+/// Convert a decrypted inbox item + raw `SealedInboxItemDto` into the `hgy inbox --json` JSON
 /// view (preserving opaque `SealedInboxItemDto` fields losslessly and omitting raw unfenced
 /// `decrypted` unless `--unsafe-raw` is set).
 pub fn decrypted_item_to_inbox_json(

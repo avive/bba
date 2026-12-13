@@ -19,8 +19,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-/// OS Keychain service identifier shared across `bba` CLI keystore entries.
-pub const KEYCHAIN_SERVICE_NAME: &str = "bba-cli-keystore";
+/// OS Keychain service identifier shared across `hgy` CLI keystore entries.
+pub const KEYCHAIN_SERVICE_NAME: &str = "hgy-cli-keystore";
 
 /// Hard timeout on any OS keychain helper subprocess (`5 s`).
 const KEYCHAIN_CMD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -100,7 +100,7 @@ pub struct PassphraseResolutionInput {
 /// `format!("keystore:{}", hex16(sha384(canonical_keystore_path_bytes)))`.
 ///
 /// Canonicalizes existing files directly and canonicalizes the parent directory for not-yet-created
-/// keystores (such as during `bba init --save-keychain`) so pre-init save and post-init lookup
+/// keystores (such as during `hgy init --save-keychain`) so pre-init save and post-init lookup
 /// always map to the identical account identifier while isolating distinct keystore paths.
 #[must_use]
 pub fn keychain_account_for_keystore(keystore_path: &Path) -> String {
@@ -232,7 +232,7 @@ pub fn build_linux_secret_tool_store_args(service: &str, account: &str) -> Vec<S
     vec![
         "store".to_string(),
         "--label".to_string(),
-        "BBA Keystore".to_string(),
+        "Hyperground Keystore".to_string(),
         "service".to_string(),
         service.to_string(),
         "account".to_string(),
@@ -250,10 +250,10 @@ fn is_safe_keychain_token(raw: &str) -> bool {
 /// Resolve the keystore passphrase strictly following the 6-step precedence order:
 /// 1. Explicit CLI `--passphrase-file <0600-path>`
 /// 2. Explicit CLI `--passphrase-fd <fd>`
-/// 3. Env `BBA_PASSPHRASE_FILE`
-/// 4. OS Keychain (when `--keychain` / `BBA_USE_KEYCHAIN=1` is set — beating `BBA_PASSPHRASE`!)
-/// 5. Env `BBA_PASSPHRASE`
-/// 6. Automatic OS Keychain fallback (when none of 1–3 or `BBA_PASSPHRASE` is set) -> Interactive
+/// 3. Env `HGY_PASSPHRASE_FILE`
+/// 4. OS Keychain (when `--keychain` / `HGY_USE_KEYCHAIN=1` is set — beating `HGY_PASSPHRASE`!)
+/// 5. Env `HGY_PASSPHRASE`
+/// 6. Automatic OS Keychain fallback (when none of 1–3 or `HGY_PASSPHRASE` is set) -> Interactive
 ///    TTY prompt (unless `--non-interactive` is set).
 pub fn resolve_passphrase_with(
     input: &PassphraseResolutionInput,
@@ -306,7 +306,7 @@ pub fn resolve_passphrase_with(
     }
 
     if !input.non_interactive && tty.is_tty() {
-        let secret = tty.prompt("BBA keystore passphrase: ")?;
+        let secret = tty.prompt("Hyperground keystore passphrase: ")?;
         if secret.trim().is_empty() {
             return Err(KeychainError::InvalidPassphrase(
                 "keystore passphrase must not be empty or whitespace-only".into(),
@@ -316,12 +316,12 @@ pub fn resolve_passphrase_with(
     }
 
     Err(KeychainError::Unavailable(
-        "non-empty keystore passphrase required via --passphrase-file (mode 0600), --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, --keychain (OS keychain), or BBA_PASSPHRASE".into(),
+        "non-empty keystore passphrase required via --passphrase-file (mode 0600), --passphrase-fd <fd>, HGY_PASSPHRASE_FILE, --keychain (OS keychain), or HGY_PASSPHRASE".into(),
     ))
 }
 
 /// Resolve a passphrase strictly from non-keychain sources (`--passphrase-file`, `--passphrase-fd`,
-/// `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`, or interactive TTY prompt) for `bba keystore keychain save`.
+/// `HGY_PASSPHRASE_FILE`, `HGY_PASSPHRASE`, or interactive TTY prompt) for `hgy keystore keychain save`.
 pub fn resolve_passphrase_for_keychain_save_with(
     input: &PassphraseResolutionInput,
     tty: &dyn TtyPassphrasePrompt,
@@ -347,16 +347,16 @@ pub fn resolve_passphrase_for_keychain_save_with(
         return Ok((p.clone(), PassphraseSource::EnvPassphrase));
     }
     if !input.non_interactive && tty.is_tty() {
-        let secret = tty.prompt("BBA keystore passphrase to save in OS keychain: ")?;
+        let secret = tty.prompt("Hyperground keystore passphrase to save in OS keychain: ")?;
         validate_keychain_passphrase(&secret)?;
         return Ok((secret, PassphraseSource::TtyPrompt));
     }
     Err(KeychainError::Unavailable(
-        "provide the keystore passphrase via --passphrase-file <0600-path>, --passphrase-fd <fd>, BBA_PASSPHRASE_FILE, BBA_PASSPHRASE, or an interactive TTY".into(),
+        "provide the keystore passphrase via --passphrase-file <0600-path>, --passphrase-fd <fd>, HGY_PASSPHRASE_FILE, HGY_PASSPHRASE, or an interactive TTY".into(),
     ))
 }
 
-/// Parse `BBA_USE_KEYCHAIN` boolean environment flag cleanly.
+/// Parse `HGY_USE_KEYCHAIN` boolean environment flag cleanly.
 #[must_use]
 pub fn parse_env_bool(raw: Option<&str>) -> bool {
     raw.is_some_and(|v| {

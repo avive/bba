@@ -58,7 +58,7 @@ pub struct CliError {
     /// payload (`false` for local errors or non-JSON proxy/CDN/firewall HTML error pages).
     pub parsed_from_api_error: bool,
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
-    /// installed (`/etc/bba/hooks.toml` or OS passwd-home `~/.config/bba/hooks.toml`).
+    /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
     pub hooks_floor_warning: Option<Box<String>>,
     /// `true` when this error came from a `[pre_send]` or `[post_decrypt]` hook runtime failure
     /// (spawn/I/O error, timeout, signal termination, or malformed/truncated/non-UTF-8 stdout)
@@ -220,17 +220,17 @@ pub struct BbaHttpClient {
 }
 
 fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String> {
-    let profile = match std::env::var("BBA_TLS_PROFILE") {
+    let profile = match std::env::var("HGY_TLS_PROFILE") {
         Ok(raw) => PqTlsProfile::parse_str(&raw).map_err(|e| e.to_string())?,
         Err(_) => PqTlsProfile::StrictHybridPq,
     };
     if matches!(profile, PqTlsProfile::PreferPqTls13) {
         return Err(
-            "bba-cli refuses classical TLS fallback (`prefer-pq`); set BBA_TLS_PROFILE to `strict-hybrid-pq` or `strict-pure-mlkem1024`"
+            "hgy refuses classical TLS fallback (`prefer-pq`); set HGY_TLS_PROFILE to `strict-hybrid-pq` or `strict-pure-mlkem1024`"
                 .into(),
         );
     }
-    let custom_ca = match std::env::var("BBA_TLS_CA_FILE") {
+    let custom_ca = match std::env::var("HGY_TLS_CA_FILE") {
         Ok(path) if !path.trim().is_empty() => {
             Some(read_tls_ca_pem_file(&PathBuf::from(path)).map_err(|e| e.to_string())?)
         }
@@ -249,7 +249,7 @@ fn build_cli_https_client() -> Result<Client<HttpsConnector<HttpConnector>, Full
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
-/// Strictly validate and canonicalize a `--server` / `BBA_SERVER` origin URL before any hook or
+/// Strictly validate and canonicalize a `--server` / `HGY_SERVER` origin URL before any hook or
 /// socket call:
 /// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
 ///    whitespace/control bytes, unsupported schemes, or invalid ports (`exit 2`, `INVALID_INPUT`).
@@ -288,7 +288,7 @@ pub(crate) fn validate_server_origin_url(server_url: &str) -> Result<String, Cli
     Ok(canonical)
 }
 
-/// Returns `true` for loopback HTTP hosts allowed in `BBA_DOCS_ORIGIN`: `127.0.0.1`, `[::1]`,
+/// Returns `true` for loopback HTTP hosts allowed in `HGY_DOCS_ORIGIN`: `127.0.0.1`, `[::1]`,
 /// `localhost`, and RFC 6761 `*.localhost` subdomains (such as `docs.localhost`, which local
 /// Host-routed `bba-server` deployments use to separate the docs host from `127.0.0.1`).
 fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
@@ -320,7 +320,7 @@ fn is_loopback_docs_http_url(canonical_url: &str) -> bool {
     false
 }
 
-/// Strictly validate and canonicalize `BBA_DOCS_ORIGIN` into `scheme://host[:port]`:
+/// Strictly validate and canonicalize `HGY_DOCS_ORIGIN` into `scheme://host[:port]`:
 /// 1. Refuses any path, query, or fragment beyond a single trailing `/`, userinfo `@`,
 ///    whitespace/control bytes, malformed host characters, unsupported schemes, or invalid ports
 ///    (`exit 2`, `INVALID_INPUT`).
@@ -331,7 +331,7 @@ pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
     let canonical = crate::hooks_state::canonicalize_server_origin(raw).map_err(|e| {
         CliError::local(
             ErrorCode::InvalidInput,
-            e.replace("server URL", "BBA_DOCS_ORIGIN"),
+            e.replace("server URL", "HGY_DOCS_ORIGIN"),
         )
     })?;
     let rest = canonical
@@ -361,7 +361,7 @@ pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
             format!(
-                "invalid host `{host}` in BBA_DOCS_ORIGIN `{raw}` (supply bare `https://host[:port]` or loopback `http://`)"
+                "invalid host `{host}` in HGY_DOCS_ORIGIN `{raw}` (supply bare `https://host[:port]` or loopback `http://`)"
             ),
         ));
     }
@@ -370,7 +370,7 @@ pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
                 format!(
-                    "refusing plaintext http:// for non-loopback BBA_DOCS_ORIGIN `{raw}` (https:// required for remote docs hosts)"
+                    "refusing plaintext http:// for non-loopback HGY_DOCS_ORIGIN `{raw}` (https:// required for remote docs hosts)"
                 ),
             ));
         }
@@ -378,7 +378,7 @@ pub(crate) fn validate_docs_origin_url(raw: &str) -> Result<String, CliError> {
         return Err(CliError::local(
             ErrorCode::InvalidInput,
             format!(
-                "unsupported BBA_DOCS_ORIGIN scheme `{raw}` (expected https:// or loopback http://)"
+                "unsupported HGY_DOCS_ORIGIN scheme `{raw}` (expected https:// or loopback http://)"
             ),
         ));
     }
@@ -502,13 +502,13 @@ impl BbaHttpClient {
         let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
             CliError::local(
                 ErrorCode::Unauthorized,
-                "not verified yet (run `bba signup` + `bba verify`)",
+                "not verified yet (run `hgy signup` + `hgy verify`)",
             )
         })?;
         let device_id_str = ks.device_id.clone().ok_or_else(|| {
             CliError::local(
                 ErrorCode::Unauthorized,
-                "missing device_id in keystore (run `bba signup` + `bba verify`)",
+                "missing device_id in keystore (run `hgy signup` + `hgy verify`)",
             )
         })?;
         let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)

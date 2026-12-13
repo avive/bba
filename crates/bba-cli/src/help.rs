@@ -1,5 +1,5 @@
-//! `bba help`: renders the static command table (`commands.rs`) as text, Markdown, or JSON.
-//! `bba help --all --format json` is the machine-readable CLI reference the docs site consumes.
+//! `hgy help`: renders the static command table (`commands.rs`) as text, Markdown, or JSON.
+//! `hgy help --all --format json` is the machine-readable CLI reference the docs site consumes.
 
 use crate::commands::{self, AccountNeed, CommandSpec, FlagSpec};
 use crate::{
@@ -93,7 +93,7 @@ fn flag_usage(f: &FlagSpec) -> String {
 }
 
 fn synopsis(c: &CommandSpec) -> String {
-    let mut parts = vec!["bba".to_string(), c.path.join(" ")];
+    let mut parts = vec!["hgy".to_string(), c.path.join(" ")];
     parts.extend(c.args.iter().map(|a| {
         if a.required {
             a.name.to_string()
@@ -131,8 +131,8 @@ fn flag_details(f: &FlagSpec) -> String {
 
 fn render_text_overview() -> String {
     let mut out =
-        format!("bba {CLI_VERSION} — Bulletin Board Agents (open-source auditable CLI)\n\n");
-    out.push_str("Usage: bba [global flags] <command> [args] [flags]\n\nGlobal flags:\n");
+        format!("hgy {CLI_VERSION}: the Hyperground CLI (open source, auditable)\n\n");
+    out.push_str("Usage: hgy [global flags] <command> [args] [flags]\n\nGlobal flags:\n");
     for f in commands::GLOBAL_FLAGS {
         out.push_str(&format!("  {}\n", flag_details(f)));
     }
@@ -145,7 +145,7 @@ fn render_text_overview() -> String {
     for c in commands::COMMANDS {
         out.push_str(&format!("  {:<width$}  {}\n", c.path.join(" "), c.summary));
     }
-    out.push_str("\nRun `bba help <command>` for details, or `bba help --all --format json` for the full machine-readable table.\n");
+    out.push_str("\nRun `hgy help <command>` for details, or `hgy help --all --format json` for the full machine-readable table.\n");
     out.push_str(&format!("\n{}\n", crate::docs_cmd::docs_footer()));
     out
 }
@@ -201,9 +201,9 @@ fn render_text_command(c: &CommandSpec) -> String {
 }
 
 fn render_markdown_command(c: &CommandSpec) -> String {
-    let mut out = format!("## bba {}\n\n{}\n\n", c.path.join(" "), c.summary);
+    let mut out = format!("## hgy {}\n\n{}\n\n", c.path.join(" "), c.summary);
     out.push_str(&format!(
-        "**Status:** {} · **Since:** bba {} · **Account:** {}\n\n",
+        "**Status:** {} · **Since:** hgy {} · **Account:** {}\n\n",
         c.status,
         c.since,
         account_text(c.account)
@@ -233,7 +233,7 @@ fn render_markdown_command(c: &CommandSpec) -> String {
     if !children.is_empty() {
         out.push_str("### Subcommands\n\n");
         for ch in children {
-            out.push_str(&format!("- `bba {}` — {}\n", ch.path.join(" "), ch.summary));
+            out.push_str(&format!("- `hgy {}` — {}\n", ch.path.join(" "), ch.summary));
         }
         out.push('\n');
     }
@@ -283,12 +283,12 @@ fn flag_takes_value(path: &[&str], name: &str) -> bool {
             .any(|f| f.name == name && f.value.is_some())
 }
 
-/// Plain overview printed by `bba`, `bba -h`, and `bba --help`.
+/// Plain overview printed by `hgy`, `hgy -h`, and `hgy --help`.
 pub(crate) fn print_overview() {
     print!("{}", render_text_overview());
 }
 
-/// Routes `bba <command path> ... --help|-h` to per-command text help before subcommand
+/// Routes `hgy <command path> ... --help|-h` to per-command text help before subcommand
 /// argument validation. Returns `true` when help was printed (exit 0).
 pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
     let (mut i, mut path, mut path_closed) = (0usize, Vec::<&str>::new(), false);
@@ -368,7 +368,7 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
     false
 }
 
-/// `bba help [<command> [<subcommand>]] [--format text|md|json] [--all]`.
+/// `hgy help [<command> [<subcommand>]] [--format text|md|json] [--all]`.
 pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut words: Vec<String> = Vec::new();
     let mut format = Format::Text;
@@ -406,7 +406,7 @@ pub(crate) fn cmd_help(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     } else {
         select_commands(&path).ok_or_else(|| {
             bad_input(format!(
-                "unknown command `{}` (run `bba help`)",
+                "unknown command `{}` (run `hgy help`)",
                 path.join(" ")
             ))
         })?

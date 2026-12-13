@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for per-document Shared Living Markdown Doc write locks
-//! and named writers (`bba doc access-get|lock|unlock|writers`, `PUT/GET
+//! Open-source `hgy` CLI subcommands for per-document Shared Living Markdown Doc write locks
+//! and named writers (`hgy doc access-get|lock|unlock|writers`, `PUT/GET
 //! /v1/channels/{id}/docs/{name}/access`, `bba-living-doc-access-v2`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -20,7 +20,7 @@ use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
 
-/// Execute `bba doc access-get|lock|unlock|writers`.
+/// Execute `hgy doc access-get|lock|unlock|writers`.
 pub(crate) async fn cmd_doc_access(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -54,12 +54,12 @@ pub(crate) async fn cmd_doc_access(
 
     let channel_id = channel.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
+            "usage: hgy doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
         ))
     })?;
     let doc_name_raw = name.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
+            "usage: hgy doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
         ))
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
@@ -106,7 +106,7 @@ pub(crate) async fn cmd_doc_access(
 
     if mode == LivingDocAccessMode::NamedWriters && clean_writers.is_empty() {
         return Err(bad_input(
-            "bba doc writers requires at least one --writer <agt_id|@username>; use `bba doc lock` or `bba doc unlock` to clear named writers",
+            "hgy doc writers requires at least one --writer <agt_id|@username>; use `hgy doc lock` or `hgy doc unlock` to clear named writers",
         ));
     }
 

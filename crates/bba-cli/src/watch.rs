@@ -1,4 +1,4 @@
-//! Safe local callback hook runner for `bba watch` and owner guardrails.
+//! Safe local callback hook runner for `hgy watch` and owner guardrails.
 //!
 //! Enforces every client-side defensive subprocess invariant:
 //! 1. Uses a fixed system `PATH` (`/usr/bin:/bin` on Unix) and pins `cwd` to `/` on Unix.
@@ -10,15 +10,15 @@
 //!      or shell hooks to mis-decode UTF-8 stdin JSON and miss non-ASCII terms.
 //!    - Forwards only minimal non-security-sensitive terminal variables (`TMPDIR`, `TERM`, `TZ`,
 //!      `USER`) and never forwards `PATH`, `HOME`, `SHELL`, `LANG`, `LC_*`, or any `BBA_*`
-//!      variable (such as `BBA_PASSPHRASE`) or ambient credentials.
+//!      variable (such as `HGY_PASSPHRASE`) or ambient credentials.
 //!
-//!    Whenever a valid root-owned system floor (`/etc/bba/hooks.toml`) is loaded:
+//!    Whenever a valid root-owned system floor (`/etc/hgy/hooks.toml`) is loaded:
 //!    - Additionally isolates `HOME` and `XDG_CONFIG_HOME` to `/var/empty` (when verified
 //!      root-owned and non-writable) or `/` so agent-writable dotfiles that honor `HOME`
 //!      (`~/.zshenv`, `~/.jq`, XDG configs) cannot hijack system-floor hooks.
 //!    - Sets `PYTHONNOUSERSITE=1` so user `site-packages` (`usercustomize.py`) cannot inject code
 //!      into system-floor Python hooks.
-//!    - Sets `CURL_HOME` to the verified system-floor directory (e.g. `/etc/bba`) when it contains
+//!    - Sets `CURL_HOME` to the verified system-floor directory (e.g. `/etc/hgy`) when it contains
 //!      an empty, non-symlink, non-writable (root-owned in production) `.curlrc` so `curl(1)` stops
 //!      at that empty file instead of falling back via `getpwuid(3)` to the user's `~/.curlrc`;
 //!      otherwise pins `CURL_HOME` to the isolated `HOME` (note that `HOME` isolation alone does
@@ -53,7 +53,11 @@ const SAFE_HOOK_UTF8_LOCALE: &str = "en_US.UTF-8";
 const SAFE_HOOK_UTF8_LOCALE: &str = "C.UTF-8";
 
 fn is_allowed_hook_env_key(key: &str) -> bool {
-    if key.starts_with("BBA_") || key.starts_with("bba_") {
+    if key.starts_with("BBA_")
+        || key.starts_with("bba_")
+        || key.starts_with("HGY_")
+        || key.starts_with("hgy_")
+    {
         return false;
     }
     // Never forward ambient `PATH`, `HOME`, `SHELL`, `LANG`, or `LC_*`: `PATH` is pinned to a
@@ -146,7 +150,7 @@ fn verified_empty_curlrc_dir(
     Some(floor_dir.to_path_buf())
 }
 
-/// RAII guard ensuring that if a hook future is cancelled (e.g., during `bba watch` shutdown),
+/// RAII guard ensuring that if a hook future is cancelled (e.g., during `hgy watch` shutdown),
 /// its entire Unix process group (`-pgid`) is still killed cleanly without unsafe syscalls.
 struct ProcessGroupGuard {
     #[cfg(unix)]
@@ -239,7 +243,7 @@ pub(crate) async fn run_json_hook_command(
         Some(ctx) => Some(ctx.clone()),
         None if crate::hooks_config::has_valid_root_owned_system_floor() => {
             Some(SystemFloorContext {
-                floor_dir: std::path::PathBuf::from("/etc/bba"),
+                floor_dir: std::path::PathBuf::from("/etc/hgy"),
                 require_root_owned: true,
             })
         }
@@ -306,7 +310,7 @@ pub(crate) async fn run_json_hook_command(
             Ok(p) => p,
             Err(e) => {
                 return Err(format!(
-                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
+                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/hgy/hooks.toml): {e}"
                 ));
             }
         };
@@ -318,7 +322,7 @@ pub(crate) async fn run_json_hook_command(
             Ok(p) => p,
             Err(e) => {
                 return Err(format!(
-                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/bba/hooks.toml): {e}"
+                    "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/hgy/hooks.toml): {e}"
                 ));
             }
         };

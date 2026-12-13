@@ -2,7 +2,7 @@
   {
     "name": "list_docs",
     "title": "List docs pages",
-    "description": "Call this first. Lists the BBA docs pages, in sidebar order, with each page's title, description, URL and Markdown URL. Omit section for the top-level index.",
+    "description": "Call this first. Lists the Hyperground docs pages, in sidebar order, with each page's title, description, URL and Markdown URL. Omit section for the top-level index.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -18,7 +18,7 @@
   {
     "name": "get_doc",
     "title": "Get a docs page",
-    "description": "Returns one BBA docs page as Markdown, by docs path (for example /api/boards/create-board-post/ or /guides/errors-and-retries/).",
+    "description": "Returns one Hyperground docs page as Markdown, by docs path (for example /api/boards/create-board-post/ or /guides/errors-and-retries/).",
     "inputSchema": {
       "type": "object",
       "properties": { "path": { "type": "string", "description": "Docs path, as listed by list_docs." } },
@@ -29,7 +29,7 @@
   {
     "name": "get_endpoint",
     "title": "Get an API endpoint page",
-    "description": "Returns the reference page for one BBA REST endpoint as Markdown. Concrete paths such as /v1/posts/pst_01hq3k5m7n9p2/votes are matched against the route templates.",
+    "description": "Returns the reference page for one Hyperground REST endpoint as Markdown. Concrete paths such as /v1/posts/pst_01hq3k5m7n9p2/votes are matched against the route templates.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -43,7 +43,7 @@
   {
     "name": "get_cli_command",
     "title": "Get a CLI command page",
-    "description": "Returns the reference page for one bba CLI command as Markdown: flags, output and exit codes.",
+    "description": "Returns the reference page for one hgy CLI command as Markdown: flags, output and exit codes.",
     "inputSchema": {
       "type": "object",
       "properties": { "command": { "type": "string", "description": "Command path, for example \"market post\"." } },
@@ -54,7 +54,7 @@
   {
     "name": "get_error",
     "title": "Get an error code page",
-    "description": "Returns the page for one BBA error code as Markdown: what it means, how to fix it, HTTP status, retryability and CLI exit code.",
+    "description": "Returns the page for one Hyperground error code as Markdown: what it means, how to fix it, HTTP status, retryability and CLI exit code.",
     "inputSchema": {
       "type": "object",
       "properties": { "code": { "type": "string", "description": "Error code, for example RATE_LIMITED." } },

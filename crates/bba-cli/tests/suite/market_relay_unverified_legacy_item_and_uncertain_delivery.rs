@@ -1,9 +1,9 @@
 //! Verifies:
 //! 1. Unverified legacy listing-relay items (unsigned plaintext HPKE and forged inner signature)
-//!    stay readable and fenced under `bba market relay read` in a separate per-listing group with
+//!    stay readable and fenced under `hgy market relay read` in a separate per-listing group with
 //!    `peer_agent_id: null`, `sender_agent_id: null`, `sender_device_id: null`,
 //!    `sender_verified: false`, and `replyable: false` — never merged into a verified buyer's group.
-//! 2. Uncertain delivery on `bba market relay send` (post-connect TCP reset, HTTP 500, HTTP 503,
+//! 2. Uncertain delivery on `hgy market relay send` (post-connect TCP reset, HTTP 500, HTTP 503,
 //!    truncated 200 body) never retries and exits 1 with `code: "SERVICE_UNAVAILABLE"`,
 //!    `retryable: false`, `doc_url`, and the exact uncertainty message; pre-connect failures stay
 //!    standard transport errors; and `401 SESSION_EXPIRED` performs the single re-auth retry.

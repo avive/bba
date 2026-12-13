@@ -131,7 +131,7 @@ impl From<MlsStateError> for CliError {
     }
 }
 
-/// Optional inline `x402` payment fields for paid-channel `bba channel join`.
+/// Optional inline `x402` payment fields for paid-channel `hgy channel join`.
 #[derive(Debug, Clone)]
 pub(crate) struct InlinePayOpts {
     pub payment_proof: String,
@@ -149,7 +149,7 @@ pub(crate) fn is_client_upgrade_required_error(err: &CliError) -> bool {
         .is_some_and(|h| h.contains("client_upgrade_required="))
 }
 
-/// Read-only probe result used by `bba channel join` when a local MLS group already exists (or
+/// Read-only probe result used by `hgy channel join` when a local MLS group already exists (or
 /// was just adopted from a Welcome), distinguishing healthy tip state, valid contiguous commits
 /// that must be deferred to protect unread messages, and broken/pruned state requiring External
 /// Commit recovery.
@@ -177,7 +177,7 @@ pub(crate) enum CommitCatchUpMode {
     /// messages (including disappearing messages) are never discarded before reading.
     DeferUnread,
     /// Eagerly merge all missed server commits up to the live tip (used by write/commit paths
-    /// requiring tip epoch or explicit `bba channel sync-mls --skip-unread`).
+    /// requiring tip epoch or explicit `hgy channel sync-mls --skip-unread`).
     MergeAll,
 }
 
@@ -256,13 +256,13 @@ pub(crate) fn format_removal_rerun_command(
             .map(|id| format!("--agent {id}"))
             .collect::<Vec<_>>()
             .join(" ");
-        format!("bba channel remove-member --channel {channel_id} {agent_flags}")
+        format!("hgy channel remove-member --channel {channel_id} {agent_flags}")
     } else if let Some(p) = payload
         && let Some(ref dev) = p.remove_device_id
     {
-        format!("bba channel sync-mls {channel_id} (or re-evict device {dev})")
+        format!("hgy channel sync-mls {channel_id} (or re-evict device {dev})")
     } else {
-        format!("bba channel remove-member --channel {channel_id} --agent <agt_id>")
+        format!("hgy channel remove-member --channel {channel_id} --agent <agt_id>")
     }
 }
 
@@ -309,7 +309,7 @@ pub(crate) struct CatchUpOutcome {
     pub deferred_for_unread: bool,
 }
 
-/// Per-channel failure entry recorded when bare `bba channel sync-mls` isolates a channel error
+/// Per-channel failure entry recorded when bare `hgy channel sync-mls` isolates a channel error
 /// so healthy channels continue syncing.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncChannelFailure {
@@ -318,7 +318,7 @@ pub(crate) struct SyncChannelFailure {
     pub message: String,
 }
 
-/// Summary returned by `bba channel sync-mls`.
+/// Summary returned by `hgy channel sync-mls`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncMlsReport {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,9 +378,9 @@ pub(crate) struct MlsSession {
     fetched_agents: HashSet<u64>,
     prefetched_member_key_channels: HashSet<String>,
     /// Lazily populated in-memory map of active DM backing `chn_...` -> `dm_...` IDs from
-    /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `bba dm read <dm_id>`.
+    /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `hgy dm read <dm_id>`.
     dm_ids_by_channel: Option<HashMap<String, String>>,
-    /// Direct caller-supplied `chn_...` -> `dm_...` mappings (e.g., from `bba dm send|read|react|schedule`)
+    /// Direct caller-supplied `chn_...` -> `dm_...` mappings (e.g., from `hgy dm send|read|react|schedule`)
     /// avoiding extra `/v1/dms` lookups when formatting DM-facing stderr notices.
     known_dm_ids: HashMap<String, String>,
     /// In-memory record of pending commit payloads promoted earlier in this session so entry-point
@@ -768,12 +768,12 @@ impl MlsSession {
         let mut err = CliError::local(
             ErrorCode::Conflict,
             format!(
-                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing `{operation}` at the pre-removal epoch — re-run `{rerun_cmd}` (or `bba channel sync-mls {channel_id}`) to finish or reconcile the removal first"
+                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing `{operation}` at the pre-removal epoch — re-run `{rerun_cmd}` (or `hgy channel sync-mls {channel_id}`) to finish or reconcile the removal first"
             ),
         );
         err.body.retryable = true;
         err.body = err.body.with_hint(format!(
-            "re-run `{rerun_cmd}` (replays, verifies, and re-stages on rival commit) or run `bba channel sync-mls {channel_id}` before retrying"
+            "re-run `{rerun_cmd}` (replays, verifies, and re-stages on rival commit) or run `hgy channel sync-mls {channel_id}` before retrying"
         ));
         Err(err)
     }
@@ -795,12 +795,12 @@ impl MlsSession {
                 self.state.pending_commit_payloads.get(channel_id),
             );
             format!(
-                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `bba channel sync-mls {channel_id}`",
+                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `hgy channel sync-mls {channel_id}`",
                 pending.target_epoch
             )
         } else {
             format!(
-                "staged MLS add commit for {channel_id} at epoch {} is still unsettled; run `bba channel sync-mls {channel_id}` to reconcile or replay it",
+                "staged MLS add commit for {channel_id} at epoch {} is still unsettled; run `hgy channel sync-mls {channel_id}` to reconcile or replay it",
                 pending.target_epoch
             )
         };
@@ -844,7 +844,7 @@ impl MlsSession {
         if let Some(rem_desc) = describe_staged_removal(staged_payload.as_ref()) {
             let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
             eprintln!(
-                "bba mls: warning: staged removal of {rem_desc} on {channel_id} (epoch {expected_epoch} -> {target_epoch}) was NOT applied ({reason}); re-run `{rerun_cmd}`"
+                "hgy mls: warning: staged removal of {rem_desc} on {channel_id} (epoch {expected_epoch} -> {target_epoch}) was NOT applied ({reason}); re-run `{rerun_cmd}`"
             );
             let caller_restages_all = options.restaging_remove_agents.is_some_and(|targets| {
                 staged_payload.as_ref().is_some_and(|p| {
@@ -910,7 +910,7 @@ impl MlsSession {
         .await
     }
 
-    /// Entry-point pending-commit reconciliation for `bba channel remove-member`: replays undecided
+    /// Entry-point pending-commit reconciliation for `hgy channel remove-member`: replays undecided
     /// commits, and if a prior staged removal covering a subset of `remove_strs` lost to a rival
     /// commit or was pruned, warns on stderr and clears so `remove-member` catches up and re-stages
     /// at the latest epoch in one command.
@@ -2208,7 +2208,7 @@ impl MlsSession {
                     Ok(bytes) => bytes,
                     Err(_) => {
                         eprintln!(
-                            "bba mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
+                            "hgy mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
                             w.welcome_id, w.channel_id
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
@@ -2243,7 +2243,7 @@ impl MlsSession {
                                     .contains("refusing MLS group_id collision:")) =>
                     {
                         eprintln!(
-                            "bba mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
+                            "hgy mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
@@ -2264,7 +2264,7 @@ impl MlsSession {
                         let attempts = self.state.record_welcome_transient_failure(&w.welcome_id);
                         if attempts >= crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD {
                             eprintln!(
-                                "bba mls: acknowledging Welcome {} for {} (epoch {}) after {attempts} consecutive failures: {}",
+                                "hgy mls: acknowledging Welcome {} for {} (epoch {}) after {attempts} consecutive failures: {}",
                                 w.welcome_id, w.channel_id, w.epoch, err.body.message
                             );
                             self.state.clear_welcome_transient_failure(&w.welcome_id);
@@ -2274,7 +2274,7 @@ impl MlsSession {
                                 .await;
                         } else {
                             eprintln!(
-                                "bba mls: retaining Welcome {} for {} (epoch {}) for retry ({attempts}/{}): {}",
+                                "hgy mls: retaining Welcome {} for {} (epoch {}) for retry ({attempts}/{}): {}",
                                 w.welcome_id,
                                 w.channel_id,
                                 w.epoch,
@@ -2295,7 +2295,7 @@ impl MlsSession {
                         ) || !err.parsed_from_api_error =>
                     {
                         eprintln!(
-                            "bba mls: pausing Welcome sync at {} for {} (epoch {}): {}",
+                            "hgy mls: pausing Welcome sync at {} for {} (epoch {}): {}",
                             w.welcome_id, w.channel_id, w.epoch, err.body.message
                         );
                         early_stop_channels
@@ -2315,7 +2315,7 @@ impl MlsSession {
                     self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &verified_gid)
                 {
                     eprintln!(
-                        "bba mls: skipping Welcome {} for {}: {}",
+                        "hgy mls: skipping Welcome {} for {}: {}",
                         w.welcome_id, w.channel_id, err.body.message
                     );
                     if self.state.clear_welcome_transient_failure(&w.welcome_id) {
@@ -2360,7 +2360,7 @@ impl MlsSession {
                     Err(err) => {
                         let msg = err.to_string();
                         eprintln!(
-                            "bba mls: skipping unadoptable Welcome {} for {} (epoch {}): {msg}",
+                            "hgy mls: skipping unadoptable Welcome {} for {} (epoch {}): {msg}",
                             w.welcome_id, w.channel_id, w.epoch
                         );
                         // Acknowledge permanently unadoptable Welcomes (delayed rollback, expired
@@ -2710,12 +2710,12 @@ impl MlsSession {
         }
     }
 
-    /// Read-only commit-log probe for `bba channel join` after adopting a Welcome or when a local
+    /// Read-only commit-log probe for `hgy channel join` after adopting a Welcome or when a local
     /// MLS group already exists. Reconciles any pending local commit, detects inactive groups,
     /// pruned history (`X-BBA-Epoch-Pruned: true`), or non-contiguous epochs needing External
     /// Commit recovery, and otherwise leaves local epoch state untouched whenever contiguous newer
     /// commits exist so unread messages (including disappearing messages) are never discarded
-    /// before `bba channel read`. Never calls `GET /messages`.
+    /// before `hgy channel read`. Never calls `GET /messages`.
     pub(crate) async fn probe_channel_commits_for_join(
         &mut self,
         client: &BbaHttpClient,
@@ -2773,13 +2773,13 @@ impl MlsSession {
         })
     }
 
-    /// Unread-safe MLS sync for `bba channel sync-mls` (when `--skip-unread` is not passed):
+    /// Unread-safe MLS sync for `hgy channel sync-mls` (when `--skip-unread` is not passed):
     /// reconciles any pending local commit, automatically recovers inactive groups, pruned
     /// histories (`X-BBA-Epoch-Pruned: true`), non-contiguous epochs, and locally rejected
     /// hostile/ACL-mismatched commits via External Commit (verifying the next contiguous commit on
     /// an isolated single-group staging clone without mutating live group state), and DEFERS
     /// merging valid contiguous forward commits so unread messages (normal and disappearing) stay
-    /// readable under `.max_past_epochs(0)` until `bba channel read` / `bba dm read` drains them.
+    /// readable under `.max_past_epochs(0)` until `hgy channel read` / `hgy dm read` drains them.
     /// Never calls `GET /messages`.
     pub(crate) async fn sync_channel_commits_defer_unread(
         &mut self,
@@ -2804,7 +2804,7 @@ impl MlsSession {
     }
 
     /// Variant of [`Self::sync_channel_commits_defer_unread`] allowing callers (such as bare
-    /// `bba channel sync-mls` after a paused or early-stopped Welcome scan) to suppress External
+    /// `hgy channel sync-mls` after a paused or early-stopped Welcome scan) to suppress External
     /// Commit fallback so pending Welcome-epoch unread messages are never skipped.
     #[allow(
         clippy::too_many_arguments,
@@ -2877,7 +2877,7 @@ impl MlsSession {
                 ));
             }
             eprintln!(
-                "bba mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
+                "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
             );
             match self
                 .join_via_external_commit(
@@ -2944,7 +2944,7 @@ impl MlsSession {
                 Vec::new()
             };
             eprintln!(
-                "bba mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+                "hgy mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
             );
             match self
                 .join_via_external_commit(
@@ -3007,7 +3007,7 @@ impl MlsSession {
                 Vec::new()
             };
             eprintln!(
-                "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
+                "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                 c.epoch
             );
             match self
@@ -3162,7 +3162,7 @@ impl MlsSession {
                 Vec::new()
             };
             eprintln!(
-                "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
+                "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                 c.epoch
             );
             match self
@@ -3199,12 +3199,12 @@ impl MlsSession {
             .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
             .await;
         let read_hint = match dm_id {
-            Some(ref dm) => format!("bba dm read {dm}"),
-            None if dm_peer_agent_raw.is_some() => "bba dm read <dm_id>".to_string(),
-            None => format!("bba channel read {channel_id}"),
+            Some(ref dm) => format!("hgy dm read {dm}"),
+            None if dm_peer_agent_raw.is_some() => "hgy dm read <dm_id>".to_string(),
+            None => format!("hgy channel read {channel_id}"),
         };
         eprintln!(
-            "bba mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `bba channel sync-mls {channel_id} --skip-unread` to advance without reading",
+            "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading",
             c.epoch
         );
         Ok(CatchUpOutcome {
@@ -3336,17 +3336,17 @@ impl MlsSession {
                     .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
                     .await
                 {
-                    Some(dm_id) => (dm_id.clone(), format!("bba dm read {dm_id}")),
-                    None => (channel_id.to_string(), "bba dm read <dm_id>".to_string()),
+                    Some(dm_id) => (dm_id.clone(), format!("hgy dm read {dm_id}")),
+                    None => (channel_id.to_string(), "hgy dm read <dm_id>".to_string()),
                 }
             } else {
                 (
                     channel_id.to_string(),
-                    format!("bba channel read {channel_id}"),
+                    format!("hgy channel read {channel_id}"),
                 )
             };
             eprintln!(
-                "bba mls: advanced {display_target} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_hint}` before syncing or sending if unread messages may exist)"
+                "hgy mls: advanced {display_target} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_hint}` before syncing or sending if unread messages may exist)"
             );
         }
         Ok(outcome)
@@ -3448,7 +3448,7 @@ impl MlsSession {
             // merged as a self-removal); rejoin cleanly at the live epoch instead of reporting
             // up-to-date on a dead group.
             eprintln!(
-                "bba mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
+                "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
             );
             match self
                 .join_via_external_commit(
@@ -3537,7 +3537,7 @@ impl MlsSession {
                 // self-rejoining the live epoch via External Commit rather than stalling as if
                 // up to date.
                 eprintln!(
-                    "bba mls: commit history after local epoch {cur_epoch} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+                    "hgy mls: commit history after local epoch {cur_epoch} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
                 );
                 match self
                     .join_via_external_commit(
@@ -3574,7 +3574,7 @@ impl MlsSession {
                 return Err(CliError::local(
                     ErrorCode::ServiceUnavailable,
                     format!(
-                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run the same command (or `bba channel sync-mls {channel_id} --skip-unread`) to continue"
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run the same command (or `hgy channel sync-mls {channel_id} --skip-unread`) to continue"
                     ),
                 ));
             }
@@ -3626,7 +3626,7 @@ impl MlsSession {
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
                     eprintln!(
-                        "bba mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
+                        "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                         c.epoch
                     );
                     match self
@@ -3766,7 +3766,7 @@ impl MlsSession {
                     // binding, and re-verifies every live member leaf's BBA device credential
                     // before promoting.
                     eprintln!(
-                        "bba mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
+                        "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                         c.epoch
                     );
                     match self
@@ -3857,7 +3857,7 @@ impl MlsSession {
                         ));
                     }
                     eprintln!(
-                        "bba mls: commit at epoch {} on {channel_id} deactivated local leaf; resyncing at latest epoch via External Commit",
+                        "hgy mls: commit at epoch {} on {channel_id} deactivated local leaf; resyncing at latest epoch via External Commit",
                         c.epoch
                     );
                     match self
@@ -4032,7 +4032,7 @@ impl MlsSession {
     /// are handled after adopting a pending Welcome or when already joined (`catch_up_mode`).
     /// Read paths pass [`CommitCatchUpMode::Skip`] so a newly welcomed offline device drains
     /// Welcome-epoch messages BEFORE stepping through later commits under `.max_past_epochs(0)`,
-    /// and default `bba channel sync-mls` passes [`CommitCatchUpMode::DeferUnread`] so valid
+    /// and default `hgy channel sync-mls` passes [`CommitCatchUpMode::DeferUnread`] so valid
     /// contiguous commits are deferred until read while broken/pruned groups still self-resync.
     #[allow(
         clippy::too_many_arguments,
@@ -4218,7 +4218,7 @@ impl MlsSession {
                     return Err(CliError::local(
                         ErrorCode::NotFound,
                         format!(
-                            "no local MLS group state or Welcome for {channel_id}; join with `bba channel join {channel_id}`"
+                            "no local MLS group state or Welcome for {channel_id}; join with `hgy channel join {channel_id}`"
                         ),
                     ));
                 }

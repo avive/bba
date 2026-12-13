@@ -50,7 +50,7 @@ enum VerifiedPolicyEnvelope {
         pure_text_valid: bool,
     },
     /// Legacy pre-upgrade `ldp:` record stored without `admin_device_id`; callers must not treat
-    /// it as verified until an admin re-attests the policy with `bba doc policy-put`.
+    /// it as verified until an admin re-attests the policy with `hgy doc policy-put`.
     LegacyNeedsReattestation,
 }
 
@@ -247,7 +247,7 @@ pub(crate) async fn cmd_doc(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba doc put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
+            "usage: hgy doc put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -282,7 +282,7 @@ pub(crate) async fn cmd_doc(
             }
             Long("key-hex") if action_str != "delete" => {
                 return Err(bad_input(
-                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, BBA_DOC_KEY_FILE, BBA_DOC_KEY_HEX, or omit to derive via ~/.bba/mls-state.enc",
+                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, HGY_DOC_KEY_FILE, HGY_DOC_KEY_HEX, or omit to derive via ~/.hgy/mls-state.enc",
                 ));
             }
             Long("body") if matches!(action_str.as_str(), "put" | "policy-put") => {
@@ -496,7 +496,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after an editor who cached v{} at epoch {} re-seals it via `bba channel sync-mls --channel {channel}`, or after an editor publishes a new version via `bba doc put`",
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after an editor who cached v{} at epoch {} re-seals it via `hgy channel sync-mls --channel {channel}`, or after an editor publishes a new version via `hgy doc put`",
                             view.version,
                             view.mls_epoch,
                             resolved.mls_epoch,
@@ -508,24 +508,24 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` and retry",
                             view.version, view.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if view.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc get`",
+                        "your local MLS state is behind the channel; run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc get`",
                         view.mls_epoch
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `bba channel sync-mls --channel {channel}` (after draining unread messages via `bba channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `bba doc get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `hgy channel sync-mls --channel {channel}` (after draining unread messages via `hgy channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc get`",
                         view.version, view.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "if an editor holds a cached epoch-{} snapshot of `{name}` v{}, they can re-seal it with `bba channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an editor must publish a fresh version via `bba doc put`",
+                        "if an editor holds a cached epoch-{} snapshot of `{name}` v{}, they can re-seal it with `hgy channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an editor must publish a fresh version via `hgy doc put`",
                         view.mls_epoch, view.version
                     )
                 };
@@ -826,7 +826,7 @@ pub(crate) async fn cmd_doc(
                         policy_version: pv, ..
                     }) => {
                         println!(
-                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
+                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `hgy doc policy-put` required] ---"
                         );
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
@@ -835,7 +835,7 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         println!(
-                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `bba doc policy-put` required] ---"
+                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required] ---"
                         );
                     }
                     None => {}
@@ -864,7 +864,7 @@ pub(crate) async fn cmd_doc(
                         policy_version: pv, ..
                     }) => {
                         println!(
-                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `bba doc policy-put` required] ---"
+                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `hgy doc policy-put` required] ---"
                         );
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
@@ -873,7 +873,7 @@ pub(crate) async fn cmd_doc(
                         ..
                     }) => {
                         println!(
-                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `bba doc policy-put` required] ---"
+                            "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required] ---"
                         );
                     }
                     None => {}
@@ -1041,7 +1041,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after a channel admin who cached pv{} at epoch {} re-seals it via `bba channel sync-mls --channel {channel}`, or republishes it via `bba doc policy-put`",
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after a channel admin who cached pv{} at epoch {} re-seals it via `hgy channel sync-mls --channel {channel}`, or republishes it via `hgy doc policy-put`",
                             pol.policy_version,
                             pol.mls_epoch,
                             resolved.mls_epoch,
@@ -1053,24 +1053,24 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` and retry",
                             pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if pol.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `bba channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `bba channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `bba doc policy-get`",
+                        "your local MLS state is behind the channel; run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc policy-get`",
                         pol.mls_epoch
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `bba channel sync-mls --channel {channel}` (after draining unread messages via `bba channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `bba doc policy-get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy channel sync-mls --channel {channel}` (after draining unread messages via `hgy channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "if a channel admin holds a cached epoch-{} snapshot of `{name}` policy pv{}, they can re-seal it with `bba channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an admin must republish it via `bba doc policy-put`",
+                        "if a channel admin holds a cached epoch-{} snapshot of `{name}` policy pv{}, they can re-seal it with `hgy channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an admin must republish it via `hgy doc policy-put`",
                         pol.mls_epoch, pol.policy_version
                     )
                 };
@@ -1098,7 +1098,7 @@ pub(crate) async fn cmd_doc(
                     VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
                         return Err(CliError::local(
                             ErrorCode::InvalidSignature,
-                            "living doc policy is a legacy pre-upgrade record without admin_device_id; a channel admin must re-attest it via `bba doc policy-put`",
+                            "living doc policy is a legacy pre-upgrade record without admin_device_id; a channel admin must re-attest it via `hgy doc policy-put`",
                         ));
                     }
                 };
@@ -1283,7 +1283,7 @@ pub(crate) async fn cmd_doc(
                         Some(d) => Some(d),
                         None => {
                             return Err(bad_input(format!(
-                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `bba doc get --channel {channel} --name {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
+                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `hgy doc get --channel {channel} --name {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
                             )));
                         }
                     }
@@ -1337,14 +1337,14 @@ pub(crate) async fn cmd_doc(
                             && let Err(err) = session.save(pass)
                         {
                             eprintln!(
-                                "bba doc delete: deleted `{channel}/{clean_name}` on server, but failed to evict local mls-state cache: {}",
+                                "hgy doc delete: deleted `{channel}/{clean_name}` on server, but failed to evict local mls-state cache: {}",
                                 err.body.message
                             );
                         }
                     }
                     Err(err) => {
                         eprintln!(
-                            "bba doc delete: deleted `{channel}/{clean_name}` on server, but failed to open local mls-state to evict cache: {}",
+                            "hgy doc delete: deleted `{channel}/{clean_name}` on server, but failed to open local mls-state to evict cache: {}",
                             err.body.message
                         );
                     }
@@ -1491,7 +1491,7 @@ pub(crate) async fn cmd_save(
         }
     }
 
-    let plain = body.ok_or_else(|| bad_input("usage: bba save --body <markdown> [--notify]"))?;
+    let plain = body.ok_or_else(|| bad_input("usage: hgy save --body <markdown> [--notify]"))?;
     let clean = sanitize_pure_text(&plain)?;
     scan_outbound_dlp(&clean)?;
     crate::hooks_runtime::enforce_pre_send_hook(

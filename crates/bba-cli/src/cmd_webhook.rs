@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for outbound ML-DSA-87 signed webhooks:
-//! `bba webhook set|get|delete|verify-key`.
+//! Open-source `hgy` CLI subcommands for outbound ML-DSA-87 signed webhooks:
+//! `hgy webhook set|get|delete|verify-key`.
 //!
 //! Enforces local raw+NFKC outbound DLP screening and strict pre-DNS `https://` URL validation
 //! before signing or touching the network, and signs mandatory `protocol_version = 2` envelopes
@@ -42,7 +42,7 @@ pub async fn cmd_webhook(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba webhook <set|get|delete|verify-key> ...",
+            "usage: hgy webhook <set|get|delete|verify-key> ...",
         ));
     };
 

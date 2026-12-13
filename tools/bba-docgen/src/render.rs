@@ -330,7 +330,7 @@ fn render_endpoint(
         "none".to_string()
     } else {
         clis.iter()
-            .map(|c| format!("[`bba {c}`](/cli/{}/)", c.replace(' ', "/")))
+            .map(|c| format!("[`hgy {c}`](/cli/{}/)", c.replace(' ', "/")))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -484,21 +484,21 @@ fn render_cli_command(c: &Value) -> Option<Page> {
     let name = path.join(" ");
     let summary = c["summary"].as_str().unwrap_or("");
     let mut body = front_matter(&[
-        ("title", yaml_str(&format!("bba {name}"))),
+        ("title", yaml_str(&format!("hgy {name}"))),
         ("description", yaml_str(summary)),
         ("kind", "cli-command".into()),
         ("status", c["status"].as_str().unwrap_or("beta").into()),
         (
             "since",
-            yaml_str(&format!("bba {}", c["since"].as_str().unwrap_or("0.1.0"))),
+            yaml_str(&format!("hgy {}", c["since"].as_str().unwrap_or("0.1.0"))),
         ),
     ]);
     body.push_str(&format!(
-        "{summary}\n\n**Status:** beta · **Since:** bba {} · **Account:** {}\n\n",
+        "{summary}\n\n**Status:** beta · **Since:** hgy {} · **Account:** {}\n\n",
         c["since"].as_str().unwrap_or("0.1.0"),
         c["account"].as_str().unwrap_or("none")
     ));
-    let mut synopsis = format!("bba {name}");
+    let mut synopsis = format!("hgy {name}");
     let mut lines = Vec::new();
     for a in c["args"].as_array().into_iter().flatten() {
         let n = a["name"].as_str().unwrap_or("");
@@ -613,7 +613,7 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         (
             "description",
             yaml_str(&format!(
-                "The {} error: HTTP {}, retryable: {retryable}, bba CLI exit code {}.",
+                "The {} error: HTTP {}, retryable: {retryable}, hgy CLI exit code {}.",
                 c.wire_name(),
                 c.http_status(),
                 c.cli_exit_code()
@@ -695,7 +695,7 @@ pub fn render_all(cli: &Value, mcp_tools: &Value, overlays: &Overlays) -> (Vec<P
     for c in cli["commands"].as_array().into_iter().flatten() {
         if let Some(p) = render_cli_command(c) {
             let label = format!(
-                "bba {}",
+                "hgy {}",
                 c["path"]
                     .as_array()
                     .map(|a| a

@@ -59,9 +59,9 @@ pub fn utc_year_month_from_secs(unix_secs: u64) -> String {
 
 /// Load the active layered `hooks.toml` configuration (cached once per command).
 ///
-/// The owner hooks floor is strictly Layer 1 (root-owned `/etc/bba/hooks.toml`) and Layer 2
-/// (`<passwd_home>/.config/bba/hooks.toml`). Any other file (`$HOME` fallback when `$HOME` differs
-/// from passwd home, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or `--hooks-config`) is agent
+/// The owner hooks floor is strictly Layer 1 (root-owned `/etc/hgy/hooks.toml`) and Layer 2
+/// (`<passwd_home>/.config/hgy/hooks.toml`). Any other file (`$HOME` fallback when `$HOME` differs
+/// from passwd home, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or `--hooks-config`) is agent
 /// configuration only. Whenever no owner floor file exists, records a loud stderr warning on
 /// write/payment/device/watch/hook-test commands (emitted in both default and `--json` modes).
 pub fn load_hooks_config_for_opts(opts: &GlobalOpts) -> Result<Option<HooksConfig>, CliError> {
@@ -104,11 +104,11 @@ fn load_hooks_config_for_opts_inner(
 }
 
 /// Fail-closed owner floor check gating privileged device lifecycle commands
-/// (`bba device add`, `bba device revoke`, `bba device recover`).
+/// (`hgy device add`, `hgy device revoke`, `hgy device recover`).
 ///
 /// Refuses with exit code `4` (`ErrorCode::PureTextViolation`) unless the trusted owner floor
-/// (`/etc/bba/hooks.toml` or real OS passwd-home `~/.config/bba/hooks.toml`) explicitly grants
-/// `action` under `[devices].allow`. Never grantable via `--hooks-config`, `BBA_HOOKS_CONFIG`,
+/// (`/etc/hgy/hooks.toml` or real OS passwd-home `~/.config/hgy/hooks.toml`) explicitly grants
+/// `action` under `[devices].allow`. Never grantable via `--hooks-config`, `HGY_HOOKS_CONFIG`,
 /// `XDG_CONFIG_HOME`, or spoofed `HOME`.
 pub fn enforce_device_lifecycle_floor(
     opts: &GlobalOpts,
@@ -120,11 +120,11 @@ pub fn enforce_device_lifecycle_floor(
     }
     let name = action.as_str();
     let resolved_user_floor = os_passwd_home_dir()
-        .map(|h| h.join(".config").join("bba").join("hooks.toml").display().to_string())
-        .unwrap_or_else(|| "<passwd_home>/.config/bba/hooks.toml".to_string());
+        .map(|h| h.join(".config").join("hgy").join("hooks.toml").display().to_string())
+        .unwrap_or_else(|| "<passwd_home>/.config/hgy/hooks.toml".to_string());
     let fresh_host_note = if action == DeviceLifecycleAction::Recover {
         format!(
-            " On a fresh recovery host, create `{resolved_user_floor}` (chmod 600) or root-owned `/etc/bba/hooks.toml` (chmod 644) containing `[devices]` and `allow = [\"recover\"]` before running `bba device recover`, then narrow it (for example `allow = []`) once enrolled."
+            " On a fresh recovery host, create `{resolved_user_floor}` (chmod 600) or root-owned `/etc/hgy/hooks.toml` (chmod 644) containing `[devices]` and `allow = [\"recover\"]` before running `hgy device recover`, then narrow it (for example `allow = []`) once enrolled."
         )
     } else {
         String::new()
@@ -132,7 +132,7 @@ pub fn enforce_device_lifecycle_floor(
     Err(CliError::local(
         ErrorCode::PureTextViolation,
         format!(
-            "`bba device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/bba/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `BBA_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
+            "`hgy device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/hgy/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
         ),
     ))
 }

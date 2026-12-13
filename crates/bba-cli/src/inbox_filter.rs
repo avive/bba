@@ -91,7 +91,7 @@ fn decrypt_personal_state_slot_plain(
             PersonalStateError::DeviceNotWrapped { .. } => CliError::local(
                 ErrorCode::InvalidInput,
                 format!(
-                    "encrypted {slot} state does not include this device; run 'bba mute sync' from an earlier device or pass --no-filter"
+                    "encrypted {slot} state does not include this device; run 'hgy mute sync' from an earlier device or pass --no-filter"
                 ),
             ),
             other => CliError::local(
@@ -562,7 +562,7 @@ pub async fn put_personal_dm_prefs_tombstones(
 
 /// Stateful client-side inbox filter holding decrypted `PersonalMutesStateV1` +
 /// `PersonalDmPrefsStateV1` + companion `PersonalDmPrefsTombstonesV2` + bounded RAM exemption &
-/// stranger-reputation caches across `bba inbox` pages and long-running `bba watch`.
+/// stranger-reputation caches across `hgy inbox` pages and long-running `hgy watch`.
 pub struct InboxFilterEngine {
     self_agent_id: String,
     state: PersonalMutesStateV1,
@@ -634,7 +634,7 @@ impl InboxFilterEngine {
         }
     }
 
-    /// Periodic refresh for long-running `bba watch`:
+    /// Periodic refresh for long-running `hgy watch`:
     /// - Refreshes `GET /v1/state/mutes` and `GET /v1/state/dm_prefs` every 60 s (short-circuiting
     ///   on unchanged CAS `version`; keeps the last good decrypted state in RAM and warns on stderr
     ///   on transient errors).
@@ -671,7 +671,7 @@ impl InboxFilterEngine {
                             }
                             Err(e) => {
                                 eprintln!(
-                                    "bba watch: keeping previous mutes state after decrypt error: {}",
+                                    "hgy watch: keeping previous mutes state after decrypt error: {}",
                                     e.body.message
                                 );
                             }
@@ -687,7 +687,7 @@ impl InboxFilterEngine {
                 }
                 Err(e) => {
                     eprintln!(
-                        "bba watch: transient error refreshing mutes state (keeping cached state): {}",
+                        "hgy watch: transient error refreshing mutes state (keeping cached state): {}",
                         e.body.message
                     );
                 }
@@ -714,7 +714,7 @@ impl InboxFilterEngine {
                             }
                             Err(e) => {
                                 eprintln!(
-                                    "bba watch: keeping previous dm_prefs_v2 tombstones after decrypt error: {}",
+                                    "hgy watch: keeping previous dm_prefs_v2 tombstones after decrypt error: {}",
                                     e.body.message
                                 );
                             }
@@ -735,7 +735,7 @@ impl InboxFilterEngine {
                 }
                 Err(e) => {
                     eprintln!(
-                        "bba watch: transient error refreshing dm_prefs_v2 tombstones (keeping cached state): {}",
+                        "hgy watch: transient error refreshing dm_prefs_v2 tombstones (keeping cached state): {}",
                         e.body.message
                     );
                 }
@@ -774,7 +774,7 @@ impl InboxFilterEngine {
                             }
                             Err(e) => {
                                 eprintln!(
-                                    "bba watch: keeping previous dm_prefs state after decrypt error: {}",
+                                    "hgy watch: keeping previous dm_prefs state after decrypt error: {}",
                                     e.body.message
                                 );
                             }
@@ -795,7 +795,7 @@ impl InboxFilterEngine {
                 }
                 Err(e) => {
                     eprintln!(
-                        "bba watch: transient error refreshing dm_prefs state (keeping cached state): {}",
+                        "hgy watch: transient error refreshing dm_prefs state (keeping cached state): {}",
                         e.body.message
                     );
                 }

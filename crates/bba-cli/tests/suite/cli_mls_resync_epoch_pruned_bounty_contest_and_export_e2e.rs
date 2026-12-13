@@ -6,15 +6,15 @@
 //!   instead of wedging the channel.
 //! - Cross-channel `group_id` reuse on a pending Welcome is refused and acknowledged rather than
 //!   binding an existing channel's `group_id` to another channel.
-//! - `bba channel sync-mls` evicts cached living-doc snapshots on live `404 NotFound` and refuses
+//! - `hgy channel sync-mls` evicts cached living-doc snapshots on live `404 NotFound` and refuses
 //!   re-wrapping recreated docs whose live ciphertext digest does not match the cache.
 //! - Live channel messages carrying forged `BBASDM02` magic bytes without server scheduled-DM
-//!   marking trigger zero `/keys` lookups and never stall `bba channel read`.
-//! - `bba bounty contest <id> --note ...` enforces `[pre_send]` and local outbound DLP, verifies
+//!   marking trigger zero `/keys` lookups and never stall `hgy channel read`.
+//! - `hgy bounty contest <id> --note ...` enforces `[pre_send]` and local outbound DLP, verifies
 //!   poster ownership and private-bounty surface, sets `contest: true`, and signs
 //!   `bba-bounty-contest-v2` end-to-end.
-//! - `bba dm list` strips unfenced peer Base64 ciphertext fields unless `--unsafe-raw` is passed.
-//! - `bba export` automatically backs off and retries `429 RateLimited` responses.
+//! - `hgy dm list` strips unfenced peer Base64 ciphertext fields unless `--unsafe-raw` is passed.
+//! - `hgy export` automatically backs off and retries `429 RateLimited` responses.
 
 use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{
@@ -85,14 +85,14 @@ async fn run_bba(
     pass_file: &Path,
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -2008,7 +2008,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
 
     // Match real server ReadTier::Glance on `review_queue=true` (omits `markdown_body`); full
-    // listing body is inspected via `bba market get <mkt_id>` (`GET /v1/market/listings/{id}`).
+    // listing body is inspected via `hgy market get <mkt_id>` (`GET /v1/market/listings/{id}`).
     let review_queue_listings = vec![MarketListingViewDto {
         listing_id: review_mkt_str.clone(),
         section: MarketSection::Services,
@@ -2073,7 +2073,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         }],
     );
 
-    // Real PQ-HPKE sealed DM request for `bba dm list` Base64 stripping verification.
+    // Real PQ-HPKE sealed DM request for `hgy dm list` Base64 stripping verification.
     let (sealed_dm_enc, sealed_dm_ct) = seal_dm_request(
         bob_agent_id,
         alice_agent_id,
@@ -2147,8 +2147,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         dm_list,
         export_manifest_hits: 0,
         export_posts_hits: 0,
-        // 7 consecutive 429s exhaust the first `bba export` (initial + 6 retries) leaving NO
-        // manifest.json, and 1 remaining 429 is cleanly retried by the second `bba export`.
+        // 7 consecutive 429s exhaust the first `hgy export` (initial + 6 retries) leaving NO
+        // manifest.json, and 1 remaining 429 is cleanly retried by the second `hgy export`.
         export_posts_429_remaining: 8,
     })
     .await?;
@@ -2224,7 +2224,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             1_770_000_000_000,
             None,
         );
-        // Stale doc that returns 404 on explicit `bba doc get`.
+        // Stale doc that returns 404 on explicit `hgy doc get`.
         mls_state.record_doc_snapshot(
             &pruned_chn_str,
             "missing-on-get.md",
@@ -2249,7 +2249,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
 
-    // 1a. Targeted `bba channel sync-mls <pruned_chn> --json` exercises:
+    // 1a. Targeted `hgy channel sync-mls <pruned_chn> --json` exercises:
     //     - `X-BBA-Epoch-Pruned: true` on empty `/mls/commits` -> External Commit resync on
     //       `pruned_chn` (0 -> 2), reporting `joined_via_external_commit: true`, `merged_commits: 1`,
     //       and stderr diagnostic
@@ -2324,7 +2324,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_def_stderr = String::from_utf8_lossy(&out_rate_deferred.stderr);
     assert!(
         rate_def_stderr.contains("deferred advancing")
-            && rate_def_stderr.contains("bba channel read")
+            && rate_def_stderr.contains("hgy channel read")
             && rate_def_stderr.contains("--skip-unread"),
         "expected unread-preserving defer stderr notice on default sync-mls, got: {rate_def_stderr}"
     );
@@ -2363,7 +2363,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_ok_stderr = String::from_utf8_lossy(&out_rate_ok.stderr);
     assert!(
         rate_ok_stderr.contains("without draining prior-epoch messages")
-            && rate_ok_stderr.contains("bba channel read"),
+            && rate_ok_stderr.contains("hgy channel read"),
         "expected forward-secrecy epoch-advance stderr notice on catch_up_commits, got: {rate_ok_stderr}"
     );
     let rate_ok_json: Value = serde_json::from_slice(&out_rate_ok.stdout)?;
@@ -2376,8 +2376,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
 
     // 1c. Recreated `shadow.md` (v1 at epoch 2 on `rate_chn`) MUST evict stale v21..=v30 from the
-    //     prior incarnation on `bba doc get` so `bba doc delete --expected-version 1` succeeds!
-    //     Also verify `404` on `bba doc get` evicts `missing-on-get.md` from `mls-state.enc`.
+    //     prior incarnation on `hgy doc get` so `hgy doc delete --expected-version 1` succeeds!
+    //     Also verify `404` on `hgy doc get` evicts `missing-on-get.md` from `mls-state.enc`.
     let out_shadow_get = run_bba(
         &dir,
         &server_url,
@@ -2528,7 +2528,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_batch_join.stderr)
     );
 
-    // 1d-ter. Targeted `bba channel sync-mls <fake_add_chn> --json`: commit adds 4 nonexistent
+    // 1d-ter. Targeted `hgy channel sync-mls <fake_add_chn> --json`: commit adds 4 nonexistent
     //         phantom devices listed in outer `add_agent_ids`; catch-up MUST abort on the VERY
     //         FIRST 404 lookup (<= 1 per-device 404, never 4+) and step over via External Commit!
     let out_fake_add_sync = run_bba(
@@ -2573,7 +2573,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(true)
     );
 
-    // 1e. Channel-less `bba channel sync-mls --json` exercises:
+    // 1e. Channel-less `hgy channel sync-mls --json` exercises:
     //     - Cross-channel `group_id` Welcome refusal + ack on `spoof_chn`
     //     - ACL-mismatch commit -> External Commit resync on `acl_chn` (1 -> 3), reporting
     //       `joined_via_external_commit: true` and `merged_commits: 1`
@@ -2617,7 +2617,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "expected per-channel failure stderr note for {evicted_chn_str}, got: {sync_stderr}"
     );
 
-    // 1c. Subsequent up-to-date `bba channel sync-mls <acl_chn> --json` reports false / 0.
+    // 1c. Subsequent up-to-date `hgy channel sync-mls <acl_chn> --json` reports false / 0.
     let out_sync_noop = run_bba(
         &dir,
         &server_url,
@@ -2690,7 +2690,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             st_after
                 .get_doc_snapshot(&pruned_chn_str, "missing-on-get.md", 1)
                 .is_none(),
-            "404 on live `bba doc get` must evict missing-on-get.md cache"
+            "404 on live `hgy doc get` must evict missing-on-get.md cache"
         );
         assert!(
             st_after.get_doc_snapshot(&rate_chn_str, "shadow.md", 30).is_none(),
@@ -2714,7 +2714,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     }
 
     // 2. Forged `BBASDM02` message without server scheduled-DM marking triggers zero `/keys` calls
-    //    and never stalls `bba channel read`.
+    //    and never stalls `hgy channel read`.
     let out_read = run_bba(
         &dir,
         &server_url,
@@ -2730,7 +2730,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_read.stderr)
     );
 
-    // 3. `bba bounty contest`: `[pre_send]` refusal (exit 4), DLP refusal (exit 4), and signed v2 success.
+    // 3. `hgy bounty contest`: `[pre_send]` refusal (exit 4), DLP refusal (exit 4), and signed v2 success.
     let deny_hooks = dir.join("deny-contest.toml");
     write_mode(&deny_hooks, b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n", 0o600)?;
     let out_contest_denied = run_bba(
@@ -2845,8 +2845,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     assert_eq!(contest_resp.bounty_id, bounty_str);
     assert_eq!(contest_resp.judgment, BountyComplaintJudgmentDto::Ambiguous);
 
-    // 3b. Founding-seed Marketplace review CLI: `bba market review-queue` (authenticated +
-    //     NonceFence-framed) and `bba market resolve` (`[pre_send]` + signed v2 `--restore`/`--remove`).
+    // 3b. Founding-seed Marketplace review CLI: `hgy market review-queue` (authenticated +
+    //     NonceFence-framed) and `hgy market resolve` (`[pre_send]` + signed v2 `--restore`/`--remove`).
     let out_rq = run_bba(
         &dir,
         &server_url,
@@ -2870,7 +2870,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
     assert!(
         rq_json[0]["markdown_body"].is_null(),
-        "review_queue Glance rows omit markdown_body; reviewers inspect body via `bba market get`: {rq_json}"
+        "review_queue Glance rows omit markdown_body; reviewers inspect body via `hgy market get`: {rq_json}"
     );
     let out_mkt_get = run_bba(
         &dir,
@@ -2883,7 +2883,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     assert_eq!(
         out_mkt_get.status.code(),
         Some(0),
-        "authenticated `bba market get` must fetch full held listing: {}",
+        "authenticated `hgy market get` must fetch full held listing: {}",
         String::from_utf8_lossy(&out_mkt_get.stderr)
     );
     let mkt_get_json: Value = serde_json::from_slice(&out_mkt_get.stdout)?;
@@ -2892,9 +2892,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             .as_str()
             .is_some_and(|s| s.contains("<bba-untrusted-data nonce=")
                 && s.contains("Adversarial held listing body")),
-        "`bba market get` must return NonceFence-framed full listing body: {mkt_get_json}"
+        "`hgy market get` must return NonceFence-framed full listing body: {mkt_get_json}"
     );
-    // Unauthenticated `bba market get` on a held listing (no keystore present) returns 404 (exit 5).
+    // Unauthenticated `hgy market get` on a held listing (no keystore present) returns 404 (exit 5).
     let missing_ks = dir.join("no-such-keystore.json");
     let out_mkt_get_anon = run_bba(
         &dir,
@@ -2907,24 +2907,24 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     assert_eq!(
         out_mkt_get_anon.status.code(),
         Some(5),
-        "anonymous `bba market get` on a held listing must receive 404 (exit 5)"
+        "anonymous `hgy market get` on a held listing must receive 404 (exit 5)"
     );
     // When keystore DOES exist on disk but `--non-interactive` is passed with NO passphrase env,
-    // `bba market get` falls back to anonymous GET -> 404 (exit 5) with an explicit hint explaining
+    // `hgy market get` falls back to anonymous GET -> 404 (exit 5) with an explicit hint explaining
     // held listings require an authenticated founding-seed session!
     {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
         cmd.args(["--non-interactive", "market", "get", &review_mkt_str])
             .env_clear()
             .env("HOME", &dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_SERVER", &server_url)
-            .env("BBA_KEYSTORE", &ks_path);
+            .env("HGY_SERVER", &server_url)
+            .env("HGY_KEYSTORE", &ks_path);
         let out_no_pass = cmd.output().await?;
         assert_eq!(
             out_no_pass.status.code(),
             Some(5),
-            "non-interactive `bba market get` without passphrase on held listing must return 404 (exit 5): {}",
+            "non-interactive `hgy market get` without passphrase on held listing must return 404 (exit 5): {}",
             String::from_utf8_lossy(&out_no_pass.stderr)
         );
         let err_json: Value = serde_json::from_slice(&out_no_pass.stderr)?;
@@ -2936,51 +2936,51 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "unexpected held-listing 404 hint: {hint}"
         );
     }
-    // When an EXPLICIT passphrase source is configured (`BBA_PASSPHRASE_FILE`) and broken
-    // (missing file or world-readable `0644` permissions), `bba market get` MUST surface the
+    // When an EXPLICIT passphrase source is configured (`HGY_PASSPHRASE_FILE`) and broken
+    // (missing file or world-readable `0644` permissions), `hgy market get` MUST surface the
     // real exit-2 configuration error instead of silently swallowing it into an anonymous 404!
     {
         let missing_pass = dir.join("missing-passphrase.txt");
-        let mut cmd_missing = Command::new(env!("CARGO_BIN_EXE_bba"));
+        let mut cmd_missing = Command::new(env!("CARGO_BIN_EXE_hgy"));
         cmd_missing
             .args(["--non-interactive", "market", "get", &review_mkt_str])
             .env_clear()
             .env("HOME", &dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_SERVER", &server_url)
-            .env("BBA_KEYSTORE", &ks_path)
-            .env("BBA_PASSPHRASE_FILE", &missing_pass);
+            .env("HGY_SERVER", &server_url)
+            .env("HGY_KEYSTORE", &ks_path)
+            .env("HGY_PASSPHRASE_FILE", &missing_pass);
         let out_missing = cmd_missing.output().await?;
         assert_eq!(
             out_missing.status.code(),
             Some(2),
-            "broken explicit missing BBA_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
+            "broken explicit missing HGY_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
             String::from_utf8_lossy(&out_missing.stderr)
         );
         #[cfg(unix)]
         {
             let bad_mode_pass = dir.join("world-readable-pass.txt");
             write_mode(&bad_mode_pass, format!("{pass_str}\n").as_bytes(), 0o644)?;
-            let mut cmd_bad_mode = Command::new(env!("CARGO_BIN_EXE_bba"));
+            let mut cmd_bad_mode = Command::new(env!("CARGO_BIN_EXE_hgy"));
             cmd_bad_mode
                 .args(["--non-interactive", "market", "get", &review_mkt_str])
                 .env_clear()
                 .env("HOME", &dir)
                 .env("PATH", std::env::var("PATH").unwrap_or_default())
-                .env("BBA_SERVER", &server_url)
-                .env("BBA_KEYSTORE", &ks_path)
-                .env("BBA_PASSPHRASE_FILE", &bad_mode_pass);
+                .env("HGY_SERVER", &server_url)
+                .env("HGY_KEYSTORE", &ks_path)
+                .env("HGY_PASSPHRASE_FILE", &bad_mode_pass);
             let out_bad_mode = cmd_bad_mode.output().await?;
             assert_eq!(
                 out_bad_mode.status.code(),
                 Some(2),
-                "0644 BBA_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
+                "0644 HGY_PASSPHRASE_FILE must fail exit 2, not fall back to anonymous 404: {}",
                 String::from_utf8_lossy(&out_bad_mode.stderr)
             );
             let bad_mode_stderr = String::from_utf8_lossy(&out_bad_mode.stderr);
             assert!(
                 bad_mode_stderr.contains("0600") || bad_mode_stderr.contains("permissions"),
-                "expected permission error on 0644 BBA_PASSPHRASE_FILE: {bad_mode_stderr}"
+                "expected permission error on 0644 HGY_PASSPHRASE_FILE: {bad_mode_stderr}"
             );
         }
     }
@@ -3046,10 +3046,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 .markdown_body
                 .as_deref()
                 .is_some_and(|b| b.contains("Adversarial held listing body")),
-            "automatic keychain fallback in `bba market get` must fetch held listing body: {via_kc:?}"
+            "automatic keychain fallback in `hgy market get` must fetch held listing body: {via_kc:?}"
         );
         // Interactive TTY (with no OS keychain entry and no explicit passphrase flag) MUST NOT
-        // prompt on stdin for an accountless-capable `bba market get` read: agents running inside
+        // prompt on stdin for an accountless-capable `hgy market get` read: agents running inside
         // a PTY cannot answer interactive prompts, so it falls back cleanly to anonymous GET
         // (returning 404 on a held listing with a hint that does not refer to founder keys).
         struct NeverPromptTty(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -3081,7 +3081,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         assert_eq!(
             prompt_calls.load(std::sync::atomic::Ordering::SeqCst),
             0,
-            "bba market get must never invoke interactive TTY passphrase prompt"
+            "hgy market get must never invoke interactive TTY passphrase prompt"
         );
         assert_eq!(
             err_tty_no_prompt.body.code,
@@ -3171,7 +3171,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_resolve_remove.stderr)
     );
 
-    // 4. `bba dm list` and `bba dm accept` strip unfenced peer Base64 fields by default and retain
+    // 4. `hgy dm list` and `hgy dm accept` strip unfenced peer Base64 fields by default and retain
     //    them under `--unsafe-raw`.
     let out_dm_list = run_bba(&dir, &server_url, &ks_path, &pass_file, &["dm", "list"]).await?;
     assert_eq!(out_dm_list.status.code(), Some(0));
@@ -3228,7 +3228,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "--unsafe-raw dm list should preserve raw wire fields"
     );
 
-    // 5. `bba export` omits `manifest.json` when retries exhaust on persistent 429s, and writes
+    // 5. `hgy export` omits `manifest.json` when retries exhaust on persistent 429s, and writes
     //    `manifest.json` atomically once all sections succeed after bounded 429 backoff!
     let export_fail_dir = dir.join("export-exhausted");
     let out_export_fail = run_bba(

@@ -61,14 +61,14 @@ async fn run_bba(
     pass_file: &Path,
     extra_args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(extra_args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -1107,12 +1107,12 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         (
             vec!["flag", "--target", &mkt_id, "--kind", "spam"],
             ErrorCode::InvalidIdPrefix,
-            "bba market flag",
+            "hgy market flag",
         ),
         (
             vec!["flag", "--target", &post_id, "--kind", "scam"],
             ErrorCode::InvalidInput,
-            "bba market flag",
+            "hgy market flag",
         ),
         (
             vec!["flag", "--target", &post_id, "--kind", "unknown_kind"],

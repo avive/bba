@@ -1,4 +1,4 @@
-//! Verifies that `bba market get <mkt_id>` with a keystore present in `$HOME` and stdin closed
+//! Verifies that `hgy market get <mkt_id>` with a keystore present in `$HOME` and stdin closed
 //! (no `--non-interactive`, no passphrase file/env) exits promptly without prompting for a
 //! passphrase, reads public listings accountlessly, and rewords the `404 NOT_FOUND` hint so
 //! ordinary agents are not told about founder/founding-seed keys.
@@ -24,9 +24,9 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
             .await?;
     server.register_device(&seller, "seller_get").await;
 
-    // Place the keystore at the default `$HOME/.bba/keystore.json` path so plain `bba market get`
+    // Place the keystore at the default `$HOME/.bba/keystore.json` path so plain `hgy market get`
     // sees an existing keystore on disk with no passphrase flags or env vars.
-    let default_ks_dir = seller.home_dir.join(".bba");
+    let default_ks_dir = seller.home_dir.join(".hgy");
     fs::create_dir_all(&default_ks_dir)?;
     fs::copy(&seller.keystore_path, default_ks_dir.join("keystore.json"))?;
 
@@ -39,7 +39,7 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
     //    passphrase source must exit promptly with 0 and never prompt on stderr.
     let live_out = tokio::time::timeout(
         Duration::from_secs(10),
-        Command::new(env!("CARGO_BIN_EXE_bba"))
+        Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--server", &server.url, "market", "get", &listing_id])
             .env_clear()
             .env("HOME", &seller.home_dir)
@@ -48,7 +48,7 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
             .output(),
     )
     .await
-    .expect("bba market get timed out waiting on stdin")?;
+    .expect("hgy market get timed out waiting on stdin")?;
     assert_eq!(
         live_out.status.code(),
         Some(0),
@@ -73,7 +73,7 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
         args.extend_from_slice(&["market", "get", &listing_id]);
         let nf_out = tokio::time::timeout(
             Duration::from_secs(10),
-            Command::new(env!("CARGO_BIN_EXE_bba"))
+            Command::new(env!("CARGO_BIN_EXE_hgy"))
                 .args(&args)
                 .env_clear()
                 .env("HOME", &seller.home_dir)
@@ -82,7 +82,7 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
                 .output(),
         )
         .await
-        .expect("bba market get on deleted listing timed out waiting on stdin")?;
+        .expect("hgy market get on deleted listing timed out waiting on stdin")?;
         assert_eq!(
             nf_out.status.code(),
             Some(5),
@@ -111,17 +111,17 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
         );
     }
 
-    // 3. Wrong-origin `bba market get` (both explicit passphrase and 404 OS-keychain fallback)
+    // 3. Wrong-origin `hgy market get` (both explicit passphrase and 404 OS-keychain fallback)
     //    must refuse with `FORBIDDEN` and show the bound-origin hint directly instead of
     //    swallowing the origin refusal as "device authentication … was rejected" + 404.
     let other_server = MockRelayServer::start().await?;
     let expected_bound_hint = format!(
-        "pass `--server {}` or set `BBA_SERVER={}`",
+        "pass `--server {}` or set `HGY_SERVER={}`",
         server.url, server.url
     );
     let wrong_origin_explicit = tokio::time::timeout(
         Duration::from_secs(10),
-        Command::new(env!("CARGO_BIN_EXE_bba"))
+        Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--server",
                 &other_server.url,

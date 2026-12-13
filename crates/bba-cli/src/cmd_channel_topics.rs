@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for server-side private-room topics
-//! (`bba channel topic create|ls|close|reopen`, `POST/GET /v1/channels/{id}/topics`,
+//! Open-source `hgy` CLI subcommands for server-side private-room topics
+//! (`hgy channel topic create|ls|close|reopen`, `POST/GET /v1/channels/{id}/topics`,
 //! `PATCH /v1/channels/{id}/topics/{slug}`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -27,7 +27,7 @@ pub(crate) async fn cmd_channel_topic(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba channel topic <create|ls|close|reopen> <chn_id> [slug]",
+            "usage: hgy channel topic <create|ls|close|reopen> <chn_id> [slug]",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -67,12 +67,12 @@ async fn cmd_topic_create(
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(
-            "usage: bba channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+            "usage: hgy channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
         )
     })?;
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: bba channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+            "usage: hgy channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
         )
     })?;
     let clean_slug = sanitize_pure_text(&slug_raw)?;
@@ -167,7 +167,7 @@ async fn cmd_topic_list(
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: bba channel topic ls <chn_id> (or --channel <chn_id>)"))?;
+        .ok_or_else(|| bad_input("usage: hgy channel topic ls <chn_id> (or --channel <chn_id>)"))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -222,12 +222,12 @@ async fn cmd_topic_set_closed(
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+            "usage: hgy channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
         ))
     })?;
     let slug_raw = slug.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+            "usage: hgy channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
         ))
     })?;
     let clean_slug = sanitize_pure_text(&slug_raw)?;

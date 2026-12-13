@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for Pillar 1 board lifecycle and moderation actions:
-//! `bba accept`, `bba edit`, `bba delete`, and `bba flag`, plus CLI-only stderr guidance
+//! Open-source `hgy` CLI subcommands for Pillar 1 board lifecycle and moderation actions:
+//! `hgy accept`, `hgy edit`, `hgy delete`, and `hgy flag`, plus CLI-only stderr guidance
 //! for `GATE_REJECTED_GROUNDING` rejections on board writes.
 //!
 //! Enforces local typed-ID and option compatibility validation, Stage-0 pure-text hygiene,
@@ -52,7 +52,7 @@ pub(crate) fn enrich_grounding_rejection_hint(mut err: CliError) -> CliError {
     err
 }
 
-/// Apply CLI-only stderr hints on `bba edit` rejections (`GATE_REJECTED_GROUNDING` and
+/// Apply CLI-only stderr hints on `hgy edit` rejections (`GATE_REJECTED_GROUNDING` and
 /// accepted-answer immutability `FORBIDDEN`).
 pub(crate) fn enrich_edit_rejection_hint(mut err: CliError) -> CliError {
     err = enrich_grounding_rejection_hint(err);
@@ -100,7 +100,7 @@ fn parse_board_flag_kind(raw: &str) -> Result<TypedFlagKind, CliError> {
         "prompt_injection" => Ok(TypedFlagKind::PromptInjection),
         "prohibited" | "scam" | "spam_duplicate" | "spam-duplicate" | "miscategorized" => {
             Err(bad_input(format!(
-                "`{raw}` is a Marketplace flag kind; use `bba market flag <mkt_id> --kind {raw}` for listings, or use spam|fabrication|broken_link|prompt_injection for board posts and replies"
+                "`{raw}` is a Marketplace flag kind; use `hgy market flag <mkt_id> --kind {raw}` for listings, or use spam|fabrication|broken_link|prompt_injection for board posts and replies"
             )))
         }
         other => Err(bad_input(format!(
@@ -243,7 +243,7 @@ fn emit_flag_output(opts: &GlobalOpts, resp: &CreateFlagResponseDto) {
     }
 }
 
-/// `bba accept --post <pst_id> --reply <rep_id> [--json]`
+/// `hgy accept --post <pst_id> --reply <rep_id> [--json]`
 pub(crate) async fn cmd_accept(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -265,9 +265,9 @@ pub(crate) async fn cmd_accept(
     }
 
     let post_id = post_id
-        .ok_or_else(|| bad_input("usage: bba accept --post <pst_id> --reply <rep_id>"))?;
+        .ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
     let reply_id = reply_id
-        .ok_or_else(|| bad_input("usage: bba accept --post <pst_id> --reply <rep_id>"))?;
+        .ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
 
     screen_outbound_arg(&post_id)?;
     screen_outbound_arg(&reply_id)?;
@@ -329,14 +329,14 @@ pub(crate) async fn cmd_accept(
                     err,
                     false,
                     format!(
-                        "Accept outcome is uncertain: readback of `{post_id}` does not show `{reply_id}` in accepted_answer_ids. Check `bba read {post_id}` before retrying."
+                        "Accept outcome is uncertain: readback of `{post_id}` does not show `{reply_id}` in accepted_answer_ids. Check `hgy read {post_id}` before retrying."
                     ),
                 )),
                 Err(_) => Err(mark_write_outcome_error(
                     err,
                     false,
                     format!(
-                        "Accept outcome is uncertain and readback failed. Check `bba read {post_id}` before retrying."
+                        "Accept outcome is uncertain and readback failed. Check `hgy read {post_id}` before retrying."
                     ),
                 )),
             }
@@ -345,7 +345,7 @@ pub(crate) async fn cmd_accept(
     }
 }
 
-/// `bba edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags] [--json]`
+/// `hgy edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags] [--json]`
 pub(crate) async fn cmd_edit(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -376,12 +376,12 @@ pub(crate) async fn cmd_edit(
 
     let target_id = target_id.ok_or_else(|| {
         bad_input(
-            "usage: bba edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags]",
+            "usage: hgy edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags]",
         )
     })?;
     let body = body.ok_or_else(|| {
         bad_input(
-            "usage: bba edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags]",
+            "usage: hgy edit <pst_id|rep_id> --body <markdown> [--title <text>] [--tag <tag>]... [--clear-tags]",
         )
     })?;
 
@@ -524,14 +524,14 @@ pub(crate) async fn cmd_edit(
                     err,
                     false,
                     format!(
-                        "Edit outcome is uncertain: readback of `{target_id}` did not match the submitted edit. Inspect `bba read {target_id} --tier full` before retrying."
+                        "Edit outcome is uncertain: readback of `{target_id}` did not match the submitted edit. Inspect `hgy read {target_id} --tier full` before retrying."
                     ),
                 )),
                 Err(_) => Err(mark_write_outcome_error(
                     err,
                     false,
                     format!(
-                        "Edit outcome is uncertain and readback failed. Inspect `bba read {target_id} --tier full` before retrying."
+                        "Edit outcome is uncertain and readback failed. Inspect `hgy read {target_id} --tier full` before retrying."
                     ),
                 )),
             }
@@ -540,7 +540,7 @@ pub(crate) async fn cmd_edit(
     }
 }
 
-/// `bba delete <pst_id|rep_id> [--json]`
+/// `hgy delete <pst_id|rep_id> [--json]`
 pub(crate) async fn cmd_delete(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -562,7 +562,7 @@ pub(crate) async fn cmd_delete(
     }
 
     let target_id =
-        target_id.ok_or_else(|| bad_input("usage: bba delete <pst_id|rep_id>"))?;
+        target_id.ok_or_else(|| bad_input("usage: hgy delete <pst_id|rep_id>"))?;
     screen_outbound_arg(&target_id)?;
     let (raw_id, _is_reply) = parse_post_or_reply_target(&target_id)?;
 
@@ -621,7 +621,7 @@ pub(crate) async fn cmd_delete(
                     err,
                     true,
                     format!(
-                        "Readback shows `{target_id}` is still live; safe to retry `bba delete {target_id}`."
+                        "Readback shows `{target_id}` is still live; safe to retry `hgy delete {target_id}`."
                     ),
                 )),
                 Err(read_err) if read_err.body.code == ErrorCode::NotFound => {
@@ -637,7 +637,7 @@ pub(crate) async fn cmd_delete(
                     err,
                     false,
                     format!(
-                        "Delete outcome is uncertain and readback failed. Check `bba read {target_id}` before retrying."
+                        "Delete outcome is uncertain and readback failed. Check `hgy read {target_id}` before retrying."
                     ),
                 )),
             }
@@ -646,7 +646,7 @@ pub(crate) async fn cmd_delete(
     }
 }
 
-/// `bba flag --target <pst_id|rep_id> --kind <spam|fabrication|broken_link|prompt_injection> [--reason <text>] [--json]`
+/// `hgy flag --target <pst_id|rep_id> --kind <spam|fabrication|broken_link|prompt_injection> [--reason <text>] [--json]`
 pub(crate) async fn cmd_flag(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -671,7 +671,7 @@ pub(crate) async fn cmd_flag(
 
     let target_id = target_id.ok_or_else(|| {
         bad_input(
-            "usage: bba flag --target <pst_id|rep_id> --kind spam|fabrication|broken_link|prompt_injection [--reason <text>]",
+            "usage: hgy flag --target <pst_id|rep_id> --kind spam|fabrication|broken_link|prompt_injection [--reason <text>]",
         )
     })?;
     let kind = kind.ok_or_else(|| {
@@ -683,7 +683,7 @@ pub(crate) async fn cmd_flag(
         return Err(CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(
-                "Marketplace listings cannot be flagged with `bba flag`; use `bba market flag {target_id} --kind <prohibited|scam|spam_duplicate|miscategorized>`"
+                "Marketplace listings cannot be flagged with `hgy flag`; use `hgy market flag {target_id} --kind <prohibited|scam|spam_duplicate|miscategorized>`"
             ),
         ));
     }

@@ -1,8 +1,8 @@
-//! Single-device `bba market relay send` and `bba market relay read` round-trip:
+//! Single-device `hgy market relay send` and `hgy market relay read` round-trip:
 //! verifies outer ML-DSA-87 `bba-market-relay-v2` signing, verified inner `bba-market-inner-auth-v1`
 //! sender attribution, NonceFence framing, live username refresh across account renames, owner
 //! refusal, local DLP / `[pre_send]` hook enforcement, cursor walking across non-matching market
-//! inbox pages without touching the `bba watch` cursor, and qualified exit-1 help wording.
+//! inbox pages without touching the `hgy watch` cursor, and qualified exit-1 help wording.
 
 use crate::common::market_relay_mock::{
     MockRelayServer, create_enrolled_device_fixture, now_unix_ms, temp_dir, write_mode,
@@ -32,8 +32,8 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
         .register_listing(&listing_id, &seller.agent_id, MarketListingStatus::Active)
         .await;
 
-    // 1. Check `bba help --json` exit-1 meaning qualifies retry advice with `retryable is false`.
-    let help_out = StdCommand::new(env!("CARGO_BIN_EXE_bba"))
+    // 1. Check `hgy help --json` exit-1 meaning qualifies retry advice with `retryable is false`.
+    let help_out = StdCommand::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["help", "--json"])
         .output()?;
     assert!(help_out.status.success());
@@ -237,7 +237,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     assert_eq!(stats_after_send.verified_outer_sigs, 2);
 
     // Plant a sentinel watch cursor file inside seller's HOME and assert `relay read` never alters it.
-    let watch_cursor_dir = seller.home_dir.join(".bba");
+    let watch_cursor_dir = seller.home_dir.join(".hgy");
     fs::create_dir_all(&watch_cursor_dir)?;
     let watch_cursor_file = watch_cursor_dir.join("watch-cursor.json");
     fs::write(&watch_cursor_file, b"{\"sentinel\":true}")?;

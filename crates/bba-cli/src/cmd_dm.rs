@@ -1,4 +1,4 @@
-//! 1:1 Direct Message CLI commands (`bba dm request|list|accept|decline|waive|settle|refund`),
+//! 1:1 Direct Message CLI commands (`hgy dm request|list|accept|decline|waive|settle|refund`),
 //! enforcing local outbound pure-text + DLP filtering, PQ-HPKE multi-device sealing (`bba-dm-request-v1`),
 //! and `NonceFence` untrusted framing + prompt-injection tagging on decrypted DM requests.
 
@@ -43,7 +43,7 @@ pub(crate) async fn cmd_dm(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba dm <request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled> ...",
+            "usage: hgy dm <request|list|accept|decline|waive|settle|refund|send|read|react|archive|unarchive|mute|unmute|schedule|scheduled|cancel-scheduled> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -501,7 +501,7 @@ async fn cmd_dm_action(
         }
     }
     let dm_id_str =
-        dm_id_str.ok_or_else(|| bad_input(format!("usage: bba dm {} <dm_id>", action.as_str())))?;
+        dm_id_str.ok_or_else(|| bad_input(format!("usage: hgy dm {} <dm_id>", action.as_str())))?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -610,7 +610,7 @@ async fn cmd_dm_payment(
     }
     let dm_id_str = dm_id_str.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>]"
+            "usage: hgy dm {label} <dm_id> [--proof <x402-proof>] [--amount-cents <n>]"
         ))
     })?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id_str)
@@ -832,7 +832,7 @@ async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
     }
 
-    let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm send <dm_id> --body <text> ..."))?;
+    let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm send <dm_id> --body <text> ..."))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
     // Validate outbound payload (including local DLP exit 4!) BEFORE hitting the server.
     let target = resolve_active_dm_target_after_validate(
@@ -941,7 +941,7 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
     }
     let dm_id = dm_id
-        .ok_or_else(|| bad_input("usage: bba dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
+        .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
     let target = resolve_active_dm_target(opts, &dm_id).await?;
     run_mls_read(
         opts,
@@ -986,13 +986,13 @@ async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         }
     }
     let dm_id = dm_id.ok_or_else(|| {
-        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+        bad_input("usage: hgy dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let target_msg_id = target_msg_id.ok_or_else(|| {
-        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+        bad_input("usage: hgy dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let reaction_raw = reaction_raw.ok_or_else(|| {
-        bad_input("usage: bba dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
+        bad_input("usage: hgy dm react <dm_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let reaction = parse_mls_reaction_arg(&reaction_raw)?;
     parse_typed_id(IdKind::Event, &target_msg_id)

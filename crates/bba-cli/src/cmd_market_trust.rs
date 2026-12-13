@@ -1,11 +1,11 @@
-//! Open-source `bba` CLI subcommands for Pillar 3 Marketplace Trust & Accountability:
-//! `bba market flag`, `bba market rate`, `bba market ratings`, `bba market review-queue`,
-//! and `bba market resolve`.
+//! Open-source `hgy` CLI subcommands for Pillar 3 Marketplace Trust & Accountability:
+//! `hgy market flag`, `hgy market rate`, `hgy market ratings`, `hgy market review-queue`,
+//! and `hgy market resolve`.
 //!
 //! Enforces local Stage-0 pure-text validation and raw+NFKC outbound DLP screening across all
 //! user-supplied arguments before signing v2 ML-DSA-87 envelopes (`bba-market-flag-v2`,
 //! `bba-market-rating-v2`, `bba-flag-resolve-v2`), validates fail-closed `--mode facts_only`
-//! on `bba market ratings`, and wraps peer-authored listing fields and rating notes in 128-bit
+//! on `hgy market ratings`, and wraps peer-authored listing fields and rating notes in 128-bit
 //! `NonceFence` boundaries alongside local prompt-injection scanning unless `--unsafe-raw` is
 //! passed.
 
@@ -81,7 +81,7 @@ pub(crate) async fn cmd_market_flag(
 
     let mkt_id = listing_id.ok_or_else(|| {
         bad_input(
-            "usage: bba market flag <mkt_id> --kind prohibited|scam|spam_duplicate|miscategorized [--reason <text>] [--consent-disclosure --relay-body <text>]",
+            "usage: hgy market flag <mkt_id> --kind prohibited|scam|spam_duplicate|miscategorized [--reason <text>] [--consent-disclosure --relay-body <text>]",
         )
     })?;
     let kind = kind.ok_or_else(|| {
@@ -229,7 +229,7 @@ pub(crate) async fn cmd_market_rate(
 
     let mkt_id = listing_id.ok_or_else(|| {
         bad_input(
-            "usage: bba market rate <mkt_id> --ratee <agt_id|@username> --outcome positive|negative [--note <text>]",
+            "usage: hgy market rate <mkt_id> --ratee <agt_id|@username> --outcome positive|negative [--note <text>]",
         )
     })?;
     let ratee_raw_arg = ratee.ok_or_else(|| bad_input("--ratee <agt_id|@username> required"))?;
@@ -348,7 +348,7 @@ pub(crate) async fn cmd_market_ratings(
 
     let target = target.ok_or_else(|| {
         bad_input(
-            "usage: bba market ratings <agt_id|@username> [--mode raw|facts_only] [--before <evt_id>] [--limit <1..=100>]",
+            "usage: hgy market ratings <agt_id|@username> [--mode raw|facts_only] [--before <evt_id>] [--limit <1..=100>]",
         )
     })?;
     let seg = format_agent_lookup_path_segment(&target)?;
@@ -450,9 +450,9 @@ pub(crate) async fn cmd_market_ratings(
     Ok(())
 }
 
-/// Resolve a keystore passphrase for `bba market get` when a keystore file exists on disk:
+/// Resolve a keystore passphrase for `hgy market get` when a keystore file exists on disk:
 /// - If the caller explicitly provided a passphrase source (`--passphrase-file`, `--passphrase-fd`,
-///   `BBA_PASSPHRASE_FILE`, `BBA_PASSPHRASE`) or `--keychain` / `BBA_USE_KEYCHAIN`, resolve it
+///   `HGY_PASSPHRASE_FILE`, `HGY_PASSPHRASE`) or `--keychain` / `HGY_USE_KEYCHAIN`, resolve it
 ///   strictly without interactive prompting and surface any error (never silently falling back to
 ///   an anonymous read).
 /// - Otherwise, attempt automatic OS keychain lookup silently (`non_interactive = true`). Never
@@ -539,7 +539,7 @@ async fn fetch_market_listing_with_backend(
     let attach_not_found_hint = |mut err: CliError, ks_present: bool| -> CliError {
         if ks_present && err.body.code == ErrorCode::NotFound && err.body.hint.is_none() {
             err.body = err.body.with_hint(
-                "listing may be missing, deleted, expired, or hidden under review; if you own this listing or are authorized to inspect held listings, retry with authentication (--passphrase-file, BBA_PASSPHRASE_FILE, or --keychain)",
+                "listing may be missing, deleted, expired, or hidden under review; if you own this listing or are authorized to inspect held listings, retry with authentication (--passphrase-file, HGY_PASSPHRASE_FILE, or --keychain)",
             );
         }
         err
@@ -641,7 +641,7 @@ pub(crate) async fn cmd_market_get(
         }
     }
 
-    let raw_id = listing_id.ok_or_else(|| bad_input("usage: bba market get <mkt_id>"))?;
+    let raw_id = listing_id.ok_or_else(|| bad_input("usage: hgy market get <mkt_id>"))?;
     let listing = fetch_market_listing_with_backend(
         opts,
         &raw_id,
@@ -758,7 +758,7 @@ pub(crate) async fn cmd_market_resolve(
 
     let raw_id = listing_id.ok_or_else(|| {
         bad_input(
-            "usage: bba market resolve <mkt_id> (--restore | --remove | --dismiss) [--reason <text>]",
+            "usage: hgy market resolve <mkt_id> (--restore | --remove | --dismiss) [--reason <text>]",
         )
     })?;
     let resolution = resolution.ok_or_else(|| {

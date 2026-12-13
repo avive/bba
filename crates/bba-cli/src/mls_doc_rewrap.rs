@@ -136,7 +136,7 @@ impl HookPassBreaker {
         }
     }
 
-    /// Create an unbounded breaker used strictly by explicit `bba channel sync-mls --skip-unread`
+    /// Create an unbounded breaker used strictly by explicit `hgy channel sync-mls --skip-unread`
     /// when the caller explicitly consents to advancing past outgoing epochs even if live docs
     /// exceed the 12 MiB local doc cache cap (still recording every skipped doc name in
     /// `skipped_capture_docs` for JSON output).
@@ -214,7 +214,7 @@ impl HookPassBreaker {
             .map(String::as_str)
             .collect();
         let note = format!(
-            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `bba doc put`",
+            "skipped_capture_docs=[{}] during prior epoch advance; inspect or republish them via `hgy doc put`",
             skipped.join(", ")
         );
         let merged = match err.body.hint.take() {
@@ -353,7 +353,7 @@ impl MlsSession {
             }
             Err(err) if is_route_missing_docs_list_error(&err) => {
                 eprintln!(
-                    "bba doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
+                    "hgy doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -428,7 +428,7 @@ impl MlsSession {
                 Ok(summaries) => DocsListPageCache::Summaries(summaries),
                 Err(err) if is_route_missing_docs_list_error(&err) => {
                     eprintln!(
-                        "bba doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
+                        "hgy doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -441,7 +441,7 @@ impl MlsSession {
                         let _ = self.save(passphrase);
                     }
                     eprintln!(
-                        "bba doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
+                        "hgy doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -667,7 +667,7 @@ impl MlsSession {
                                                 }
                                             };
                                             eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
                                         }
@@ -720,7 +720,7 @@ impl MlsSession {
                                                 }
                                             };
                                             eprintln!(
-                                                "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
                                         }
@@ -732,7 +732,7 @@ impl MlsSession {
                                             && err.server_http_status == Some(404)) =>
                                 {
                                     eprintln!(
-                                        "bba doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
+                                        "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
                                         pol.policy_version,
                                         err.body.code.wire_name(),
                                         err.body.message
@@ -753,7 +753,7 @@ impl MlsSession {
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
                         eprintln!(
-                            "bba doc: skipping pre-advance capture of policy {channel_id}/{doc_name}: {}: {}",
+                            "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name}: {}: {}",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -869,7 +869,7 @@ impl MlsSession {
                                                     }
                                                 };
                                                 eprintln!(
-                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                     pol.policy_version
                                                 );
                                             }
@@ -922,7 +922,7 @@ impl MlsSession {
                                                     }
                                                 };
                                                 eprintln!(
-                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
+                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                     pol.policy_version
                                                 );
                                             }
@@ -934,7 +934,7 @@ impl MlsSession {
                                                 && err.server_http_status == Some(404)) =>
                                     {
                                         eprintln!(
-                                            "bba doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
+                                            "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
                                             pol.policy_version,
                                             err.body.code.wire_name(),
                                             err.body.message
@@ -1033,7 +1033,7 @@ impl MlsSession {
                                                     }
                                                 };
                                                 eprintln!(
-                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
                                             }
@@ -1086,7 +1086,7 @@ impl MlsSession {
                                                     }
                                                 };
                                                 eprintln!(
-                                                    "bba doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
+                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
                                             }
@@ -1098,7 +1098,7 @@ impl MlsSession {
                                                 && err.server_http_status == Some(404)) =>
                                     {
                                         eprintln!(
-                                            "bba doc: skipping pre-advance capture of doc {channel_id}/{doc_name} (v{}): {}: {}",
+                                            "hgy doc: skipping pre-advance capture of doc {channel_id}/{doc_name} (v{}): {}: {}",
                                             doc.version,
                                             err.body.code.wire_name(),
                                             err.body.message
@@ -1119,7 +1119,7 @@ impl MlsSession {
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
                         eprintln!(
-                            "bba doc: skipping pre-advance capture of doc {channel_id}/{doc_name}: {}: {}",
+                            "hgy doc: skipping pre-advance capture of doc {channel_id}/{doc_name}: {}: {}",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -1226,7 +1226,7 @@ impl MlsSession {
                     String::new()
                 } else {
                     format!(
-                        " (other channels holding awaiting-rewrap docs: {}; run `bba channel read <chn_id>` then `bba channel sync-mls <chn_id>` [or `bba channel sync-mls <chn_id> --skip-unread` if deferred], or replace/delete blocked docs via `bba doc put` / `bba doc delete`)",
+                        " (other channels holding awaiting-rewrap docs: {}; run `hgy channel read <chn_id>` then `hgy channel sync-mls <chn_id>` [or `hgy channel sync-mls <chn_id> --skip-unread` if deferred], or replace/delete blocked docs via `hgy doc put` / `hgy doc delete`)",
                         other_pending.join(", ")
                     )
                 };
@@ -1239,7 +1239,7 @@ impl MlsSession {
                 let mut err = CliError::local(
                     ErrorCode::PayloadTooLarge,
                     format!(
-                        "{cap_label} could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch, export/replace/delete them via `bba doc get` / `bba doc put` / `bba doc delete --channel {channel_id} --name <doc>`, or pass `bba channel sync-mls {channel_id} --skip-unread` to advance without caching them",
+                        "{cap_label} could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch, export/replace/delete them via `hgy doc get` / `hgy doc put` / `hgy doc delete --channel {channel_id} --name <doc>`, or pass `hgy channel sync-mls {channel_id} --skip-unread` to advance without caching them",
                         skipped_list.join(", ")
                     ),
                 );
@@ -1662,7 +1662,7 @@ impl MlsSession {
     /// PRE-COMMIT epoch `E` BEFORE advancing to `E+1`. Never substitutes stale cached text for a
     /// newer live revision.
     ///
-    /// When `best_effort_for_remove` is `true` (used during `bba channel remove-member` /
+    /// When `best_effort_for_remove` is `true` (used during `hgy channel remove-member` /
     /// `bba stream evict-pending`), a live or cached doc head or `edit_instructions` policy that
     /// fails content/signature/quarantine/DLP/hook policy screening (or returns structured
     /// `403`/`404`) is skipped with a stderr notice instead of aborting the removal commit, so a
@@ -1672,7 +1672,7 @@ impl MlsSession {
     /// during member removal, the entry is likewise skipped for EVERY author (preventing crafted
     /// payloads or laundered re-seals from blocking removal) while its verified plaintext and
     /// SHA-384 envelope digest stay cached in `mls-state.enc` without being published so a later
-    /// `bba channel sync-mls` re-screens and re-seals it once the hook recovers.
+    /// `hgy channel sync-mls` re-screens and re-seals it once the hook recovers.
     #[allow(
         clippy::too_many_arguments,
         reason = "authenticates and decrypts live Living Doc heads and policies under current epoch E prior to epoch advance"
@@ -1699,7 +1699,7 @@ impl MlsSession {
             Ok(names) => names,
             Err(err) if best_effort_for_remove && is_non_retryable_structured_client_skip(&err) => {
                 eprintln!(
-                    "bba doc: skipping pre-remove living-doc discovery on {channel_id} ({}: {}); local cached docs preserved",
+                    "hgy doc: skipping pre-remove living-doc discovery on {channel_id} ({}: {}); local cached docs preserved",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -1817,13 +1817,13 @@ impl MlsSession {
                                 policy_skipped = true;
                                 let cache_note = if cached_ok {
                                     format!(
-                                        "verified plaintext was cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace via `bba doc policy-put` if the content itself breaks the hook)"
+                                        "verified plaintext was cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
                                     )
                                 } else {
-                                    "local 12 MiB rollback cache cap prevented local retention; re-publish via `bba doc policy-put`".to_string()
+                                    "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
                                 };
                                 eprintln!(
-                                    "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); {cache_note}",
+                                    "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); {cache_note}",
                                     pol.policy_version,
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -1834,7 +1834,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `bba doc policy-put --channel {channel_id} --name {doc_name}`"
+                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}`"
                                 ));
                                 return Err(err);
                             }
@@ -1844,7 +1844,7 @@ impl MlsSession {
                             {
                                 policy_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `bba doc policy-put`",
+                                    "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `hgy doc policy-put`",
                                     pol.policy_version,
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -1866,7 +1866,7 @@ impl MlsSession {
                                 if is_quarantined_doc_placeholder(&cached.body_markdown) {
                                     policy_skipped = true;
                                     eprintln!(
-                                        "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
+                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `hgy doc policy-put`",
                                         pol.policy_version, pol.mls_epoch
                                     );
                                 } else {
@@ -1881,7 +1881,7 @@ impl MlsSession {
                                             policy_skipped = true;
                                             let reason = pd_decision.skip_reason("post_decrypt");
                                             eprintln!(
-                                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
+                                                "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`",
                                                 pol.policy_version
                                             );
                                         }
@@ -1925,7 +1925,7 @@ impl MlsSession {
                                                     }
                                                     policy_skipped = true;
                                                     eprintln!(
-                                                        "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}` or `bba doc policy-put`",
+                                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}` or `hgy doc policy-put`",
                                                         pol.policy_version,
                                                         err.body.code.wire_name(),
                                                         err.body.message
@@ -1936,7 +1936,7 @@ impl MlsSession {
                                                         let _ = self.save(passphrase);
                                                     }
                                                     err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `bba doc policy-put --channel {channel_id} --name {doc_name}` before retrying"
+                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}` before retrying"
                                                     ));
                                                     return Err(err);
                                                 }
@@ -1947,20 +1947,20 @@ impl MlsSession {
                             } else if cached.ciphertext_sha384.is_none() {
                                 policy_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc policy-put`",
+                                    "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `hgy doc policy-put`",
                                     pol.policy_version
                                 );
                             } else if best_effort_for_remove {
                                 policy_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `bba doc policy-put`",
+                                    "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `hgy doc policy-put`",
                                     pol.policy_version, pol.mls_epoch
                                 );
                             }
                         } else if best_effort_for_remove {
                             policy_skipped = true;
                             eprintln!(
-                                "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): live policy is sealed at older epoch {} with no local cached copy",
+                                "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): live policy is sealed at older epoch {} with no local cached copy",
                                 pol.policy_version, pol.mls_epoch
                             );
                         }
@@ -1976,7 +1976,7 @@ impl MlsSession {
                 {
                     policy_skipped = true;
                     eprintln!(
-                        "bba doc: skipping live policy fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
+                        "hgy doc: skipping live policy fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -2070,13 +2070,13 @@ impl MlsSession {
                                 doc_skipped = true;
                                 let cache_note = if cached_ok {
                                     format!(
-                                        "verified plaintext was cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace/delete via `bba doc put` / `bba doc delete` if the content itself breaks the hook)"
+                                        "verified plaintext was cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
                                     )
                                 } else {
-                                    "local 12 MiB rollback cache cap prevented local retention; re-publish via `bba doc put`".to_string()
+                                    "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
                                 };
                                 eprintln!(
-                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); {cache_note}",
+                                    "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); {cache_note}",
                                     doc.version,
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -2087,7 +2087,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `bba doc put --channel {channel_id} --name {doc_name}` / `bba doc delete --channel {channel_id} --name {doc_name}` before retrying"
+                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2097,7 +2097,7 @@ impl MlsSession {
                             {
                                 doc_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`",
+                                    "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`",
                                     doc.version,
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -2120,7 +2120,7 @@ impl MlsSession {
                                 if is_quarantined_doc_placeholder(&cached.body_markdown) {
                                     doc_skipped = true;
                                     eprintln!(
-                                        "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
+                                        "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `hgy doc put`",
                                         doc.version, doc.mls_epoch
                                     );
                                 } else {
@@ -2135,7 +2135,7 @@ impl MlsSession {
                                             doc_skipped = true;
                                             let reason = pd_decision.skip_reason("post_decrypt");
                                             eprintln!(
-                                                "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`",
+                                                "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`",
                                                 doc.version
                                             );
                                         }
@@ -2177,7 +2177,7 @@ impl MlsSession {
                                                     }
                                                     doc_skipped = true;
                                                     eprintln!(
-                                                        "bba doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `bba channel sync-mls --channel {channel_id}`, `bba doc rollback`, or `bba doc put`",
+                                                        "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
                                                         doc.version,
                                                         err.body.code.wire_name(),
                                                         err.body.message
@@ -2188,7 +2188,7 @@ impl MlsSession {
                                                         let _ = self.save(passphrase);
                                                     }
                                                     err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `bba doc put --channel {channel_id} --name {doc_name}` / `bba doc delete --channel {channel_id} --name {doc_name}` before retrying"
+                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` before retrying"
                                                     ));
                                                     return Err(err);
                                                 }
@@ -2199,20 +2199,20 @@ impl MlsSession {
                             } else if cached.ciphertext_sha384.is_none() {
                                 doc_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `bba doc put`",
+                                    "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `hgy doc put`",
                                     doc.version
                                 );
                             } else if best_effort_for_remove {
                                 doc_skipped = true;
                                 eprintln!(
-                                    "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `bba doc put`",
+                                    "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `hgy doc put`",
                                     doc.version, doc.mls_epoch
                                 );
                             }
                         } else if best_effort_for_remove {
                             doc_skipped = true;
                             eprintln!(
-                                "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): live doc is sealed at older epoch {} with no local cached copy",
+                                "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): live doc is sealed at older epoch {} with no local cached copy",
                                 doc.version, doc.mls_epoch
                             );
                         }
@@ -2226,7 +2226,7 @@ impl MlsSession {
                 {
                     doc_skipped = true;
                     eprintln!(
-                        "bba doc: skipping live doc fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
+                        "hgy doc: skipping live doc fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -2255,13 +2255,13 @@ impl MlsSession {
                             .is_some_and(|p| p.policy_version == pol_ver);
                         let cache_note = if cached_pol {
                             format!(
-                                "verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
+                                "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}`"
                             )
                         } else {
-                            "local 12 MiB rollback cache cap prevented local retention; re-publish via `bba doc policy-put`".to_string()
+                            "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
                         };
                         eprintln!(
-                            "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal after {reason}; {cache_note}"
+                            "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal after {reason}; {cache_note}"
                         );
                         planned_pol = None;
                     }
@@ -2298,14 +2298,14 @@ impl MlsSession {
                                     .is_some_and(|p| p.policy_version == pol_ver);
                                 let recovery = if err.hook_runtime_failure && cached_pol {
                                     format!(
-                                        "verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace via `bba doc policy-put` if the content itself breaks the hook)"
+                                        "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
                                     )
                                 } else {
-                                    "the policy can be re-published via `bba doc policy-put`"
+                                    "the policy can be re-published via `hgy doc policy-put`"
                                         .to_string()
                                 };
                                 eprintln!(
-                                    "bba doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
+                                    "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
                                     err.body.code.wire_name(),
                                     err.body.message
                                 );
@@ -2315,7 +2315,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "replace the policy via `bba doc policy-put --channel {channel_id} --name {doc_name}` or adjust [pre_send] / timeout_ms in hooks.toml before retrying"
+                                    "replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}` or adjust [pre_send] / timeout_ms in hooks.toml before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2339,13 +2339,13 @@ impl MlsSession {
                             .is_some();
                         let cache_note = if cached_doc {
                             format!(
-                                "verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}`"
+                                "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}`"
                             )
                         } else {
-                            "local 12 MiB rollback cache cap prevented local retention; re-publish via `bba doc put`".to_string()
+                            "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
                         };
                         eprintln!(
-                            "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal after {reason}; {cache_note}"
+                            "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal after {reason}; {cache_note}"
                         );
                         planned_doc = None;
                     }
@@ -2382,13 +2382,13 @@ impl MlsSession {
                                     .is_some();
                                 let recovery = if err.hook_runtime_failure && cached_doc {
                                     format!(
-                                        "verified plaintext remains cached locally for retry via `bba channel sync-mls --channel {channel_id}` (or replace/delete via `bba doc put` / `bba doc delete` if the content itself breaks the hook)"
+                                        "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
                                     )
                                 } else {
-                                    "the doc can be repaired via `bba doc rollback` (if an earlier clean snapshot is cached) or `bba doc put`".to_string()
+                                    "the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`".to_string()
                                 };
                                 eprintln!(
-                                    "bba doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
+                                    "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
                                     err.body.code.wire_name(),
                                     err.body.message
                                 );
@@ -2398,7 +2398,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "replace or remove the doc via `bba doc put --channel {channel_id} --name {doc_name}` / `bba doc delete --channel {channel_id} --name {doc_name}` (or adjust [pre_send] / timeout_ms in hooks.toml) before retrying"
+                                    "replace or remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` (or adjust [pre_send] / timeout_ms in hooks.toml) before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2693,7 +2693,7 @@ impl MlsSession {
             && let Some(ref se) = save_err
         {
             eprintln!(
-                "bba doc: warning: failed to save updated local MLS state after living-doc re-seal ({}: {})",
+                "hgy doc: warning: failed to save updated local MLS state after living-doc re-seal ({}: {})",
                 se.body.code.wire_name(),
                 se.body.message
             );
@@ -2704,7 +2704,7 @@ impl MlsSession {
     /// Retry any verified Living Doc head/policy re-wraps whose live server `(version, mls_epoch)`
     /// STILL matches a verified snapshot in `mls-state.enc` from an earlier epoch (`< cur_epoch`).
     /// Safe and idempotent: skips any doc whose live server version advanced concurrently.
-    /// When `ignore_settled` is `true` (explicit targeted `bba channel sync-mls <chn>`), ignores
+    /// When `ignore_settled` is `true` (explicit targeted `hgy channel sync-mls <chn>`), ignores
     /// prior per-epoch settlement marks so mid-epoch role/unmute changes are retried cleanly.
     pub(crate) async fn retry_pending_living_doc_rewraps(
         &mut self,
@@ -2746,7 +2746,7 @@ impl MlsSession {
                     let _ = self.save(passphrase);
                 }
                 eprintln!(
-                    "bba doc: skipping pending living-doc re-seal check on {channel_id} ({}: {}); local cached docs preserved",
+                    "hgy doc: skipping pending living-doc re-seal check on {channel_id} ({}: {}); local cached docs preserved",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -2800,7 +2800,7 @@ impl MlsSession {
                         {
                             if is_quarantined_doc_placeholder(&cached_pol.body_markdown) {
                                 eprintln!(
-                                    "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `bba doc policy-put`",
+                                    "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `hgy doc policy-put`",
                                     live_pol.policy_version, live_pol.mls_epoch
                                 );
                                 cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -2814,7 +2814,7 @@ impl MlsSession {
                             }
                         } else if cached_pol.ciphertext_sha384.is_none() {
                             eprintln!(
-                                "bba doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `bba doc policy-put` / `bba doc delete`",
+                                "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc policy-put` / `hgy doc delete`",
                                 live_pol.policy_version
                             );
                             cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -2845,7 +2845,7 @@ impl MlsSession {
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
                         eprintln!(
-                            "bba doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `bba doc policy-put` / `bba doc delete` once permitted)",
+                            "hgy doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `hgy doc policy-put` / `hgy doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -2910,7 +2910,7 @@ impl MlsSession {
                             {
                                 if is_quarantined_doc_placeholder(&cached_doc.body_markdown) {
                                     eprintln!(
-                                        "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `bba doc put`",
+                                        "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `hgy doc put`",
                                         live_doc.version, live_doc.mls_epoch
                                     );
                                     cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -2930,7 +2930,7 @@ impl MlsSession {
                                 }
                             } else if cached_doc.ciphertext_sha384.is_none() {
                                 eprintln!(
-                                    "bba doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `bba doc put` / `bba doc delete`",
+                                    "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc put` / `hgy doc delete`",
                                     live_doc.version
                                 );
                                 cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -2968,7 +2968,7 @@ impl MlsSession {
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
                         eprintln!(
-                            "bba doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `bba doc put` / `bba doc delete` once permitted)",
+                            "hgy doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `hgy doc put` / `hgy doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
                         );
@@ -2995,12 +2995,12 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
                             err.body.message
                         );
                     }
@@ -3017,12 +3017,12 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc policy-put`, `bba doc put`, or `bba doc delete`",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
                         eprintln!(
-                            "bba doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
                             err.body.message
                         );
                     }
@@ -3047,12 +3047,12 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc put` or `bba doc delete`",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
                             err.body.message
                         );
                     }
@@ -3068,12 +3068,12 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `bba channel sync-mls {channel_id}` once resolved, or replace/remove via `bba doc put` or `bba doc delete`",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
                         eprintln!(
-                            "bba doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
                             err.body.message
                         );
                     }
@@ -3168,7 +3168,7 @@ impl MlsSession {
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
             Err(err) => {
                 eprintln!(
-                    "bba doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `bba channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
+                    "hgy doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -3230,7 +3230,7 @@ pub(crate) fn living_doc_policy_post_decrypt_source(
 
 /// Re-evaluate the current pure-text, local prompt-injection, and owner `[post_decrypt]`
 /// quarantine policy on decrypted or cached Living Doc head/policy plaintext before republishing
-/// it (automatic epoch re-wraps or `bba doc rollback`).
+/// it (automatic epoch re-wraps or `hgy doc rollback`).
 pub(crate) async fn screen_living_doc_post_decrypt(
     post_decrypt_cfg: Option<&crate::hooks_config::PostDecryptHookConfig>,
     source: &str,

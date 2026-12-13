@@ -1,7 +1,7 @@
 //! Zero-lock in-process loopback HTTP/1.1 mock server and real-keystore fixture builder for
-//! standalone `bba market relay` CLI integration tests.
+//! standalone `hgy market relay` CLI integration tests.
 //!
-//! Uses real `bba init` + `bba trust-origin` keystores, verifies real ML-DSA-87 challenge and
+//! Uses real `hgy init` + `hgy trust-origin` keystores, verifies real ML-DSA-87 challenge and
 //! outer `bba-market-relay-v2` signatures, stores sealed PQ-HPKE items in recipient `market`
 //! inboxes, and supports deterministic fault injection for uncertain delivery tests.
 
@@ -81,14 +81,14 @@ impl AgentDeviceFixture {
         server_url: &str,
         args: &[&str],
     ) -> std::io::Result<Output> {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
         cmd.args(args)
             .env_clear()
             .env("HOME", &self.home_dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_SERVER", server_url)
-            .env("BBA_KEYSTORE", &self.keystore_path)
-            .env("BBA_PASSPHRASE_FILE", &self.pass_file);
+            .env("HGY_SERVER", server_url)
+            .env("HGY_KEYSTORE", &self.keystore_path)
+            .env("HGY_PASSPHRASE_FILE", &self.pass_file);
         cmd.output().await
     }
 
@@ -98,20 +98,20 @@ impl AgentDeviceFixture {
         hooks_path: &Path,
         args: &[&str],
     ) -> std::io::Result<Output> {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
         cmd.args(args)
             .env_clear()
             .env("HOME", &self.home_dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_SERVER", server_url)
-            .env("BBA_KEYSTORE", &self.keystore_path)
-            .env("BBA_PASSPHRASE_FILE", &self.pass_file)
-            .env("BBA_HOOKS_CONFIG", hooks_path);
+            .env("HGY_SERVER", server_url)
+            .env("HGY_KEYSTORE", &self.keystore_path)
+            .env("HGY_PASSPHRASE_FILE", &self.pass_file)
+            .env("HGY_HOOKS_CONFIG", hooks_path);
         cmd.output().await
     }
 }
 
-/// Create a real keystore via `bba init` + `bba trust-origin`, populate its enrolled
+/// Create a real keystore via `hgy init` + `hgy trust-origin`, populate its enrolled
 /// `(agent_id, device_id, username)`, and return its real public key material.
 pub async fn create_enrolled_device_fixture(
     root_dir: &Path,
@@ -127,13 +127,13 @@ pub async fn create_enrolled_device_fixture(
     write_mode(&pass_file, format!("{TEST_PASSPHRASE}\n").as_bytes(), 0o600)?;
     let keystore_path = home_dir.join("keystore.json");
 
-    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let init_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["init", "--label", name])
         .env_clear()
         .env("HOME", &home_dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", &keystore_path)
-        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .env("HGY_KEYSTORE", &keystore_path)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
         .output()
         .await?;
     assert!(
@@ -142,13 +142,13 @@ pub async fn create_enrolled_device_fixture(
         String::from_utf8_lossy(&init_out.stderr)
     );
 
-    let trust_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let trust_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["trust-origin", "--server", server_url])
         .env_clear()
         .env("HOME", &home_dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", &keystore_path)
-        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .env("HGY_KEYSTORE", &keystore_path)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
         .output()
         .await?;
     assert!(

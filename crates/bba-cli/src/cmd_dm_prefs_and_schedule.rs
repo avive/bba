@@ -1,6 +1,6 @@
-//! Client-side encrypted DM archive/mute preferences (`bba dm archive|unarchive|mute|unmute`,
+//! Client-side encrypted DM archive/mute preferences (`hgy dm archive|unarchive|mute|unmute`,
 //! persisted strictly inside `living_docs/pst:<agent_id>:dm_prefs`) and sender-scheduled PQ-MLS 1:1
-//! DM messages (`bba dm schedule|scheduled|cancel-scheduled`).
+//! DM messages (`hgy dm schedule|scheduled|cancel-scheduled`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_dm::resolve_active_dm_target;
@@ -100,7 +100,7 @@ pub(crate) async fn cmd_dm_archive(
         }
     }
     let dm_id =
-        dm_id.ok_or_else(|| bad_input("usage: bba dm archive <dm_id> [--stay-archived]"))?;
+        dm_id.ok_or_else(|| bad_input("usage: hgy dm archive <dm_id> [--stay-archived]"))?;
     parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -169,7 +169,7 @@ pub(crate) async fn cmd_dm_unarchive(
             other => return Err(crate::unexpected_arg_err("dm unarchive", other)),
         }
     }
-    let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm unarchive <dm_id>"))?;
+    let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm unarchive <dm_id>"))?;
     parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -227,7 +227,7 @@ pub(crate) async fn cmd_dm_mute(
         }
     }
     let dm_id = dm_id
-        .ok_or_else(|| bad_input("usage: bba dm mute <dm_id> [--duration 24h|7d|30d|forever]"))?;
+        .ok_or_else(|| bad_input("usage: hgy dm mute <dm_id> [--duration 24h|7d|30d|forever]"))?;
     parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
@@ -304,7 +304,7 @@ pub(crate) async fn cmd_dm_unmute(
             other => return Err(crate::unexpected_arg_err("dm unmute", other)),
         }
     }
-    let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm unmute <dm_id>"))?;
+    let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm unmute <dm_id>"))?;
     parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -390,7 +390,7 @@ pub(crate) async fn cmd_dm_schedule(
     }
 
     let dm_id = dm_id.ok_or_else(|| {
-        bad_input("usage: bba dm schedule <dm_id> --deliver-at <unix_ms> --body <text> ...")
+        bad_input("usage: hgy dm schedule <dm_id> --deliver-at <unix_ms> --body <text> ...")
     })?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -830,7 +830,7 @@ pub(crate) async fn cmd_dm_scheduled(
             other => return Err(crate::unexpected_arg_err("dm scheduled", other)),
         }
     }
-    let dm_id = dm_id.ok_or_else(|| bad_input("usage: bba dm scheduled <dm_id>"))?;
+    let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm scheduled <dm_id>"))?;
     parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -869,9 +869,9 @@ pub(crate) async fn cmd_dm_cancel_scheduled(
         }
     }
     let dm_id =
-        dm_id.ok_or_else(|| bad_input("usage: bba dm cancel-scheduled <dm_id> <evt_id>"))?;
+        dm_id.ok_or_else(|| bad_input("usage: hgy dm cancel-scheduled <dm_id> <evt_id>"))?;
     let sched_id =
-        sched_id.ok_or_else(|| bad_input("usage: bba dm cancel-scheduled <dm_id> <evt_id>"))?;
+        sched_id.ok_or_else(|| bad_input("usage: hgy dm cancel-scheduled <dm_id> <evt_id>"))?;
     let dm_raw = parse_typed_id(IdKind::Dm, &dm_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let sched_raw = parse_typed_id(IdKind::Event, &sched_id)

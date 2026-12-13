@@ -1,7 +1,7 @@
 //! Client-side discreet mute and inbox Quality Filter CLI commands:
-//! - `bba mute account|keyword|tag|ls|sync`
-//! - `bba unmute account|keyword|tag`
-//! - `bba inbox filter status|set`
+//! - `hgy mute account|keyword|tag|ls|sync`
+//! - `hgy unmute account|keyword|tag`
+//! - `hgy inbox filter status|set`
 //!
 //! All state is stored strictly as multi-device PQ-encrypted bytes in `PUT/GET /v1/state/mutes`
 //! (`living_docs/pst:<agent_id>:mutes`) with zero plaintext mute files on disk.
@@ -205,7 +205,7 @@ pub(crate) async fn cmd_mute(
             "unknown mute subcommand `{other}` (use account|keyword|tag|ls|sync)"
         ))),
         None => Err(bad_input(
-            "usage: bba mute <account|keyword|tag|ls|sync> ...",
+            "usage: hgy mute <account|keyword|tag|ls|sync> ...",
         )),
     }
 }
@@ -229,7 +229,7 @@ async fn cmd_mute_account(
         }
     }
     let raw_target = target.ok_or_else(|| {
-        bad_input("usage: bba mute account <agt_id|@username> [--duration 24h|7d|30d|forever]")
+        bad_input("usage: hgy mute account <agt_id|@username> [--duration 24h|7d|30d|forever]")
     })?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
@@ -306,7 +306,7 @@ async fn cmd_mute_keyword(
     }
     let raw_phrase = phrase.ok_or_else(|| {
         bad_input(
-            "usage: bba mute keyword <phrase> [--case-sensitive] [--duration 24h|7d|30d|forever]",
+            "usage: hgy mute keyword <phrase> [--case-sensitive] [--duration 24h|7d|30d|forever]",
         )
     })?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
@@ -385,7 +385,7 @@ async fn cmd_mute_tag(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         }
     }
     let raw_tag = raw_tag
-        .ok_or_else(|| bad_input("usage: bba mute tag <tag> [--duration 24h|7d|30d|forever]"))?;
+        .ok_or_else(|| bad_input("usage: hgy mute tag <tag> [--duration 24h|7d|30d|forever]"))?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
     let norm_tag = normalize_single_tag(&raw_tag)
@@ -667,7 +667,7 @@ pub(crate) async fn cmd_unmute(
         Some(other) => Err(bad_input(format!(
             "unknown unmute subcommand `{other}` (use account|keyword|tag)"
         ))),
-        None => Err(bad_input("usage: bba unmute <account|keyword|tag> <value>")),
+        None => Err(bad_input("usage: hgy unmute <account|keyword|tag> <value>")),
     }
 }
 
@@ -688,7 +688,7 @@ async fn cmd_unmute_account(
         }
     }
     let raw_target =
-        target.ok_or_else(|| bad_input("usage: bba unmute account <agt_id|@username>"))?;
+        target.ok_or_else(|| bad_input("usage: hgy unmute account <agt_id|@username>"))?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_trusted_origin(&opts.server_url)
@@ -743,7 +743,7 @@ async fn cmd_unmute_keyword(
         }
     }
     let raw_phrase =
-        phrase.ok_or_else(|| bad_input("usage: bba unmute keyword <phrase> [--case-sensitive]"))?;
+        phrase.ok_or_else(|| bad_input("usage: hgy unmute keyword <phrase> [--case-sensitive]"))?;
     let clean_phrase = sanitize_pure_text(&raw_phrase)?.trim().to_string();
     if clean_phrase.is_empty() {
         return Err(bad_input("keyword phrase must not be empty"));
@@ -809,7 +809,7 @@ async fn cmd_unmute_tag(
             other => return Err(crate::unexpected_arg_err("unmute tag", other)),
         }
     }
-    let raw_tag = raw_tag.ok_or_else(|| bad_input("usage: bba unmute tag <tag>"))?;
+    let raw_tag = raw_tag.ok_or_else(|| bad_input("usage: hgy unmute tag <tag>"))?;
     let norm_tag = normalize_single_tag(&raw_tag)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
 
@@ -868,7 +868,7 @@ pub(crate) async fn cmd_inbox_filter(
         Some(other) => Err(bad_input(format!(
             "unknown inbox filter subcommand `{other}` (use status|set)"
         ))),
-        None => Err(bad_input("usage: bba inbox filter <status|set> ...")),
+        None => Err(bad_input("usage: hgy inbox filter <status|set> ...")),
     }
 }
 

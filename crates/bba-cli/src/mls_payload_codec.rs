@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Structured local error from encoding or rendering an encrypted MLS application payload,
-/// preserving exact `bba` CLI exit codes (`4` for DLP / pure-text / oversize, `2` for bad IDs
+/// preserving exact `hgy` CLI exit codes (`4` for DLP / pure-text / oversize, `2` for bad IDs
 /// or invalid user input).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MlsCodecError {
@@ -41,7 +41,7 @@ impl MlsCodecError {
         }
     }
 
-    /// Map this codec error to the canonical `bba` CLI exit code (`2`, `4`, or `1`).
+    /// Map this codec error to the canonical `hgy` CLI exit code (`2`, `4`, or `1`).
     #[must_use]
     pub const fn exit_code(&self) -> u8 {
         self.code.cli_exit_code()

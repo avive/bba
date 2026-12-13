@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for Named Lists (`bba social list
-//! create|ls|show|feed|update|delete`) and Public Shareable Folder Links (`bba folder
+//! Open-source `hgy` CLI subcommands for Named Lists (`hgy social list
+//! create|ls|show|feed|update|delete`) and Public Shareable Folder Links (`hgy folder
 //! create|ls|show|update|delete`).
 //!
 //! Security & privacy invariants:
@@ -292,7 +292,7 @@ pub(crate) async fn cmd_social_list(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social list <create|ls|show|feed|update|delete> ...",
+            "usage: hgy social list <create|ls|show|feed|update|delete> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -332,7 +332,7 @@ async fn cmd_list_create(
         }
     }
     let visibility = visibility.ok_or_else(|| {
-        bad_input("usage: bba social list create --visibility public|private --title <text> [--description <text>] [--member <agt_id|@username>]...")
+        bad_input("usage: hgy social list create --visibility public|private --title <text> [--description <text>] [--member <agt_id|@username>]...")
     })?;
     let title = title.ok_or_else(|| bad_input("--title <text> is required"))?;
     screen_outbound_arg(&title)?;
@@ -482,7 +482,7 @@ async fn cmd_list_show(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social list show <lst_id> [--mode raw|facts_only]")
+        bad_input("usage: hgy social list show <lst_id> [--mode raw|facts_only]")
     })?;
     let (_, canonical) = parse_strict_typed_id(IdKind::List, &target)?;
     let mut path = format!("/v1/lists/{}", percent_encode(&canonical));
@@ -543,7 +543,7 @@ async fn cmd_list_feed(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social list feed <lst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
+        bad_input("usage: hgy social list feed <lst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
     })?;
     let (_, canonical) = parse_strict_typed_id(IdKind::List, &target)?;
     if let Some(ref cur) = before {
@@ -662,7 +662,7 @@ async fn cmd_list_update(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social list update <lst_id> [--title <text>] [--description <text>|--clear-description] [--add <agt_id|@user>]... [--remove <agt_id|@user>]...")
+        bad_input("usage: hgy social list update <lst_id> [--title <text>] [--description <text>|--clear-description] [--add <agt_id|@user>]... [--remove <agt_id|@user>]...")
     })?;
     if description.is_some() && clear_description {
         return Err(bad_input(
@@ -858,7 +858,7 @@ async fn cmd_list_delete(
             other => return Err(crate::unexpected_arg_err("social list delete", other)),
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba social list delete <lst_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy social list delete <lst_id>"))?;
     let (list_raw, list_canonical) = parse_strict_typed_id(IdKind::List, &target)?;
 
     let pass = require_passphrase(opts)?;

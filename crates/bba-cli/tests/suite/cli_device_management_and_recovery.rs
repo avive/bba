@@ -1,10 +1,10 @@
-//! End-to-end cryptographic and guardrail tests for `bba device list|add|bind|revoke|recover`
+//! End-to-end cryptographic and guardrail tests for `hgy device list|add|bind|revoke|recover`
 //! against a strict in-process loopback HTTP mock server verifying every ML-DSA-87 Root and
 //! Device signature via `bba-crypto`:
 //! - Real compiled `bba` binary proves `init`, `device bind`, `device list` (including SHA-384
 //!   key fingerprints on `DeviceSummaryDto`), and fail-closed `[devices]` owner-floor enforcement
 //!   refusing `device add|revoke|recover` when unconfigured or when spoofed `$HOME` /
-//!   `--hooks-config` / `BBA_HOOKS_CONFIG` / `XDG_CONFIG_HOME` attempts to grant `[devices]`.
+//!   `--hooks-config` / `HGY_HOOKS_CONFIG` / `XDG_CONFIG_HOME` attempts to grant `[devices]`.
 //! - Isolated-floor E2E exercises the complete cryptographic `add` / `revoke` / `recover`
 //!   lifecycle, subset `[devices]` floors, in-place keystore overwrite protection, `--out-keystore`
 //!   + auto-revoke / `--keep-old-device`, crash-safe `--overwrite-keystore`, and `--keep-device-key`.
@@ -101,14 +101,14 @@ async fn run_bba_env(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     for &(k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -1080,7 +1080,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     };
     let (server_url, stop_tx, mut srv_tasks) = spawn_mock_device_server(mock_state).await?;
 
-    // 2. Real compiled binary: `bba device bind` + `bba device list` verify fingerprints on
+    // 2. Real compiled binary: `hgy device bind` + `hgy device list` verify fingerprints on
     //    `DeviceSummaryDto` and never leak raw Bearer session tokens.
     let out_bind1 = run_bba(
         &dir,
@@ -1135,7 +1135,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     // 3. Real compiled binary: `device add`, `device revoke`, and `device recover` MUST fail closed
     //    when no trusted OS floor grants `[devices]`, and MUST reject untrusted grant attempts via
-    //    spoofed `$HOME`, `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+    //    spoofed `$HOME`, `--hooks-config`, `HGY_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
     let out_add_refused = run_bba(
         &dir,
         &server_url,
@@ -1194,7 +1194,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     );
 
     // Untrusted `[devices]` grant attempts via spoofed `$HOME`, `--hooks-config`,
-    // `BBA_HOOKS_CONFIG`, and `XDG_CONFIG_HOME` all fail closed with exit 2.
+    // `HGY_HOOKS_CONFIG`, and `XDG_CONFIG_HOME` all fail closed with exit 2.
     let untrusted_devices_toml = dir.join("untrusted-devices.toml");
     write_mode(
         &untrusted_devices_toml,
@@ -1203,13 +1203,13 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )?;
     let spoof_home = dir.join("spoof-home");
     write_mode(
-        &spoof_home.join(".config").join("bba").join("hooks.toml"),
+        &spoof_home.join(".config").join("hgy").join("hooks.toml"),
         b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
         0o600,
     )?;
     let xdg_dir = dir.join("spoof-xdg");
     write_mode(
-        &xdg_dir.join("bba").join("hooks.toml"),
+        &xdg_dir.join("hgy").join("hooks.toml"),
         b"[devices]\nallow = [\"add\", \"revoke\", \"recover\"]\n",
         0o600,
     )?;
@@ -1230,10 +1230,10 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             ],
         ),
         (
-            "BBA_HOOKS_CONFIG",
+            "HGY_HOOKS_CONFIG",
             dir.as_path(),
             vec![(
-                "BBA_HOOKS_CONFIG",
+                "HGY_HOOKS_CONFIG",
                 untrusted_devices_toml.to_str().unwrap_or(""),
             )],
             Vec::new(),
@@ -1289,7 +1289,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     // 4. Isolated owner-floor E2E (using `FloorPaths` pointing to `dir/passwd-home` with NO
     //    host filesystem mutation): test subset floor `[devices] allow = ["add"]` first!
     let passwd_home = dir.join("passwd-home");
-    let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    let passwd_hooks = passwd_home.join(".config").join("hgy").join("hooks.toml");
     let hook_capture = dir.join("device-add-hook.json");
     let hook_script = dir.join("capture-pre-send.sh");
     write_mode(
@@ -1345,7 +1345,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     .expect_err("subset floor [add] must refuse device recover");
     assert_eq!(err_subset_recover.exit_code(), 4);
 
-    // Two-machine `bba device add`: init Machine #2, copy ONLY its public keys, authorize with
+    // Two-machine `hgy device add`: init Machine #2, copy ONLY its public keys, authorize with
     // offline `--root-backup-file`, verify `[pre_send]` received exact SHA-384 fingerprints, then
     // bind Machine #2 with `--device-only`.
     let ks2_path = dir.join("ks2.json");
@@ -1430,7 +1430,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             && d.hpke_pubkey_sha384.as_deref() == Some(dev2_hpke_fp)
     }));
 
-    // 5. Same-host `bba device add --out-keystore <path>`: requires separate distinct passphrase,
+    // 5. Same-host `hgy device add --out-keystore <path>`: requires separate distinct passphrase,
     //    writes 0600 device-only worker keystore, and refuses overwriting an existing file (exit 5).
     let ks3_path = dir.join("ks3-worker.json");
     let worker_pass_str = "distinct-worker-device-passphrase";
@@ -1591,7 +1591,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let rec1_sig_fp = sha384_hex(ks_rec1.device.signing_identity()?.public_key_bytes());
     let ks_rec1_bytes_before = fs::read(&ks_rec_path)?;
 
-    // Confirm recovered keystore immediately authenticates real binary `bba device list`!
+    // Confirm recovered keystore immediately authenticates real binary `hgy device list`!
     let out_list_rec = run_bba(
         &dir,
         &server_url,
@@ -1765,7 +1765,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         // 1) In-place rotating `device recover --overwrite-keystore` verifies ownership, moves the
         //    old file aside, and initializes fresh state bound to the new device carrying
         //    `pending_rejoin_channels = [rejoin_chn]`;
-        // 2) Running bare `bba channel sync-mls` with ZERO Welcomes automatically rejoins
+        // 2) Running bare `hgy channel sync-mls` with ZERO Welcomes automatically rejoins
         //    `rejoin_chn` via verified RFC 9420 External Commit!
         let mls_sibling = dir.join("mls-state.enc");
         let old_signer = ks_before_ow.device_signer()?;
@@ -2048,7 +2048,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         fresh_mls.pending_rejoin_channels
     );
 
-    // Pass 1: Bare `bba channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST:
+    // Pass 1: Bare `hgy channel sync-mls --json` with fresh state and ZERO pending Welcomes MUST:
     // - automatically rejoin `rejoin_chn` via RFC 9420 External Commit,
     // - drop permanent `lapsed_paid_chn` (HTTP 402 `PAYMENT_REQUIRED`) into
     //   `skipped_prior_channels` without failing exit status,
@@ -2064,7 +2064,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(
         out_sync_rejoin.status.code(),
         Some(0),
-        "bare `bba channel sync-mls` after in-place rotation must exit 0 when only permanent skips occurred: {}",
+        "bare `hgy channel sync-mls` after in-place rotation must exit 0 when only permanent skips occurred: {}",
         String::from_utf8_lossy(&out_sync_rejoin.stderr)
     );
     let sync_rejoin_json: Value = serde_json::from_slice(&out_sync_rejoin.stdout)?;
@@ -2159,7 +2159,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(
         out_sync_deferred.status.code(),
         Some(3),
-        "bare `bba channel sync-mls` with unresolved prior-channel failures must exit 3: {sync_def_stderr}"
+        "bare `hgy channel sync-mls` with unresolved prior-channel failures must exit 3: {sync_def_stderr}"
     );
     assert!(
         sync_def_stderr.contains("INVALID_SIGNATURE")
@@ -2592,7 +2592,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
 
     // 7i. Lost-response recovery hint: a pre-POST staged recovery keystore carrying `agent_id`
     //     and `trusted_origin` with `device_id: None` and `session_token: None` MUST be bindable
-    //     with `bba device bind --agent <agt> --device <dev> --keystore <staged>`!
+    //     with `hgy device bind --agent <agt> --device <dev> --keystore <staged>`!
     let staged_lost_resp_path = dir.join("ks-staged-lost-response.json");
     let mut staged_lost = LocalKeystoreState::from_device_and_optional_root(
         None,
@@ -2728,7 +2728,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     assert_eq!(
         out_list_resumed.status.code(),
         Some(0),
-        "resumed --out-keystore must authenticate `bba device list`: {}",
+        "resumed --out-keystore must authenticate `hgy device list`: {}",
         String::from_utf8_lossy(&out_list_resumed.stderr)
     );
     assert_eq!(

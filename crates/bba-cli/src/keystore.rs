@@ -23,7 +23,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
 const MAX_KEY_FILE_BYTES: u64 = 512;
 const MAX_KEYSTORE_FILE_BYTES: u64 = 4 * 1024 * 1024;
-/// Bounded maximum file size accepted strictly by `bba keystore compact` when migrating
+/// Bounded maximum file size accepted strictly by `hgy keystore compact` when migrating
 /// legacy JSON byte-array keystores that grew past the 4 MiB runtime ceiling.
 const MAX_LEGACY_KEYSTORE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum wall-clock wait when acquiring the sibling keystore advisory OS lock.
@@ -48,8 +48,8 @@ fn canonicalize_rfq_key_id(rfq_id: &str) -> String {
 }
 
 /// Per-RFQ ephemeral PQ-HPKE key entry stored encrypted inside `LocalKeystoreState`
-/// so buyer CLI `bba rfq post` never reuses its long-lived device HPKE key across RFQs
-/// and `bba inbox` decrypts incoming masked quotes by `context_id` (`rfq_...`).
+/// so buyer CLI `hgy rfq post` never reuses its long-lived device HPKE key across RFQs
+/// and `hgy inbox` decrypts incoming masked quotes by `context_id` (`rfq_...`).
 ///
 /// New entries persist only a compact base64 `key_seed` (64 bytes -> 88 chars) from which
 /// both the PQ-HPKE private and public keys are deterministically derived offline via
@@ -133,7 +133,7 @@ impl std::fmt::Debug for EphemeralRfqKey {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalKeystoreState {
     /// Optional local copy of the 32-byte ML-DSA-87 Root seed. High-security hosts may strip
-    /// this to `None` (`bba init --device-only --root-backup-file <path>`) and keep the Root
+    /// this to `None` (`hgy init --device-only --root-backup-file <path>`) and keep the Root
     /// seed strictly offline.
     #[serde(default)]
     pub root_seed: Option<[u8; ML_DSA_87_SEED_BYTES]>,
@@ -149,7 +149,7 @@ pub struct LocalKeystoreState {
     #[serde(default)]
     session_expires_at_ms: Option<u64>,
     /// Normalized issuing server origin (`scheme://host[:port]`) binding the cached Bearer
-    /// session so changing `--server` / `BBA_SERVER` never leaks credentials to another origin.
+    /// session so changing `--server` / `HGY_SERVER` never leaks credentials to another origin.
     #[serde(default)]
     session_origin: Option<String>,
     /// Persistent trusted server origin (`scheme://host[:port]`) binding this keystore's
@@ -269,7 +269,7 @@ impl LocalKeystoreState {
     }
 
     /// Idempotently promote a staged `pending:<pubkey_fp_hex>` ephemeral RFQ key to its
-    /// server-assigned canonical `rfq_...` ID once `POST /v1/rfqs` succeeds or when `bba inbox`
+    /// server-assigned canonical `rfq_...` ID once `POST /v1/rfqs` succeeds or when `hgy inbox`
     /// recovers an RFQ whose creation response was lost.
     ///
     /// Preserves any already-promoted canonical key carrying usable key material and NEVER
@@ -324,7 +324,7 @@ impl LocalKeystoreState {
         true
     }
 
-    /// Look up a staged `pending:<pubkey_fp_hex>` ephemeral RFQ entry (used by `bba inbox`
+    /// Look up a staged `pending:<pubkey_fp_hex>` ephemeral RFQ entry (used by `hgy inbox`
     /// to recover and promote a key when `POST /v1/rfqs` succeeded on the server but the
     /// response was lost before local promotion).
     pub fn pending_rfq_keypair(
@@ -364,19 +364,19 @@ impl LocalKeystoreState {
 
     /// Fail closed unless this keystore is explicitly bound to `server_url`'s normalized
     /// origin. Prevents both cross-origin Bearer replay and silent Device ML-DSA-87
-    /// challenge signing against a different or untrusted `--server` / `BBA_SERVER`.
+    /// challenge signing against a different or untrusted `--server` / `HGY_SERVER`.
     pub fn ensure_trusted_origin(&self, server_url: &str) -> Result<(), String> {
         let target = normalize_server_origin(server_url);
         let Some(bound) = self.effective_trusted_origin() else {
             return Err(
-                "legacy keystore has no bound server origin; run `bba trust-origin --server <url>` to bind it explicitly"
+                "legacy keystore has no bound server origin; run `hgy trust-origin --server <url>` to bind it explicitly"
                     .into(),
             );
         };
         let bound_canon = normalize_server_origin(bound);
         if bound_canon != target {
             return Err(format!(
-                "refusing to authenticate keystore bound to `{bound_canon}` against different server origin `{target}`; this keystore is bound to {bound_canon}: pass `--server {bound_canon}` or set `BBA_SERVER={bound_canon}`"
+                "refusing to authenticate keystore bound to `{bound_canon}` against different server origin `{target}`; this keystore is bound to {bound_canon}: pass `--server {bound_canon}` or set `HGY_SERVER={bound_canon}`"
             ));
         }
         Ok(())
@@ -415,7 +415,7 @@ impl LocalKeystoreState {
     }
 
     /// Return `true` when this keystore already holds any enrolled account, device, or session
-    /// state (i.e., it is NOT a fresh `bba init` keystore awaiting initial signup).
+    /// state (i.e., it is NOT a fresh `hgy init` keystore awaiting initial signup).
     pub fn is_enrolled(&self) -> bool {
         self.agent_id.is_some()
             || self.device_id.is_some()
@@ -449,14 +449,14 @@ impl LocalKeystoreState {
             let existing_canon = normalize_server_origin(existing);
             if existing_canon != target {
                 return Err(format!(
-                    "keystore is already bound to `{existing_canon}`, not `{target}`; pass `--server {existing_canon}` or set `BBA_SERVER={existing_canon}` to keep using it, or use a separate `--keystore` for `{target}`"
+                    "keystore is already bound to `{existing_canon}`, not `{target}`; pass `--server {existing_canon}` or set `HGY_SERVER={existing_canon}` to keep using it, or use a separate `--keystore` for `{target}`"
                 ));
             }
             return Ok(());
         }
         if self.is_enrolled() {
             return Err(
-                "legacy enrolled keystore has no bound server origin; run `bba trust-origin --server <url>` to bind it explicitly"
+                "legacy enrolled keystore has no bound server origin; run `hgy trust-origin --server <url>` to bind it explicitly"
                     .into(),
             );
         }
@@ -465,7 +465,7 @@ impl LocalKeystoreState {
 
     /// Bind `trusted_origin` during initial signup/verification ONLY if the keystore is either
     /// genuinely unenrolled or already bound to `server_url`'s normalized origin. Unlike
-    /// [`Self::bind_trusted_origin`] (used by explicit `bba trust-origin`), this refuses to auto-bind
+    /// [`Self::bind_trusted_origin`] (used by explicit `hgy trust-origin`), this refuses to auto-bind
     /// a legacy already-enrolled keystore lacking an origin.
     pub fn bind_initial_signup_origin(&mut self, server_url: &str) -> Result<String, String> {
         self.ensure_can_bind_origin(server_url)?;
@@ -544,7 +544,7 @@ impl LocalKeystoreState {
 }
 
 /// Classification of a local keystore's cached session state for optional-auth read commands
-/// such as `bba bounty get`.
+/// such as `hgy bounty get`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptionalSessionState<'a> {
     /// Keystore is bound to this exact origin and holds a locally unexpired Bearer token.
@@ -862,13 +862,13 @@ pub fn write_root_backup_file(path: &Path, root_seed: &[u8; 32]) -> Result<(), S
 }
 
 pub fn default_keystore_path() -> PathBuf {
-    if let Ok(p) = std::env::var("BBA_KEYSTORE")
+    if let Ok(p) = std::env::var("HGY_KEYSTORE")
         && !p.trim().is_empty()
     {
         return PathBuf::from(p);
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".bba").join("keystore.json")
+    PathBuf::from(home).join(".hgy").join("keystore.json")
 }
 
 fn ensure_private_parent_dir(parent: &Path) -> Result<(), String> {
@@ -1043,7 +1043,7 @@ pub enum CreateKeystoreError {
 
 /// Atomically create a brand-new keystore WITHOUT replacing any existing file.
 ///
-/// Used by `bba init` so accidentally re-running setup can never overwrite and permanently
+/// Used by `hgy init` so accidentally re-running setup can never overwrite and permanently
 /// destroy an existing ML-DSA-87 Root identity seed.
 pub fn create_keystore_new(
     path: &Path,
@@ -1127,10 +1127,10 @@ fn load_keystore_unlocked_with_cap(
 ) -> Result<LocalKeystoreState, String> {
     let raw = read_regular_secret_bytes_typed(path, max_bytes, "keystore").map_err(|e| {
         if e.not_found {
-            format!("{} (run `bba init` first)", e.message)
+            format!("{} (run `hgy init` first)", e.message)
         } else if e.oversized && max_bytes == MAX_KEYSTORE_FILE_BYTES {
             format!(
-                "{} (if created by an older CLI version, run `bba keystore compact` to safely migrate and compact it)",
+                "{} (if created by an older CLI version, run `hgy keystore compact` to safely migrate and compact it)",
                 e.message
             )
         } else {
@@ -1274,12 +1274,12 @@ fn verify_force_replace_target_unlocked(path: &Path, passphrase: &[u8]) -> Resul
             }
             // Verify the existing file genuinely parses AND decrypts as a BBA `LocalKeystoreState`
             // sealed under `aad = b"bba-keystore-v1"` with the supplied passphrase. This prevents
-            // `bba init --force --keystore <path>` from overwriting arbitrary files such as
+            // `hgy init --force --keystore <path>` from overwriting arbitrary files such as
             // `spend-ledger.json`, `watch-dlq.jsonl`, `hooks.toml`, or `mls-state.enc` (which uses
             // `aad = b"bba-mls-state-v1"`).
             load_keystore_unlocked(path, passphrase).map_err(|e| {
                 format!(
-                    "refusing `bba init --force` on {}: target must be an existing BBA keystore decryptable with the supplied passphrase ({e})",
+                    "refusing `hgy init --force` on {}: target must be an existing Hyperground keystore decryptable with the supplied passphrase ({e})",
                     path.display()
                 )
             })?;
@@ -1290,7 +1290,7 @@ fn verify_force_replace_target_unlocked(path: &Path, passphrase: &[u8]) -> Resul
     }
 }
 
-/// Pre-flight check for `bba init --force` ensuring an existing target path is a valid BBA
+/// Pre-flight check for `hgy init --force` ensuring an existing target path is a valid BBA
 /// keystore decryptable with `passphrase` before writing any `--root-backup-file`.
 pub fn verify_existing_keystore_for_force_replace(
     path: &Path,
@@ -1301,7 +1301,7 @@ pub fn verify_existing_keystore_for_force_replace(
     Ok(())
 }
 
-/// Atomically create or replace a BBA keystore under `bba init --force`.
+/// Atomically create or replace a BBA keystore under `hgy init --force`.
 ///
 /// When `path` does not exist yet, creates it atomically via `hard_link` (refusing to clobber a
 /// file created concurrently by another process). When `path` already exists, verifies under the
@@ -1357,7 +1357,7 @@ where
 /// Atomically perform a locked read-modify-write update on an existing encrypted keystore.
 ///
 /// Holds the exclusive advisory OS lock across `load -> mutate -> seal -> atomic rename` so
-/// concurrent `bba` invocations (such as parallel `bba rfq post` staging keys alongside a
+/// concurrent `hgy` invocations (such as parallel `hgy rfq post` staging keys alongside a
 /// Bearer session refresh) can never silently overwrite each other's persisted state.
 pub fn update_keystore<F, R>(
     path: &Path,

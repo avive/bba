@@ -461,7 +461,7 @@ impl MlsSession {
             );
             err.body.retryable = true;
             err.body = err.body.with_hint(
-                "the recipient hasn't published keys yet; it will once it next runs bba; try again later",
+                "the recipient hasn't published keys yet; it will once it next runs hgy; try again later",
             );
             return Err(err);
         }
@@ -470,7 +470,7 @@ impl MlsSession {
             CliError::local(
                 ErrorCode::NotFound,
                 format!(
-                    "no local MLS group for {channel_id}; run `bba channel sync-mls {channel_id}` first"
+                    "no local MLS group for {channel_id}; run `hgy channel sync-mls {channel_id}` first"
                 ),
             )
         })?;
@@ -836,7 +836,7 @@ impl MlsSession {
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) =>
             {
                 eprintln!(
-                    "bba doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `bba channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
+                    "hgy doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `hgy channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -844,7 +844,7 @@ impl MlsSession {
             }
             Ok((docs, Some(err))) => {
                 eprintln!(
-                    "bba doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `bba channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
+                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),
                     err.body.message
@@ -853,7 +853,7 @@ impl MlsSession {
             }
             Err(err) => {
                 eprintln!(
-                    "bba doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `bba channel sync-mls --channel {channel_id}`",
+                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}`",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),
                     err.body.message
@@ -929,7 +929,7 @@ impl MlsSession {
             hook_breaker.attach_skipped_capture_hint(CliError::local(
                 ErrorCode::NotFound,
                 format!(
-                    "no local MLS group for {channel_id}; run `bba channel sync-mls {channel_id}` first"
+                    "no local MLS group for {channel_id}; run `hgy channel sync-mls {channel_id}` first"
                 ),
             ))
         })?;
@@ -1106,7 +1106,7 @@ impl MlsSession {
                     self.save(passphrase)?;
                     // Re-seal verified live Living Doc heads and `edit_instructions` policies into
                     // the post-kick epoch with exact CAS pins so legitimate unread edits survive
-                    // the epoch boundary while admins can still run cross-epoch `bba doc rollback`
+                    // the epoch boundary while admins can still run cross-epoch `hgy doc rollback`
                     // to any earlier locally cached snapshot. Preserve partial `rewrapped_docs`
                     // and surface any post-commit re-seal error without failing the already-merged
                     // removal.

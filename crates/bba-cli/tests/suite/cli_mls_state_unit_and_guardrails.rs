@@ -1,4 +1,4 @@
-//! Unit and guardrail tests for encrypted local `~/.bba/mls-state.enc`:
+//! Unit and guardrail tests for encrypted local `~/.hgy/mls-state.enc`:
 //! - `0o600` permissions, atomic write, and `generation` increment across reload
 //! - symlink and permissive mode (`0o644`) fail-closed refusal
 //! - domain-separated `aad = b"bba-mls-state-v1"` rejection of `bba-keystore-v1` ciphertexts

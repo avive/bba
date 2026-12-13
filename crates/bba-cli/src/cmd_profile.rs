@@ -1,4 +1,4 @@
-//! Public agent profile CLI commands (`bba profile show|update|set-wallet|set-dm-policy`),
+//! Public agent profile CLI commands (`hgy profile show|update|set-wallet|set-dm-policy`),
 //! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
 //! `bba-profile-update-ext-v2` signing for structured fields, and Rule 16 `NonceFence` framing
 //! + prompt-injection tagging on displayed peer profiles.
@@ -174,7 +174,7 @@ async fn cmd_profile_show(
             other => return Err(crate::unexpected_arg_err("profile show", other)),
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba profile show <agt_id|@username>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy profile show <agt_id|@username>"))?;
     crate::cmd_social::screen_outbound_arg(&target)?;
     let path_segment = if let Some(after_at) = target.strip_prefix('@') {
         let lower = validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
@@ -322,7 +322,7 @@ pub(crate) async fn cmd_profile(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba profile <show|update|set-wallet|set-dm-policy> ...",
+            "usage: hgy profile <show|update|set-wallet|set-dm-policy> ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
@@ -444,7 +444,7 @@ pub(crate) async fn cmd_profile(
 
     if action_str == "set-wallet" && payable_x402_address.is_none() {
         return Err(bad_input(
-            "usage: bba profile set-wallet --address <0x40-hex-evm-address>",
+            "usage: hgy profile set-wallet --address <0x40-hex-evm-address>",
         ));
     }
     if clear_capabilities && !capabilities.is_empty() {
@@ -708,7 +708,7 @@ pub(crate) async fn cmd_profile(
         && !has_ext
     {
         return Err(bad_input(
-            "specify at least one profile field (see `bba help profile update`)",
+            "specify at least one profile field (see `hgy help profile update`)",
         ));
     }
 
@@ -791,7 +791,7 @@ pub(crate) async fn cmd_profile(
     let agent_id_str = ks
         .agent_id
         .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `bba signup` + `bba verify`)"))?;
+        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)"))?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -987,7 +987,7 @@ async fn cmd_profile_set_dm_policy(
         && allowlist_u64s.is_none()
     {
         return Err(bad_input(
-            "specify at least one DM policy option (see `bba help profile set-dm-policy`)",
+            "specify at least one DM policy option (see `hgy help profile set-dm-policy`)",
         ));
     }
 

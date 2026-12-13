@@ -1,4 +1,4 @@
-//! `[pre_send]` hook contract test for `bba market relay reply`:
+//! `[pre_send]` hook contract test for `hgy market relay reply`:
 //! - Runs after resolving the canonical `listing_id`, verified `recipient_agent_id`, and
 //!   `direction`, and strictly before sealing or posting.
 //! - Forwards `target = listing_id` and fields

@@ -1,6 +1,6 @@
-//! Open-source `bba` CLI subcommands for PQ-E2EE `to_followers` streams
-//! (`bba social stream enable|config|show|join|post|read|evict-pending`), built directly on
-//! encrypted `~/.bba/mls-state.enc` (`MlsSession`) and `bba.mls.payload.v1`.
+//! Open-source `hgy` CLI subcommands for PQ-E2EE `to_followers` streams
+//! (`hgy social stream enable|config|show|join|post|read|evict-pending`), built directly on
+//! encrypted `~/.hgy/mls-state.enc` (`MlsSession`) and `bba.mls.payload.v1`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
@@ -63,7 +63,7 @@ pub(crate) async fn cmd_social_stream(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social stream <enable|config|show|join|post|read|evict-pending> ...",
+            "usage: hgy social stream <enable|config|show|join|post|read|evict-pending> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -261,7 +261,7 @@ async fn cmd_stream_configure(
         )
         .await?;
 
-    // On `enable`, eagerly bootstrap epoch-0 PQ-MLS GroupInfo in `~/.bba/mls-state.enc` so
+    // On `enable`, eagerly bootstrap epoch-0 PQ-MLS GroupInfo in `~/.hgy/mls-state.enc` so
     // active followers can immediately join via External Commit.
     if bootstrap_mls {
         let mut session = MlsSession::open(opts, &ks, pass)?;
@@ -365,7 +365,7 @@ async fn cmd_stream_join(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social stream join <agt_id|@username> [--payment-proof <proof>]")
+        bad_input("usage: hgy social stream join <agt_id|@username> [--payment-proof <proof>]")
     })?;
     let payment_proof = match payment_proof {
         Some(raw) => {
@@ -453,7 +453,7 @@ async fn cmd_stream_join(
             }) => {
                 pending_commits_deferred = true;
                 eprintln!(
-                    "bba mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `bba social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `bba channel sync-mls {} --skip-unread` to advance without reading)",
+                    "hgy mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `hgy social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `hgy channel sync-mls {} --skip-unread` to advance without reading)",
                     target, view.channel_id, view.channel_id
                 );
                 let g = session
@@ -474,7 +474,7 @@ async fn cmd_stream_join(
                     )
                     .await?;
                 eprintln!(
-                    "bba mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
+                    "hgy mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
                     target, view.channel_id
                 );
                 let g = session

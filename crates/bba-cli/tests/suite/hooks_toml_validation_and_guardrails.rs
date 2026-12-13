@@ -59,13 +59,13 @@ async fn run_bba(
     extra_env: &[(&str, &str)],
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", home.join("keystore.json"));
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", home.join("keystore.json"));
     for &(k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -363,8 +363,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     let dir = temp_dir("guardrails")?;
     let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
 
-    // 1. `[pre_send]` returning exit 1 blocks `bba post` with exit 4 and ZERO network connections,
-    //    while scrubbing `BBA_PASSPHRASE` and `BBA_HOOKS_CONFIG` from child environment.
+    // 1. `[pre_send]` returning exit 1 blocks `hgy post` with exit 4 and ZERO network connections,
+    //    while scrubbing `HGY_PASSPHRASE` and `HGY_HOOKS_CONFIG` from child environment.
     let env_dump = dir.join("env-dump.txt");
     let stdin_dump = dir.join("stdin-dump.json");
     let block_script = dir.join("pre-send-block.sh");
@@ -393,8 +393,8 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         &dir,
         &probe_url,
         &[
-            ("BBA_PASSPHRASE", "super-secret-passphrase-never-leak"),
-            ("BBA_HOOKS_CONFIG", hooks_block.to_string_lossy().as_ref()),
+            ("HGY_PASSPHRASE", "super-secret-passphrase-never-leak"),
+            ("HGY_HOOKS_CONFIG", hooks_block.to_string_lossy().as_ref()),
         ],
         &[
             "post",
@@ -417,9 +417,9 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     );
     let env_text = fs::read_to_string(&env_dump)?;
     assert!(
-        !env_text.contains("BBA_PASSPHRASE")
+        !env_text.contains("HGY_PASSPHRASE")
             && !env_text.contains("super-secret-passphrase-never-leak")
-            && !env_text.contains("BBA_HOOKS_CONFIG"),
+            && !env_text.contains("HGY_HOOKS_CONFIG"),
         "hook child env must never receive BBA_* variables: {env_text}"
     );
     let stdin_val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&stdin_dump)?)?;
@@ -605,7 +605,7 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         "pre_send and pre_pay stdout-validation failures must make zero network connections"
     );
 
-    // 2c. `bba --json hook-test` applies the same strict classifier as runtime hooks, reports
+    // 2c. `hgy --json hook-test` applies the same strict classifier as runtime hooks, reports
     //     `kind`, `verdict`, `reason`, `timeout_ms`, `stdout_truncated`, and `stdout_invalid_utf8`,
     //     and exits `4` on `deny` / `quarantine` / `fail_closed` / timeout!
     let trunc_cfg = dir.join("hooks-truncated-64k-exit0.toml");
@@ -1217,7 +1217,7 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "timed-out hook grandchild pid {pid} must have been terminated via process group kill"
         );
     }
-    // `bba --json hook-test` uses the configured `timeout_ms` (250 ms) and exits `4` (fail_closed),
+    // `hgy --json hook-test` uses the configured `timeout_ms` (250 ms) and exits `4` (fail_closed),
     // never `1` (InternalError).
     let ht_timeout = run_bba(
         &dir,
@@ -2233,7 +2233,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
     )?;
     let deny_cfg = hooks_deny.to_string_lossy().into_owned();
 
-    // 1. `bba webhook set` MUST enforce `[pre_send]` before touching the network.
+    // 1. `hgy webhook set` MUST enforce `[pre_send]` before touching the network.
     let out = run_bba(
         &dir,
         &probe_url,
@@ -2257,7 +2257,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // 2. `bba channel remove-member --commit-file` MUST reject symlinks, empty files,
+    // 2. `hgy channel remove-member --commit-file` MUST reject symlinks, empty files,
     //    oversized (> 4 MiB) files, plaintext secret files via DLP, and `[pre_send]` denials.
     let valid_commit = dir.join("commit.bin");
     write_mode(&valid_commit, &[0x00, 0x01, 0x02, 0xFF, 0xFE, 0x03], 0o600)?;
@@ -2440,7 +2440,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         );
     }
 
-    // `bba export --decrypt` with a malformed `hooks.toml` MUST fail closed (exit 2) BEFORE
+    // `hgy export --decrypt` with a malformed `hooks.toml` MUST fail closed (exit 2) BEFORE
     // creating the output directory or `manifest.json`!
     let bad_export_hooks = dir.join("bad-export-hooks.toml");
     write_mode(&bad_export_hooks, b"[unknown_section]\nx = 1\n", 0o600)?;
@@ -2473,7 +2473,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
     // 3. Non-UTF-8 ambient environment variable MUST NOT panic `watch` hook execution.
     let hook_ok_script = dir.join("hook-ok.sh");
     write_mode(&hook_ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;
-    let default_cfg_dir = dir.join(".config").join("bba");
+    let default_cfg_dir = dir.join(".config").join("hgy");
     fs::create_dir_all(&default_cfg_dir)?;
     write_mode(
         &default_cfg_dir.join("hooks.toml"),
@@ -2484,7 +2484,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         .as_bytes(),
         0o600,
     )?;
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args([
         "hook-test",
         "--program",
@@ -2505,7 +2505,7 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
         String::from_utf8_lossy(&out_env.stderr)
     );
 
-    // 4. `bba help social stream post` documents that `--reply-to` is required for non-owner followers.
+    // 4. `hgy help social stream post` documents that `--reply-to` is required for non-owner followers.
     let out_help = run_bba(&dir, &probe_url, &[], &["help", "social", "stream", "post"]).await?;
     assert_eq!(out_help.status.code(), Some(0));
     let help_text = String::from_utf8_lossy(&out_help.stdout);
@@ -2531,7 +2531,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     let dir = temp_dir("owner-floor-guardrails")?;
     let (probe_url, probe_hits, mut probe_tasks) = spawn_probe_listener().await?;
 
-    // 1. Without any `hooks.toml`, `bba hook-test` MUST refuse arbitrary programs (exit 2).
+    // 1. Without any `hooks.toml`, `hgy hook-test` MUST refuse arbitrary programs (exit 2).
     let out_unlisted_no_cfg = run_bba(
         &dir,
         &probe_url,
@@ -2546,10 +2546,10 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         String::from_utf8_lossy(&out_unlisted_no_cfg.stderr)
     );
 
-    // 2. Install an owner floor at `$HOME/.config/bba/hooks.toml` with `[pre_send]`,
+    // 2. Install an owner floor at `$HOME/.config/hgy/hooks.toml` with `[pre_send]`,
     //    `[pre_pay]` caps + ledger + `confirm_above_cents` (no `[pre_pay].command`), and one
     //    allowed watch route command.
-    let floor_dir = dir.join(".config").join("bba");
+    let floor_dir = dir.join(".config").join("hgy");
     fs::create_dir_all(&floor_dir)?;
     let floor_pre_send = dir.join("floor-pre-send.sh");
     write_mode(
@@ -2633,10 +2633,10 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         0o600,
     )?;
     let xdg_dir = dir.join("custom-xdg");
-    fs::create_dir_all(xdg_dir.join("bba"))?;
-    write_mode(&xdg_dir.join("bba").join("hooks.toml"), b"", 0o600)?;
+    fs::create_dir_all(xdg_dir.join("hgy"))?;
+    write_mode(&xdg_dir.join("hgy").join("hooks.toml"), b"", 0o600)?;
 
-    // 2a. Floor `[pre_send]` CANNOT be bypassed via `--hooks-config`, `BBA_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
+    // 2a. Floor `[pre_send]` CANNOT be bypassed via `--hooks-config`, `HGY_HOOKS_CONFIG`, or `XDG_CONFIG_HOME`.
     let empty_cfg = empty_override.to_string_lossy().into_owned();
     let numeric_relaxed_cfg = numeric_relaxed_override.to_string_lossy().into_owned();
     let cmd_inject_cfg = cmd_inject_override.to_string_lossy().into_owned();
@@ -2660,8 +2660,8 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
             ],
         ),
         (
-            "BBA_HOOKS_CONFIG empty",
-            vec![("BBA_HOOKS_CONFIG", empty_cfg.as_str())],
+            "HGY_HOOKS_CONFIG empty",
+            vec![("HGY_HOOKS_CONFIG", empty_cfg.as_str())],
             vec![
                 "post",
                 "--grounding",
@@ -2820,7 +2820,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         );
     }
 
-    // 2d. `bba hook-test` MUST allow the exact configured argv from the owner floor, reject
+    // 2d. `hgy hook-test` MUST allow the exact configured argv from the owner floor, reject
     //     mismatched args, reject command-injecting overrides, and pin child `PATH`/`HOME`/`SHELL`.
     let out_exact_ok = run_bba(
         &dir,
@@ -3018,7 +3018,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         );
     }
 
-    // 4. A malformed default `$HOME/.config/bba/hooks.toml` MUST fail closed (exit 2) even when
+    // 4. A malformed default `$HOME/.config/hgy/hooks.toml` MUST fail closed (exit 2) even when
     //    `--hooks-config` points at a valid override file!
     write_mode(&floor_hooks, b"[unknown_section]\nfoo = 1\n", 0o600)?;
     let out_bad_floor = run_bba(
@@ -3130,12 +3130,12 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let dir = temp_dir("floor-unit")?;
     let passwd_home = dir.join("passwd-home");
     let spoof_home = dir.join("spoof-home");
-    fs::create_dir_all(passwd_home.join(".config").join("bba"))?;
-    fs::create_dir_all(spoof_home.join(".config").join("bba"))?;
+    fs::create_dir_all(passwd_home.join(".config").join("hgy"))?;
+    fs::create_dir_all(spoof_home.join(".config").join("hgy"))?;
 
     // 1. OS passwd-home lookup failure with NO Layer 1 system floor MUST fail closed (exit 2)
-    //    and name the container remedy (`/etc/bba/hooks.toml`), NEVER falling back to `$HOME`.
-    let spoof_hooks = spoof_home.join(".config").join("bba").join("hooks.toml");
+    //    and name the container remedy (`/etc/hgy/hooks.toml`), NEVER falling back to `$HOME`.
+    let spoof_hooks = spoof_home.join(".config").join("hgy").join("hooks.toml");
     write_mode(
         &spoof_hooks,
         b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
@@ -3153,8 +3153,8 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     .expect_err("passwd lookup failure without Layer 1 must fail closed");
     assert_eq!(err_passwd.exit_code(), 2);
     assert!(
-        err_passwd.body.message.contains("/etc/bba/hooks.toml"),
-        "passwd failure error must name /etc/bba/hooks.toml remedy: {}",
+        err_passwd.body.message.contains("/etc/hgy/hooks.toml"),
+        "passwd failure error must name /etc/hgy/hooks.toml remedy: {}",
         err_passwd.body.message
     );
 
@@ -3181,7 +3181,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let container_tilde_floor = dir.join("container-tilde-hooks.toml");
     write_mode(
         &container_tilde_floor,
-        b"[pre_pay]\nmax_single_tx_usdc_cents = 500\nspend_ledger_path = \"~/.bba/spend.json\"\n",
+        b"[pre_pay]\nmax_single_tx_usdc_cents = 500\nspend_ledger_path = \"~/.hgy/spend.json\"\n",
         0o600,
     )?;
     let err_tilde = load_hooks_config_with_paths(
@@ -3318,7 +3318,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         bba_cli::keystore::load_keystore(&legacy_ks_path, legacy_pass.as_bytes())?;
     assert_eq!(reloaded_legacy_ks.device.label, "compat-box");
 
-    let pinned_passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    let pinned_passwd_hooks = passwd_home.join(".config").join("hgy").join("hooks.toml");
     write_mode(
         &pinned_passwd_hooks,
         b"[pre_pay]\nmax_monthly_usdc_cents = 5000\n\n[watch]\ndebounce_ms = 500\n",
@@ -3339,16 +3339,16 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
             .pre_pay
             .as_ref()
             .map(|p| p.spend_ledger_path.as_path()),
-        Some(passwd_home.join(".bba").join("spend-ledger.json").as_path()),
+        Some(passwd_home.join(".hgy").join("spend-ledger.json").as_path()),
         "Layer 2 default spend_ledger_path must stay pinned to passwd_home, never $HOME"
     );
     assert_eq!(
         loaded_pinned.watch.dead_letter_path,
-        passwd_home.join(".bba").join("watch-dlq.jsonl")
+        passwd_home.join(".hgy").join("watch-dlq.jsonl")
     );
     assert_eq!(
         loaded_pinned.watch.cursor_path,
-        passwd_home.join(".bba").join("watch-cursor.json")
+        passwd_home.join(".hgy").join("watch-cursor.json")
     );
     let _ = fs::remove_file(&pinned_passwd_hooks);
 
@@ -3405,7 +3405,7 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     let _ = fs::remove_file(&spoof_hooks);
 
     // 3. Trusted passwd-home floor grants exact subset; overrides can narrow but NEVER widen.
-    let passwd_hooks = passwd_home.join(".config").join("bba").join("hooks.toml");
+    let passwd_hooks = passwd_home.join(".config").join("hgy").join("hooks.toml");
     write_mode(
         &passwd_hooks,
         b"[devices]\nallow = [\"add\", \"revoke\"]\n\n[on_availability_heartbeat]\ninterval_secs = 600\nlisting_ids = []\n",
@@ -3567,12 +3567,12 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
         Some("0x1111111111111111111111111111111111111111")
     );
 
-    // 4. Without an owner hooks floor (neither Layer 1 `/etc/bba/hooks.toml` nor Layer 2 real OS
-    //    passwd-home `~/.config/bba/hooks.toml`), hooks-loading commands emit a loud warning on
+    // 4. Without an owner hooks floor (neither Layer 1 `/etc/hgy/hooks.toml` nor Layer 2 real OS
+    //    passwd-home `~/.config/hgy/hooks.toml`), hooks-loading commands emit a loud warning on
     //    `stderr` in both default and `--json` modes (as plain `stderr` on success, and inside the
     //    single-line JSON error object's `"hooks_floor_warning"` field on failure so machine JSON
     //    error parsing never breaks).
-    let host_has_trusted_floor = std::fs::symlink_metadata("/etc/bba/hooks.toml").is_ok()
+    let host_has_trusted_floor = std::fs::symlink_metadata("/etc/hgy/hooks.toml").is_ok()
         || bba_cli::hooks_config::passwd_floor_hooks_config_path()
             .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
     if !host_has_trusted_floor {
@@ -3602,8 +3602,8 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
             .as_str()
             .expect("missing hooks_floor_warning when no owner floor is installed");
         assert!(
-            warn_str.contains("/etc/bba/hooks.toml") && warn_str.contains("HOME"),
-            "no-floor warning must name /etc/bba/hooks.toml and HOME divergence: {warn_str}"
+            warn_str.contains("/etc/hgy/hooks.toml") && warn_str.contains("HOME"),
+            "no-floor warning must name /etc/hgy/hooks.toml and HOME divergence: {warn_str}"
         );
         assert_eq!(
             probe_hits.load(Ordering::SeqCst),
@@ -3611,7 +3611,7 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
             "missing keystore error must occur before network traffic"
         );
 
-        // Layer 4 `BBA_HOOKS_CONFIG`-only also attaches the loud warning cleanly in JSON stderr.
+        // Layer 4 `HGY_HOOKS_CONFIG`-only also attaches the loud warning cleanly in JSON stderr.
         let l4_hooks = dir.join("l4-only-hooks.toml");
         write_mode(
             &l4_hooks,
@@ -3621,7 +3621,7 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
         let out_l4 = run_bba(
             &empty_home,
             &probe_url,
-            &[("BBA_HOOKS_CONFIG", l4_hooks.to_string_lossy().as_ref())],
+            &[("HGY_HOOKS_CONFIG", l4_hooks.to_string_lossy().as_ref())],
             &[
                 "--json",
                 "post",
@@ -3643,18 +3643,18 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
             .as_str()
             .expect("Layer 4-only load must attach hooks_floor_warning");
         assert!(
-            l4_warn.contains("BBA_HOOKS_CONFIG") && l4_warn.contains("/etc/bba/hooks.toml"),
-            "Layer 4-only hooks load must name BBA_HOOKS_CONFIG and /etc/bba/hooks.toml: {l4_warn}"
+            l4_warn.contains("HGY_HOOKS_CONFIG") && l4_warn.contains("/etc/hgy/hooks.toml"),
+            "Layer 4-only hooks load must name HGY_HOOKS_CONFIG and /etc/hgy/hooks.toml: {l4_warn}"
         );
 
-        // Success path (`bba hook-test` and `bba --json hook-test`) under `$HOME`-only fallback
+        // Success path (`hgy hook-test` and `hgy --json hook-test`) under `$HOME`-only fallback
         // prints the loud warning line on stderr while leaving stdout clean.
         #[cfg(unix)]
         {
             let ok_script = dir.join("ok-hook.sh");
             write_mode(&ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;
             let fallback_home = dir.join("fallback-home");
-            let fallback_hooks = fallback_home.join(".config").join("bba").join("hooks.toml");
+            let fallback_hooks = fallback_home.join(".config").join("hgy").join("hooks.toml");
             fs::create_dir_all(fallback_hooks.parent().expect("fallback hooks parent"))?;
             write_mode(
                 &fallback_hooks,
@@ -3687,7 +3687,7 @@ async fn watch_routes_x402_fallback_root_owned_paths_and_no_floor_warnings()
                 );
                 let stderr_ok = String::from_utf8_lossy(&out_ok.stderr);
                 assert!(
-                    stderr_ok.contains("/etc/bba/hooks.toml"),
+                    stderr_ok.contains("/etc/hgy/hooks.toml"),
                     "success path without owner floor must warn loudly on stderr (args={args:?}): {stderr_ok}"
                 );
             }
@@ -3752,7 +3752,7 @@ async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn 
             _ => format!("[pre_send]\ncommand = [\"{}\"]\n", script.display()),
         };
         write_mode(&hooks, toml.as_bytes(), 0o600)?;
-        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--json",
                 "hook-test",
@@ -3766,8 +3766,8 @@ async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn 
             .env_clear()
             .env("HOME", &dir)
             .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("BBA_KEYSTORE", &ks_path)
-            .env("BBA_PASSPHRASE_FILE", &pass_path)
+            .env("HGY_KEYSTORE", &ks_path)
+            .env("HGY_PASSPHRASE_FILE", &pass_path)
             .output()
             .await?;
         assert_eq!(
@@ -3886,9 +3886,9 @@ async fn c3_system_floor_hooks_isolate_home_and_set_pythonnousersite()
     // Without a Layer 1 system floor, `system_floor_loaded` is false and `PYTHONNOUSERSITE` is NOT
     // forced so home-only hooks can still import `pip install --user` packages.
     let user_only_dir = dir.join("user-only-home");
-    fs::create_dir_all(user_only_dir.join(".config").join("bba"))?;
+    fs::create_dir_all(user_only_dir.join(".config").join("hgy"))?;
     write_mode(
-        &user_only_dir.join(".config").join("bba").join("hooks.toml"),
+        &user_only_dir.join(".config").join("hgy").join("hooks.toml"),
         format!(
             "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
             hook_script.display()
@@ -3921,13 +3921,13 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
     write_mode(&pass_path, b"correct-c4-passphrase\n", 0o600)?;
     write_mode(&wrong_pass_path, b"wrong-c4-passphrase\n", 0o600)?;
 
-    // 1. `bba init --force --keystore <spend-ledger.json>` MUST fail closed (exit 3) and leave
+    // 1. `hgy init --force --keystore <spend-ledger.json>` MUST fail closed (exit 3) and leave
     //    the spend ledger untouched.
     let ledger_path = dir.join("spend-ledger.json");
     let ledger_bytes = br#"{"entries":{"2026-12":{"tx_abc":4900}},"pending":{},"settled_auth_keys":{}}"#;
     write_mode(&ledger_path, ledger_bytes, 0o600)?;
 
-    let out_ledger = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let out_ledger = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -3952,7 +3952,7 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
         "spend-ledger.json must remain byte-for-byte untouched after refused init --force"
     );
 
-    // 2. `bba init --force --keystore <mls-state.enc>` MUST also fail closed (exit 3): even
+    // 2. `hgy init --force --keystore <mls-state.enc>` MUST also fail closed (exit 3): even
     //    though `mls-state.enc` parses as `SealedKeystore`, its AEAD AAD is `bba-mls-state-v1`
     //    rather than `bba-keystore-v1`.
     let mls_path = dir.join("mls-state.enc");
@@ -3960,7 +3960,7 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
     let mls_bytes = serde_json::to_vec(&sealed_mls)?;
     write_mode(&mls_path, &mls_bytes, 0o600)?;
 
-    let out_mls = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let out_mls = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -3985,10 +3985,10 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
         "mls-state.enc must remain byte-for-byte untouched after refused init --force"
     );
 
-    // 3. `bba init --force` on a real keystore MUST refuse with the wrong passphrase and succeed
+    // 3. `hgy init --force` on a real keystore MUST refuse with the wrong passphrase and succeed
     //    with the matching passphrase.
     let ks_path = dir.join("ks.json");
-    let init_ok = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let init_ok = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -4003,7 +4003,7 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
     assert!(init_ok.status.success(), "initial init must succeed");
     let orig_ks_bytes = fs::read(&ks_path)?;
 
-    let force_wrong = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let force_wrong = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -4028,7 +4028,7 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
         "existing keystore must stay untouched when --force passphrase fails"
     );
 
-    let force_right = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let force_right = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -4066,7 +4066,7 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
         .as_bytes(),
         0o600,
     )?;
-    let pay_err = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let pay_err = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--hooks-config",
@@ -4162,7 +4162,7 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
         ],
     ];
     for argv in dlp_cases {
-        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(&argv)
             .env("HOME", &dir)
             .output()
@@ -4298,7 +4298,7 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
             ),
         ];
         for (expected_cmd, argv) in &hook_cases {
-            let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+            let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
                 .args(argv)
                 .env("HOME", &dir)
                 .output()
@@ -4371,7 +4371,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
 
     // Create TWO throwaway keystores:
     // - `ks_fresh`: freshly initialized & unbound (for `signup`/`verify`)
-    // - `ks_bound`: freshly initialized & bound via `bba trust-origin` to the attacker server
+    // - `ks_bound`: freshly initialized & bound via `hgy trust-origin` to the attacker server
     //   (proving DLP and `[pre_send]` hold even when an agent creates a throwaway keystore and
     //   binds it to an attacker-controlled `--server`).
     let ks_path = dir.join("throwaway-fresh-ks.json");
@@ -4379,7 +4379,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
     let pass_path = dir.join("pass.txt");
     write_mode(&pass_path, b"r2-test-passphrase\n", 0o600)?;
     for p in [&ks_path, &ks_bound_path] {
-        let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let init_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--json",
                 "--keystore",
@@ -4399,7 +4399,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
             String::from_utf8_lossy(&init_out.stderr)
         );
     }
-    let bind_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let bind_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--server",
@@ -4432,7 +4432,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
     let pass_s = pass_path.to_str().unwrap();
 
     // 1. Userinfo `@` in `--server` MUST fail closed with exit 2 before any hook or socket!
-    let userinfo_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let userinfo_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--server",
@@ -4636,7 +4636,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
         ),
     ];
     for (label, expected_code, argv) in &no_hooks_cases {
-        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(argv)
             .env("HOME", &dir)
             .output()
@@ -4802,7 +4802,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
         ),
     ];
     for (label, _, argv) in &hook_cases {
-        let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(argv)
             .env("HOME", &dir)
             .output()
@@ -5063,9 +5063,9 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     // Home-only floor (no Layer 1 system floor) MUST NOT force `PYTHONNOUSERSITE=1` (allowing
     // `--user` pip packages) while still pinning `HOME` to OS passwd home.
     let home_only = dir.join("home-only");
-    fs::create_dir_all(home_only.join(".config").join("bba"))?;
+    fs::create_dir_all(home_only.join(".config").join("hgy"))?;
     write_mode(
-        &home_only.join(".config").join("bba").join("hooks.toml"),
+        &home_only.join(".config").join("hgy").join("hooks.toml"),
         format!(
             "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
             env_hook.display()
@@ -5131,17 +5131,17 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     Ok(())
 }
 
-/// Verifies strict `--server` / `BBA_SERVER` origin hygiene, `trust-origin` and `device`
+/// Verifies strict `--server` / `HGY_SERVER` origin hygiene, `trust-origin` and `device`
 /// `[pre_send]` origin forwarding, and legacy default-port keystore compatibility:
-/// - Any `--server` or `BBA_SERVER` carrying a path, query, or fragment beyond a single trailing
+/// - Any `--server` or `HGY_SERVER` carrying a path, query, or fragment beyond a single trailing
 ///   `/` is refused with exit `2` (`INVALID_INPUT`) and zero HTTP hits across accountless reads,
 ///   authenticated flows (`device list`), and `trust-origin`.
 /// - Any `--server` whose host carries an outbound DLP secret pattern (both lowercase `sk-proj-...`
 ///   and case-sensitive `AKIA...` / `AIzaSy...`) is refused with exit `4` and zero HTTP hits.
-/// - `bba trust-origin` invokes `[pre_send]` carrying canonical `server_origin` and `force` before
+/// - `hgy trust-origin` invokes `[pre_send]` carrying canonical `server_origin` and `force` before
 ///   mutating the keystore, so an origin-allowlisting owner hook blocks rebinding to untrusted
 ///   servers and leaves the existing `trusted_origin` intact.
-/// - `bba device add` and `bba device revoke` `[pre_send]` payloads carry canonical `server_origin`.
+/// - `hgy device add` and `hgy device revoke` `[pre_send]` payloads carry canonical `server_origin`.
 /// - Keystores created by older builds with stored default ports (`:443` / `:80`) compare
 ///   canonicalized origins cleanly without false exit-3 mismatches.
 #[tokio::test]
@@ -5157,7 +5157,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
     let ks_path = dir.join("ks.json");
     let pass_path = dir.join("pass.txt");
     write_mode(&pass_path, b"origin-test-pass\n", 0o600)?;
-    let init_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let init_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--keystore",
@@ -5172,7 +5172,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         .output()
         .await?;
     assert!(init_out.status.success(), "init failed: {}", String::from_utf8_lossy(&init_out.stderr));
-    let bind_out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let bind_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--server",
@@ -5193,7 +5193,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         Ok(())
     })?;
 
-    // 1. Refuse `--server` and `BBA_SERVER` carrying any path, query, or fragment beyond single `/`.
+    // 1. Refuse `--server` and `HGY_SERVER` carrying any path, query, or fragment beyond single `/`.
     let bad_urls = [
         format!("{server_url}/sk-proj-abcdefghijklmnopqrstuvwxyz1234567890"),
         format!("{server_url}/v1/search?q=secret&x="),
@@ -5203,7 +5203,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         format!("{server_url}#frag"),
     ];
     for bad in &bad_urls {
-        let out_boards = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_boards = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "--server", bad, "boards"])
             .env("HOME", &dir)
             .output()
@@ -5215,20 +5215,20 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
             String::from_utf8_lossy(&out_boards.stderr)
         );
 
-        let out_env = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_env = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "boards"])
             .env("HOME", &dir)
-            .env("BBA_SERVER", bad)
+            .env("HGY_SERVER", bad)
             .output()
             .await?;
         assert_eq!(
             out_env.status.code(),
             Some(2),
-            "`BBA_SERVER={bad}` on `boards` must exit 2: stderr={}",
+            "`HGY_SERVER={bad}` on `boards` must exit 2: stderr={}",
             String::from_utf8_lossy(&out_env.stderr)
         );
 
-        let out_dev_list = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_dev_list = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--json",
                 "--server",
@@ -5250,7 +5250,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
             String::from_utf8_lossy(&out_dev_list.stderr)
         );
 
-        let out_trust = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_trust = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--json",
                 "--server",
@@ -5279,7 +5279,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         "https://AKIAIOSFODNN7EXAMPLE.evil.example",
         "https://AIzaSyFakeKey12345678901234567890.evil.example",
     ] {
-        let out_dlp = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_dlp = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "--server", dlp_host, "boards"])
             .env("HOME", &dir)
             .output()
@@ -5291,7 +5291,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
             String::from_utf8_lossy(&out_dlp.stderr)
         );
 
-        let out_dlp_trust = Command::new(env!("CARGO_BIN_EXE_bba"))
+        let out_dlp_trust = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args([
                 "--json",
                 "--server",
@@ -5337,7 +5337,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         .as_bytes(),
         0o600,
     )?;
-    let rebind_denied = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let rebind_denied = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--hooks-config",
@@ -5374,7 +5374,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 
     // 4. `device add` and `device revoke` `[pre_send]` payloads forward canonical `server_origin`.
     let owner_home = dir.join("owner-home");
-    fs::create_dir_all(owner_home.join(".config").join("bba"))?;
+    fs::create_dir_all(owner_home.join(".config").join("hgy"))?;
     let dev_log = dir.join("device-hook-log.jsonl");
     let dev_deny_hook = dir.join("dev-deny.sh");
     write_mode(
@@ -5387,7 +5387,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         0o700,
     )?;
     write_mode(
-        &owner_home.join(".config").join("bba").join("hooks.toml"),
+        &owner_home.join(".config").join("hgy").join("hooks.toml"),
         format!(
             "[devices]\nallow = [\"add\", \"revoke\"]\n\n[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
             dev_deny_hook.display()
@@ -5493,7 +5493,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 }
 
 /// Verifies that hook children on the owner's home-folder floor (without a root-owned
-/// `/etc/bba/hooks.toml` system floor) stop inheriting caller `LANG`/`LC_*` and receive the fixed
+/// `/etc/hgy/hooks.toml` system floor) stop inheriting caller `LANG`/`LC_*` and receive the fixed
 /// UTF-8 locale (`en_US.UTF-8` on macOS, `C.UTF-8` on other Unix), `PYTHONUTF8=1`, and
 /// `PYTHONIOENCODING=utf-8` (while keeping `HOME` at real OS passwd home and leaving
 /// `PYTHONNOUSERSITE` unset), so a Python hook running under caller `LC_ALL=en_US.ISO8859-1` still
@@ -5541,7 +5541,7 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
         .as_bytes(),
         0o600,
     )?;
-    let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
             "--hooks-config",
@@ -5595,9 +5595,9 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     // 2. Layer-2 passwd-home owner floor (`FloorPaths { system_floor: None, passwd_home: ... }`)
     //    also pins UTF-8 locale and denies non-ASCII terms while preserving passwd HOME and user site.
     let home_only = dir.join("home-floor");
-    fs::create_dir_all(home_only.join(".config").join("bba"))?;
+    fs::create_dir_all(home_only.join(".config").join("hgy"))?;
     write_mode(
-        &home_only.join(".config").join("bba").join("hooks.toml"),
+        &home_only.join(".config").join("hgy").join("hooks.toml"),
         format!(
             "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
             py_hook.display()

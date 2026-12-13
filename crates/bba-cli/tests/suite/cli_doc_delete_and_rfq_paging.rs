@@ -1,12 +1,12 @@
 //! End-to-end CLI tests for:
-//! - `bba doc delete` (v2 ML-DSA-87 signed `DELETE /v1/channels/{id}/docs/{name}`, paired
+//! - `hgy doc delete` (v2 ML-DSA-87 signed `DELETE /v1/channels/{id}/docs/{name}`, paired
 //!   `expected_version` + `expected_head_sha384_b64` CAS, local cache preference + eviction, and
 //!   `[pre_send]` guardrail)
-//! - `bba doc rollback` digest-bound cache check refusing stale cached snapshots after delete+recreate
-//! - `bba social stream evict-pending` `[pre_send]` hook enforcement
-//! - `bba channel sync-mls` transient Welcome retry threshold (retaining on `409 Conflict` for 2
+//! - `hgy doc rollback` digest-bound cache check refusing stale cached snapshots after delete+recreate
+//! - `hgy social stream evict-pending` `[pre_send]` hook enforcement
+//! - `hgy channel sync-mls` transient Welcome retry threshold (retaining on `409 Conflict` for 2
 //!   runs, acknowledging on run 3; immediately acknowledging on `404 NotFound`)
-//! - `bba rfq list --before <rfq_id>` (cursor validation, query forwarding, NonceFence framing, and
+//! - `hgy rfq list --before <rfq_id>` (cursor validation, query forwarding, NonceFence framing, and
 //!   `X-BBA-Has-More` / `X-BBA-Next-Cursor` stderr reporting)
 
 use bba_cli::keystore::load_keystore;
@@ -70,14 +70,14 @@ async fn run_bba(
     pass_file: &Path,
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -732,7 +732,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let not_found_chn_str = format_typed_id(IdKind::Channel, not_found_chn_raw);
 
     // Build epoch-1 MLS group beforehand so `notes.md` is encrypted under the real MLS doc key
-    // (for `bba doc get --json`) and `paged.md` v1 is seeded for short-page history pagination!
+    // (for `hgy doc get --json`) and `paged.md` v1 is seeded for short-page history pagination!
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
     let dev_signer = ks_loaded.device_signer()?;
     let (notes_nonce, notes_ct, paged_v1_nonce, paged_v1_ct, epoch1_group_ready) = {
@@ -935,7 +935,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
 
-    // 1. Positional unconditional `bba doc delete <chn_id> <doc_name> --json` -> DELETE with verified v2 signature.
+    // 1. Positional unconditional `hgy doc delete <chn_id> <doc_name> --json` -> DELETE with verified v2 signature.
     let out_del1 = run_bba(
         &dir,
         &server_url,
@@ -955,7 +955,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(del1.doc_name, "roadmap.md");
     assert_eq!(del1.deleted_version, 5);
 
-    // 2. Guarded `bba doc delete --expected-version 3` WITHOUT cached read or explicit
+    // 2. Guarded `hgy doc delete --expected-version 3` WITHOUT cached read or explicit
     //    `--expected-head-sha384` MUST fail closed (exit 2) — NEVER silently fetching live GET!
     let out_del2_uncached = run_bba(
         &dir,
@@ -981,8 +981,8 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         String::from_utf8_lossy(&out_del2_uncached.stderr)
     );
 
-    // Reading via `bba doc get --json` exposes `head_sha384_b64` AND caches the verified digest in
-    // `mls-state.enc`, allowing subsequent guarded `bba doc delete --expected-version 3` to bind
+    // Reading via `hgy doc get --json` exposes `head_sha384_b64` AND caches the verified digest in
+    // `mls-state.enc`, allowing subsequent guarded `hgy doc delete --expected-version 3` to bind
     // the exact incarnation observed at read time!
     let out_get_notes = run_bba(
         &dir,
@@ -1041,7 +1041,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     assert_eq!(del2.deleted_version, 3);
 
     // 2a. Short-page history pagination: `paged.md` history returns 2 items per page (`< 51`,
-    //     modeling the 3 MiB per-page cap). `bba doc rollback --to-version 1` MUST continue paging
+    //     modeling the 3 MiB per-page cap). `hgy doc rollback --to-version 1` MUST continue paging
     //     across 3 short pages via `before_version`, match the cached v1 digest, and succeed!
     // A pruned historical revision (`--to-version 2`, absent from server history while `paged.md`
     // still exists) returns local `NotFound` (exit 5) and MUST NOT evict the cached v1 snapshot!
@@ -1130,8 +1130,8 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
 
     // 2c. Delete+recreate race protection: `recreated.md` has STALE v1 cached in `mls-state.enc`
     //     while server has RECREATED v1 with a different ciphertext digest.
-    //     - `bba doc rollback --to-version 1` MUST refuse stale cache (exit 5 NotFound) and never POST!
-    //     - `bba doc delete --expected-version 1` prefers the local cached digest, so the server
+    //     - `hgy doc rollback --to-version 1` MUST refuse stale cache (exit 5 NotFound) and never POST!
+    //     - `hgy doc delete --expected-version 1` prefers the local cached digest, so the server
     //       rejects with `409 Conflict` (exit 1) instead of silently deleting the recreated doc!
     //     - Passing explicit `--expected-head-sha384 <recreated_digest>` succeeds AND evicts
     //       `recreated.md` from local `mls-state.enc`!
@@ -1202,7 +1202,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         "guarded delete with matching --expected-head-sha384 must succeed: {}",
         String::from_utf8_lossy(&out_explicit_delete.stderr)
     );
-    // Verify `bba doc delete` evicted `recreated.md` from local `mls-state.enc`!
+    // Verify `hgy doc delete` evicted `recreated.md` from local `mls-state.enc`!
     {
         let _lock = acquire_mls_state_lock(&mls_path)?;
         let (reloaded, _, _) = load_or_init_mls_state(
@@ -1272,7 +1272,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         String::from_utf8_lossy(&out_evict_denied.stderr)
     );
 
-    // 4. Transient Welcome retry threshold (`bba channel sync-mls`):
+    // 4. Transient Welcome retry threshold (`hgy channel sync-mls`):
     //    - Run 1: `wlc_notfound_01` (404) is acked immediately; `wlc_conflict_01` (409) is retained (1/3).
     //    - Run 2: `wlc_conflict_01` (409) is still retained (2/3).
     //    - Run 3: `wlc_conflict_01` (409) reaches 3/3 and is acknowledged!
@@ -1307,7 +1307,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         }
     }
 
-    // 5. `bba rfq list --before <rfq_id>` validates prefix, forwards query, frames stdout, and reports cursor on stderr.
+    // 5. `hgy rfq list --before <rfq_id>` validates prefix, forwards query, frames stdout, and reports cursor on stderr.
     let out_bad_before = run_bba(
         &dir,
         &server_url,
@@ -1909,7 +1909,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         st
     });
 
-    // Bind both Alice's and Bob's keystores via real `bba device bind`.
+    // Bind both Alice's and Bob's keystores via real `hgy device bind`.
     for (home, ks_p, aid_s, did_s) in [
         (&alice_dir, &alice_ks_path, &alice_aid_str, &alice_did_str),
         (&bob_dir, &bob_ks_path, &bob_aid_str, &bob_did_str),
@@ -2034,7 +2034,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         String::from_utf8_lossy(&out_bob_join.stderr)
     );
 
-    // 3. Before any existing member catches up, Bob's `bba doc get` AND `bba doc policy-get` MUST
+    // 3. Before any existing member catches up, Bob's `hgy doc get` AND `hgy doc policy-get` MUST
     //    return retryable `CONFLICT` (exit 1) explaining the epoch-0 vs epoch-1 mismatch!
     let out_bob_doc_before = run_bba(
         &bob_dir,
@@ -2058,7 +2058,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
                 && m.contains("current channel epoch is 1")
-                && m.contains("bba channel sync-mls --channel")),
+                && m.contains("hgy channel sync-mls --channel")),
         "unexpected doc get epoch-mismatch error: {doc_err_json}"
     );
 
@@ -2093,11 +2093,11 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "unexpected doc policy-get epoch-mismatch error: {pol_err_json}"
     );
 
-    // 3b. Verify `bba doc put --expected-version 1` by Alice right after Bob's External Commit
+    // 3b. Verify `hgy doc put --expected-version 1` by Alice right after Bob's External Commit
     //     catches up epoch `0 -> 1` WITHOUT auto-resealing cached docs inside `catch_up_commits`
     //     (preventing both CAS races on user writes AND premature re-seal before `remove-member`!),
     //     so `--expected-version 1` succeeds cleanly as v2 at epoch 1 while `spec.md` stays at
-    //     epoch 0 until Alice runs `bba channel sync-mls`.
+    //     epoch 0 until Alice runs `hgy channel sync-mls`.
     let out_alice_cas_put = run_bba(
         &alice_dir,
         &server_url,
@@ -2125,7 +2125,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "doc put --expected-version 1 after peer External Commit must not race its own re-seal: {}",
         String::from_utf8_lossy(&out_alice_cas_put.stderr)
     );
-    // And Alice's read-only `bba doc get` on still-epoch-0 `spec.md` MUST NOT silently write
+    // And Alice's read-only `hgy doc get` on still-epoch-0 `spec.md` MUST NOT silently write
     // and MUST point out that Alice's own local cache holds the verified snapshot!
     let out_alice_get_before = run_bba(
         &alice_dir,
@@ -2144,7 +2144,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "expected own-cache re-seal hint on Alice's doc get: {alice_get_err}"
     );
 
-    // 4. Alice runs bare `bba channel sync-mls` (no `--channel` flag): even with 0 newly merged
+    // 4. Alice runs bare `hgy channel sync-mls` (no `--channel` flag): even with 0 newly merged
     //    commits (Alice already caught up to epoch 1 during `doc put`), bare `sync-mls` heals all
     //    remaining epoch-0 cached docs (`spec.md` policy+doc AND `member-notes.md` doc body even
     //    though policy PUT returned `403 FORBIDDEN`)!
@@ -2165,7 +2165,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
     let alice_sync_json: Value = serde_json::from_slice(&out_alice_sync.stdout)?;
     assert_eq!(alice_sync_json["merged_commits"].as_u64(), Some(0));
 
-    // A SECOND bare `bba channel sync-mls` at the same epoch MUST skip already-settled epoch-1
+    // A SECOND bare `hgy channel sync-mls` at the same epoch MUST skip already-settled epoch-1
     // docs AND the settled `403 FORBIDDEN` policy on `member-notes.md` (zero repeated PUT retries)!
     let out_alice_sync2 = run_bba(
         &alice_dir,

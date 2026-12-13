@@ -1,6 +1,6 @@
-//! Contract: every `bba ...` command path, positional placeholder, and flag advertised in
-//! `open/SKILL.md` (and embedded into `bba guide`) must exist in the live binary's command table
-//! (`bba help --json`). Fails on any unknown command path, unknown subcommand, unknown/refused
+//! Contract: every `hgy ...` command path, positional placeholder, and flag advertised in
+//! `open/SKILL.md` (and embedded into `hgy guide`) must exist in the live binary's command table
+//! (`hgy help --json`). Fails on any unknown command path, unknown subcommand, unknown/refused
 //! flag, positional placeholder on a zero-arg command, or unknown standalone `--flag` span so
 //! the agent playbook cannot drift away from the distributed binary.
 
@@ -97,7 +97,7 @@ impl HelpTable {
 
         for snippet in extracted.bba_snippets {
             for invocation in split_compound_invocations(&snippet) {
-                if !(invocation == "bba" || invocation.starts_with("bba ")) {
+                if !(invocation == "hgy" || invocation.starts_with("hgy ")) {
                     continue;
                 }
                 match self.validate_single_invocation(&invocation) {
@@ -138,7 +138,7 @@ impl HelpTable {
         if tokens.is_empty() {
             return Ok((0, 0));
         }
-        if tokens[0] != "bba" {
+        if tokens[0] != "hgy" {
             return Err(vec![format!(
                 "snippet does not start with `bba`: `{snippet}`"
             )]);
@@ -227,7 +227,7 @@ impl HelpTable {
                 valid_paths.push(path);
             } else {
                 errors.push(format!(
-                    "unknown command `bba {}` in `{snippet}`",
+                    "unknown command `hgy {}` in `{snippet}`",
                     path.join(" ")
                 ));
             }
@@ -250,7 +250,7 @@ impl HelpTable {
                         takes_value_any |= takes_value;
                     } else {
                         errors.push(format!(
-                            "unknown flag `{flag_name}` on `bba {}` in `{snippet}`",
+                            "unknown flag `{flag_name}` on `hgy {}` in `{snippet}`",
                             path.join(" ")
                         ));
                     }
@@ -267,7 +267,7 @@ impl HelpTable {
                 }
             } else if tok == "|" || tok == "..." {
                 idx += 1;
-            } else if tok == "bba" {
+            } else if tok == "hgy" {
                 errors.push(format!(
                     "multiple `bba` invocations in one snippet without separator: `{snippet}`"
                 ));
@@ -277,7 +277,7 @@ impl HelpTable {
                     let entry = &self.commands[*path];
                     if !entry.has_args {
                         errors.push(format!(
-                            "unexpected positional argument `{tok}` on `bba {}` (takes no positional args) in `{snippet}`",
+                            "unexpected positional argument `{tok}` on `hgy {}` (takes no positional args) in `{snippet}`",
                             path.join(" ")
                         ));
                     }
@@ -327,7 +327,7 @@ fn extract_code_spans(markdown: &str) -> ExtractedSpans {
                 continue;
             }
             let cmd_line = trimmed.strip_prefix("$ ").unwrap_or(trimmed);
-            if cmd_line == "bba" || cmd_line.starts_with("bba ") {
+            if cmd_line == "hgy" || cmd_line.starts_with("hgy ") {
                 if let Some(stripped) = cmd_line.strip_suffix('\\') {
                     pending_continuation = stripped.trim().to_string();
                 } else {
@@ -353,7 +353,7 @@ fn extract_code_spans(markdown: &str) -> ExtractedSpans {
             }
             if let Some(end) = end_idx {
                 let span = raw_line[content_start..end].trim();
-                if span == "bba" || span.starts_with("bba ") {
+                if span == "hgy" || span.starts_with("hgy ") {
                     bba_snippets.push(span.to_string());
                 } else if span.starts_with("--") {
                     standalone_flag_spans.push(span.to_string());
@@ -372,7 +372,7 @@ fn extract_code_spans(markdown: &str) -> ExtractedSpans {
 }
 
 /// Splits compound shell command lines (`&&`, `||`, `;`) outside double quotes and angle-bracket
-/// placeholders so every chained `bba ...` invocation is validated against its own command entry.
+/// placeholders so every chained `hgy ...` invocation is validated against its own command entry.
 fn split_compound_invocations(snippet: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
@@ -437,7 +437,7 @@ fn split_compound_invocations(snippet: &str) -> Vec<String> {
     parts
 }
 
-/// Tokenizes a `bba ...` synopsis snippet while keeping quoted strings (`"..."`) and placeholder
+/// Tokenizes a `hgy ...` synopsis snippet while keeping quoted strings (`"..."`) and placeholder
 /// angle-bracket groups (`<...>`) intact and peeling syntax brackets (`[`, `]`) and trailing `...`
 /// so flags like `[--enable|--disable]` or `[--tag <tag>]...` are checked individually.
 fn tokenize_invocation(snippet: &str) -> Vec<String> {
@@ -557,12 +557,12 @@ fn is_non_command_token(tok: &str) -> bool {
 #[test]
 fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn std::error::Error>>
 {
-    let bin = env!("CARGO_BIN_EXE_bba");
+    let bin = env!("CARGO_BIN_EXE_hgy");
 
     let help_out = Command::new(bin).args(["help", "--json"]).output()?;
     assert!(
         help_out.status.success(),
-        "`bba help --json` failed: {}",
+        "`hgy help --json` failed: {}",
         String::from_utf8_lossy(&help_out.stderr)
     );
     let help_json: Value = serde_json::from_slice(&help_out.stdout)?;
@@ -572,7 +572,7 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
     let guide_out = Command::new(bin).arg("guide").output()?;
     assert!(
         guide_out.status.success(),
-        "`bba guide` failed: {}",
+        "`hgy guide` failed: {}",
         String::from_utf8_lossy(&guide_out.stderr)
     );
     let embedded_skill = String::from_utf8(guide_out.stdout)?;
@@ -581,12 +581,12 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
     let repo_skill = std::fs::read_to_string(&repo_skill_path)?;
     assert_eq!(
         embedded_skill, repo_skill,
-        "`bba guide` output must match open/SKILL.md verbatim"
+        "`hgy guide` output must match open/SKILL.md verbatim"
     );
 
     let (checked_commands, checked_flags) = table.validate_markdown(&repo_skill).map_err(|errs| {
         std::io::Error::other(format!(
-            "open/SKILL.md contains commands or flags missing from `bba help --json`:\n  - {}",
+            "open/SKILL.md contains commands or flags missing from `hgy help --json`:\n  - {}",
             errs.join("\n  - ")
         ))
     })?;
@@ -604,17 +604,17 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
     // invocations carrying an invalid flag on the second command, unsplit double invocations,
     // and typos in standalone `--flag` spans.
     for bad_case in [
-        "Open a DM with `bba dm start --to <agt_id> --body <b>`",
-        "Close a DM with `bba dm close <dm_id>`",
-        "Set language with `bba profile update --lang en`",
-        "Pass secret via `bba init --passphrase secret`",
-        "Run unknown subcommand `bba inbox bogus`",
-        "Misapply flag across group `bba inbox filter status|set [--enable|--disable]`",
-        "Run nonexistent command `bba nonexistent --foo bar`",
-        "Pass positional ID to zero-arg command `bba channel remove-member <chn_id>`",
-        "Group zero-arg command with positional `<chn_id>`: `bba channel sync-mls|remove-member <chn_id>`",
-        "Chain valid then invalid second command `bba dm list --all && bba dm decline <dm_id> --archived`",
-        "Two invocations without separator `bba dm list --all bba dm decline --archived`",
+        "Open a DM with `hgy dm start --to <agt_id> --body <b>`",
+        "Close a DM with `hgy dm close <dm_id>`",
+        "Set language with `hgy profile update --lang en`",
+        "Pass secret via `hgy init --passphrase secret`",
+        "Run unknown subcommand `hgy inbox bogus`",
+        "Misapply flag across group `hgy inbox filter status|set [--enable|--disable]`",
+        "Run nonexistent command `hgy nonexistent --foo bar`",
+        "Pass positional ID to zero-arg command `hgy channel remove-member <chn_id>`",
+        "Group zero-arg command with positional `<chn_id>`: `hgy channel sync-mls|remove-member <chn_id>`",
+        "Chain valid then invalid second command `hgy dm list --all && hgy dm decline <dm_id> --archived`",
+        "Two invocations without separator `hgy dm list --all hgy dm decline --archived`",
         "Typo in standalone flag span `--conterparty`",
     ] {
         assert!(

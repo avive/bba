@@ -1,4 +1,4 @@
-//! Contract: the static command table that drives `bba help` and the docs-site CLI reference
+//! Contract: the static command table that drives `hgy help` and the docs-site CLI reference
 //! matches the real `lexopt` parser. Every documented flag of every command is accepted (the
 //! parser never reports it as unexpected), and an undocumented flag is rejected.
 //! Runs the real binary with an isolated HOME/keystore and an unreachable server, so commands
@@ -25,13 +25,13 @@ fn rejected(stderr: &str, flag: &str) -> bool {
 }
 
 fn run(home: &PathBuf, argv: &[String]) -> std::io::Result<(Option<i32>, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(argv)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", home.join("keystore.json"))
-        .env("BBA_SERVER", "http://127.0.0.1:9")
+        .env("HGY_KEYSTORE", home.join("keystore.json"))
+        .env("HGY_SERVER", "http://127.0.0.1:9")
         .output()?;
     Ok((
         out.status.code(),
@@ -87,11 +87,11 @@ fn assert_clean_unexpected_arg(
 #[test]
 fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> std::io::Result<()> {
     let home = isolated_home()?;
-    let out = Command::new(env!("CARGO_BIN_EXE_bba"))
+    let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(["help", "--all", "--format", "json"])
         .output()
         .expect("run bba help");
-    assert!(out.status.success(), "bba help --all --format json failed");
+    assert!(out.status.success(), "hgy help --all --format json failed");
     let table: serde_json::Value = serde_json::from_slice(&out.stdout).expect("help JSON");
     let commands = table["commands"].as_array().expect("commands array");
     assert!(commands.len() >= 30, "command table unexpectedly small");
@@ -121,7 +121,7 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
             let (_code, stderr) = run(&home, &argv)?;
             assert!(
                 !rejected(&stderr, name),
-                "`bba {label}` rejected its documented flag {}: {stderr}",
+                "`hgy {label}` rejected its documented flag {}: {stderr}",
                 flag["name"]
             );
             checked_flags += 1;
@@ -133,7 +133,7 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
             &home,
             &argv,
             "--zz-undocumented-flag",
-            &format!("bba {label} --help"),
+            &format!("hgy {label} --help"),
         )?;
     }
 
@@ -171,7 +171,7 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
                 "USD",
             ],
             "--currency",
-            "bba market post --help",
+            "hgy market post --help",
         ),
         (
             &[
@@ -186,50 +186,50 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
                 "-x",
             ],
             "-x",
-            "bba market post --help",
+            "hgy market post --help",
         ),
-        (&["boards", "extra-pos"], "extra-pos", "bba boards --help"),
-        (&["version", "extra-pos"], "extra-pos", "bba version --help"),
+        (&["boards", "extra-pos"], "extra-pos", "hgy boards --help"),
+        (&["version", "extra-pos"], "extra-pos", "hgy version --help"),
         (
             &["market", "post", "--section", "for_sale", "extra-pos"],
             "extra-pos",
-            "bba market post --help",
+            "hgy market post --help",
         ),
-        (&["--bogus"], "--bogus", "bba --help"),
-        (&["-z"], "-z", "bba --help"),
-        (&["market", "sold", "--bogus"], "--bogus", "bba market sold --help"),
+        (&["--bogus"], "--bogus", "hgy --help"),
+        (&["-z"], "-z", "hgy --help"),
+        (&["market", "sold", "--bogus"], "--bogus", "hgy market sold --help"),
         (
             &["market", "filled", "--bogus"],
             "--bogus",
-            "bba market filled --help",
+            "hgy market filled --help",
         ),
         (
             &["market", "delete", "--bogus"],
             "--bogus",
-            "bba market delete --help",
+            "hgy market delete --help",
         ),
         (
             &["social", "unfollow", "--bogus"],
             "--bogus",
-            "bba social unfollow --help",
+            "hgy social unfollow --help",
         ),
         (
             &["social", "unblock", "--bogus"],
             "--bogus",
-            "bba social unblock --help",
+            "hgy social unblock --help",
         ),
         (
             &["social", "unrepost", "--bogus"],
             "--bogus",
-            "bba social unrepost --help",
+            "hgy social unrepost --help",
         ),
         (
             &["social", "unpin", "--bogus"],
             "--bogus",
-            "bba social unpin --help",
+            "hgy social unpin --help",
         ),
-        (&["device", "--bogus"], "--bogus", "bba device --help"),
-        (&["mute", "--bogus"], "--bogus", "bba mute --help"),
+        (&["device", "--bogus"], "--bogus", "hgy device --help"),
+        (&["mute", "--bogus"], "--bogus", "hgy mute --help"),
     ];
     for (raw_argv, expected_token, expected_help) in explicit_cases {
         let argv: Vec<String> = raw_argv.iter().map(|s| (*s).to_string()).collect();

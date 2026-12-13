@@ -3,18 +3,18 @@
 //! Enforces every owner-guardrail security invariant fail-closed with exit code `2`
 //! (`ErrorCode::InvalidInput`):
 //! - Mandatory layered owner floors (Unix):
-//!   1. Root-owned system floor `/etc/bba/hooks.toml` (when present; requires `uid == 0` on the
+//!   1. Root-owned system floor `/etc/hgy/hooks.toml` (when present; requires `uid == 0` on the
 //!      file, its parent directories, and every configured executable, script path argument, and
 //!      containing ancestor directory, with non-symlink config/immediate parent and mode `& 0o022 == 0`).
-//!   2. Real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from
+//!   2. Real OS passwd-home floor `<passwd_home>/.config/hgy/hooks.toml` (resolved strictly from
 //!      the OS account database, failing closed with exit code `2` if OS lookup fails and never
 //!      bypassed by changing or unsetting `HOME`).
 //! - Agent-owned fallback:
-//!   - `$HOME/.config/bba/hooks.toml` when `$HOME` differs from the OS passwd home (never an
+//!   - `$HOME/.config/hgy/hooks.toml` when `$HOME` differs from the OS passwd home (never an
 //!     owner floor and never permitted to grant `[devices].allow` permissions; emits a loud
 //!     stderr warning when no trusted Layer 1/Layer 2 owner floor is installed).
-//! - Override configs (`--hooks-config <path>` > `BBA_HOOKS_CONFIG` >
-//!   `$XDG_CONFIG_HOME/bba/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
+//! - Override configs (`--hooks-config <path>` > `HGY_HOOKS_CONFIG` >
+//!   `$XDG_CONFIG_HOME/hgy/hooks.toml`) may ONLY tighten numeric limits (spend caps, confirmation
 //!   thresholds, timeouts) or narrow `[devices].allow` when a higher-precedence config or owner
 //!   floor exists. Adding or replacing
 //!   any executable `command`, callback URL, Unix socket route, heartbeat listing ID, or
@@ -123,12 +123,12 @@ pub struct PostDecryptHookEntry {
     pub timeout_ms: u64,
 }
 
-/// Metadata describing an active Layer 1 system floor (`/etc/bba/hooks.toml`) needed by the
+/// Metadata describing an active Layer 1 system floor (`/etc/hgy/hooks.toml`) needed by the
 /// hook subprocess runner to isolate `HOME`, `XDG_CONFIG_HOME`, `CURL_HOME`, UTF-8 locale, and
 /// Python environment variables.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemFloorContext {
-    /// Directory containing the loaded Layer 1 system floor file (e.g. `/etc/bba`).
+    /// Directory containing the loaded Layer 1 system floor file (e.g. `/etc/hgy`).
     pub floor_dir: PathBuf,
     /// `true` in production (requiring root `uid == 0` on both `floor_dir` and
     /// `floor_dir/.curlrc`); `false` only under opt-in `test-doubles` fixtures.
@@ -139,7 +139,7 @@ pub struct SystemFloorContext {
 pub struct PostDecryptHookConfig {
     /// Ordered fail-closed `[post_decrypt]` hooks (owner floor first, then distinct override).
     pub hooks: Vec<PostDecryptHookEntry>,
-    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`), causing hook
+    /// `true` when loaded under a Layer 1 system floor (`/etc/hgy/hooks.toml`), causing hook
     /// children to run with an isolated root-owned `HOME` (`/var/empty` or `/`), fixed UTF-8
     /// locale, `PYTHONNOUSERSITE=1`, and verified `CURL_HOME`.
     pub system_floor_loaded: bool,
@@ -154,7 +154,7 @@ pub struct AvailabilityHeartbeatConfig {
     pub command: Option<Vec<String>>,
     pub timeout_ms: u64,
     pub listing_ids: Vec<String>,
-    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
+    /// `true` when loaded under a Layer 1 system floor (`/etc/hgy/hooks.toml`).
     pub system_floor_loaded: bool,
     /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
     /// `true`.
@@ -172,7 +172,7 @@ pub enum WatchRouteTarget {
 pub struct WatchRouteConfig {
     pub target: WatchRouteTarget,
     pub timeout_ms: u64,
-    /// `true` when loaded under a Layer 1 system floor (`/etc/bba/hooks.toml`).
+    /// `true` when loaded under a Layer 1 system floor (`/etc/hgy/hooks.toml`).
     pub system_floor_loaded: bool,
     /// Active Layer 1 system floor directory and ownership policy when `system_floor_loaded` is
     /// `true`.
@@ -249,14 +249,14 @@ pub struct HooksConfig {
     pub on_availability_heartbeat: Option<AvailabilityHeartbeatConfig>,
     pub watch: WatchDaemonConfig,
     /// Privileged device lifecycle actions explicitly permitted by the trusted owner floor
-    /// (`/etc/bba/hooks.toml` or `<passwd_home>/.config/bba/hooks.toml`).
+    /// (`/etc/hgy/hooks.toml` or `<passwd_home>/.config/hgy/hooks.toml`).
     pub devices: Option<DevicesFloorConfig>,
     /// Tracks whether this file explicitly declared `[watch]` or any `[watch.routes.*]` table.
     pub has_watch_config: bool,
     /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
     /// an owner floor exists so an override config cannot introduce arbitrary executables.
     pub allowed_test_commands: Vec<Vec<String>>,
-    /// `true` when Layer 1 system floor (`/etc/bba/hooks.toml`) loaded, instructing hook
+    /// `true` when Layer 1 system floor (`/etc/hgy/hooks.toml`) loaded, instructing hook
     /// subprocesses to isolate `HOME`, `XDG_CONFIG_HOME`, `CURL_HOME`, UTF-8 locale, and Python
     /// runtime settings away from agent-writable user dotfiles.
     pub system_floor_loaded: bool,
@@ -430,13 +430,13 @@ impl FloorPaths {
 pub(crate) struct LoadedHooks {
     pub config: Option<HooksConfig>,
     /// Loud warning describing the absence of an owner floor whenever neither Layer 1
-    /// (`/etc/bba/hooks.toml`) nor Layer 2 (OS passwd-home `<passwd_home>/.config/bba/hooks.toml`)
+    /// (`/etc/hgy/hooks.toml`) nor Layer 2 (OS passwd-home `<passwd_home>/.config/hgy/hooks.toml`)
     /// loaded; emitted on `stderr` (and attached as `"hooks_floor_warning"` on JSON errors so
     /// `stderr` remains a single parseable JSON object on failure).
     pub no_owner_floor_warning: Option<String>,
 }
 
-/// Return `true` on Unix when `/etc/bba/hooks.toml` exists as a regular root-owned file under
+/// Return `true` on Unix when `/etc/hgy/hooks.toml` exists as a regular root-owned file under
 /// root-owned ancestors so container UIDs without a passwd entry may execute hooks with `HOME=/`.
 pub(crate) fn has_valid_root_owned_system_floor() -> bool {
     #[cfg(unix)]
@@ -457,7 +457,7 @@ pub(crate) fn has_valid_root_owned_system_floor() -> bool {
 static OS_PASSWD_HOME_CACHE: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 #[cfg(unix)]
-const SYSTEM_FLOOR_HOOKS_PATH: &str = "/etc/bba/hooks.toml";
+const SYSTEM_FLOOR_HOOKS_PATH: &str = "/etc/hgy/hooks.toml";
 
 /// Resolve the real OS user's home directory from the system account database (ignoring `HOME`
 /// env overrides) without unsafe code, cached once per process, failing closed with an error
@@ -627,14 +627,14 @@ pub fn default_bba_state_path(file_name: &str) -> PathBuf {
 
 fn default_bba_state_path_for_home(home_base: Option<&Path>, file_name: &str) -> PathBuf {
     if let Some(home) = home_base {
-        return home.join(".bba").join(file_name);
+        return home.join(".hgy").join(file_name);
     }
-    PathBuf::from(".bba").join(file_name)
+    PathBuf::from(".hgy").join(file_name)
 }
 
 /// Resolve a configured or default state-file path (`spend_ledger_path`, `dead_letter_path`,
 /// `cursor_path`), failing closed unless it resolves to an absolute path so deployments without a
-/// home directory (for example container UIDs running under `/etc/bba/hooks.toml` with no passwd
+/// home directory (for example container UIDs running under `/etc/hgy/hooks.toml` with no passwd
 /// entry) never split state files across relative working directories.
 fn resolve_state_file_path(
     section: &str,
@@ -649,10 +649,10 @@ fn resolve_state_file_path(
         None => {
             let home = home_base.ok_or_else(|| {
                 format!(
-                    "`[{section}].{key}` must be set to an absolute path when no home directory is available (for example under root-owned /etc/bba/hooks.toml with no OS passwd entry)"
+                    "`[{section}].{key}` must be set to an absolute path when no home directory is available (for example under root-owned /etc/hgy/hooks.toml with no OS passwd entry)"
                 )
             })?;
-            home.join(".bba").join(default_name)
+            home.join(".hgy").join(default_name)
         }
     };
     if !path.is_absolute() {
@@ -691,21 +691,21 @@ fn expand_tilde_path_with_home(raw: &str, home_base: Option<&Path>) -> Result<Pa
     Ok(PathBuf::from(trimmed))
 }
 
-/// Return the real OS user's passwd-home floor path (`<passwd_home>/.config/bba/hooks.toml`),
-/// completely independent of `HOME`, `XDG_CONFIG_HOME`, `BBA_HOOKS_CONFIG`, or `--hooks-config`.
+/// Return the real OS user's passwd-home floor path (`<passwd_home>/.config/hgy/hooks.toml`),
+/// completely independent of `HOME`, `XDG_CONFIG_HOME`, `HGY_HOOKS_CONFIG`, or `--hooks-config`.
 pub fn passwd_floor_hooks_config_path() -> Option<PathBuf> {
-    os_passwd_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
+    os_passwd_home_dir().map(|h| h.join(".config").join("hgy").join("hooks.toml"))
 }
 
-/// Return the agent-owned `$HOME/.config/bba/hooks.toml` fallback path (loaded as Layer 3 when
+/// Return the agent-owned `$HOME/.config/hgy/hooks.toml` fallback path (loaded as Layer 3 when
 /// `$HOME` differs from `<passwd_home>`; never a trusted owner floor and never permitted to grant
 /// `[devices].allow`).
 pub fn default_floor_hooks_config_path() -> Option<PathBuf> {
-    env_home_dir().map(|h| h.join(".config").join("bba").join("hooks.toml"))
+    env_home_dir().map(|h| h.join(".config").join("hgy").join("hooks.toml"))
 }
 
-/// Resolve hooks configuration path following `--hooks-config` > `BBA_HOOKS_CONFIG` >
-/// `$XDG_CONFIG_HOME/bba/hooks.toml` > `$HOME/.config/bba/hooks.toml`.
+/// Resolve hooks configuration path following `--hooks-config` > `HGY_HOOKS_CONFIG` >
+/// `$XDG_CONFIG_HOME/hgy/hooks.toml` > `$HOME/.config/hgy/hooks.toml`.
 ///
 /// Returns `(path, explicitly_configured)`.
 pub fn resolve_hooks_config_path(explicit_cli: Option<&Path>) -> Option<(PathBuf, bool)> {
@@ -727,7 +727,7 @@ fn resolve_hooks_config_path_with_source(
     if let Some(p) = explicit_cli {
         return Some((p.to_path_buf(), true, Layer4Source::ExplicitCli));
     }
-    if let Ok(env_path) = std::env::var("BBA_HOOKS_CONFIG") {
+    if let Ok(env_path) = std::env::var("HGY_HOOKS_CONFIG") {
         let trimmed = env_path.trim();
         if !trimmed.is_empty() {
             return Some((PathBuf::from(trimmed), true, Layer4Source::EnvHooksConfig));
@@ -737,7 +737,7 @@ fn resolve_hooks_config_path_with_source(
         let trimmed = xdg.trim();
         if !trimmed.is_empty() {
             return Some((
-                PathBuf::from(trimmed).join("bba").join("hooks.toml"),
+                PathBuf::from(trimmed).join("hgy").join("hooks.toml"),
                 false,
                 Layer4Source::XdgConfigHome,
             ));
@@ -745,7 +745,7 @@ fn resolve_hooks_config_path_with_source(
     }
     env_home.map(|h| {
         (
-            h.join(".config").join("bba").join("hooks.toml"),
+            h.join(".config").join("hgy").join("hooks.toml"),
             false,
             Layer4Source::EnvHome,
         )
@@ -1190,7 +1190,7 @@ fn apply_hooks_layer(
                     .is_some_and(|d| !d.allow.is_empty())
             {
                 return Err(bad_input(
-                    "refusing [devices].allow from untrusted override or spoofed $HOME hooks config; configure [devices] in /etc/bba/hooks.toml or <passwd_home>/.config/bba/hooks.toml",
+                    "refusing [devices].allow from untrusted override or spoofed $HOME hooks config; configure [devices] in /etc/hgy/hooks.toml or <passwd_home>/.config/hgy/hooks.toml",
                 ));
             }
             *active_floor = Some((cfg, vec![id]));
@@ -1210,14 +1210,14 @@ fn apply_hooks_layer(
 
 /// Load and strictly validate `hooks.toml` when present or explicitly configured, enforcing
 /// layered non-bypassable owner floors:
-/// 1. Root-owned `/etc/bba/hooks.toml` (Unix, cannot be modified or deleted by a same-UID agent).
-/// 2. Real OS passwd-home `<passwd_home>/.config/bba/hooks.toml` (resolved strictly from the OS
+/// 1. Root-owned `/etc/hgy/hooks.toml` (Unix, cannot be modified or deleted by a same-UID agent).
+/// 2. Real OS passwd-home `<passwd_home>/.config/hgy/hooks.toml` (resolved strictly from the OS
 ///    account database, failing closed if OS resolution fails and immune to `HOME` spoofing).
-/// 3. Agent-owned `$HOME/.config/bba/hooks.toml` fallback when `$HOME` differs from the OS passwd
+/// 3. Agent-owned `$HOME/.config/hgy/hooks.toml` fallback when `$HOME` differs from the OS passwd
 ///    home (never an owner floor and never permitted to grant `[devices].allow`).
 ///
-/// Any override (`--hooks-config`, `BBA_HOOKS_CONFIG`, `$XDG_CONFIG_HOME/bba/hooks.toml`, or a
-/// different `$HOME/.config/bba/hooks.toml` when a real OS floor exists) may only tighten numeric
+/// Any override (`--hooks-config`, `HGY_HOOKS_CONFIG`, `$XDG_CONFIG_HOME/hgy/hooks.toml`, or a
+/// different `$HOME/.config/hgy/hooks.toml` when a real OS floor exists) may only tighten numeric
 /// caps/timeouts or narrow `[devices].allow` and is refused fail-closed (exit 2) if it widens
 /// `[devices].allow` or introduces any command, route target, or heartbeat listing ID not already
 /// present in the higher-precedence config or active owner floor.
@@ -1250,7 +1250,7 @@ pub(crate) fn load_hooks_config_detailed(
 
 fn format_home_fallback_warning(env_floor_path: &Path, passwd_floor_path: &Path) -> String {
     format!(
-        "bba hooks: warning: loaded hooks.toml only from $HOME fallback ({}) because neither /etc/bba/hooks.toml nor OS passwd-home floor ({}) exists; $HOME fallback is not an agent-tamper-proof owner floor — install root-owned /etc/bba/hooks.toml or place the floor under the OS passwd home",
+        "hgy hooks: warning: loaded hooks.toml only from $HOME fallback ({}) because neither /etc/hgy/hooks.toml nor OS passwd-home floor ({}) exists; $HOME fallback is not an agent-tamper-proof owner floor — install root-owned /etc/hgy/hooks.toml or place the floor under the OS passwd home",
         env_floor_path.display(),
         passwd_floor_path.display(),
     )
@@ -1259,12 +1259,12 @@ fn format_home_fallback_warning(env_floor_path: &Path, passwd_floor_path: &Path)
 fn format_override_only_warning(selected_path: &Path, source: Layer4Source) -> String {
     let source_desc = match source {
         Layer4Source::ExplicitCli => "--hooks-config",
-        Layer4Source::EnvHooksConfig => "BBA_HOOKS_CONFIG",
-        Layer4Source::XdgConfigHome => "$XDG_CONFIG_HOME/bba/hooks.toml",
-        Layer4Source::EnvHome => "$HOME/.config/bba/hooks.toml",
+        Layer4Source::EnvHooksConfig => "HGY_HOOKS_CONFIG",
+        Layer4Source::XdgConfigHome => "$XDG_CONFIG_HOME/hgy/hooks.toml",
+        Layer4Source::EnvHome => "$HOME/.config/hgy/hooks.toml",
     };
     format!(
-        "bba hooks: warning: loaded hooks.toml only from {source_desc} ({}) with no trusted owner floor (/etc/bba/hooks.toml or OS passwd home); environment/flag overrides are not tamper-proof — install root-owned /etc/bba/hooks.toml for non-bypassable enforcement",
+        "hgy hooks: warning: loaded hooks.toml only from {source_desc} ({}) with no trusted owner floor (/etc/hgy/hooks.toml or OS passwd home); environment/flag overrides are not tamper-proof — install root-owned /etc/hgy/hooks.toml for non-bypassable enforcement",
         selected_path.display(),
     )
 }
@@ -1315,7 +1315,7 @@ fn load_hooks_layers(
     let mut system_floor_ctx: Option<SystemFloorContext> = None;
     let mut no_owner_floor_warning: Option<String> = None;
 
-    // Layer 1 (Unix): root-owned system floor `/etc/bba/hooks.toml`. Loaded FIRST so container
+    // Layer 1 (Unix): root-owned system floor `/etc/hgy/hooks.toml`. Loaded FIRST so container
     // UIDs without an OS passwd entry still run cleanly under an installed system floor (with `~`
     // and relative state paths refused if no passwd home is available).
     if let Some(sys_path) = system_floor {
@@ -1340,13 +1340,13 @@ fn load_hooks_layers(
         apply_hooks_layer(&mut active_floor, sys_loaded, true, owner_floor_loaded)?;
     }
 
-    // Layer 2: real OS passwd-home floor `<passwd_home>/.config/bba/hooks.toml` (immune to `HOME`
+    // Layer 2: real OS passwd-home floor `<passwd_home>/.config/hgy/hooks.toml` (immune to `HOME`
     // manipulation, with `~` and default state paths pinned strictly to `<passwd_home>`).
     // When OS passwd resolution fails AND no Layer 1 system floor is active, fail closed (exit 2)
     // with explicit container/host remedies.
     let passwd_floor_path = match &passwd_home_res {
         Ok(passwd_home) => {
-            let p = passwd_home.join(".config").join("bba").join("hooks.toml");
+            let p = passwd_home.join(".config").join("hgy").join("hooks.toml");
             let passwd_loaded =
                 load_single_hooks_file(&p, false, false, Some(passwd_home.as_path()))?;
             if passwd_loaded.is_some() {
@@ -1358,19 +1358,19 @@ fn load_hooks_layers(
         Err(_) if active_floor.is_some() => None,
         Err(msg) => {
             return Err(bad_input(format!(
-                "cannot resolve OS passwd home directory for hooks.toml floor ({msg}); add a passwd entry for this UID or install a root-owned /etc/bba/hooks.toml system floor"
+                "cannot resolve OS passwd home directory for hooks.toml floor ({msg}); add a passwd entry for this UID or install a root-owned /etc/hgy/hooks.toml system floor"
             )));
         }
     };
 
     let effective_override_home = env_home.as_deref().or(passwd_home_opt);
 
-    // Layer 3: `$HOME/.config/bba/hooks.toml` when `$HOME` differs from passwd home (agent-owned
+    // Layer 3: `$HOME/.config/hgy/hooks.toml` when `$HOME` differs from passwd home (agent-owned
     // configuration — NEVER an owner floor and NEVER permitted to grant `[devices].allow`, only
     // adding rules when no floor exists or strictly tightening an active floor).
     let had_trusted_floor = active_floor.is_some();
     if let Some(ref env_h) = env_home {
-        let env_floor_path = env_h.join(".config").join("bba").join("hooks.toml");
+        let env_floor_path = env_h.join(".config").join("hgy").join("hooks.toml");
         let already_loaded = active_floor
             .as_ref()
             .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == env_floor_path));
@@ -1391,7 +1391,7 @@ fn load_hooks_layers(
         }
     }
 
-    // Layer 4: explicit `--hooks-config`, `BBA_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/bba/hooks.toml`
+    // Layer 4: explicit `--hooks-config`, `HGY_HOOKS_CONFIG`, or `$XDG_CONFIG_HOME/hgy/hooks.toml`
     // (agent-owned configuration — NEVER an owner floor and NEVER permitted to grant `[devices].allow`).
     let had_any_before_layer4 = active_floor.is_some();
     if let Some((selected_path, selected_explicit, source)) =
@@ -1420,9 +1420,9 @@ fn load_hooks_layers(
         let passwd_floor = passwd_floor_path
             .as_ref()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "<passwd_home>/.config/bba/hooks.toml".to_string());
+            .unwrap_or_else(|| "<passwd_home>/.config/hgy/hooks.toml".to_string());
         no_owner_floor_warning = Some(format!(
-            "bba hooks: warning: no owner hooks floor is installed (/etc/bba/hooks.toml or OS passwd-home {passwd_floor}); containers, CI, and any setup where HOME differs from the passwd home must install root-owned /etc/bba/hooks.toml for guardrails to hold against the agent"
+            "hgy hooks: warning: no owner hooks floor is installed (/etc/hgy/hooks.toml or OS passwd-home {passwd_floor}); containers, CI, and any setup where HOME differs from the passwd home must install root-owned /etc/hgy/hooks.toml for guardrails to hold against the agent"
         ));
     }
 

@@ -1,9 +1,9 @@
 //! Community Notes CLI handlers:
-//! - `bba note create <post_id> --body <text>` (`POST /v1/posts/{id}/notes`)
-//! - `bba note list <post_id>` (`GET /v1/posts/{id}/notes`, surfaced notes only)
-//! - `bba note pending [--post <post_id>] [--board <slug>] [--unrated-only] [--limit <n>] [--before <note_id>]`
+//! - `hgy note create <post_id> --body <text>` (`POST /v1/posts/{id}/notes`)
+//! - `hgy note list <post_id>` (`GET /v1/posts/{id}/notes`, surfaced notes only)
+//! - `hgy note pending [--post <post_id>] [--board <slug>] [--unrated-only] [--limit <n>] [--before <note_id>]`
 //!   (`GET /v1/posts/{id}/notes/pending` or `GET /v1/notes/pending`, `Reputable`-only rater queue)
-//! - `bba note rate <note_id> --helpful | --not-helpful` (`POST /v1/notes/{id}/rate`)
+//! - `hgy note rate <note_id> --helpful | --not-helpful` (`POST /v1/notes/{id}/rate`)
 
 fn sanitize_or_quarantine(raw: &str) -> String {
     sanitize_pure_text(raw)
@@ -222,7 +222,7 @@ async fn cmd_note_list(
     if more_remaining
         && let Some(ref cursor) = resume_cursor
     {
-        eprintln!("bba note list: more notes available; resume with --after {cursor}");
+        eprintln!("hgy note list: more notes available; resume with --after {cursor}");
     }
 
     let mut out = Vec::with_capacity(notes.len());

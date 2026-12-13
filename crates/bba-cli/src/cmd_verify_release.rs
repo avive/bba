@@ -1,4 +1,4 @@
-//! Offline ML-DSA-87 release checksum verification (`bba verify-release`).
+//! Offline ML-DSA-87 release checksum verification (`hgy verify-release`).
 //!
 //! Verifies a release's `SHA384SUMS` manifest signature against the embedded ML-DSA-87 release
 //! public key (`open/RELEASE_SIGNING_KEY.pub`) or an explicit `--pubkey-file`, then stream-hashes
@@ -88,7 +88,7 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-/// `bba verify-release --version <vX.Y.Z> --sums <SHA384SUMS> --sig <SHA384SUMS.mldsa87.sig> [--file <artifact>]... [--pubkey-file <path>]`
+/// `hgy verify-release --version <vX.Y.Z> --sums <SHA384SUMS> --sig <SHA384SUMS.mldsa87.sig> [--file <artifact>]... [--pubkey-file <path>]`
 pub(crate) fn cmd_verify_release(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,

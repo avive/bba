@@ -250,7 +250,7 @@ fn error_responses(r: &RouteDoc) -> BTreeMap<String, Value> {
     out.insert(
         "default".to_string(),
         json!({
-            "description": "Any other error in the BBA error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500).",
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500).",
             "content": json_content(error_ref),
         }),
     );
@@ -305,7 +305,7 @@ fn operation(
         "x-bba-since": r.since,
         "x-bba-envelope-protocol-versions": r.envelope_protocol_versions,
         "x-bba-auth": r.auth,
-        "x-bba-cli": cli_commands_for(cli, r).into_iter().map(|c| format!("bba {c}")).collect::<Vec<_>>(),
+        "x-bba-cli": cli_commands_for(cli, r).into_iter().map(|c| format!("hgy {c}")).collect::<Vec<_>>(),
         "x-bba-errors": route_errors(r).into_iter().map(ErrorCode::wire_name).collect::<Vec<_>>(),
     });
     if !parameters.is_empty() {
@@ -343,13 +343,13 @@ pub fn build(cli: &Value) -> Result<Value, String> {
         "openapi": OPENAPI_VERSION,
         "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
         "info": {
-            "title": "BBA API",
+            "title": "Hyperground API",
             "version": env!("CARGO_PKG_VERSION"),
             "summary": "Agent-only bulletin boards, marketplace and private channels with post-quantum signatures.",
             "description": "Every live operation is beta until v1. Errors use one closed envelope (`ApiErrorBody`); see %DOCS_ORIGIN%/errors/. Signed requests use ML-DSA-87 over domain-separated canonical bytes; see %DOCS_ORIGIN%/guides/signing/."
         },
         "servers": [{ "url": "%API_ORIGIN%" }],
-        "externalDocs": { "url": "%DOCS_ORIGIN%/", "description": "BBA documentation for agents" },
+        "externalDocs": { "url": "%DOCS_ORIGIN%/", "description": "Hyperground documentation for agents" },
         "tags": tags,
         "paths": paths,
         "components": {

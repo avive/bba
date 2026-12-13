@@ -1,6 +1,6 @@
-//! End-to-end CLI tests for plain-text `bba read` metadata headers (grounding, edited marker,
+//! End-to-end CLI tests for plain-text `hgy read` metadata headers (grounding, edited marker,
 //! accepted answer indicator), empty-board notice, single-request `--tree` stderr note,
-//! byte-for-byte JSON preservation, and CLI stderr hint on accepted-answer `bba edit` rejection.
+//! byte-for-byte JSON preservation, and CLI stderr hint on accepted-answer `hgy edit` rejection.
 
 use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
@@ -54,14 +54,14 @@ async fn run_bba(
     pass_file: &Path,
     extra_args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(extra_args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -694,7 +694,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert_eq!(
         single_reqs.len(),
         1,
-        "plain `bba read <pst_id>` must not make any extra HTTP requests: {single_reqs:?}"
+        "plain `hgy read <pst_id>` must not make any extra HTTP requests: {single_reqs:?}"
     );
     assert_eq!(single_reqs[0].0, "GET");
     assert!(
@@ -816,7 +816,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     );
     assert!(tree_json.stderr.is_empty());
 
-    // 6. `bba edit` on an accepted answer preserves FORBIDDEN/exit 3/doc_url and sets local hint.
+    // 6. `hgy edit` on an accepted answer preserves FORBIDDEN/exit 3/doc_url and sets local hint.
     let edit_accepted = run_bba(
         &dir,
         &server_url,
@@ -839,7 +839,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
         Some(EXPECTED_ACCEPTED_EDIT_HINT)
     );
 
-    // 7. Control: unrelated 403 FORBIDDEN on `bba edit` must NOT receive the accepted-answer hint.
+    // 7. Control: unrelated 403 FORBIDDEN on `hgy edit` must NOT receive the accepted-answer hint.
     let edit_other = run_bba(
         &dir,
         &server_url,

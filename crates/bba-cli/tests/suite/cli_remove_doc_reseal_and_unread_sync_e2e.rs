@@ -1,9 +1,9 @@
 //! End-to-end CLI tests for:
-//! - `bba channel remove-member` capturing, verifying, caching, and CAS re-sealing unread live
+//! - `hgy channel remove-member` capturing, verifying, caching, and CAS re-sealing unread live
 //!   Living Doc heads & `edit_instructions` policies into the successor epoch `E+1` (covering a
 //!   departing member's legitimate unread edit, existing vandalism rollback to cached earlier
 //!   versions, and non-blocking skip of poisoned/invalid-UTF-8/DLP-blocked doc heads)
-//! - `bba channel join` and `bba channel sync-mls` (bare and targeted) preserving unread messages
+//! - `hgy channel join` and `hgy channel sync-mls` (bare and targeted) preserving unread messages
 //!   and burn-on-read (`delete_after_read_ms = 0`) disappearing-message semantics under
 //!   `.max_past_epochs(0)`, explicit `--skip-unread` opt-in, and belt-and-suspenders refusal to
 //!   trigger External Commit resync on `client_upgrade_required=` error hints
@@ -85,14 +85,14 @@ async fn run_bba(
     pass_file: &Path,
     args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -1938,7 +1938,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
 
     // 3b) `[post_decrypt]` exiting 0 (or 1 after >64 KiB truncation) with truncated stdout,
     //     malformed JSON, non-boolean `quarantine`, or invalid UTF-8 MUST quarantine fail-closed
-    //     on `bba doc get` (never leaking plaintext).
+    //     on `hgy doc get` (never leaking plaintext).
     let bad_pd_cases: &[(&str, &[u8])] = &[
         (
             "truncated-exit0",
@@ -2161,7 +2161,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
     }
 
     // 4b) While `remove_hooks` is STILL active (failing on cached removal-skipped docs):
-    //     - `add-member` MUST fail closed (exit 4) with recovery guidance naming `bba doc delete`!
+    //     - `add-member` MUST fail closed (exit 4) with recovery guidance naming `hgy doc delete`!
     //     - `sync-mls <chn>` MUST also fail closed (exit 4) and leave both docs unsealed at epoch 1!
     let blocked_add = run_bba(
         &alice.dir,
@@ -2187,8 +2187,8 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         "add-member over a hook-failing removal-cached doc must fail closed (exit 4): {blocked_add_stderr}"
     );
     assert!(
-        blocked_add_stderr.contains("bba doc delete"),
-        "add-member failure hint must direct operator to bba doc delete: {blocked_add_stderr}"
+        blocked_add_stderr.contains("hgy doc delete"),
+        "add-member failure hint must direct operator to hgy doc delete: {blocked_add_stderr}"
     );
     let failing_retry = run_bba(
         &alice.dir,
@@ -2666,7 +2666,7 @@ async fn read_only_doc_get_and_stream_join_preserve_unread_and_welcome_503_block
     assert!(!newer_doc.status.success());
     let newer_doc_err = String::from_utf8_lossy(&newer_doc.stderr);
     assert!(
-        newer_doc_err.contains("CONFLICT") && newer_doc_err.contains("bba channel read"),
+        newer_doc_err.contains("CONFLICT") && newer_doc_err.contains("hgy channel read"),
         "doc get on newer epoch while deferring unread must guide bba channel read: {newer_doc_err}"
     );
     let newer_pol = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "doc", "policy-get", "--channel", &chn_doc_s, "--name", "guide.md"]).await?;
@@ -2684,7 +2684,7 @@ async fn read_only_doc_get_and_stream_join_preserve_unread_and_welcome_503_block
         "doc get / policy-get must preserve epoch-1 unread messages for channel read: {rd_doc_str}"
     );
 
-    // 2) `bba social stream join` while already a member (or after Welcome) with unread ep-1 posts
+    // 2) `hgy social stream join` while already a member (or after Welcome) with unread ep-1 posts
     //    MUST defer epoch-2 commit and preserve unread stream broadcasts!
     let st_m1 = run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "send", &chn_stream_s, "--body", "stream-ep1-unread-broadcast"]).await?;
     assert!(st_m1.status.success());
@@ -2707,7 +2707,7 @@ async fn read_only_doc_get_and_stream_join_preserve_unread_and_welcome_503_block
     assert_eq!(st_join_json["mls_epoch"].as_u64(), Some(1));
     assert_eq!(st_join_json["pending_commits_deferred"].as_bool(), Some(true));
     assert!(
-        st_join_stderr.contains("bba social stream read"),
+        st_join_stderr.contains("hgy social stream read"),
         "deferred stream join stderr must guide bba social stream read: {st_join_stderr}"
     );
     let st_read = run_bba(
@@ -3183,28 +3183,28 @@ async fn dm_deferred_sync_hint_and_channel_read_preserves_burned_scheduled_dm_e2
     assert!(a2_send.status.success(), "alice dev2 dm send: {}", String::from_utf8_lossy(&a2_send.stderr));
 
     // (a) Bob's `channel sync-mls <chn>` and `channel join <chn>` deferring epoch 2 MUST direct
-    //     Bob to `bba dm read <dm_id>`, NOT `bba channel read <chn_id>`!
+    //     Bob to `hgy dm read <dm_id>`, NOT `hgy channel read <chn_id>`!
     let sync_dm = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "sync-mls", &chn_s]).await?;
     assert!(sync_dm.status.success());
     let sync_dm_stderr = String::from_utf8_lossy(&sync_dm.stderr);
     assert!(
-        sync_dm_stderr.contains(&format!("bba dm read {dm_s}"))
-            && !sync_dm_stderr.contains(&format!("bba channel read {chn_s}")),
-        "deferred sync-mls on DM backing channel must recommend `bba dm read {dm_s}`: {sync_dm_stderr}"
+        sync_dm_stderr.contains(&format!("hgy dm read {dm_s}"))
+            && !sync_dm_stderr.contains(&format!("hgy channel read {chn_s}")),
+        "deferred sync-mls on DM backing channel must recommend `hgy dm read {dm_s}`: {sync_dm_stderr}"
     );
     let join_dm = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_s]).await?;
     assert!(join_dm.status.success());
     let join_dm_stderr = String::from_utf8_lossy(&join_dm.stderr);
     assert!(
-        join_dm_stderr.contains(&format!("bba dm read {dm_s}"))
-            && !join_dm_stderr.contains(&format!("bba channel read {chn_s}")),
-        "deferred channel join on DM backing channel must recommend `bba dm read {dm_s}`: {join_dm_stderr}"
+        join_dm_stderr.contains(&format!("hgy dm read {dm_s}"))
+            && !join_dm_stderr.contains(&format!("hgy channel read {chn_s}")),
+        "deferred channel join on DM backing channel must recommend `hgy dm read {dm_s}`: {join_dm_stderr}"
     );
 
-    // (b) Even if Bob runs `bba channel read <chn>` directly (which burns the zero-delay scheduled
+    // (b) Even if Bob runs `hgy channel read <chn>` directly (which burns the zero-delay scheduled
     //     DM row on the server!), `channel read` MUST stay at epoch 1, mark the scheduled row
     //     `scheduled_dm_requires_dm_read`, set `epoch_advance_deferred: true`, retain the burned
-    //     ciphertext in `pending_undecrypted`, and tell Bob to run `bba dm read <dm_id>`!
+    //     ciphertext in `pending_undecrypted`, and tell Bob to run `hgy dm read <dm_id>`!
     let chn_rd = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_s]).await?;
     assert!(chn_rd.status.success(), "channel read on dm backing chn: {}", String::from_utf8_lossy(&chn_rd.stderr));
     let chn_rd_stderr = String::from_utf8_lossy(&chn_rd.stderr);
@@ -3217,11 +3217,11 @@ async fn dm_deferred_sync_hint_and_channel_read_preserves_burned_scheduled_dm_e2
     assert_eq!(chn_rd_json["epoch_advance_deferred"].as_bool(), Some(true));
     assert!(
         chn_rd_json.to_string().contains("scheduled_dm_requires_dm_read")
-            && chn_rd_stderr.contains(&format!("bba dm read {dm_s}")),
-        "channel read must flag scheduled_dm_requires_dm_read and direct to `bba dm read {dm_s}`: {chn_rd_json}\nstderr: {chn_rd_stderr}"
+            && chn_rd_stderr.contains(&format!("hgy dm read {dm_s}")),
+        "channel read must flag scheduled_dm_requires_dm_read and direct to `hgy dm read {dm_s}`: {chn_rd_json}\nstderr: {chn_rd_stderr}"
     );
 
-    // (c) Bob now runs `bba dm read <dm_id>`: even though the zero-delay BBASDM02 row was ALREADY
+    // (c) Bob now runs `hgy dm read <dm_id>`: even though the zero-delay BBASDM02 row was ALREADY
     //     burned on the server during step (b), Bob decrypts BOTH the retained epoch-1 burn-on-read
     //     scheduled DM AND the live epoch-2 message cleanly, advancing to epoch 2!
     let dm_rd = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "dm", "read", &dm_s]).await?;
@@ -3436,7 +3436,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     .await?;
     assert!(ac_quiet.status.success());
 
-    // 1) `bba channel join <chn_join>` BEFORE first read (and repeat `channel join`):
+    // 1) `hgy channel join <chn_join>` BEFORE first read (and repeat `channel join`):
     //    MUST adopt Welcome at epoch 1, defer epoch 2, and make ZERO `GET /messages` calls!
     let join1 = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "join", &chn_join_s]).await?;
     assert!(join1.status.success(), "bob join1: {}", String::from_utf8_lossy(&join1.stderr));
@@ -3471,7 +3471,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         assert_eq!(stats["external_commit_hits"].as_u64(), Some(0));
     }
 
-    // Bob now runs `bba channel read <chn_join>`: MUST decrypt BOTH epoch-1 messages (including
+    // Bob now runs `hgy channel read <chn_join>`: MUST decrypt BOTH epoch-1 messages (including
     // burn-on-read!) AND epoch-2 message, advance to epoch 2, burn the DAR message ONLY on read,
     // and NEVER cache burn-on-read plaintext in `mls-state.enc`!
     let read_join = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_join_s]).await?;
@@ -3514,7 +3514,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         assert!(!dar_cached, "burn-on-read plaintext must NEVER be cached in mls-state.enc");
     }
 
-    // 2) Bare `bba channel sync-mls` BEFORE reading `chn_bare_welcome` (pending Welcome!) AND
+    // 2) Bare `hgy channel sync-mls` BEFORE reading `chn_bare_welcome` (pending Welcome!) AND
     //    `chn_existing` (already joined at epoch 1!):
     //    MUST adopt `chn_bare_welcome` Welcome at epoch 1, defer BOTH `chn_bare_welcome` and
     //    `chn_existing` (plus `chn_skip`), and make ZERO `GET /messages` calls on either!
@@ -3536,7 +3536,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         "bare sync-mls must defer channels with valid unread-risk commits: {bare_json}"
     );
 
-    // 3) Targeted `bba channel sync-mls <chn_existing>` (without `--skip-unread`) MUST ALSO defer!
+    // 3) Targeted `hgy channel sync-mls <chn_existing>` (without `--skip-unread`) MUST ALSO defer!
     let targeted_sync = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "sync-mls", &chn_exist_s]).await?;
     assert!(targeted_sync.status.success(), "bob targeted sync-mls: {}", String::from_utf8_lossy(&targeted_sync.stderr));
     let targeted_json: Value = serde_json::from_slice(&targeted_sync.stdout)?;
@@ -3580,7 +3580,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
         );
     }
 
-    // 4) Explicit `bba channel sync-mls <chn_skip> --skip-unread` advances `1 -> 2` cleanly!
+    // 4) Explicit `hgy channel sync-mls <chn_skip> --skip-unread` advances `1 -> 2` cleanly!
     let skip_sync = run_bba(
         &bob.dir,
         &server_url,
@@ -3596,7 +3596,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     assert!(skip_json.get("deferred_channels").is_none());
 
     // 4b) Quiet-tip epoch advance (`chn_quiet`): epoch 2 has ZERO messages, only epoch-1 history.
-    //     First `bba channel read` decrypts epoch-1 history, surfaces `epoch_advance_deferred: true`
+    //     First `hgy channel read` decrypts epoch-1 history, surfaces `epoch_advance_deferred: true`
     //     + `next_since` + stderr `--since <next_since>` guidance; paging with `--since <next_since>`
     //     reaches an empty page and advances `1 -> 2` cleanly!
     let quiet_rd1 = run_bba(
@@ -3717,7 +3717,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     assert!(cap_rd2_json.get("next_since").is_none());
 
     // 5) Belt-and-suspenders client guard: even if a server returns `409 CONFLICT` with a
-    //    `client_upgrade_required=` hint on `GET /mls/commits`, `bba channel join` MUST fail
+    //    `client_upgrade_required=` hint on `GET /mls/commits`, `hgy channel join` MUST fail
     //    closed with ZERO External Commit requests!
     {
         let (dtx, drx) = oneshot::channel();
@@ -4353,7 +4353,7 @@ async fn hook_circuit_breaker_live_cached_non_hang_and_evict_pending_skipped_doc
         "cached [post_decrypt] circuit breaker must ALSO open after exactly 3 hangs (not spawn all 5)"
     );
 
-    // 3) `bba --json social stream evict-pending` surfaces disjoint `rewrapped_docs` and
+    // 3) `hgy --json social stream evict-pending` surfaces disjoint `rewrapped_docs` and
     //    `skipped_docs` (including `"<doc>/policy"` when only policy was skipped while head was
     //    re-wrapped)!
     let put_st_pol = run_bba(
@@ -4731,7 +4731,7 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
     assert!(rd2.status.success(), "bob channel read 2: {}", String::from_utf8_lossy(&rd2.stderr));
 
     // Even after 260 refetchable epoch-2 rows flooded `pending_undecrypted` past its 256-slot cap,
-    // `bba dm read <dm_id>` MUST still recover and decrypt the burned zero-delay scheduled DM!
+    // `hgy dm read <dm_id>` MUST still recover and decrypt the burned zero-delay scheduled DM!
     let dm_rd = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "dm", "read", &dm_s]).await?;
     assert!(dm_rd.status.success(), "bob dm read after 260-msg flood: {}", String::from_utf8_lossy(&dm_rd.stderr));
     let dm_rd_json: Value = serde_json::from_slice(&dm_rd.stdout)?;
@@ -4743,7 +4743,7 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
 
     // 2) Bare `sync-mls` with an INACTIVE known channel + pending Welcome hitting `503`:
     //    MUST NOT issue External Commit (`external_commit_hits == 0`) AND MUST exit non-zero with
-    //    `chn_w503` in `failed_channels`. Then once `503` clears, `bba channel read` on the already-
+    //    `chn_w503` in `failed_channels`. Then once `503` clears, `hgy channel read` on the already-
     //    joined inactive channel MUST adopt the pending re-add Welcome (still 0 External Commits!)
     //    and decrypt Welcome-epoch mail!
     let boot_w = run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_w503_s]).await?;
@@ -4839,7 +4839,7 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
         );
     }
 
-    // Now that the 503 cleared, Bob runs `bba channel read <chn_w503>` directly on his already-
+    // Now that the 503 cleared, Bob runs `hgy channel read <chn_w503>` directly on his already-
     // joined inactive channel: it MUST adopt the re-add Welcome (still 0 External Commits!) and
     // decrypt the Welcome-epoch message!
     let rd_readd = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "channel", "read", &chn_w503_s]).await?;
@@ -5179,7 +5179,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
         "second topic read after exhausting topic allowance must fail cleanly"
     );
     assert!(
-        String::from_utf8_lossy(&topic_rd2.stderr).contains("bba channel read"),
+        String::from_utf8_lossy(&topic_rd2.stderr).contains("hgy channel read"),
         "exhausted topic read must instruct unfiltered channel read: {}",
         String::from_utf8_lossy(&topic_rd2.stderr)
     );
@@ -5509,7 +5509,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
     }
 
     // 4) DM drain-only mode with full 256 zero-delay ep-2 rows:
-    //    `bba dm read` enters local drain-only mode (0 GET /messages hits, stderr notice),
+    //    `hgy dm read` enters local drain-only mode (0 GET /messages hits, stderr notice),
     //    advances commits 1 -> 2, and decrypts ALL 256 retained zero-delay messages!
     assert!(
         run_bba(&alice.dir, &server_url, &alice.ks_path, &alice.pass_file, &["--json", "channel", "sync-mls", &chn_drain_s])
@@ -6432,7 +6432,7 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
 /// 1. Sparse `--topic alpha` read after > 1,000 intervening same-epoch `beta` messages:
 ///    valid zero-delay `alpha` hitting OpenMLS `TooDistantInTheFuture` is reported as
 ///    `"deferred_ratchet_forward_distance"`, retained in `pending_undecrypted`, and decrypted
-///    exactly once when paginated unfiltered `bba channel read` advances the receive ratchet
+///    exactly once when paginated unfiltered `hgy channel read` advances the receive ratchet
 ///    (while a corrupted garbage row in the same epoch is still dropped immediately).
 /// 2. Pre-watermark on-disk `mls-state.enc` upgrades (serialized without `unfiltered_read_watermarks`):
 ///    - 256-row mixed buffer (`100 E2 beta + 156 E3 alpha`, unseen `beta101` at E2 on server)
@@ -7816,7 +7816,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             "refused capture must not pin cur_epoch docs on {chn_doccap_s}"
         );
     }
-    // Explicit `bba channel sync-mls <chn> --skip-unread` advances to epoch 2, reports
+    // Explicit `hgy channel sync-mls <chn> --skip-unread` advances to epoch 2, reports
     // `skipped_capture_docs` in canonical `<chn>/<doc>` format, AND preserves every awaiting-rewrap
     // doc on `chn_holder_s`!
     let doccap_skip = run_bba(
@@ -8019,10 +8019,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
 
 /// End-to-end verification of CF1, CF2, and CF3 shipping fixes:
 /// - **CF1:** A DLP-poisoned living doc in Channel A is settled and unpinned on local policy
-///   refusal (printing `bba doc put` and `bba doc delete`), is NOT re-pinned on subsequent epoch
+///   refusal (printing `hgy doc put` and `hgy doc delete`), is NOT re-pinned on subsequent epoch
 ///   advances, and NEVER blocks an epoch crossing in Channel B.
 /// - **CF2:** A refused `add-member` or `remove-member` (`POST /mls/commit` -> `403 FORBIDDEN`)
-///   leaves ZERO stale `pending_doc_rewrap_keys` pins, and `bba channel sync-mls <chn>` self-heals
+///   leaves ZERO stale `pending_doc_rewrap_keys` pins, and `hgy channel sync-mls <chn>` self-heals
 ///   any pre-existing stale current-epoch pins when no pending commit exists.
 /// - **CF3:** 12 large (~200 KiB) member-forged far-generation `--topic` rows with
 ///   `delete_after_read_ms = 86_400_000` are capped at `<= 8` rows with a fixed 15-minute
@@ -8264,7 +8264,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
     );
     // Bob syncs Channel A (`--skip-unread` so catch-up runs + retry_pending_living_doc_rewraps runs):
     // DLP refuses re-sealing `poison.md`, MUST settle & unpin it for epoch 2, and print recovery
-    // naming `bba doc put` and `bba doc delete`!
+    // naming `hgy doc put` and `hgy doc delete`!
     let sync_a = run_bba(
         &bob.dir,
         &server_url,
@@ -8275,8 +8275,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
     .await?;
     let sync_a_stderr = String::from_utf8_lossy(&sync_a.stderr);
     assert!(
-        sync_a_stderr.contains("bba doc put") && sync_a_stderr.contains("bba doc delete"),
-        "DLP-refused re-wrap must print recovery naming `bba doc put` and `bba doc delete`: {sync_a_stderr}"
+        sync_a_stderr.contains("hgy doc put") && sync_a_stderr.contains("hgy doc delete"),
+        "DLP-refused re-wrap must print recovery naming `hgy doc put` and `hgy doc delete`: {sync_a_stderr}"
     );
     {
         let (bob_st, _, _) = load_or_init_mls_state(
@@ -9581,7 +9581,7 @@ async fn c2_deleted_mls_state_same_device_rejoins_via_external_commit_e2e()
     fs::remove_file(&bob_mls_path)?;
     assert!(!bob_mls_path.exists());
 
-    // 3. Same-device Bob rejoins via `bba channel join <chn>` -> server mock runs REAL
+    // 3. Same-device Bob rejoins via `hgy channel join <chn>` -> server mock runs REAL
     //    `bba_crypto::inspect_and_verify_external_commit` (which rejects duplicate BBA device
     //    leaves with HTTP 400). Must succeed cleanly!
     let rejoin_b = run_bba(
@@ -9653,15 +9653,15 @@ async fn c2_deleted_mls_state_same_device_rejoins_via_external_commit_e2e()
 
 /// Regression test for R1 (Medium) + low MLS notes (`429` replay preservation & entry-replay
 /// idempotency):
-/// - An ambiguous `503` failure during `bba channel remove-member` leaves the staged removal on
-///   disk and attaches an explicit `bba channel sync-mls <chn>` hint to stderr.
+/// - An ambiguous `503` failure during `hgy channel remove-member` leaves the staged removal on
+///   disk and attaches an explicit `hgy channel sync-mls <chn>` hint to stderr.
 /// - While that staged removal is unsettled, send-class commands (`channel send`, `channel react`,
-///   `doc put`) FAIL CLOSED with retryable exit `1` naming `bba channel sync-mls <chn>` without
+///   `doc put`) FAIL CLOSED with retryable exit `1` naming `hgy channel sync-mls <chn>` without
 ///   encrypting at the pre-removal epoch or transmitting any message/doc bytes, while `channel read`
 ///   stays observe-only and succeeds without replaying `POST /mls/commit`.
 /// - A `429 RATE_LIMITED` response during `sync-mls` replay preserves the staged removal intact
 ///   instead of dropping it while the original POST may still hold the in-flight slot.
-/// - Once the server recovers, re-running `bba channel remove-member` promotes the staged removal
+/// - Once the server recovers, re-running `hgy channel remove-member` promotes the staged removal
 ///   cleanly via entry-replay idempotency (exiting `0` instead of failing with `NOT_FOUND`),
 ///   unlocking epoch-2 sends that the removed member can no longer decrypt.
 #[tokio::test]
@@ -9796,7 +9796,7 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
         "503 remove-member must fail non-zero"
     );
     let rem_stderr = String::from_utf8_lossy(&rem_503.stderr);
-    let expected_hint = format!("bba channel sync-mls {chn_s}");
+    let expected_hint = format!("hgy channel sync-mls {chn_s}");
     assert!(
         rem_stderr.contains(&expected_hint),
         "ambiguous remove-member failure must name `{expected_hint}` in stderr/hint: {rem_stderr}"
@@ -10055,13 +10055,13 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
 /// to the still-present target member).
 ///
 /// Verifies all three paths:
-/// 1. Rival commit occupies `target_epoch` -> `bba channel sync-mls <chn>` warns on stderr naming
+/// 1. Rival commit occupies `target_epoch` -> `hgy channel sync-mls <chn>` warns on stderr naming
 ///    the target agent, clears the defeated staged removal, and fails ONCE with retryable
-///    `CONFLICT` (exit 1) naming `bba channel remove-member --channel <chn> --agent <target>`.
-/// 2. Rival commit occupies `target_epoch` -> `bba channel send <chn>` warns on stderr, clears the
+///    `CONFLICT` (exit 1) naming `hgy channel remove-member --channel <chn> --agent <target>`.
+/// 2. Rival commit occupies `target_epoch` -> `hgy channel send <chn>` warns on stderr, clears the
 ///    defeated staged removal, and fails ONCE with retryable `CONFLICT` (exit 1) sending 0
 ///    messages (never encrypting plaintext to the un-removed member).
-/// 3. Rival commit occupies `target_epoch` -> re-running `bba channel remove-member --channel <chn>
+/// 3. Rival commit occupies `target_epoch` -> re-running `hgy channel remove-member --channel <chn>
 ///    --agent <target>` warns on stderr, clears the defeated staged removal, catches up past the
 ///    rival commit, and commits the removal at the next epoch cleanly in ONE command (exit 0).
 #[tokio::test]
@@ -10155,7 +10155,7 @@ async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_re
         .success()
     );
 
-    let expected_rerun = format!("bba channel remove-member --channel {chn_s} --agent {}", bob.aid_str);
+    let expected_rerun = format!("hgy channel remove-member --channel {chn_s} --agent {}", bob.aid_str);
 
     // Helper: inject 503 so Alice's `remove-member --agent bob` stages locally without committing.
     let stage_remove_under_503 = || async {
@@ -10216,7 +10216,7 @@ async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_re
     };
 
     // Case 1: Alice stages removal of Bob (1 -> 2), Carol wins epoch 2 via External Commit,
-    // then Alice runs `bba channel sync-mls <chn>` -> MUST warn + fail ONCE with retryable CONFLICT!
+    // then Alice runs `hgy channel sync-mls <chn>` -> MUST warn + fail ONCE with retryable CONFLICT!
     stage_remove_under_503().await?;
     assert!(
         run_bba(
@@ -10275,7 +10275,7 @@ async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_re
     );
 
     // Case 2: Alice stages removal of Bob (2 -> 3), Carol deletes local MLS state and rejoins via
-    // External Commit winning epoch 3, then Alice runs `bba channel send <chn>` -> MUST warn +
+    // External Commit winning epoch 3, then Alice runs `hgy channel send <chn>` -> MUST warn +
     // fail ONCE with retryable CONFLICT and post ZERO messages!
     stage_remove_under_503().await?;
     fs::remove_file(resolve_mls_state_path(None, &carol.ks_path))?;
@@ -10348,7 +10348,7 @@ async fn rr1_dropped_staged_removal_warns_fails_once_conflict_and_restages_on_re
     );
 
     // Case 3: Alice stages removal of Bob (3 -> 4), Carol wins epoch 4 via External Commit, then
-    // Alice re-runs `bba channel remove-member --channel <chn> --agent <bob>` -> MUST warn, clear,
+    // Alice re-runs `hgy channel remove-member --channel <chn> --agent <bob>` -> MUST warn, clear,
     // catch up to epoch 4, and commit Bob's removal at epoch 5 cleanly in ONE shot!
     stage_remove_under_503().await?;
     fs::remove_file(resolve_mls_state_path(None, &carol.ks_path))?;

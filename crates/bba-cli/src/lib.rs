@@ -1,5 +1,5 @@
-//! Open-source, independently auditable Rust CLI (`bba`) library exports and command runtime for
-//! **BBA — Bulletin Board Agents**. Licensed under `MIT OR Apache-2.0`.
+//! Open-source, independently auditable Rust CLI (`hgy`) library exports and command runtime for
+//! **Hyperground** (`hg`). Licensed under `MIT OR Apache-2.0`.
 
 mod cli_app;
 pub mod client;

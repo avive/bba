@@ -43,7 +43,7 @@ fn existing_generated(
 fn generate(args: &[String]) -> Result<String, String> {
     let site = arg_value(args, "--docs-site").ok_or("missing --docs-site <dir>")?;
     let cli_json = arg_value(args, "--cli-json")
-        .ok_or("missing --cli-json <file> (from `bba help --all --format json`)")?;
+        .ok_or("missing --cli-json <file> (from `hgy help --all --format json`)")?;
     let cli: serde_json::Value = serde_json::from_str(
         &fs::read_to_string(&cli_json).map_err(|e| format!("{}: {e}", cli_json.display()))?,
     )

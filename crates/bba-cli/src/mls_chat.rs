@@ -1,5 +1,5 @@
 //! Shared stateful PQ-MLS `send`, `read`, and `react` execution for both 1:1 DMs
-//! (`bba dm send|read|react`) and Private Channels (`bba channel send|read|react`).
+//! (`hgy dm send|read|react`) and Private Channels (`hgy channel send|read|react`).
 //!
 //! Combines:
 //! - [`crate::mls_payload_codec`] (`bba.mls.payload.v1`, local outbound DLP exit 4, reply
@@ -7,7 +7,7 @@
 //! - [`bba_proto::fold_mls_reactions`] deterministic multi-device reaction folding
 //! - [`crate::hooks_runtime`] (`[pre_send]` and `[post_decrypt]` guardrails)
 //! - [`crate::inbox_filter::InboxFilterEngine`] discreet mutes (`--no-filter` / `--include-filtered`)
-//! - [`crate::mls_sync::MlsSession`] locked `~/.bba/mls-state.enc` persistence and `409 Conflict`
+//! - [`crate::mls_sync::MlsSession`] locked `~/.hgy/mls-state.enc` persistence and `409 Conflict`
 //!   catch-up retry loop.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -97,7 +97,7 @@ impl MlsChatTarget {
     }
 }
 
-/// Options parsed for `bba dm send` or `bba channel send`.
+/// Options parsed for `hgy dm send` or `hgy channel send`.
 #[derive(Debug, Clone)]
 pub(crate) struct MlsSendArgs {
     pub body: String,
@@ -116,7 +116,7 @@ pub(crate) struct MlsSendArgs {
     pub topic: Option<String>,
 }
 
-/// Options parsed for `bba dm read` or `bba channel read`.
+/// Options parsed for `hgy dm read` or `hgy channel read`.
 #[derive(Debug, Clone)]
 pub(crate) struct MlsReadArgs {
     pub since: Option<String>,
@@ -476,7 +476,7 @@ async fn execute_mls_payload_send(
     ))
 }
 
-/// Execute `bba dm send` or `bba channel send`.
+/// Execute `hgy dm send` or `hgy channel send`.
 pub(crate) async fn run_mls_send(
     opts: &GlobalOpts,
     target: &MlsChatTarget,
@@ -516,7 +516,7 @@ pub(crate) async fn run_mls_send(
     .await
 }
 
-/// Execute `bba dm react` or `bba channel react`.
+/// Execute `hgy dm react` or `hgy channel react`.
 pub(crate) async fn run_mls_react(
     opts: &GlobalOpts,
     target: &MlsChatTarget,
@@ -541,7 +541,7 @@ pub(crate) async fn run_mls_react(
     .await
 }
 
-/// Execute `bba dm read` or `bba channel read`: syncs MLS state, decrypts unseen messages,
+/// Execute `hgy dm read` or `hgy channel read`: syncs MLS state, decrypts unseen messages,
 /// persists updated ratchet state, renders `bba.mls.payload.v1` with `reply_to.excerpt`
 /// verification, folds reactions deterministically, enforces local discreet mutes & `[post_decrypt]`
 /// quarantine, and emits `NonceFence`-framed JSON or text.
@@ -592,7 +592,7 @@ pub(crate) async fn run_mls_read(
     // (`delete_after_read_ms = 0`) messages than local recovery state can retain.
     //
     // Filtered `--topic` reads reserve `TOPIC_READ_RESERVED_SLOTS` and `TOPIC_READ_RESERVED_BYTES`
-    // (`> 3 MiB` server page cap) strictly for unfiltered `bba channel read` recovery so a topic
+    // (`> 3 MiB` server page cap) strictly for unfiltered `hgy channel read` recovery so a topic
     // read can never block subsequent unfiltered recovery or force skipping unread sibling topics.
     let now_pre = now_unix_ms();
     let pending_usage_pre = session
@@ -673,7 +673,7 @@ pub(crate) async fn run_mls_read(
     let drain_local_pending_only = capacity_exhausted_pre && !legacy_unwatermarked_probe;
     if legacy_unwatermarked_probe {
         eprintln!(
-            "bba mls: local pending_undecrypted cache on {channel_id} is at per-channel irreplaceable capacity ({} retained) with no locally drainable watermark; issuing bounded unfiltered recovery probe to establish cursor and drain safely",
+            "hgy mls: local pending_undecrypted cache on {channel_id} is at per-channel irreplaceable capacity ({} retained) with no locally drainable watermark; issuing bounded unfiltered recovery probe to establish cursor and drain safely",
             local_pending_pre.len()
         );
     } else if drain_local_pending_only {
@@ -691,7 +691,7 @@ pub(crate) async fn run_mls_read(
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
                 format!(
-                    "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); run unfiltered `bba channel read {channel_id}` to drain existing pending messages before reading more topic pages"
+                    "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); run unfiltered `hgy channel read {channel_id}` to drain existing pending messages before reading more topic pages"
                 ),
             ));
         }
@@ -715,7 +715,7 @@ pub(crate) async fn run_mls_read(
             ));
         }
         eprintln!(
-            "bba mls: local pending_undecrypted cache on {channel_id} is at irreplaceable capacity ({} retained); draining locally retained messages without consuming new server pages",
+            "hgy mls: local pending_undecrypted cache on {channel_id} is at irreplaceable capacity ({} retained); draining locally retained messages without consuming new server pages",
             local_pending_pre.len()
         );
     }
@@ -966,10 +966,10 @@ pub(crate) async fn run_mls_read(
     // epoch advancement. Treat definitive `404 NotFound` from the key directory as permanent
     // (skipping without halting epoch advance or retaining undecrypted rows).
     //
-    // Defense-in-depth when `bba channel read <chn_id>` is invoked directly on a DM backing
+    // Defense-in-depth when `hgy channel read <chn_id>` is invoked directly on a DM backing
     // channel (`dm_id_raw.is_none()`): detect server-marked scheduled DM rows, refuse to advance
     // past their epoch, retain them in `pending_undecrypted` (protecting burn-on-read deliveries),
-    // and direct the caller to `bba dm read <dm_id>`.
+    // and direct the caller to `hgy dm read <dm_id>`.
     let has_server_scheduled_dm_markers = |msg: &EncryptedChannelMessageViewDto| -> bool {
         msg.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
             && msg.scheduled_id.is_some()
@@ -1347,7 +1347,7 @@ pub(crate) async fn run_mls_read(
     //   prove that other topics or untagged messages at `local_epoch_before_sync` have been
     //   drained. NEVER advance the shared channel MLS group epoch solely on filtered topic-page
     //   evidence; defer shared epoch advancement so unread messages in sibling topics remain
-    //   decryptable on an unfiltered `bba channel read <chn_id>`!
+    //   decryptable on an unfiltered `hgy channel read <chn_id>`!
     // - If an unfiltered page is non-empty and EVERY returned message belongs to
     //   `<= local_epoch_before_sync`, more unread messages at `local_epoch_before_sync` may still
     //   wait on subsequent pages (e.g. `--limit 1`, >50 messages, or server byte-capped pages).
@@ -1510,7 +1510,7 @@ pub(crate) async fn run_mls_read(
         };
         let dm_arg = resolved_dm.as_deref().unwrap_or("<dm_id>");
         eprintln!(
-            "bba mls: received {} scheduled DM message(s) on channel {channel_id}; deferred epoch advance at epoch {group_epoch_after} and retained encrypted delivery — run `bba dm read {dm_arg}` to decrypt",
+            "hgy mls: received {} scheduled DM message(s) on channel {channel_id}; deferred epoch advance at epoch {group_epoch_after} and retained encrypted delivery — run `hgy dm read {dm_arg}` to decrypt",
             unresolved_scheduled_dm_indices.len()
         );
     }
@@ -1523,8 +1523,8 @@ pub(crate) async fn run_mls_read(
     // when a page crosses from epoch 1 to 2 while epoch 3+ commits are still waiting).
     let mut pagination_epoch_advance_deferred = false;
     let (read_cmd, target_arg) = match target {
-        MlsChatTarget::Dm { dm_id, .. } => ("bba dm read", dm_id),
-        MlsChatTarget::Channel { channel_id } => ("bba channel read", channel_id),
+        MlsChatTarget::Dm { dm_id, .. } => ("hgy dm read", dm_id),
+        MlsChatTarget::Channel { channel_id } => ("hgy channel read", channel_id),
     };
     if !deferred_by_scheduled_dm
         && !matches!(base_sync_epoch_cap, Some(None))
@@ -1543,7 +1543,7 @@ pub(crate) async fn run_mls_read(
                 pagination_epoch_advance_deferred = true;
                 if let Some(ref last_id) = effective_next_since {
                     eprintln!(
-                        "bba mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `bba channel sync-mls {channel_id} --skip-unread`)"
+                        "hgy mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `hgy channel sync-mls {channel_id} --skip-unread`)"
                     );
                 }
             }
@@ -1551,7 +1551,7 @@ pub(crate) async fn run_mls_read(
             Err(probe_err) => {
                 if let Some(ref last_id) = effective_next_since {
                     eprintln!(
-                        "bba mls: warning: could not check for newer MLS commits past local epoch {group_epoch_after} on {channel_id} ({}: {}); continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned",
+                        "hgy mls: warning: could not check for newer MLS commits past local epoch {group_epoch_after} on {channel_id} ({}: {}); continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned",
                         probe_err.body.code.wire_name(),
                         probe_err.body.message
                     );
@@ -1566,7 +1566,7 @@ pub(crate) async fn run_mls_read(
         && let Some(ref last_id) = effective_next_since
     {
         eprintln!(
-            "bba mls: locally retained pending messages remain past {last_id} on {channel_id}; continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned"
+            "hgy mls: locally retained pending messages remain past {last_id} on {channel_id}; continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned"
         );
     }
 
@@ -1622,7 +1622,7 @@ pub(crate) async fn run_mls_read(
             }
             // Retain undecrypted rows ONLY when there is a recoverable deferral reason (future
             // epoch awaiting catch-up, sync error, transient key-lookup failure, scheduled DM
-            // requiring `bba dm read`, or `TooDistantInTheFuture` strictly during `--topic`-filtered
+            // requiring `hgy dm read`, or `TooDistantInTheFuture` strictly during `--topic`-filtered
             // reads). Because OpenMLS opens `sender_data` using the epoch-wide `sender_data_secret`
             // shared by all group members before inner content AEAD or signature verification runs,
             // forward-distance deferral is NEVER retained on unfiltered or `drain_local_pending_only`
@@ -1804,7 +1804,7 @@ pub(crate) async fn run_mls_read(
 
     if ratchet_distance_deferred_count > 0 {
         eprintln!(
-            "bba mls: deferred {ratchet_distance_deferred_count} message(s) at epoch {group_epoch_after} on {channel_id} because more than 1,000 intervening same-epoch messages sit ahead of the local receive ratchet; retained encrypted wire envelope(s) — run unfiltered `{read_cmd} {target_arg}` to advance the receive ratchet and decrypt them"
+            "hgy mls: deferred {ratchet_distance_deferred_count} message(s) at epoch {group_epoch_after} on {channel_id} because more than 1,000 intervening same-epoch messages sit ahead of the local receive ratchet; retained encrypted wire envelope(s) — run unfiltered `{read_cmd} {target_arg}` to advance the receive ratchet and decrypt them"
         );
     }
 

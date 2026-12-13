@@ -1,5 +1,5 @@
 //! Stateful `MLS-Exporter` Living Doc key derivation and forward-secret cross-epoch
-//! `bba doc rollback` backed by encrypted `~/.bba/mls-state.enc`.
+//! `hgy doc rollback` backed by encrypted `~/.hgy/mls-state.enc`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, decode_hex_32_zeroizing, read_key_hex_file};
@@ -25,9 +25,9 @@ pub(crate) struct ResolvedDocKey {
     pub session: Option<MlsSession>,
 }
 
-/// Resolve the 32-byte Living Doc key either from explicit `--key-file` / `BBA_DOC_KEY_FILE` /
-/// `BBA_DOC_KEY_HEX` OR automatically via RFC 9420 `MLS-Exporter("bba-living-doc-v1", "{chn}:{doc}", 32)`
-/// from encrypted `~/.bba/mls-state.enc`.
+/// Resolve the 32-byte Living Doc key either from explicit `--key-file` / `HGY_DOC_KEY_FILE` /
+/// `HGY_DOC_KEY_HEX` OR automatically via RFC 9420 `MLS-Exporter("bba-living-doc-v1", "{chn}:{doc}", 32)`
+/// from encrypted `~/.hgy/mls-state.enc`.
 #[allow(
     clippy::too_many_arguments,
     reason = "resolves explicit key file/env or stateful MLS-Exporter key with optional bootstrap"
@@ -53,20 +53,20 @@ pub(crate) async fn resolve_doc_key_and_session(
             session: None,
         });
     }
-    if let Ok(path) = std::env::var("BBA_DOC_KEY_FILE")
+    if let Ok(path) = std::env::var("HGY_DOC_KEY_FILE")
         && !path.trim().is_empty()
     {
-        let key = read_key_hex_file(Path::new(&path), "BBA_DOC_KEY_FILE").map_err(bad_input)?;
+        let key = read_key_hex_file(Path::new(&path), "HGY_DOC_KEY_FILE").map_err(bad_input)?;
         return Ok(ResolvedDocKey {
             key,
             mls_epoch: explicit_epoch.unwrap_or(0),
             session: None,
         });
     }
-    if let Ok(hex) = std::env::var("BBA_DOC_KEY_HEX")
+    if let Ok(hex) = std::env::var("HGY_DOC_KEY_HEX")
         && !hex.trim().is_empty()
     {
-        let key = decode_hex_32_zeroizing(&hex, "BBA_DOC_KEY_HEX").map_err(bad_input)?;
+        let key = decode_hex_32_zeroizing(&hex, "HGY_DOC_KEY_HEX").map_err(bad_input)?;
         return Ok(ResolvedDocKey {
             key,
             mls_epoch: explicit_epoch.unwrap_or(0),
@@ -74,7 +74,7 @@ pub(crate) async fn resolve_doc_key_and_session(
         });
     }
 
-    // No explicit key file/env provided: derive via `MLS-Exporter` from `~/.bba/mls-state.enc`!
+    // No explicit key file/env provided: derive via `MLS-Exporter` from `~/.hgy/mls-state.enc`!
     let mut session = MlsSession::open(opts, ks, passphrase)?;
     let (group, _rep) = session
         .ensure_channel_group_with_options(
@@ -162,7 +162,7 @@ async fn fetch_live_doc_revision(
     ))
 }
 
-/// Execute `bba doc rollback`: always resolves the authoritative live target revision on the
+/// Execute `hgy doc rollback`: always resolves the authoritative live target revision on the
 /// server first, then recovers its plaintext either from a digest-verified local `mls-state.enc`
 /// snapshot (`mls_epoch` + `SHA-384(nonce || ciphertext)` match, supporting forward-secret
 /// cross-epoch rollback without retaining historical epoch keys) or by decrypting the same-epoch

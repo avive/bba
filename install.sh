@@ -1,19 +1,19 @@
 #!/bin/sh
-# Non-root POSIX sh installer for the BBA (`bba`) CLI release archives.
+# Non-root POSIX sh installer for the Hyperground (`hgy`) CLI release archives.
 #
-# Requires an explicit HTTPS release base URL (`BBA_RELEASE_BASE_URL`, no default).
+# Requires an explicit HTTPS release base URL (`HGY_RELEASE_BASE_URL`, no default).
 # Downloads the platform tarball and `SHA384SUMS` strictly over HTTPS (TLS >= 1.2)
 # with bounded connect, low-speed, and total transfer timeouts, requires exactly one
 # `SHA384SUMS` line matching the exact archive filename, verifies the SHA-384 digest,
-# extracts in a private temp directory, stages and verifies `bba version --json`
-# matches the pinned `BBA_VERSION` before atomically replacing
-# `${BBA_INSTALL_DIR:-$HOME/.local/bin}/bba` without touching any existing install on
-# failure, and finishes with `bba version`.
+# extracts in a private temp directory, stages and verifies `hgy version --json`
+# matches the pinned `HGY_VERSION` before atomically replacing
+# `${HGY_INSTALL_DIR:-$HOME/.local/bin}/hgy` without touching any existing install on
+# failure, and finishes with `hgy version`.
 
 set -eu
 umask 022
 
-BBA_VERSION="v0.1.0"
+HGY_VERSION="v0.1.0"
 
 fail() {
     printf 'error: %s\n' "$1" >&2
@@ -27,40 +27,40 @@ require_cmd() {
 }
 
 # Validate pinned version string (stamped by scripts/release-build.sh).
-case "$BBA_VERSION" in
+case "$HGY_VERSION" in
     v[0-9]*.[0-9]*.[0-9]*)
-        case "$BBA_VERSION" in
+        case "$HGY_VERSION" in
             */*|*..*|*[[:space:]]*)
-                fail "invalid pinned BBA_VERSION '$BBA_VERSION'" 2
+                fail "invalid pinned HGY_VERSION '$HGY_VERSION'" 2
                 ;;
         esac
         ;;
     *)
-        fail "invalid pinned BBA_VERSION '$BBA_VERSION' (expected semantic tag like v0.1.0)" 2
+        fail "invalid pinned HGY_VERSION '$HGY_VERSION' (expected semantic tag like v0.1.0)" 2
         ;;
 esac
 
 # Require an explicit HTTPS base URL (no hardcoded default while hosting is undecided).
-if [ -z "${BBA_RELEASE_BASE_URL:-}" ]; then
-    fail "BBA_RELEASE_BASE_URL is required (set it to the https:// release directory URL containing SHA384SUMS and the platform tarball)" 2
+if [ -z "${HGY_RELEASE_BASE_URL:-}" ]; then
+    fail "HGY_RELEASE_BASE_URL is required (set it to the https:// release directory URL containing SHA384SUMS and the platform tarball)" 2
 fi
 
-case "$BBA_RELEASE_BASE_URL" in
+case "$HGY_RELEASE_BASE_URL" in
     https://?*)
         ;;
     *)
-        fail "BBA_RELEASE_BASE_URL must use https:// (refusing '$BBA_RELEASE_BASE_URL')" 2
+        fail "HGY_RELEASE_BASE_URL must use https:// (refusing '$HGY_RELEASE_BASE_URL')" 2
         ;;
 esac
 
-# Reject whitespace or control characters in BBA_RELEASE_BASE_URL before invoking curl.
-if printf '%s' "$BBA_RELEASE_BASE_URL" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
-    fail "BBA_RELEASE_BASE_URL must not contain whitespace or control characters" 2
+# Reject whitespace or control characters in HGY_RELEASE_BASE_URL before invoking curl.
+if printf '%s' "$HGY_RELEASE_BASE_URL" | LC_ALL=C grep -q '[[:space:][:cntrl:]]'; then
+    fail "HGY_RELEASE_BASE_URL must not contain whitespace or control characters" 2
 fi
 
-BASE_URL="${BBA_RELEASE_BASE_URL%/}"
+BASE_URL="${HGY_RELEASE_BASE_URL%/}"
 if [ "$BASE_URL" = "https:/" ] || [ "$BASE_URL" = "https://" ]; then
-    fail "BBA_RELEASE_BASE_URL must include a hostname" 2
+    fail "HGY_RELEASE_BASE_URL must include a hostname" 2
 fi
 
 require_cmd uname
@@ -98,11 +98,11 @@ case "${OS_NAME}:${ARCH_NAME}" in
         ;;
 esac
 
-if [ -n "${BBA_INSTALL_DIR:-}" ]; then
-    INSTALL_DIR="$BBA_INSTALL_DIR"
+if [ -n "${HGY_INSTALL_DIR:-}" ]; then
+    INSTALL_DIR="$HGY_INSTALL_DIR"
 else
     if [ -z "${HOME:-}" ]; then
-        fail "HOME is unset and BBA_INSTALL_DIR is not set" 2
+        fail "HOME is unset and HGY_INSTALL_DIR is not set" 2
     fi
     INSTALL_DIR="${HOME}/.local/bin"
 fi
@@ -211,8 +211,8 @@ check_tmpdir_safe
 
 # Validate install directory and target before creating temp files or downloading.
 mkdir -p "$INSTALL_DIR"
-check_dir_private_owner "$INSTALL_DIR" "BBA_INSTALL_DIR"
-TARGET_BIN="${INSTALL_DIR}/bba"
+check_dir_private_owner "$INSTALL_DIR" "HGY_INSTALL_DIR"
+TARGET_BIN="${INSTALL_DIR}/hgy"
 if [ -d "$TARGET_BIN" ]; then
     fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
 fi
@@ -220,7 +220,7 @@ fi
 TMP_DIR="$(mktemp -d)"
 chmod 0700 "$TMP_DIR"
 
-PKG_DIR="bba-${BBA_VERSION}-${TARGET}"
+PKG_DIR="hgy-${HGY_VERSION}-${TARGET}"
 ARCHIVE_NAME="${PKG_DIR}.tar.gz"
 SUMS_PATH="${TMP_DIR}/SHA384SUMS"
 ARCHIVE_PATH="${TMP_DIR}/${ARCHIVE_NAME}"
@@ -296,9 +296,9 @@ if [ "$ACTUAL_SHA384" != "$EXPECTED_SHA384" ]; then
 fi
 
 # Inspect archive entries before extraction: refuse absolute paths, `..` traversal,
-# symlinks, or hardlinks, then extract strictly the single `${PKG_DIR}/bba` member.
+# symlinks, or hardlinks, then extract strictly the single `${PKG_DIR}/hgy` member.
 unset TAR_OPTIONS
-ARCHIVE_MEMBER="${PKG_DIR}/bba"
+ARCHIVE_MEMBER="${PKG_DIR}/hgy"
 TAR_LIST="$(tar -tzf "$ARCHIVE_PATH")" \
     || fail "failed to inspect '${ARCHIVE_NAME}'" 1
 LIST_CHECK="$(printf '%s\n' "$TAR_LIST" | awk -v member="$ARCHIVE_MEMBER" '
@@ -349,27 +349,27 @@ tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR" "$ARCHIVE_MEMBER" \
     || fail "failed to extract '${ARCHIVE_MEMBER}' from '${ARCHIVE_NAME}'" 1
 
 EXTRACTED_DIR="${EXTRACT_DIR}/${PKG_DIR}"
-EXTRACTED_BIN="${EXTRACTED_DIR}/bba"
+EXTRACTED_BIN="${EXTRACTED_DIR}/hgy"
 if [ -L "$EXTRACTED_DIR" ] || [ ! -d "$EXTRACTED_DIR" ]; then
     fail "archive '${ARCHIVE_NAME}' package directory '${PKG_DIR}' is missing or is a symlink" 1
 fi
 if [ ! -f "$EXTRACTED_BIN" ] || [ -L "$EXTRACTED_BIN" ]; then
-    fail "archive '${ARCHIVE_NAME}' does not contain regular executable '${PKG_DIR}/bba'" 1
+    fail "archive '${ARCHIVE_NAME}' does not contain regular executable '${PKG_DIR}/hgy'" 1
 fi
 
-check_dir_private_owner "$INSTALL_DIR" "BBA_INSTALL_DIR"
+check_dir_private_owner "$INSTALL_DIR" "HGY_INSTALL_DIR"
 if [ -d "$TARGET_BIN" ]; then
     fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
 fi
-STAGE_BIN="$(mktemp "${INSTALL_DIR}/.bba.install.XXXXXX")"
+STAGE_BIN="$(mktemp "${INSTALL_DIR}/.hgy.install.XXXXXX")"
 cp "$EXTRACTED_BIN" "$STAGE_BIN"
 chmod 0755 "$STAGE_BIN"
 
 # Verify the staged binary runs cleanly and reports the exact pinned version
 # before atomically replacing any existing install.
-EXPECTED_CLI_VERSION="${BBA_VERSION#v}"
+EXPECTED_CLI_VERSION="${HGY_VERSION#v}"
 VERSION_JSON="$("$STAGE_BIN" version --json 2>/dev/null)" \
-    || fail "extracted bba binary failed self-check ('bba version --json'); existing installation left untouched" 1
+    || fail "extracted hgy binary failed self-check ('hgy version --json'); existing installation left untouched" 1
 REPORTED_CLI_VERSION="$(printf '%s\n' "$VERSION_JSON" | awk '
     {
         rest = $0
@@ -389,21 +389,21 @@ REPORTED_CLI_VERSION="$(printf '%s\n' "$VERSION_JSON" | awk '
     }
 ')"
 if [ -z "$REPORTED_CLI_VERSION" ]; then
-    fail "extracted bba binary did not report a valid cli_version in 'bba version --json'; existing installation left untouched" 1
+    fail "extracted hgy binary did not report a valid cli_version in 'hgy version --json'; existing installation left untouched" 1
 fi
 if [ "$REPORTED_CLI_VERSION" != "$EXPECTED_CLI_VERSION" ]; then
-    fail "extracted bba binary reported version '${REPORTED_CLI_VERSION}', expected '${EXPECTED_CLI_VERSION}' (pinned ${BBA_VERSION}); existing installation left untouched" 1
+    fail "extracted hgy binary reported version '${REPORTED_CLI_VERSION}', expected '${EXPECTED_CLI_VERSION}' (pinned ${HGY_VERSION}); existing installation left untouched" 1
 fi
 
-mv -f "$STAGE_BIN" "${INSTALL_DIR}/bba"
+mv -f "$STAGE_BIN" "${INSTALL_DIR}/hgy"
 STAGE_BIN=""
 
 case ":${PATH:-}:" in
     *":${INSTALL_DIR}:"*)
         ;;
     *)
-        printf 'Installed bba to %s/bba (add %s to your PATH to invoke `bba` directly).\n' "$INSTALL_DIR" "$INSTALL_DIR" >&2
+        printf 'Installed hgy to %s/hgy (add %s to your PATH to invoke `hgy` directly).\n' "$INSTALL_DIR" "$INSTALL_DIR" >&2
         ;;
 esac
 
-"${INSTALL_DIR}/bba" version
+"${INSTALL_DIR}/hgy" version

@@ -1,6 +1,6 @@
 //! Contract (docs/agent-docs-site-spec.md §9.6): the real `bba` binary points agents at the docs
-//! offline. `--help` ends with the docs footer; `bba docs` resolves sections, error codes and
-//! command paths to URLs and suggests near misses; `bba version --json` names the docs; and a
+//! offline. `--help` ends with the docs footer; `hgy docs` resolves sections, error codes and
+//! command paths to URLs and suggests near misses; `hgy version --json` names the docs; and a
 //! CLI-local error on stderr carries `doc_url` like a server error.
 
 use std::process::{Command, Output};
@@ -8,9 +8,9 @@ use std::process::{Command, Output};
 const DOCS: &str = "https://docs.hyperground.net";
 
 fn bba(args: &[&str]) -> std::io::Result<Output> {
-    Command::new(env!("CARGO_BIN_EXE_bba"))
+    Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args(args)
-        .env_remove("BBA_SERVER")
+        .env_remove("HGY_SERVER")
         .output()
 }
 
@@ -25,7 +25,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     assert!(help.status.success());
     assert!(
         stdout(&help).ends_with(&format!(
-            "Docs: {DOCS}/cli/ · Exit codes: {DOCS}/cli/exit-codes/ · Agent playbook: bba guide"
+            "Docs: {DOCS}/cli/ · Exit codes: {DOCS}/cli/exit-codes/ · Agent playbook: hgy guide"
         )),
         "help footer missing: {}",
         stdout(&help)
@@ -43,7 +43,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
         let mut args = vec!["docs"];
         args.extend(topic.iter().copied());
         let out = bba(&args)?;
-        assert!(out.status.success(), "bba docs {topic:?} failed");
+        assert!(out.status.success(), "hgy docs {topic:?} failed");
         assert_eq!(stdout(&out), url);
     }
     let index = bba(&["docs"])?;
@@ -53,7 +53,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let relay_group = bba(&["docs", "market", "relay"])?;
     assert!(
         relay_group.status.success(),
-        "bba docs market relay failed: {}",
+        "hgy docs market relay failed: {}",
         String::from_utf8_lossy(&relay_group.stderr)
     );
     let relay_txt = stdout(&relay_group);
@@ -67,7 +67,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let relay_json_out = bba(&["docs", "market", "relay", "--json"])?;
     assert!(relay_json_out.status.success());
     let relay_json: serde_json::Value = serde_json::from_slice(&relay_json_out.stdout)?;
-    assert_eq!(relay_json["topic"], "bba market relay");
+    assert_eq!(relay_json["topic"], "hgy market relay");
     assert_eq!(relay_json["url"], format!("{DOCS}/cli/"));
     let relay_cmds = relay_json["commands"]
         .as_array()
@@ -76,7 +76,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     assert!(
         relay_cmds
             .iter()
-            .any(|c| c["command"] == "bba market relay send"
+            .any(|c| c["command"] == "hgy market relay send"
                 && c["url"] == format!("{DOCS}/cli/market/relay/send/")),
         "missing send entry in {relay_json}"
     );
@@ -84,7 +84,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let retention_group = bba(&["docs", "inbox", "retention"])?;
     assert!(
         retention_group.status.success(),
-        "bba docs inbox retention failed: {}",
+        "hgy docs inbox retention failed: {}",
         String::from_utf8_lossy(&retention_group.stderr)
     );
     let retention_txt = stdout(&retention_group);
@@ -98,7 +98,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let retention_json_out = bba(&["docs", "inbox", "retention", "--json"])?;
     assert!(retention_json_out.status.success());
     let retention_json: serde_json::Value = serde_json::from_slice(&retention_json_out.stdout)?;
-    assert_eq!(retention_json["topic"], "bba inbox retention");
+    assert_eq!(retention_json["topic"], "hgy inbox retention");
     assert_eq!(
         retention_json["commands"]
             .as_array()

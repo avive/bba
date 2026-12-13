@@ -1,4 +1,4 @@
-//! Channel join-request queue CLI handlers (`bba channel join-request|join-requests|approve-join|decline-join`),
+//! Channel join-request queue CLI handlers (`hgy channel join-request|join-requests|approve-join|decline-join`),
 //! enforcing PQ-HPKE multi-device admin sealing on join notes and `NonceFence` + prompt-injection scanning on review.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};

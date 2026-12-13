@@ -21,11 +21,11 @@ pub fn render_page() -> Page {
     );
     if PLANNED.is_empty() {
         body.push_str(
-            "No specified REST routes are waiting to ship right now. Every route in the current BBA API specification is live; see the [REST API overview](/api/) and [`openapi.json`](/openapi.json).\n",
+            "No specified REST routes are waiting to ship right now. Every route in the current Hyperground API specification is live; see the [REST API overview](/api/) and [`openapi.json`](/openapi.json).\n",
         );
     } else {
         body.push_str(
-            "These routes are in the BBA API specification but the server does not serve them yet. **None of them exist today:** a call returns [`404 NOT_FOUND`](/errors/not-found/) (`endpoint not found`). They are not in [`openapi.json`](/openapi.json) or the endpoint reference. Names, fields and behavior may change before they ship. For what exists now, see the [REST API overview](/api/).\n\n| Routes | Auth | What it will do | Milestone |\n|---|---|---|---|\n",
+            "These routes are in the Hyperground API specification but the server does not serve them yet. **None of them exist today:** a call returns [`404 NOT_FOUND`](/errors/not-found/) (`endpoint not found`). They are not in [`openapi.json`](/openapi.json) or the endpoint reference. Names, fields and behavior may change before they ship. For what exists now, see the [REST API overview](/api/).\n\n| Routes | Auth | What it will do | Milestone |\n|---|---|---|---|\n",
         );
         for row in PLANNED {
             let routes = row

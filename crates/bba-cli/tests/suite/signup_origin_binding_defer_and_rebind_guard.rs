@@ -1,11 +1,11 @@
-//! End-to-end CLI tests for `bba signup` origin binding:
+//! End-to-end CLI tests for `hgy signup` origin binding:
 //! - A failed connect or server rejection on a fresh unenrolled keystore leaves `trusted_origin`
-//!   unbound so a follow-up `bba --server <local> signup` succeeds immediately without extra steps.
+//!   unbound so a follow-up `hgy --server <local> signup` succeeds immediately without extra steps.
 //! - Once `POST /v1/signup/request` succeeds, `trusted_origin` is bound before returning.
-//! - An explicit `bba trust-origin` binding on an unenrolled keystore still refuses silent rebind
-//!   via `bba signup` against another origin (`403 FORBIDDEN`, exit `3`), keeping `message` free
-//!   of `--force` while attaching a `hint` naming `bba trust-origin --server <target> --force`.
-//! - An enrolled keystore bound to another origin refuses `bba signup` with neither `message` nor
+//! - An explicit `hgy trust-origin` binding on an unenrolled keystore still refuses silent rebind
+//!   via `hgy signup` against another origin (`403 FORBIDDEN`, exit `3`), keeping `message` free
+//!   of `--force` while attaching a `hint` naming `hgy trust-origin --server <target> --force`.
+//! - An enrolled keystore bound to another origin refuses `hgy signup` with neither `message` nor
 //!   `hint` suggesting `--force`.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
@@ -54,12 +54,12 @@ async fn run_bba(
     pass_file: &Path,
     extra_args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     if let Some(url) = server_url {
         cmd.arg("--server").arg(url);
     }
@@ -307,8 +307,8 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     let dead_url = format!("http://{}", dead_listener.local_addr()?);
     drop(dead_listener);
 
-    // 1. Fresh unenrolled keystore: connect failure on `bba signup` MUST leave `trusted_origin`
-    //    unbound so the immediate follow-up `bba --server <local> signup` succeeds with zero
+    // 1. Fresh unenrolled keystore: connect failure on `hgy signup` MUST leave `trusted_origin`
+    //    unbound so the immediate follow-up `hgy --server <local> signup` succeeds with zero
     //    extra commands.
     let ks_a = dir.join("ks_a.json");
     let init_a = run_bba(&dir, None, &ks_a, &pass_file, &["init", "--label", "dev-a"]).await?;
@@ -331,7 +331,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     assert_eq!(failed_connect.status.code(), Some(1));
     let connect_err = parse_err_body(&failed_connect)?;
     let expected_transport_hint =
-        "run `bba signup` again on the same server and use the new token and code";
+        "run `hgy signup` again on the same server and use the new token and code";
     assert_eq!(connect_err.code, ErrorCode::ServiceUnavailable);
     assert!(connect_err.retryable);
     assert_eq!(connect_err.hint.as_deref(), Some(expected_transport_hint));
@@ -423,7 +423,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     let ok_stdout = String::from_utf8_lossy(&ok_signup.stdout);
     assert!(
         ok_stdout.contains(&format!(
-            "bba --server {mock_url} verify --token tok_signup_ok_1 --code <8-char-code>"
+            "hgy --server {mock_url} verify --token tok_signup_ok_1 --code <8-char-code>"
         )),
         "expected printed verify command with non-default --server: {ok_stdout}"
     );
@@ -435,9 +435,9 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         "successful signup must persist trusted_origin before returning"
     );
 
-    // 2. Explicit `bba trust-origin` on an unenrolled keystore still refuses silent rebind on a
-    //    different-origin `bba signup`, preserving message without `--force` while attaching a
-    //    `hint` naming `bba trust-origin --server <target> --force`.
+    // 2. Explicit `hgy trust-origin` on an unenrolled keystore still refuses silent rebind on a
+    //    different-origin `hgy signup`, preserving message without `--force` while attaching a
+    //    `hint` naming `hgy trust-origin --server <target> --force`.
     let ks_b = dir.join("ks_b.json");
     let init_b = run_bba(&dir, None, &ks_b, &pass_file, &["init", "--label", "dev-b"]).await?;
     assert_eq!(init_b.status.code(), Some(0));
@@ -475,7 +475,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         "message must name bound origin without --force: {}",
         err_b.message
     );
-    let expected_rebind_cmd = format!("bba trust-origin --server {mock_url} --force");
+    let expected_rebind_cmd = format!("hgy trust-origin --server {mock_url} --force");
     assert!(
         err_b
             .hint
@@ -511,7 +511,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     .await?;
     assert_eq!(signup_b_ok.status.code(), Some(0));
 
-    // 3. Control: enrolled keystore bound to origin A refuses cross-origin `bba signup` WITHOUT
+    // 3. Control: enrolled keystore bound to origin A refuses cross-origin `hgy signup` WITHOUT
     //    `--force` in either `message` or `hint`, and sends zero HTTP requests.
     let ks_c = dir.join("ks_c.json");
     let init_c = run_bba(&dir, None, &ks_c, &pass_file, &["init", "--label", "dev-c"]).await?;
@@ -581,13 +581,13 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     )
     .await?;
 
-    let mut race_child = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut race_child = Command::new(env!("CARGO_BIN_EXE_hgy"));
     race_child
         .env_clear()
         .env("HOME", &dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_KEYSTORE", &ks_race)
-        .env("BBA_PASSPHRASE_FILE", &pass_file)
+        .env("HGY_KEYSTORE", &ks_race)
+        .env("HGY_PASSPHRASE_FILE", &pass_file)
         .args([
             "--server",
             &mock_url,

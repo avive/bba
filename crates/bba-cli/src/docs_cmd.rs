@@ -1,5 +1,5 @@
-//! Offline docs pointers (docs/agent-docs-site-spec.md §9.6): the help footer, `bba docs
-//! [<topic>]` and `bba version [--json]`. Nothing here touches the network or opens a browser.
+//! Offline docs pointers (docs/agent-docs-site-spec.md §9.6): the help footer, `hgy docs
+//! [<topic>]` and `hgy version [--json]`. Nothing here touches the network or opens a browser.
 
 use crate::commands;
 use crate::{
@@ -14,16 +14,16 @@ const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Signed-envelope `protocol_version`s this CLI can produce.
 const ENVELOPE_PROTOCOL_VERSIONS: [u16; 2] = [1, 2];
 
-/// Last line of `bba --help`, `bba help` and every `bba help <command>`.
+/// Last line of `hgy --help`, `hgy help` and every `hgy help <command>`.
 pub(crate) fn docs_footer() -> String {
     format!(
-        "Docs: {} · Exit codes: {} · Agent playbook: bba guide",
+        "Docs: {} · Exit codes: {} · Agent playbook: hgy guide",
         docs_url("/cli/"),
         docs_url("/cli/exit-codes/")
     )
 }
 
-/// Docs sections `bba docs <topic>` resolves by name.
+/// Docs sections `hgy docs <topic>` resolves by name.
 const SECTIONS: [(&str, &str); 8] = [
     ("start", "/start/quickstart/"),
     ("api", "/api/"),
@@ -98,7 +98,7 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
     let words: Vec<&str> = lower.split_whitespace().collect();
     if let Some(c) = commands::find(&words) {
         return Ok(DocsMatch::Single {
-            label: format!("bba {}", c.path.join(" ")),
+            label: format!("hgy {}", c.path.join(" ")),
             url: docs_url(&format!("/cli/{}/", c.path.join("/"))),
         });
     }
@@ -115,7 +115,7 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
             .collect();
         if !children.is_empty() {
             return Ok(DocsMatch::Group {
-                label: format!("bba {}", words.join(" ")),
+                label: format!("hgy {}", words.join(" ")),
                 commands: children,
             });
         }
@@ -212,7 +212,7 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
     Err(hits.into_iter().map(|(_, c)| c).collect())
 }
 
-/// `bba docs [<topic>]`: prints docs URLs only.
+/// `hgy docs [<topic>]`: prints docs URLs only.
 pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut words: Vec<String> = Vec::new();
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -267,7 +267,7 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     .iter()
                     .map(|(cmd_path, url)| {
                         json!({
-                            "command": format!("bba {cmd_path}"),
+                            "command": format!("hgy {cmd_path}"),
                             "url": url,
                         })
                     })
@@ -296,7 +296,7 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             let mut err = bad_input(format!("no docs topic `{topic}`"));
             err.body.hint = Some(if suggestions.is_empty() {
                 format!(
-                    "try a section ({}), a command path such as `market post`, or an error code such as `RATE_LIMITED`; index: bba docs",
+                    "try a section ({}), a command path such as `market post`, or an error code such as `RATE_LIMITED`; index: hgy docs",
                     SECTIONS
                         .iter()
                         .map(|(n, _)| *n)
@@ -311,7 +311,7 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
 }
 
-/// `bba version [--json]`.
+/// `hgy version [--json]`.
 pub(crate) fn cmd_version(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -336,7 +336,7 @@ pub(crate) fn cmd_version(
             })
         );
     } else {
-        println!("bba {CLI_VERSION} (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)");
+        println!("hgy {CLI_VERSION} (ML-DSA-87, RFC 9420 PQ-MLS, RFC 9180 PQ-HPKE)");
     }
     Ok(())
 }

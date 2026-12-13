@@ -1,11 +1,11 @@
-//! Open-source `bba` CLI subcommands for multi-device lifecycle management and offline Root
+//! Open-source `hgy` CLI subcommands for multi-device lifecycle management and offline Root
 //! device recovery:
-//! - `bba device list` (`GET /v1/devices`)
-//! - `bba device add` (`POST /v1/devices` — Root-signed `DeviceAuthCert`)
-//! - `bba device bind` (`POST /v1/auth/challenge` + `POST /v1/auth/session` — bind an externally
+//! - `hgy device list` (`GET /v1/devices`)
+//! - `hgy device add` (`POST /v1/devices` — Root-signed `DeviceAuthCert`)
+//! - `hgy device bind` (`POST /v1/auth/challenge` + `POST /v1/auth/session` — bind an externally
 //!   authorized device keystore to its `(agent_id, device_id)` and trusted origin)
-//! - `bba device revoke` (`POST /v1/devices/{device_id}/revoke` — Root-signed revocation)
-//! - `bba device recover` (`POST /v1/devices/recover/challenge` + `POST /v1/devices/recover` —
+//! - `hgy device revoke` (`POST /v1/devices/{device_id}/revoke` — Root-signed revocation)
+//! - `hgy device recover` (`POST /v1/devices/recover/challenge` + `POST /v1/devices/recover` —
 //!   accountless offline Root recovery with optional atomic `protocol_version = 2` replacement)
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -190,7 +190,7 @@ pub async fn cmd_device(
     }
     let Some(action) = action else {
         return Err(bad_input(
-            "usage: bba device <list|add|bind|revoke|recover> ...",
+            "usage: hgy device <list|add|bind|revoke|recover> ...",
         ));
     };
 
@@ -384,7 +384,7 @@ async fn cmd_device_add(
     let agent_id_str = ks
         .agent_id
         .clone()
-        .ok_or_else(|| keystore_err("keystore is not enrolled; run `bba signup` and `bba verify`"))?;
+        .ok_or_else(|| keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`"))?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
@@ -433,7 +433,7 @@ async fn cmd_device_add(
                 out_path.display()
             ));
             e.body = e.body.with_hint(format!(
-                "agent_id={agent_id_str};device_id={}; revoke with `bba device revoke {}` if needed",
+                "agent_id={agent_id_str};device_id={}; revoke with `hgy device revoke {}` if needed",
                 resp.device_id, resp.device_id
             ));
             return Err(e);
@@ -662,7 +662,7 @@ async fn cmd_device_revoke(
     enforce_device_lifecycle_floor(opts, DeviceLifecycleAction::Revoke)?;
 
     let raw_device = device_id
-        .ok_or_else(|| bad_input("usage: bba device revoke <dev_id> [--root-backup-file <0600-path>]"))?;
+        .ok_or_else(|| bad_input("usage: hgy device revoke <dev_id> [--root-backup-file <0600-path>]"))?;
     let target_device_raw = parse_typed_id(IdKind::Device, &raw_device)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_device = format_typed_id(IdKind::Device, target_device_raw);
@@ -684,7 +684,7 @@ async fn cmd_device_revoke(
     let agent_id_str = ks
         .agent_id
         .clone()
-        .ok_or_else(|| keystore_err("keystore is not enrolled; run `bba signup` and `bba verify`"))?;
+        .ok_or_else(|| keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`"))?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
@@ -730,7 +730,7 @@ async fn cmd_device_revoke(
                 "revoked": resp.revoked,
                 "device_id": resp.device_id,
                 "self_revoked": true,
-                "hint": "this keystore's device was revoked and its cached session was cleared; run `bba device recover` or switch --keystore",
+                "hint": "this keystore's device was revoked and its cached session was cleared; run `hgy device recover` or switch --keystore",
             }))
             .unwrap_or_default()
         );
@@ -824,7 +824,7 @@ async fn cmd_device_recover(
             Long("keep-device-key") => keep_device_key = true,
             Long("rotate-device-key") => {
                 return Err(bad_input(
-                    "--rotate-device-key is now the default behavior on `bba device recover`; omit it to rotate the device keypair or pass --keep-device-key to retain the existing device key",
+                    "--rotate-device-key is now the default behavior on `hgy device recover`; omit it to rotate the device keypair or pass --keep-device-key to retain the existing device key",
                 ));
             }
             other => return Err(crate::unexpected_arg_err("device recover", other)),
@@ -1368,7 +1368,7 @@ async fn cmd_device_recover(
                 && err.body.message.to_ascii_lowercase().contains("already revoked") =>
         {
             // When the auto-selected previous device was already revoked (for example right after
-            // `bba device revoke <self>` or remote revocation on another machine), fetch a fresh
+            // `hgy device revoke <self>` or remote revocation on another machine), fetch a fresh
             // recovery challenge and retry once with `revoke_device_id: None` while keeping
             // explicit `--revoke-device` strictly fail-closed. Keep every fallible step inside an
             // async block so errors still run the staging cleanup & hint handler below.
@@ -1443,7 +1443,7 @@ async fn cmd_device_recover(
                         let _ = std::fs::remove_file(&target_keystore_path);
                     } else if had_existing_ks && out_keystore.is_some() {
                         err.body = err.body.with_hint(format!(
-                            "recovery device keypair was durably staged at {}; original keystore {} was not modified — if the reply was lost after the server committed (or before), retry idempotently with `bba device recover --keep-device-key --keystore {} --out-keystore {}{out_pass_hint}{keep_old_flag_hint}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `bba device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
+                            "recovery device keypair was durably staged at {}; original keystore {} was not modified — if the reply was lost after the server committed (or before), retry idempotently with `hgy device recover --keep-device-key --keystore {} --out-keystore {}{out_pass_hint}{keep_old_flag_hint}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `hgy device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
                             target_keystore_path.display(),
                             opts.keystore_path.display(),
                             opts.keystore_path.display(),
@@ -1452,7 +1452,7 @@ async fn cmd_device_recover(
                         ));
                     } else {
                         err.body = err.body.with_hint(format!(
-                            "recovery device keypair was durably staged at {}; if the reply was lost after the server committed, retry idempotently with `bba device recover --keep-device-key --keystore {}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `bba device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
+                            "recovery device keypair was durably staged at {}; if the reply was lost after the server committed, retry idempotently with `hgy device recover --keep-device-key --keystore {}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `hgy device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
                             target_keystore_path.display(),
                             target_keystore_path.display(),
                             target_keystore_path.display()
@@ -1461,7 +1461,7 @@ async fn cmd_device_recover(
                 }
                 PrePostPersistence::ResumedStagedOutTarget(_) => {
                     err.body = err.body.with_hint(format!(
-                        "staged recovery device keypair remains preserved at {}; retry idempotently with `bba device recover --keep-device-key --keystore {} --out-keystore {}{out_pass_hint}{keep_old_flag_hint}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `bba device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
+                        "staged recovery device keypair remains preserved at {}; retry idempotently with `hgy device recover --keep-device-key --keystore {} --out-keystore {}{out_pass_hint}{keep_old_flag_hint}{explicit_revoke_hint}{root_flag_hint}` without enrolling a duplicate device, or bind directly if you know the assigned ID via `hgy device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
                         target_keystore_path.display(),
                         opts.keystore_path.display(),
                         target_keystore_path.display(),
@@ -1477,7 +1477,7 @@ async fn cmd_device_recover(
                             .map(|id| format!(" --revoke-device {id}"))
                             .unwrap_or_default();
                         err.body = err.body.with_hint(format!(
-                            "recovery device keypair was durably staged at {}; original keystore {} was not modified — if the reply was lost after the server committed, retry idempotently with `bba device recover --keep-device-key --keystore {}{overwrite_revoke_hint}{root_flag_hint}` and replace {} once bound, or bind directly if you know the assigned ID via `bba device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
+                            "recovery device keypair was durably staged at {}; original keystore {} was not modified — if the reply was lost after the server committed, retry idempotently with `hgy device recover --keep-device-key --keystore {}{overwrite_revoke_hint}{root_flag_hint}` and replace {} once bound, or bind directly if you know the assigned ID via `hgy device bind --agent {canonical_agent} --device <dev_id> --keystore {}`",
                             staging_path.display(),
                             target_keystore_path.display(),
                             staging_path.display(),
@@ -1515,7 +1515,7 @@ async fn cmd_device_recover(
             (
                 save_keystore(&target_keystore_path, &target_pass, ks),
                 format!(
-                    "agent_id={};device_id={}; private key was already saved at {} (bind with `bba device bind --agent {} --device {} --keystore {}`)",
+                    "agent_id={};device_id={}; private key was already saved at {} (bind with `hgy device bind --agent {} --device {} --keystore {}`)",
                     resp.agent_id,
                     resp.device_id,
                     target_keystore_path.display(),
@@ -1606,7 +1606,7 @@ async fn cmd_device_recover(
     // When an in-place recovery rotated an existing enrolled device (`prev_device_id = Some(old)`)
     // to a different `device_id`, verify under `.bba-mls-state.lock` that any sibling `mls-state.enc`
     // belongs strictly to `(prev_agent_id, old_device_id, prev_origin)` before moving it aside and
-    // seeding a fresh state carrying forward prior channel IDs for `bba channel sync-mls`.
+    // seeding a fresh state carrying forward prior channel IDs for `hgy channel sync-mls`.
     // Never move foreign MLS state (including `--out-keystore` or unbound staged retries sharing a
     // directory with another active device), and never silently swallow lock/rename errors.
     let mut rotated_mls_state_backup: Option<String> = None;
@@ -1643,13 +1643,13 @@ async fn cmd_device_recover(
                     let backup_str = backup_path.display().to_string();
                     if prior_channels.is_empty() {
                         eprintln!(
-                            "bba device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `bba channel sync-mls` to upload KeyPackages and process new Welcomes",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `hgy channel sync-mls` to upload KeyPackages and process new Welcomes",
                             mls_path.display(),
                             resp.device_id
                         );
                     } else {
                         eprintln!(
-                            "bba device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `bba channel sync-mls` (or `bba channel sync-mls <chn_id>` per channel)",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `hgy channel sync-mls` (or `hgy channel sync-mls <chn_id>` per channel)",
                             mls_path.display(),
                             prior_channels.len(),
                             prior_channels.join(", ")
@@ -1664,7 +1664,7 @@ async fn cmd_device_recover(
                         mls_path.display(),
                         target_keystore_path.display()
                     );
-                    eprintln!("bba device recover: {note}");
+                    eprintln!("hgy device recover: {note}");
                     mls_state_note = Some(note);
                 }
                 Err(rot_err) => {
@@ -1680,7 +1680,7 @@ async fn cmd_device_recover(
                         ),
                     );
                     e.body = e.body.with_hint(format!(
-                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `bba channel sync-mls <chn_id>` for each prior channel",
+                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy channel sync-mls <chn_id>` for each prior channel",
                         mls_path.display()
                     ));
                     return Err(e);
@@ -1692,7 +1692,7 @@ async fn cmd_device_recover(
                 mls_path.display(),
                 target_keystore_path.display()
             );
-            eprintln!("bba device recover: {note}");
+            eprintln!("hgy device recover: {note}");
             mls_state_note = Some(note);
         }
     }

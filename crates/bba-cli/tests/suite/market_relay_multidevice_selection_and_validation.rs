@@ -1,4 +1,4 @@
-//! Multi-device selection for `bba market relay send`:
+//! Multi-device selection for `hgy market relay send`:
 //! - Default picks the seller's lowest active `dev_` ID deterministically.
 //! - Explicit `--device <dev_id>` seals strictly to that active device.
 //! - Unknown or revoked `--device <dev_id>` exits 2 listing active devices with zero POST.

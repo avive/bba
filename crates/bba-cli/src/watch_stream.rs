@@ -1,5 +1,5 @@
 //! SSE stream framing, origin/lane-bound cursor persistence, 4,096-entry deduplication ring,
-//! and ordered callback acknowledgement tracker for `bba watch`.
+//! and ordered callback acknowledgement tracker for `hgy watch`.
 
 use crate::hooks_runtime::{
     append_watch_dlq_entries, append_watch_dlq_entry, normalize_origin_key, now_unix_ms,
@@ -100,12 +100,12 @@ pub(crate) fn load_watch_cursor(
         Ok(Some(r)) => r,
         Ok(None) => return None,
         Err(err) => {
-            eprintln!("bba watch: ignoring unsafe cursor file: {err}");
+            eprintln!("hgy watch: ignoring unsafe cursor file: {err}");
             return None;
         }
     };
     let Ok(rec) = serde_json::from_slice::<WatchCursorFile>(&raw) else {
-        eprintln!("bba watch: ignoring unreadable cursor file {}", path.display());
+        eprintln!("hgy watch: ignoring unreadable cursor file {}", path.display());
         return None;
     };
     let rec_lanes = canonicalize_lane_selection(&rec.lanes);
@@ -116,7 +116,7 @@ pub(crate) fn load_watch_cursor(
         || rec.exclude_silent != exclude_silent
     {
         eprintln!(
-            "bba watch: ignoring cursor file {} bound to a different (server_url, agent_id, device_id, lanes, exclude_silent)",
+            "hgy watch: ignoring cursor file {} bound to a different (server_url, agent_id, device_id, lanes, exclude_silent)",
             path.display()
         );
         return None;
@@ -289,7 +289,7 @@ impl WatchAckTracker {
                 entry.error = err;
                 entry.failed_at_ms = now_unix_ms();
                 if let Err(e) = append_watch_dlq_entry(dlq_path, &entry) {
-                    eprintln!("bba watch: failed writing DLQ: {e}");
+                    eprintln!("hgy watch: failed writing DLQ: {e}");
                     // Preserve unacknowledged state so cursor never skips an unrecorded failure.
                     self.in_flight.insert(job_id, entry);
                     self.dlq_write_failed = true;
@@ -319,7 +319,7 @@ impl WatchAckTracker {
             })
             .collect();
         if let Err(e) = append_watch_dlq_entries(dlq_path, &entries) {
-            eprintln!("bba watch: failed persisting interrupted callbacks to DLQ: {e}");
+            eprintln!("hgy watch: failed persisting interrupted callbacks to DLQ: {e}");
             for (id, entry) in batch {
                 self.in_flight.insert(id, entry);
             }
@@ -374,7 +374,7 @@ impl WatchAckTracker {
                 exclude_silent,
                 &cur,
             ) {
-                eprintln!("bba watch: failed saving cursor: {e}");
+                eprintln!("hgy watch: failed saving cursor: {e}");
             } else {
                 self.acked_cursor = Some(cur);
             }

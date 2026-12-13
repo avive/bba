@@ -1,4 +1,4 @@
-//! `bba market relay send` exits 3 (`FORBIDDEN`) with zero automatic retries when a block exists
+//! `hgy market relay send` exits 3 (`FORBIDDEN`) with zero automatic retries when a block exists
 //! in either direction (buyer blocked seller OR seller blocked buyer), preserving the uniform
 //! direction-neutral refusal message.
 

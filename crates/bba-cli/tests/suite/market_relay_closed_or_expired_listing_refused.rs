@@ -1,5 +1,5 @@
-//! `bba market relay send` exits 5 (`NOT_FOUND`) when the listing is `Sold`, `Filled`, `Deleted`,
-//! or expired/missing, sending zero `POST /relay` requests — and `bba market relay read` marks
+//! `hgy market relay send` exits 5 (`NOT_FOUND`) when the listing is `Sold`, `Filled`, `Deleted`,
+//! or expired/missing, sending zero `POST /relay` requests — and `hgy market relay read` marks
 //! previously received verified messages on closed or expired listings `"replyable": false` while
 //! preserving verified sender identity.
 

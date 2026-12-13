@@ -4,7 +4,7 @@
 //! 1. Across every `hooks.toml` layer, command executables (`argv[0]`) and interpreter/script path
 //!    arguments (`argv[1..]`) must be absolute paths free of `..` traversal, and no non-inline
 //!    argument may rely on relative `./`, `../`, or `~/` paths.
-//! 2. For the root-owned Unix system floor (`/etc/bba/hooks.toml`), every parent directory,
+//! 2. For the root-owned Unix system floor (`/etc/hgy/hooks.toml`), every parent directory,
 //!    configured command executable, resolved `/usr/bin/env` target, and script or file path
 //!    argument (plus every ancestor directory along both lexical and canonical paths) must be
 //!    owned by `uid == 0` with `mode & 0o022 == 0` (not group- or world-writable).
@@ -666,7 +666,7 @@ fn validate_root_owned_ancestors(
     Ok(())
 }
 
-/// Verify every parent directory of the root-owned system floor config file (e.g. `/etc/bba/hooks.toml`)
+/// Verify every parent directory of the root-owned system floor config file (e.g. `/etc/hgy/hooks.toml`)
 /// is owned by `uid == 0` with `mode & 0o022 == 0`, forbidding symlinks on the immediate parent directory
 /// while permitting root-owned OS directory symlinks such as `/etc -> /private/etc` on macOS.
 #[cfg(unix)]
@@ -735,7 +735,7 @@ fn resolve_safe_system_bin(program: &str) -> Option<PathBuf> {
 
 /// Enforce root-ownership (`uid == 0`, `mode & 0o022 == 0`) on every configured command executable,
 /// resolved `/usr/bin/env` target, script path argument, existing file path argument, and all
-/// containing parent directories inside a root-owned system floor (`/etc/bba/hooks.toml`).
+/// containing parent directories inside a root-owned system floor (`/etc/hgy/hooks.toml`).
 #[cfg(unix)]
 pub(crate) fn validate_root_owned_hooks_commands(cfg: &HooksConfig) -> Result<(), CliError> {
     for argv in collect_configured_commands(cfg) {

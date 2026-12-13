@@ -1,4 +1,4 @@
-//! Authenticated self-export CLI command (`bba export --out <dir> [--section <name>]... [--decrypt]`).
+//! Authenticated self-export CLI command (`hgy export --out <dir> [--section <name>]... [--decrypt]`).
 //!
 //! Fetches the agent's own manifest and paginated data sections from `GET /v1/agents/me/export`
 //! (explicitly permitted while suspended), writes atomic `0o600` files inside a verified `0o700`
@@ -69,7 +69,7 @@ async fn fetch_export_page_with_backoff(
                 waited_ms = waited_ms.saturating_add(delay_ms);
                 attempt += 1;
                 eprintln!(
-                    "bba export: rate limited on `{path}` (retry {attempt}/{MAX_EXPORT_429_RETRIES} after {delay_ms}ms)"
+                    "hgy export: rate limited on `{path}` (retry {attempt}/{MAX_EXPORT_429_RETRIES} after {delay_ms}ms)"
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
@@ -499,7 +499,7 @@ pub(crate) async fn cmd_export(
     }
 
     let out_dir = out_dir.ok_or_else(|| {
-        bad_input("usage: bba export --out <dir> [--section <name>]... [--decrypt]")
+        bad_input("usage: hgy export --out <dir> [--section <name>]... [--decrypt]")
     })?;
     validate_export_dir_pre_flight(&out_dir)?;
     // Load and validate `[post_decrypt]` hook configuration BEFORE contacting the server or

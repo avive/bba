@@ -1,15 +1,15 @@
 //! End-to-end CLI tests for private channel creation auto-setup, best-effort recovery, and
 //! join-side missing-`group_info` guidance:
-//! - `bba channel create --help` documents automatic epoch-0 PQ-MLS setup and `channel sync-mls`
+//! - `hgy channel create --help` documents automatic epoch-0 PQ-MLS setup and `channel sync-mls`
 //!   recovery.
-//! - On happy-path `bba channel create`, the CLI automatically uploads epoch-0 `GroupInfo` +
+//! - On happy-path `hgy channel create`, the CLI automatically uploads epoch-0 `GroupInfo` +
 //!   `RatchetTree`, saves `mls-state.enc`, does NOT Welcome-add `--member`s, and emits zero
 //!   `next:` / `warning:` lines on stderr (both plain and `--json`).
-//! - When `PUT /v1/channels/{id}/mls/group-info` fails (`503 SERVICE_UNAVAILABLE`), `bba channel
+//! - When `PUT /v1/channels/{id}/mls/group-info` fails (`503 SERVICE_UNAVAILABLE`), `hgy channel
 //!   create` still exits `0`, prints the created channel ID on stdout, and warns on stderr with
-//!   `next: run \`bba channel sync-mls --channel <chn_id>\``; a subsequent `bba channel sync-mls
+//!   `next: run \`hgy channel sync-mls --channel <chn_id>\``; a subsequent `hgy channel sync-mls
 //!   --channel <chn_id>` recovers cleanly (`bootstrapped: true`).
-//! - `bba channel join <chn_id>` marks `retryable: true` and attaches an actionable
+//! - `hgy channel join <chn_id>` marks `retryable: true` and attaches an actionable
 //!   retry/owner-bootstrap `hint` strictly when the server returns `404 NOT_FOUND`
 //!   `"group_info not found"`, and keeps `retryable: false` with no `hint` on `"channel not found"`.
 
@@ -61,14 +61,14 @@ async fn run_bba(
     pass_file: &Path,
     extra_args: &[&str],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bba"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
     cmd.args(extra_args)
         .env_clear()
         .env("HOME", home)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("BBA_SERVER", server_url)
-        .env("BBA_KEYSTORE", keystore)
-        .env("BBA_PASSPHRASE_FILE", pass_file);
+        .env("HGY_SERVER", server_url)
+        .env("HGY_KEYSTORE", keystore)
+        .env("HGY_PASSPHRASE_FILE", pass_file);
     cmd.output().await
 }
 
@@ -424,7 +424,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     })
     .await?;
 
-    // 1. `bba channel create --help` documents automatic epoch-0 PQ-MLS setup and sync-mls recovery.
+    // 1. `hgy channel create --help` documents automatic epoch-0 PQ-MLS setup and sync-mls recovery.
     let help_out = run_bba(
         &dir,
         &server_url,
@@ -437,7 +437,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     let help_stdout = String::from_utf8_lossy(&help_out.stdout);
     assert!(
         help_stdout.contains("epoch-0 PQ-MLS")
-            && help_stdout.contains("bba channel sync-mls --channel <chn_id>"),
+            && help_stdout.contains("hgy channel sync-mls --channel <chn_id>"),
         "channel create --help must describe epoch-0 auto-setup and sync-mls recovery:\n{help_stdout}"
     );
 
@@ -464,7 +464,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     })
     .map_err(|e| format!("prepare keystore session: {e}"))?;
 
-    // 2. Happy-path `bba channel create` (plain): auto-uploads epoch-0 GroupInfo + RatchetTree,
+    // 2. Happy-path `hgy channel create` (plain): auto-uploads epoch-0 GroupInfo + RatchetTree,
     //    saves mls-state.enc, does not Welcome-add invitees, and emits no `next:` / `warning:`.
     let create_plain = run_bba(
         &dir,
@@ -496,7 +496,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "happy-path channel create must persist mls-state.enc"
     );
 
-    // 3. Happy-path `bba channel create --json`: emits valid PrivateChannelDto JSON and no warning.
+    // 3. Happy-path `hgy channel create --json`: emits valid PrivateChannelDto JSON and no warning.
     let create_json = run_bba(
         &dir,
         &server_url,
@@ -527,8 +527,8 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     );
 
     // 4. Best-effort failure when `PUT /mls/group-info` returns 503: `channel create` STILL exits
-    //    0, prints the channel ID on stdout, and warns on stderr naming `bba channel sync-mls
-    //    --channel <chn_id>`. Then once the outage clears, `bba channel sync-mls --channel <chn>`
+    //    0, prints the channel ID on stdout, and warns on stderr naming `hgy channel sync-mls
+    //    --channel <chn_id>`. Then once the outage clears, `hgy channel sync-mls --channel <chn>`
     //    recovers cleanly (`bootstrapped: true`).
     mock_set_fail_put_group_info(&ctrl_tx, true).await?;
     let create_fail_gi = run_bba(
@@ -552,7 +552,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         fail_gi_stderr.contains(&format!("warning: channel {chn_fail_gi} created"))
             && fail_gi_stderr.contains("SERVICE_UNAVAILABLE")
             && fail_gi_stderr.contains(&format!(
-                "next: run `bba channel sync-mls --channel {chn_fail_gi}`"
+                "next: run `hgy channel sync-mls --channel {chn_fail_gi}`"
             )),
         "expected best-effort warning with sync-mls recovery on stderr, got: {fail_gi_stderr}"
     );
@@ -583,7 +583,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "sync-mls recovery must upload epoch-0 GroupInfo for the failed channel"
     );
 
-    // 5. `bba channel join` hitting `404 NOT_FOUND` "group_info not found" marks retryable=true
+    // 5. `hgy channel join` hitting `404 NOT_FOUND` "group_info not found" marks retryable=true
     //    and attaches the retry/owner-bootstrap hint.
     let join_unbootstrapped = run_bba(
         &dir,
@@ -605,13 +605,13 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         err_gi.hint.as_deref(),
         Some(
             format!(
-                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `bba channel sync-mls --channel {chn_unbootstrapped_join}`"
+                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy channel sync-mls --channel {chn_unbootstrapped_join}`"
             )
             .as_str()
         )
     );
 
-    // 6. Control: `bba channel join` hitting `404 NOT_FOUND` "channel not found" keeps
+    // 6. Control: `hgy channel join` hitting `404 NOT_FOUND` "channel not found" keeps
     //    retryable=false and omits that hint.
     let join_missing = run_bba(
         &dir,

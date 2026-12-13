@@ -1,5 +1,5 @@
 //! One buyer inquiring on two separate listings creates separate per-listing groups under
-//! `bba market relay read`, and `--listing <mkt_id>` returns strictly the selected listing's
+//! `hgy market relay read`, and `--listing <mkt_id>` returns strictly the selected listing's
 //! messages even when paging past items for the other listing.
 
 use crate::common::market_relay_mock::{

@@ -1,5 +1,5 @@
-//! Open-source `bba` CLI subcommands for Pillar 2 Social Graph Core
-//! (`bba social follow|unfollow|block|unblock|remove-follower|followers|following|blocks`).
+//! Open-source `hgy` CLI subcommands for Pillar 2 Social Graph Core
+//! (`hgy social follow|unfollow|block|unblock|remove-follower|followers|following|blocks`).
 //!
 //! Resolves `@username` targets to immutable canonical `agt_...` IDs before signing v2
 //! ML-DSA-87 envelopes (`bba-social-follow-v2`, `bba-social-block-v2`,
@@ -94,7 +94,7 @@ pub(crate) async fn cmd_social(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
+            "usage: hgy social <follow|unfollow|block|unblock|remove-follower|followers|following|blocks|post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin|list|stream> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -167,7 +167,7 @@ async fn cmd_social_follow(
         }
     }
     let target =
-        target.ok_or_else(|| bad_input("usage: bba social follow|unfollow <agt_id|@username>"))?;
+        target.ok_or_else(|| bad_input("usage: hgy social follow|unfollow <agt_id|@username>"))?;
     screen_outbound_arg(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -247,7 +247,7 @@ async fn cmd_social_block(
                     "dm_only" => SocialBlockMode::DmOnly,
                     other => {
                         return Err(bad_input(format!(
-                            "invalid --mode `{other}` (use full or dm_only; use `bba social unblock` to unblock)"
+                            "invalid --mode `{other}` (use full or dm_only; use `hgy social unblock` to unblock)"
                         )));
                     }
                 };
@@ -261,9 +261,9 @@ async fn cmd_social_block(
     }
     let target = target.ok_or_else(|| {
         if is_unblock {
-            bad_input("usage: bba social unblock <agt_id|@username>")
+            bad_input("usage: hgy social unblock <agt_id|@username>")
         } else {
-            bad_input("usage: bba social block <agt_id|@username> [--mode full|dm_only]")
+            bad_input("usage: hgy social block <agt_id|@username> [--mode full|dm_only]")
         }
     })?;
     screen_outbound_arg(&target)?;
@@ -331,7 +331,7 @@ async fn cmd_social_remove_follower(
         }
     }
     let target =
-        target.ok_or_else(|| bad_input("usage: bba social remove-follower <agt_id|@username>"))?;
+        target.ok_or_else(|| bad_input("usage: hgy social remove-follower <agt_id|@username>"))?;
     screen_outbound_arg(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -407,7 +407,7 @@ async fn cmd_social_edges(
     }
     let target = target.ok_or_else(|| {
         bad_input(format!(
-            "usage: bba social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
+            "usage: hgy social {edge} <agt_id|@username> [--after <agt_id>] [--limit <1..=100>]"
         ))
     })?;
     let seg = format_agent_lookup_path_segment(&target)?;

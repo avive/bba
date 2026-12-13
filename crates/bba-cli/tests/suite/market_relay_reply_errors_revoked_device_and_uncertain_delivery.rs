@@ -1,4 +1,4 @@
-//! Error, revoked-device, uncertain-delivery, and multi-device paths for `bba market relay reply`:
+//! Error, revoked-device, uncertain-delivery, and multi-device paths for `hgy market relay reply`:
 //! - Missing event or non-`listing_relay` event -> exit 5 (`NOT_FOUND`).
 //! - Unverified legacy item OR message signed by a since-revoked device -> exit 3
 //!   (`INVALID_SIGNATURE`) with hint `"ask the sender to write again from an active device"`.

@@ -1,7 +1,7 @@
 //! High-signal standalone `bba` CLI binary contract tests verifying compact base64 keystore
 //! serialization, safe error hints distinguishing missing vs. corrupt/oversize/insecure
-//! keystores (never suggesting `bba init` on non-missing files), local `bba profile set-wallet`
-//! validation exit codes, and `bba guide` matching-nonce untrusted-data fence documentation.
+//! keystores (never suggesting `hgy init` on non-missing files), local `hgy profile set-wallet`
+//! validation exit codes, and `hgy guide` matching-nonce untrusted-data fence documentation.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -31,12 +31,12 @@ fn write_passphrase_file(dir: &Path) -> std::io::Result<PathBuf> {
 
 #[test]
 fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence() {
-    let bin = env!("CARGO_BIN_EXE_bba");
+    let bin = env!("CARGO_BIN_EXE_hgy");
     let dir = temp_dir("guardrails").expect("create temp dir");
     let pass_file = write_passphrase_file(&dir).expect("write pass file");
     let ks_path = dir.join("keystore.json");
 
-    // 1. `bba guide` must document the exact `<bba-untrusted-data nonce="..." source="...">`
+    // 1. `hgy guide` must document the exact `<bba-untrusted-data nonce="..." source="...">`
     //    opening tag, matching `</bba-untrusted-data nonce="...">` closing tag, and matching-nonce rule.
     let guide_out = Command::new(bin)
         .arg("guide")
@@ -49,7 +49,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
     ));
     assert!(guide.contains("closes ONLY on the exact matching nonce"));
 
-    // 2. Missing keystore MUST mention `bba init` in its error message.
+    // 2. Missing keystore MUST mention `hgy init` in its error message.
     let missing_out = Command::new(bin)
         .args([
             "--keystore",
@@ -65,11 +65,11 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
     assert!(!missing_out.status.success());
     let missing_err = String::from_utf8_lossy(&missing_out.stderr);
     assert!(
-        missing_err.contains("bba init"),
+        missing_err.contains("hgy init"),
         "missing keystore should guide user to run bba init: {missing_err}"
     );
 
-    // 3. `bba init` writes a compact base64-encoded keystore (no JSON byte array `[123, ...]`) at 0600.
+    // 3. `hgy init` writes a compact base64-encoded keystore (no JSON byte array `[123, ...]`) at 0600.
     let init_out = Command::new(bin)
         .args([
             "--keystore",
@@ -97,7 +97,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "sealed keystore must serialize compactly without pretty-print bloat"
     );
 
-    // 4. Insecure permissions (0644) MUST fail WITHOUT telling the user to run `bba init`.
+    // 4. Insecure permissions (0644) MUST fail WITHOUT telling the user to run `hgy init`.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -118,13 +118,13 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         let perm_err = String::from_utf8_lossy(&perm_out.stderr);
         assert!(perm_err.contains("0600"), "expected mode error: {perm_err}");
         assert!(
-            !perm_err.contains("bba init"),
+            !perm_err.contains("hgy init"),
             "insecure-mode keystore error must NEVER tell user to run bba init: {perm_err}"
         );
         fs::set_permissions(&ks_path, fs::Permissions::from_mode(0o600)).expect("restore 0600");
     }
 
-    // 5. Oversize (> 4 MiB) keystore MUST fail WITHOUT telling the user to run `bba init`.
+    // 5. Oversize (> 4 MiB) keystore MUST fail WITHOUT telling the user to run `hgy init`.
     let big_ks = dir.join("oversize.json");
     fs::write(&big_ks, vec![b' '; 4 * 1024 * 1024 + 64]).expect("write oversize file");
     #[cfg(unix)]
@@ -151,16 +151,16 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "expected size error: {big_err}"
     );
     assert!(
-        big_err.contains("bba keystore compact"),
+        big_err.contains("hgy keystore compact"),
         "oversize keystore error should mention bba keystore compact recovery path: {big_err}"
     );
     assert!(
-        !big_err.contains("bba init"),
+        !big_err.contains("hgy init"),
         "oversize keystore error must NEVER tell user to run bba init: {big_err}"
     );
 
     // 5b. A valid >4 MiB legacy keystore (e.g., expanded JSON array/whitespace from an older CLI)
-    //     can be safely verified and compacted in place via `bba keystore compact` and then loaded.
+    //     can be safely verified and compacted in place via `hgy keystore compact` and then loaded.
     let legacy_ks = dir.join("legacy-oversize.json");
     let mut legacy_bytes = raw_ks.as_bytes().to_vec();
     legacy_bytes.extend(std::iter::repeat_n(b' ', 4 * 1024 * 1024 + 128));
@@ -247,11 +247,11 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
             "symlink lockfile refusal on trust-origin must exit with code 3: {sym_err}"
         );
 
-        // 5d. `bba init` exit code classification:
+        // 5d. `hgy init` exit code classification:
         //     - pre-existing regular keystore exits 5 (`ALREADY_EXISTS`)
-        //     - symlink lockfile on `bba init` (non-force) exits 3 (`UNAUTHORIZED`), NOT 5
-        //     - symlink lockfile on `bba init --force` exits 3 (`UNAUTHORIZED`), NOT 1
-        //     - symlink keystore target on `bba init` exits 3 (`UNAUTHORIZED`), NOT 5
+        //     - symlink lockfile on `hgy init` (non-force) exits 3 (`UNAUTHORIZED`), NOT 5
+        //     - symlink lockfile on `hgy init --force` exits 3 (`UNAUTHORIZED`), NOT 1
+        //     - symlink keystore target on `hgy init` exits 3 (`UNAUTHORIZED`), NOT 5
         let exists_out = Command::new(bin)
             .args([
                 "--keystore",
@@ -334,7 +334,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         );
     }
 
-    // 5e. `bba init --root-backup-file <existing>` must fail permanently with exit 3
+    // 5e. `hgy init --root-backup-file <existing>` must fail permanently with exit 3
     //     (`UNAUTHORIZED`), NOT transient exit 1 (`INTERNAL_ERROR`), leaving backup untouched.
     let backup_dir = dir.join("root-backup-exists");
     fs::create_dir_all(&backup_dir).expect("mkdir root-backup-exists");
@@ -404,7 +404,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         String::from_utf8_lossy(&bind_clash.stderr)
     );
 
-    // 7. `bba profile set-wallet` rejects malformed EVM addresses locally with exit 2.
+    // 7. `hgy profile set-wallet` rejects malformed EVM addresses locally with exit 2.
     let bad_wallet = Command::new(bin)
         .args([
             "--keystore",
@@ -419,7 +419,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         .output()
         .expect("run bad profile set-wallet");
 
-    // 8. `bba bounty get` optional-auth session states:
+    // 8. `hgy bounty get` optional-auth session states:
     //    (a) Wrong passphrase on an existing keystore MUST exit 3 (UNAUTHORIZED), never degrading.
     //    (b) Freshly initialized unbound keystore MUST proceed to accountless public GET (exit 1
     //        on unreachable local port, NOT local exit 2/3 origin rejection).
@@ -588,8 +588,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
     );
 
     // (e) Legacy already-enrolled keystore carrying `agent_id` + `device_id` with BOTH
-    //     `trusted_origin` and `session_origin` absent MUST NOT be auto-bound by `bba signup`
-    //     or `bba verify` — both must fail closed with exit 3 (`FORBIDDEN`), send ZERO HTTP
+    //     `trusted_origin` and `session_origin` absent MUST NOT be auto-bound by `hgy signup`
+    //     or `hgy verify` — both must fail closed with exit 3 (`FORBIDDEN`), send ZERO HTTP
     //     requests, and leave both origin fields `null` on disk.
     let legacy_enrolled_ks = dir.join("legacy_enrolled.json");
     let mut legacy_val = state_val.clone();
@@ -688,9 +688,9 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "failed signup/verify on legacy enrolled keystore must leave origin unbound: {state_after_legacy}"
     );
 
-    // (f) Fresh unenrolled keystore: `bba signup` with disallowed non-loopback plaintext `http://`
+    // (f) Fresh unenrolled keystore: `hgy signup` with disallowed non-loopback plaintext `http://`
     //     or `--device-only` keystore missing `--root-backup-file` must fail locally BEFORE
-    //     binding `trusted_origin` so a corrected retry works without `bba trust-origin --force`.
+    //     binding `trusted_origin` so a corrected retry works without `hgy trust-origin --force`.
     let fresh_ks = dir.join("fresh_signup.json");
     let fresh_init = Command::new(bin)
         .args([
@@ -741,7 +741,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "disallowed http:// signup must leave trusted_origin unbound: {state_after_http}"
     );
 
-    // 11. `bba signup --email ...+...@...` MUST fail locally exit 2 (`INVALID_INPUT`) with zero
+    // 11. `hgy signup --email ...+...@...` MUST fail locally exit 2 (`INVALID_INPUT`) with zero
     //     HTTP traffic and leave `trusted_origin` unbound.
     let plus_signup = Command::new(bin)
         .args([

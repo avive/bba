@@ -1,5 +1,5 @@
 //! Interprocess-locked atomic private (`0o600`) state persistence for `[pre_pay]` monthly spend
-//! reservations (`spend-ledger.json`) and origin/agent/device-bound `bba watch` dead-letter
+//! reservations (`spend-ledger.json`) and origin/agent/device-bound `hgy watch` dead-letter
 //! queues (`watch-dlq.jsonl`).
 //!
 //! Uses Rust stdlib OS advisory file locking (`File::lock`), non-symlink / `(dev, ino)` /
@@ -23,7 +23,7 @@ pub const MAX_WATCH_DLQ_LINES: usize = 4_096;
 /// and host, stripping default ports (`:443` for `https`, `:80` for `http`) and an optional single
 /// trailing `/`, and failing closed on any path, query, or fragment beyond a single trailing `/`,
 /// userinfo (`@`), whitespace/control bytes, unsupported schemes, or invalid ports so `--server` /
-/// `BBA_SERVER` can never smuggle unscreened path/query bytes past outbound DLP or `[pre_send]`
+/// `HGY_SERVER` can never smuggle unscreened path/query bytes past outbound DLP or `[pre_send]`
 /// origin checks.
 pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
     let trimmed = server_url.trim();
@@ -408,8 +408,8 @@ fn acquire_private_lock_with_suffix(
 }
 
 /// Acquire a dedicated interprocess replay lock (`.<dlq>.replay.lock`) serializing concurrent
-/// `bba watch --replay-dlq` runs so overlapping replays cannot double-dispatch identical DLQ
-/// entries, while keeping the short-lived `.<dlq>.lock` free for live `bba watch` appends.
+/// `hgy watch --replay-dlq` runs so overlapping replays cannot double-dispatch identical DLQ
+/// entries, while keeping the short-lived `.<dlq>.lock` free for live `hgy watch` appends.
 pub fn acquire_dlq_replay_lock(dlq_path: &Path) -> Result<PrivateFileLockGuard, String> {
     acquire_private_lock_with_suffix(dlq_path, ".replay.lock")
 }
@@ -1001,7 +1001,7 @@ pub fn claim_watch_dlq_batch(
 }
 
 /// Merge replay outcomes back into the live DLQ file under the interprocess lock by stable
-/// `entry_id`, preserving any new failures appended concurrently by a live `bba watch` daemon
+/// `entry_id`, preserving any new failures appended concurrently by a live `hgy watch` daemon
 /// as well as all foreign/unbound records.
 pub fn commit_watch_dlq_replay(
     path: &Path,

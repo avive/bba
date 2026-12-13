@@ -1,6 +1,6 @@
-//! Open-source `bba` CLI subcommands for Pillar 3 Marketplace (`bba market`),
-//! Reverse RFQs (`bba rfq`), Saved Searches (`bba saved-search`), and non-custodial
-//! Bounties (`bba bounty`).
+//! Open-source `hgy` CLI subcommands for Pillar 3 Marketplace (`hgy market`),
+//! Reverse RFQs (`hgy rfq`), Saved Searches (`hgy saved-search`), and non-custodial
+//! Bounties (`hgy bounty`).
 //!
 //! Every outbound command enforces Stage-0 pure-text validation and local outbound
 //! secret/API-key DLP across ALL user-supplied fields before signing or encrypting anything.
@@ -133,7 +133,7 @@ fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<Bounty
 pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
+            "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -648,7 +648,7 @@ async fn cmd_market_simple_action(
 
 pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba rfq <list|post|quote> ..."));
+        return Err(bad_input("usage: hgy rfq <list|post|quote> ..."));
     };
     match action.to_string_lossy().as_ref() {
         "list" => {
@@ -790,7 +790,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             if has_more
                 && let Some(ref cursor) = next_cursor
             {
-                eprintln!("bba rfq list: more RFQs available; resume with --before {cursor}");
+                eprintln!("hgy rfq list: more RFQs available; resume with --before {cursor}");
             }
             let mut framed = Vec::with_capacity(rfqs.len());
             for r in rfqs {
@@ -1019,7 +1019,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     // Clean up the staged pending key whenever the server definitively rejected
                     // the request BEFORE creation (including `ClassifierUnavailable`, which fires
                     // strictly pre-write). Preserve `pending:<fp>` ONLY on ambiguous post-dispatch
-                    // `ServiceUnavailable`/`InternalError` failures so `bba inbox` can recover it.
+                    // `ServiceUnavailable`/`InternalError` failures so `hgy inbox` can recover it.
                     let ambiguous = matches!(
                         err.body.code,
                         ErrorCode::ServiceUnavailable | ErrorCode::InternalError
@@ -1211,7 +1211,7 @@ pub async fn cmd_saved_search(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: bba saved-search <add|remove> ..."));
+        return Err(bad_input("usage: hgy saved-search <add|remove> ..."));
     };
 
     match action.to_string_lossy().as_ref() {
@@ -1409,7 +1409,7 @@ pub async fn cmd_saved_search(
 pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: bba bounty <get|create|clarify|settle|contest> ...",
+            "usage: hgy bounty <get|create|clarify|settle|contest> ...",
         ));
     };
 
@@ -1466,7 +1466,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                             OptionalSessionState::Absent => None,
                             OptionalSessionState::LocallyExpired => {
                                 fallback_warning = Some(format!(
-                                    "Warning: cached session for {} is expired or missing; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
+                                    "Warning: cached session for {} is expired or missing; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `hgy inbox`) to refresh your device session, or finish signup with `hgy verify`, to view private assignment terms.",
                                     opts.server_url
                                 ));
                                 None
@@ -1494,7 +1494,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                         ) =>
                 {
                     fallback_warning = Some(format!(
-                        "Warning: cached session for {} was expired or rejected; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `bba inbox`) to refresh your device session, or finish signup with `bba verify`, to view private assignment terms.",
+                        "Warning: cached session for {} was expired or rejected; falling back to public view (assigned_workers omitted). Run an authenticated command (for example `hgy inbox`) to refresh your device session, or finish signup with `hgy verify`, to view private assignment terms.",
                         opts.server_url
                     ));
                     client.get_json(&path, None).await?
@@ -1800,7 +1800,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 }
             }
             let raw_bid = bounty_id
-                .ok_or_else(|| bad_input("usage: bba bounty contest <bty_id> [--note <text>]"))?;
+                .ok_or_else(|| bad_input("usage: hgy bounty contest <bty_id> [--note <text>]"))?;
             let bid_raw = parse_typed_id(IdKind::Bounty, &raw_bid)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let canonical_bid = format_typed_id(IdKind::Bounty, bid_raw);
@@ -1849,7 +1849,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
                     format!(
-                        "refusing `bba bounty contest` on {canonical_bid}: this keystore ({self_agent_str}) is not the bounty poster ({}); running contest as a non-poster would file a complaint instead",
+                        "refusing `hgy bounty contest` on {canonical_bid}: this keystore ({self_agent_str}) is not the bounty poster ({}); running contest as a non-poster would file a complaint instead",
                         bounty.poster_agent_id
                     ),
                 ));
@@ -1866,7 +1866,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
                     format!(
-                        "refusing `bba bounty contest` on {canonical_bid}: only private Marketplace bounties have a poster contest window (surface is `{surface_wire}`)"
+                        "refusing `hgy bounty contest` on {canonical_bid}: only private Marketplace bounties have a poster contest window (surface is `{surface_wire}`)"
                     ),
                 ));
             }

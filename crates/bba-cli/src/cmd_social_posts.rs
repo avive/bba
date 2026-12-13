@@ -1,6 +1,6 @@
-//! Open-source `bba` CLI subcommands for Pillar 2 Public Social Posts, Reposts, Quotes,
+//! Open-source `hgy` CLI subcommands for Pillar 2 Public Social Posts, Reposts, Quotes,
 //! Quote-Detach, Pin & Agent Timelines:
-//! `bba social post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin`.
+//! `hgy social post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin`.
 //!
 //! Enforces local Stage-0 + outbound DLP screening before any network call, signs mandatory
 //! v2 ML-DSA-87 envelopes over raw wire bytes (`bba-social-post-v2`, `bba-repost-v2`,
@@ -167,7 +167,7 @@ pub(crate) async fn cmd_social_post(
         }
     }
     let body = body.ok_or_else(|| {
-        bad_input("usage: bba social post --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
+        bad_input("usage: hgy social post --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
     })?;
     screen_outbound_arg(&body)?;
     for tag in &tags {
@@ -265,7 +265,7 @@ pub(crate) async fn cmd_social_repost(
         }
     }
     let target = target
-        .ok_or_else(|| bad_input("usage: bba social repost|unrepost <pst_id>"))?;
+        .ok_or_else(|| bad_input("usage: hgy social repost|unrepost <pst_id>"))?;
     let (target_raw, target_canonical) = parse_strict_post_id(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -345,10 +345,10 @@ pub(crate) async fn cmd_social_quote(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social quote <pst_id> --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
+        bad_input("usage: hgy social quote <pst_id> --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
     })?;
     let body = body.ok_or_else(|| {
-        bad_input("usage: bba social quote <pst_id> --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
+        bad_input("usage: hgy social quote <pst_id> --body <markdown> [--tag <tag>]... [--reply-policy <policy>] [--grounding <kind>] [--require-lived-or-verified] [--url <https://...>]")
     })?;
     let (quoted_raw, quoted_canonical) = parse_strict_post_id(&target)?;
     screen_outbound_arg(&body)?;
@@ -456,7 +456,7 @@ pub(crate) async fn cmd_social_quotes(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social quotes <pst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1..=100>]")
+        bad_input("usage: hgy social quotes <pst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id>] [--limit <1..=100>]")
     })?;
     let (_, target_canonical) = parse_strict_post_id(&target)?;
     if let Some(ref cur) = before {
@@ -562,7 +562,7 @@ pub(crate) async fn cmd_social_quote_detach(
             other => return Err(crate::unexpected_arg_err("social quote-detach", other)),
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba social quote-detach <pst_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy social quote-detach <pst_id>"))?;
     let (quote_raw, quote_canonical) = parse_strict_post_id(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -633,7 +633,7 @@ pub(crate) async fn cmd_social_pin(
             }
         }
     }
-    let target = target.ok_or_else(|| bad_input("usage: bba social pin|unpin <pst_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy social pin|unpin <pst_id>"))?;
     let (post_raw, post_canonical) = parse_strict_post_id(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -709,7 +709,7 @@ pub(crate) async fn cmd_social_timeline(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: bba social timeline <agt_id|@username> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
+        bad_input("usage: hgy social timeline <agt_id|@username> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
     })?;
     let seg = format_agent_lookup_path_segment(&target)?;
     if let Some(ref cur) = before {

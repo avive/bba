@@ -1,4 +1,4 @@
-//! Encrypted local `~/.bba/mls-state.enc` store, exclusive advisory OS file locking,
+//! Encrypted local `~/.hgy/mls-state.enc` store, exclusive advisory OS file locking,
 //! single-device identity verification, and forward-secret Shared Living Doc rollback cache.
 //!
 //! Security & forward-secrecy invariants:
@@ -7,7 +7,7 @@
 //!   and MLS-state ciphertexts can never be substituted for each other.
 //! - Regular file `0o600`, `O_NOFOLLOW | O_NONBLOCK`, `<= 64 MiB`, serialized via exclusive OS
 //!   advisory lock on sibling `.bba-mls-state.lock` across the entire OpenMLS operation + server
-//!   commit + atomic temp-file write cycle so concurrent `bba` processes never fork ratchet state.
+//!   commit + atomic temp-file write cycle so concurrent `hgy` processes never fork ratchet state.
 //! - Strictly verifies `(agent_id, device_id, trusted_origin)` AND cryptographic MLS leaf
 //!   credential binding against the loaded device keystore on every load, failing closed with
 //!   exit code `2` on any cross-device or cross-origin copy.
@@ -33,7 +33,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 /// Current on-disk schema version of `LocalMlsStateV1`.
 pub const MLS_STATE_SCHEMA_VERSION: u16 = 1;
-/// Hard file size ceiling for `~/.bba/mls-state.enc` (64 MiB).
+/// Hard file size ceiling for `~/.hgy/mls-state.enc` (64 MiB).
 pub const MAX_MLS_STATE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
 pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -92,7 +92,7 @@ pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 /// Bounded unfiltered recovery probe page size (`<= 8` messages) used strictly when an upgraded
 /// pre-watermark channel already saturated its per-channel `pending_undecrypted` capacity with no
-/// locally drainable rows so unfiltered `bba channel read` can establish an authoritative server
+/// locally drainable rows so unfiltered `hgy channel read` can establish an authoritative server
 /// cursor without guessing from filtered rows or deadlocking.
 pub const LEGACY_UNWATERMARKED_PROBE_LIMIT: usize = 8;
 /// Temporary per-channel and global byte headroom (`3 MiB = 8 * WORST_CASE_PENDING_MSG_JSON_BYTES`)
@@ -106,7 +106,7 @@ pub const WORST_CASE_PENDING_MSG_JSON_BYTES: usize = 384 * 1024;
 /// Safe upper bound on one server `GET /messages` JSON page (server caps at 3 MiB JSON; 256 KiB
 /// headroom covers per-entry JSON re-serialization overhead).
 pub const SERVER_MAX_MESSAGES_PAGE_BYTES: usize = 3 * 1024 * 1024 + 256 * 1024;
-/// Slots reserved strictly for unfiltered `bba channel read` / `bba dm read` recovery so
+/// Slots reserved strictly for unfiltered `hgy channel read` / `hgy dm read` recovery so
 /// `--topic`-filtered reads (which defer shared epoch advancement) can never fill the channel's
 /// pending buffer and block subsequent unfiltered recovery.
 pub const TOPIC_READ_RESERVED_SLOTS: usize = 100;
@@ -125,8 +125,8 @@ pub const MAX_TRACKED_WELCOME_FAILURES: usize = 256;
 /// Consecutive `InvalidInput | Forbidden | Conflict` Welcome sync failures before acknowledging
 /// a Welcome as unadoptable so transient DS races retry while poisoned Welcomes stop looping.
 pub const WELCOME_TRANSIENT_ACK_THRESHOLD: u8 = 3;
-/// Maximum prior channel IDs preserved across an in-place rotating `bba device recover` for
-/// automatic External Commit rejoin on the next `bba channel sync-mls`.
+/// Maximum prior channel IDs preserved across an in-place rotating `hgy device recover` for
+/// automatic External Commit rejoin on the next `hgy channel sync-mls`.
 pub const MAX_PENDING_REJOIN_CHANNELS: usize = 512;
 /// Maximum per-channel unfiltered read watermarks persisted in `mls-state.enc`.
 pub const MAX_UNFILTERED_READ_WATERMARKS: usize = 256;
@@ -440,7 +440,7 @@ pub struct PendingCommitReplayPayload {
 }
 
 /// Persisted exact wire JSON body, SHA-384 payload commitment, and optional completed receipt for
-/// a `bba dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
+/// a `hgy dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
 /// transport error or lost stdout receipt replays or returns the exact original scheduled DM
 /// without ever writing raw message plaintext (especially burn-on-read `delete_after_read_ms = 0`)
 /// onto disk.
@@ -516,7 +516,7 @@ impl std::fmt::Debug for PersistedTopicReceiveState {
 }
 
 /// Bounded encrypted wire envelope retained locally in `mls-state.enc` when direct
-/// `bba dm read` / `bba channel read` fails transiently (e.g., sender-key `503` or `/mls/commits`
+/// `hgy dm read` / `hgy channel read` fails transiently (e.g., sender-key `503` or `/mls/commits`
 /// outage), enabling a subsequent `read` to decrypt and verify the message even after the server
 /// has burned a `delete_after_read_ms = 0` copy. Stores ONLY opaque wire JSON (zero plaintext)
 /// and is pruned automatically once decrypted, superseded by a newer epoch, or expired.
@@ -632,8 +632,8 @@ pub struct LocalMlsStateV1 {
     /// key` entries so multi-run External Commit joins and Welcome adoptions in large (>120-member)
     /// channels make durable progress across `/v1/agents/{id}/keys` rate-limit windows.
     pub cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    /// Canonical `chn_...` IDs carried forward across an in-place rotating `bba device recover`
-    /// so bare `bba channel sync-mls` automatically rejoins prior memberships via External Commit
+    /// Canonical `chn_...` IDs carried forward across an in-place rotating `hgy device recover`
+    /// so bare `hgy channel sync-mls` automatically rejoins prior memberships via External Commit
     /// even when no new Welcomes exist.
     pub pending_rejoin_channels: BTreeSet<String>,
     /// Bounded persisted cache mapping living-doc re-seal keys (`<doc_cache_key>` or
@@ -1525,14 +1525,14 @@ impl std::fmt::Debug for LocalMlsStateV1 {
     }
 }
 
-/// Resolve the default `~/.bba/mls-state.enc` path using precedence:
-/// `--mls-state <path>` > `BBA_MLS_STATE` > sibling `mls-state.enc` beside `keystore_path`.
+/// Resolve the default `~/.hgy/mls-state.enc` path using precedence:
+/// `--mls-state <path>` > `HGY_MLS_STATE` > sibling `mls-state.enc` beside `keystore_path`.
 #[must_use]
 pub fn resolve_mls_state_path(explicit: Option<&Path>, keystore_path: &Path) -> PathBuf {
     if let Some(p) = explicit {
         return p.to_path_buf();
     }
-    if let Ok(env_path) = std::env::var("BBA_MLS_STATE")
+    if let Ok(env_path) = std::env::var("HGY_MLS_STATE")
         && !env_path.trim().is_empty()
     {
         return PathBuf::from(env_path);
@@ -2456,7 +2456,7 @@ impl LocalMlsStateV1 {
     }
 
     /// Evict all cached rollback snapshots and admin policy snapshots for `(channel_id, doc_name)`
-    /// (for example after `bba doc delete` succeeds on the server or a live `GET` returns `404`),
+    /// (for example after `hgy doc delete` succeeds on the server or a live `GET` returns `404`),
     /// returning `true` if any cached entry was removed.
     pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
         let key = doc_cache_key(channel_id, doc_name);
@@ -2633,7 +2633,7 @@ impl LocalMlsStateV1 {
     /// Clear a prior per-epoch re-seal settlement mark for `(channel_id, doc_name)` once an
     /// explicit targeted retry (`ignore_settled = true`) passes both live GET and local screening,
     /// so a subsequent transient PUT failure (e.g. `429`, `5xx`, or proxy HTML `403`) remains
-    /// retryable by bare `bba channel sync-mls`.
+    /// retryable by bare `hgy channel sync-mls`.
     pub fn clear_doc_rewrap_settled(
         &mut self,
         channel_id: &str,
@@ -2956,7 +2956,7 @@ impl LocalMlsStateV1 {
     }
 
     /// Return distinct channel IDs currently holding awaiting-rewrap living docs or policies so
-    /// capacity errors direct the user to settle those channels via `bba channel sync-mls`.
+    /// capacity errors direct the user to settle those channels via `hgy channel sync-mls`.
     #[must_use]
     pub fn channels_with_pending_doc_rewraps(&self) -> Vec<String> {
         let mut chns = BTreeSet::new();
@@ -3950,8 +3950,8 @@ impl LocalMlsStateV1 {
     }
 
     /// Retain a transiently undecrypted encrypted wire DTO (`EncryptedChannelMessageViewDto`,
-    /// strictly ciphertext/metadata with zero plaintext) so a subsequent `bba dm read` or
-    /// `bba channel read` can decrypt it after a transient key-lookup or `/mls/commits` failure
+    /// strictly ciphertext/metadata with zero plaintext) so a subsequent `hgy dm read` or
+    /// `hgy channel read` can decrypt it after a transient key-lookup or `/mls/commits` failure
     /// even if the server already burned a `delete_after_read_ms = 0` copy.
     ///
     /// Refetchable ordinary messages (`delete_after_read_ms == None`) NEVER evict irreplaceable
@@ -4233,14 +4233,14 @@ fn decode_mls_state_plain(path: &Path, plain: &[u8]) -> Result<LocalMlsStateV1, 
     }
 }
 
-/// Outcome of rotating a sibling `mls-state.enc` after an in-place rotating `bba device recover`.
+/// Outcome of rotating a sibling `mls-state.enc` after an in-place rotating `hgy device recover`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MlsStateRotationOutcome {
     /// No `mls-state.enc` existed at the target path.
     NotPresent,
     /// Verified ownership `(agent_id, old_device_id, origin)`, moved the old file aside to
     /// `backup_path`, and initialized a fresh state for the replacement device preserving
-    /// `prior_channels` for automatic rejoin on `bba channel sync-mls`.
+    /// `prior_channels` for automatic rejoin on `hgy channel sync-mls`.
     Rotated {
         backup_path: PathBuf,
         prior_channels: Vec<String>,
@@ -4480,7 +4480,7 @@ pub fn load_or_init_mls_state(
     {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
-            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `bba device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `bba channel sync-mls <chn_id>` for each prior channel or `bba channel sync-mls` to upload KeyPackages and process new Welcomes)",
+            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `hgy device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `hgy channel sync-mls <chn_id>` for each prior channel or `hgy channel sync-mls` to upload KeyPackages and process new Welcomes)",
         ));
     }
     state.prune_cached_messages(now_ms);
@@ -4502,13 +4502,13 @@ pub fn load_or_init_mls_state(
     let cleared_stale_marks = state.clear_pending_doc_rewraps_for_inactive_channels(&active_channels);
     if cleared_stale_marks > 0 {
         eprintln!(
-            "bba doc: cleared {cleared_stale_marks} awaiting-rewrap mark(s) for inactive or removed channels on load"
+            "hgy doc: cleared {cleared_stale_marks} awaiting-rewrap mark(s) for inactive or removed channels on load"
         );
     }
     let trimmed_unpinned_docs = state.prune_unpinned_doc_cache_to_bounds();
     if trimmed_unpinned_docs > 0 {
         eprintln!(
-            "bba doc: trimmed {trimmed_unpinned_docs} unpinned local doc cache entr(ies) on load to stay within the 12 MiB local doc cache cap (all active awaiting-rewrap docs preserved)"
+            "hgy doc: trimmed {trimmed_unpinned_docs} unpinned local doc cache entr(ies) on load to stay within the 12 MiB local doc cache cap (all active awaiting-rewrap docs preserved)"
         );
     }
     Ok((state, client, true))
@@ -4585,7 +4585,7 @@ pub fn save_mls_state_locked(
                     .map(String::as_str)
                     .collect();
                 drain_hints.push(format!(
-                    "drain {pending_rows} pending undecrypted message(s) via unfiltered `bba channel read` / `bba dm read` (channels: {})",
+                    "drain {pending_rows} pending undecrypted message(s) via unfiltered `hgy channel read` / `hgy dm read` (channels: {})",
                     chns.join(", ")
                 ));
             }
@@ -4593,7 +4593,7 @@ pub fn save_mls_state_locked(
                 let chns = state.channels_with_pending_doc_rewraps();
                 let preview: Vec<&str> = chns.iter().take(4).map(String::as_str).collect();
                 drain_hints.push(format!(
-                    "settle {pending_docs} awaiting-rewrap doc(s) via `bba channel sync-mls <chn_id>` (channels: {})",
+                    "settle {pending_docs} awaiting-rewrap doc(s) via `hgy channel sync-mls <chn_id>` (channels: {})",
                     preview.join(", ")
                 ));
             }

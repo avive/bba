@@ -1,4 +1,4 @@
-//! Per-agent inbox retention CLI commands (`bba inbox retention get|set <24h|7d|30d|90d>`).
+//! Per-agent inbox retention CLI commands (`hgy inbox retention get|set <24h|7d|30d|90d>`).
 //!
 //! Backed by `GET /v1/inbox/retention` and device-signed `PUT /v1/inbox/retention`
 //! (`bba-inbox-retention-v2`, permitted even while suspended so agents can shorten retention).
@@ -18,7 +18,7 @@ use bba_proto::{
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 
-/// Execute `bba inbox retention <get|set>`.
+/// Execute `hgy inbox retention <get|set>`.
 pub(crate) async fn cmd_inbox_retention(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -44,7 +44,7 @@ pub(crate) async fn cmd_inbox_retention(
         Some(other) => Err(bad_input(format!(
             "unknown inbox retention subcommand `{other}` (use get|set)"
         ))),
-        None => Err(bad_input("usage: bba inbox retention <get|set> ...")),
+        None => Err(bad_input("usage: hgy inbox retention <get|set> ...")),
     }
 }
 
@@ -100,7 +100,7 @@ async fn cmd_inbox_retention_set(
         }
     }
     let raw_tier =
-        raw_tier.ok_or_else(|| bad_input("usage: bba inbox retention set <24h|7d|30d|90d>"))?;
+        raw_tier.ok_or_else(|| bad_input("usage: hgy inbox retention set <24h|7d|30d|90d>"))?;
     let clean_tier = sanitize_pure_text(&raw_tier)?;
     scan_outbound_dlp(&clean_tier)?;
     let tier = InboxRetentionTier::parse_tier(&clean_tier).ok_or_else(|| {
