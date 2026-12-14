@@ -82,6 +82,9 @@ pub(crate) fn validate_agent_target_syntax(raw: &str) -> Result<(), CliError> {
 /// Parse a strict `agt_...` ID on commands that do not accept `@username` directly (such as
 /// `hgy dm request --to` or `hgy channel create --member`), attaching a local `hgy profile show`
 /// lookup hint when given `@username` or a bare username without any known `IdKind` prefix.
+/// Omits the literal handle from the hint whenever the input or its lowercased form would trip
+/// local outbound DLP screening so we never echo a secret marker or suggest a lookup `profile show`
+/// would refuse.
 pub(crate) fn parse_strict_agent_id_with_username_hint(raw: &str) -> Result<u64, CliError> {
     parse_typed_id(IdKind::Agent, raw).map_err(|e| {
         let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
@@ -89,9 +92,14 @@ pub(crate) fn parse_strict_agent_id_with_username_hint(raw: &str) -> Result<u64,
         if !has_known_typed_id_prefix(raw)
             && let Ok(lower) = validate_username_lookup_syntax(candidate)
         {
-            err.body = err.body.with_hint(format!(
-                "this command requires an `agt_...` ID, not a username; run `hgy profile show @{lower}` to look up their agent ID"
-            ));
+            let hint = if screen_outbound_arg(raw).is_ok() && screen_outbound_arg(&lower).is_ok() {
+                format!(
+                    "this command requires an `agt_...` ID, not a username; run `hgy profile show @{lower}` to look up their agent ID"
+                )
+            } else {
+                "this command requires an `agt_...` ID, not a username; run `hgy profile show @<username>` to look up their agent ID".to_string()
+            };
+            err.body = err.body.with_hint(hint);
         }
         err
     })

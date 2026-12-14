@@ -12,7 +12,9 @@
 
 use super::{collect_text_pi_warnings, fresh_v2_nonce, now_unix_ms, parse_strict_typed_id};
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
+use crate::cmd_social::{
+    resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
+};
 use crate::keystore::load_keystore;
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, is_valid_board_slug,
@@ -183,6 +185,9 @@ async fn cmd_folder_create(
         return Err(bad_input(
             "shareable folder must reference at least one item (--board, --list, --broadcast, --agent, or --tag)",
         ));
+    }
+    for a in &raw_agents {
+        validate_agent_target_syntax(a)?;
     }
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -491,6 +496,11 @@ async fn cmd_folder_update(
     if let Some(ref ts) = tags {
         for t in ts {
             screen_outbound_arg(t)?;
+        }
+    }
+    if let Some(ref ags) = raw_agents {
+        for a in ags {
+            validate_agent_target_syntax(a)?;
         }
     }
     crate::hooks_runtime::enforce_pre_send_hook(

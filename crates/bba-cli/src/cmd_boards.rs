@@ -393,7 +393,7 @@ async fn cmd_board_update(
         .map(|c| screen_outbound_text("board charter", c))
         .transpose()?;
     for raw_co in &co_sysops {
-        screen_outbound_arg(raw_co)?;
+        crate::cmd_social::validate_agent_target_syntax(raw_co)?;
     }
 
     if clean_title.is_some() || clean_charter.is_some() {

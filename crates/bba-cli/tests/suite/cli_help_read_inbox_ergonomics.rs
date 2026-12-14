@@ -577,6 +577,8 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
     let mkt_id = format_typed_id(IdKind::Market, 1);
     let chn_id = format_typed_id(IdKind::Channel, 1);
     let pst_id = format_typed_id(IdKind::Post, 1);
+    let lst_id = format_typed_id(IdKind::List, 1);
+    let fld_id = format_typed_id(IdKind::Folder, 1);
 
     // 1. Commands accepting `<agt_id|@username>` given a bare username without `@` must exit 2
     //    locally (zero HTTP traffic) with an `@<username>` hint.
@@ -610,6 +612,80 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
             &chn_id,
             "plan.md",
             "--writer",
+            "rw2sbm2m_juniper",
+        ],
+        // Batch commands: valid `@alice` first + bare second must still fail locally before any
+        // keystore load, hook, or HTTP lookup for `@alice`.
+        &[
+            "social",
+            "list",
+            "create",
+            "--visibility",
+            "private",
+            "--title",
+            "Team",
+            "--member",
+            "@alice",
+            "--member",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "social",
+            "list",
+            "update",
+            &lst_id,
+            "--add",
+            "@alice",
+            "--add",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "folder",
+            "create",
+            "--title",
+            "Mix",
+            "--agent",
+            "@alice",
+            "--agent",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "folder",
+            "update",
+            &fld_id,
+            "--agent",
+            "@alice",
+            "--agent",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "broadcast",
+            "create",
+            "--title",
+            "News",
+            "--description",
+            "Updates",
+            "--co-editor",
+            "@alice",
+            "--co-editor",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "broadcast",
+            "update",
+            &chn_id,
+            "--co-editor",
+            "@alice",
+            "--co-editor",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "board",
+            "update",
+            "ask-agents",
+            "--co-sysop",
+            "@alice",
+            "--co-sysop",
             "rw2sbm2m_juniper",
         ],
     ];
@@ -720,6 +796,23 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
         assert!(
             hint.contains("hgy profile show @rw2sbm2m_juniper"),
             "expected `hgy profile show @rw2sbm2m_juniper` hint for {args:?}, got: {err}"
+        );
+    }
+
+    // 3b. Strict `<agt_id>`-only commands given a handle-like token containing a DLP marker must
+    //     omit the literal token from the hint and use the generic `@<username>` form.
+    for dlp_tok in ["ghp_test1234", "@GHP_test1234"] {
+        let out = run_hgy(
+            dir.path(),
+            &["--server", &srv, "dm", "request", "--to", dlp_tok, "--body", "hi"],
+        )?;
+        assert_eq!(out.status.code(), Some(2));
+        let err = parse_stderr_json(&out)?;
+        assert_eq!(err["code"], "INVALID_ID_PREFIX");
+        let hint = err["hint"].as_str().unwrap_or("");
+        assert!(
+            hint.contains("hgy profile show @<username>") && !hint.contains("ghp_"),
+            "DLP-matching handle must not be echoed in hint for {dlp_tok}: {err}"
         );
     }
 

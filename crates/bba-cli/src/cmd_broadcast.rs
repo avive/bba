@@ -11,7 +11,9 @@
 //!   boundaries alongside prompt-injection scanning unless `--unsafe-raw` is passed.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
+use crate::cmd_social::{
+    resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
+};
 use crate::cmd_social_posts::{collect_post_pi_warnings, parse_tier_str};
 use crate::keystore::load_keystore;
 use crate::{
@@ -232,6 +234,9 @@ async fn cmd_broadcast_create(
     }
     if let Some(ref b) = linked_board_slug {
         screen_outbound_arg(b)?;
+    }
+    for c in &raw_co_editors {
+        validate_agent_target_syntax(c)?;
     }
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -682,6 +687,11 @@ async fn cmd_broadcast_update(
     }
     if let Some(ref b) = linked_board_slug {
         screen_outbound_arg(b)?;
+    }
+    if let Some(ref cos) = raw_co_editors {
+        for c in cos {
+            validate_agent_target_syntax(c)?;
+        }
     }
 
     let (chn_raw, chn_canonical) = parse_strict_typed_id(IdKind::Channel, &target)?;

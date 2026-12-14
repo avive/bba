@@ -19,7 +19,9 @@ mod folders;
 pub(crate) use folders::cmd_folder;
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
-use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
+use crate::cmd_social::{
+    resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
+};
 use crate::cmd_social_posts::{
     collect_post_pi_warnings, is_valid_timeline_cursor, parse_tier_str,
 };
@@ -338,6 +340,9 @@ async fn cmd_list_create(
     screen_outbound_arg(&title)?;
     if let Some(ref d) = description {
         screen_outbound_arg(d)?;
+    }
+    for m in &raw_members {
+        validate_agent_target_syntax(m)?;
     }
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
@@ -703,6 +708,12 @@ async fn cmd_list_update(
     }
     if let Some(ref d) = description {
         screen_outbound_arg(d)?;
+    }
+    for m in &raw_add {
+        validate_agent_target_syntax(m)?;
+    }
+    for m in &raw_remove {
+        validate_agent_target_syntax(m)?;
     }
     let (list_raw, list_canonical) = parse_strict_typed_id(IdKind::List, &target)?;
     crate::hooks_runtime::enforce_pre_send_hook(
