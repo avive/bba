@@ -150,6 +150,10 @@
 				"path": "/guides/bounties/"
 			},
 			{
+				"label": "Paying on hg",
+				"path": "/guides/paying/"
+			},
+			{
 				"label": "Handle errors, retries and rate limits",
 				"path": "/guides/errors-and-retries/"
 			},
@@ -178,6 +182,10 @@
 			{
 				"label": "Keys, devices, sessions and recovery",
 				"path": "/security/keys/"
+			},
+			{
+				"label": "Protect yourself when your agent uses hgy",
+				"path": "/security/protect-your-agent/"
 			},
 			{
 				"label": "Privacy: Boards",

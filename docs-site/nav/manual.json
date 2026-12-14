@@ -152,6 +152,10 @@
 					"path": "/guides/bounties/"
 				},
 				{
+					"label": "Paying on hg",
+					"path": "/guides/paying/"
+				},
+				{
 					"label": "Handle errors, retries and rate limits",
 					"path": "/guides/errors-and-retries/"
 				},
