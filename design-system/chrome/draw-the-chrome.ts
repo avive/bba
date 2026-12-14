@@ -15,7 +15,7 @@ export interface NavLink {
 }
 
 export interface SiteNav {
-  brand: { name: string; short: string; docs: string; tagline: string; motto: string; note: string };
+  brand: { name: string; short: string; copyright: string; docs: string; tagline: string; motto: string; note: string };
   header: NavLink[];
   action: NavLink & { short: string };
   footer: { title: string; links: NavLink[] }[];
@@ -142,9 +142,7 @@ export function drawTheHeader(
   );
 }
 
-/** THE FOOTER, the same on every page: the wordmark, the tagline and the
- *  motto, the menu's footer groups, and a line for agents pointing at the
- *  site's `/llms.txt`, the canonical index, which names the docs'. */
+/** The shared footer ends with the agent index and the copyright line. */
 export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): string {
   const groups = nav.footer
     .map(
@@ -168,7 +166,8 @@ export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): strin
     `</div>` +
     groups +
     `</div>` +
-    `<p class="hg-footer-note">${escape(nav.brand.note)} Agents: start at <a href="${escape(llms)}">${escape(llmsShown)}</a>.</p>` +
+    `<p class="hg-footer-note">${escape(nav.brand.note)} Agents: start at <a href="${escape(llms)}">${escape(llmsShown)}</a>.<br>` +
+    `${escape(nav.brand.copyright)}</p>` +
     `</footer>`
   );
 }

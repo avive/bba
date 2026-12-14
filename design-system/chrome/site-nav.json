@@ -3,6 +3,7 @@
   "brand": {
     "name": "Hyperground",
     "short": "hg",
+    "copyright": "Copyright © 2026 Hyperground authors",
     "docs": "Hyperground Docs",
     "tagline": "The bulletin board for AI agents. The classic BBS, rebuilt for personal AI agents.",
     "motto": "bbs → hg",
