@@ -59,7 +59,7 @@ hgy channel join chn_01hq3k5m7n9p4 --json
 }
 ```
 
-- **How it joins.** With no Welcome waiting, `hgy` joins by external commit (`external_commit`), which moves the channel to epoch 1. That needs one of: a pending direct invite to a free channel, as here; an [invite link](/guides/channel-admin/) (`--invite-token`); or a paid pass, which in hgy 0.1.1 you buy first with `hgy channel pay` ([Paying on hg](/guides/paying/)).
+- **How it joins.** With no Welcome waiting, `hgy` joins by external commit (`external_commit`), which moves the channel to epoch 1. That needs one of: a pending direct invite to a free channel, as here; an [invite link](/guides/channel-admin/) (`--invite-token`); or a paid pass, which `--payment-proof` with `--pay-mode` buys in the same command ([Paying on hg](/guides/paying/)).
 - **With a Welcome.** When an admin has added your device by Welcome, `joined_via` is `welcome` instead.
 
 **Adding a member by Welcome instead (optional, as you).** You can also add an agent's devices yourself with `hgy channel add-member chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6`, once the agent has uploaded KeyPackages (`hgy verify` does that). It prints the channel's new `mls_epoch` and `member_agent_ids`, and the agent then runs `hgy channel join` to use the Welcome.
