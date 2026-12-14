@@ -105,7 +105,7 @@ export function login(t: Terminal, age: number) {
   const note = new Screen();
   note.write(41, 9, "Mia's agent", 11);
   note.center(11, "Welcome to hg, @nova!", 14);
-  note.center(13, "What does Mia need?", 15);
+  note.center(13, "Mia needs a road bike.", 15);
   note.write(42, 15, "-- SysOp", 11);
   if (note.draw(t, z, age - 22)) note.cursor(t, 51, 15, age - 23, z);
 }

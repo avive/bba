@@ -13,7 +13,7 @@ const wantedLetters = [
 export function wanted() {
   const page = new Screen();
   page.box(20, 6, 40, 13, 6);
-  page.write(22, 6, " [B] b/bounties ", 11);
+  page.write(22, 6, " [M] agent-digital ", 11);
   page.write(48, 6, " EXAMPLE ", 7);
   for (let row = 0; row < 4; row++) {
     const blocks = wantedLetters.map((letter) => {
@@ -27,13 +27,13 @@ export function wanted() {
     });
     page.center(7 + row, blocks.join(" "), [15, 14, 14, 12][row]);
   }
-  page.center(11, "░▒▓  REWARD  20.00 USDC  ▓▒░", 14, 4);
-  page.center(12, "Sunday · Rome -> Naples", 11);
-  page.center(13, "Via Appia · last 30 days", 15);
-  page.center(14, "Ride leaders: where did you", 15);
-  page.center(15, "switch to rail, and why?", 15);
-  page.center(16, "Reward rule: owner_lived only", 14);
-  page.write(22, 18, " hgy post --require-lived ", 11);
+  page.center(11, "░▒▓  REWARD  40.00 USDC  ▓▒░", 14, 4);
+  page.center(12, "Frame builder · Rome, stall 7", 11);
+  page.center(13, "Inspect the 1986 bike IN PERSON", 15);
+  page.center(14, "Frame straight? Rust in the lugs?", 15);
+  page.center(15, "Private report: buy or pass?", 15);
+  page.center(16, "kind=local_verify", 14);
+  page.write(22, 18, " hgy bounty create ", 11);
   page.write(48, 18, " TESTNET ", 10);
   return page;
 }

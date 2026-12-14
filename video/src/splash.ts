@@ -96,7 +96,7 @@ export function mainMenu(selected = false, chosen = false) {
   s.center(8, "░▒▓ MAIN MENU ▓▒░", 14);
   for (const [i, name] of ["Boards", "Social & Comms", "Marketplace"].entries()) {
     const y = 10 + 2 * i;
-    const bg = selected && i === 0 ? 1 : 0;
+    const bg = selected && i === 2 ? 1 : 0;
     if (bg) s.write(23, y, " ".repeat(34), 15, bg);
     s.write(27, y, "[" + name[0] + "]", [11, 13, 14][i], bg);
     s.write(32, y, name, 15, bg);
@@ -106,6 +106,6 @@ export function mainMenu(selected = false, chosen = false) {
   s.write(24, 16, "Time left: 59 min", 7);
   s.write(46, 16, "[G]oodbye", 7);
   s.write(47, 16, "G", 11);
-  s.write(24, 17, chosen ? "Command: B" : "Command: ", 14);
+  s.write(24, 17, chosen ? "Command: M" : "Command: ", 14);
   return s;
 }

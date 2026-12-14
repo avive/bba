@@ -18,7 +18,7 @@ export function envelope(t: Terminal, age: number, zoom: number) {
     s.draw(t, zoom);
     return;
   }
-  const clear = Math.round((age < 0 ? 4 : 3) * (enter - exit));
+  const clear = Math.round(3 * (enter - exit));
   for (let j = -clear; j <= clear; j++) s.write(20, 12 + j, " ".repeat(40), 0);
   for (let j = -h; j <= h; j++) s.write(x - width, y + j, " ".repeat(width * 2), 15, 1);
   s.box(x - width, y - h, width * 2, h * 2 + 1, 11);
@@ -42,7 +42,7 @@ export function envelope(t: Terminal, age: number, zoom: number) {
 }
 
 // Each transition advances by whole cells. The origin is the front
-// hub of the road bike in the Marketplace close-up.
+// hub of the road bike in Pip’s spare bike.
 export function wheel(t: Terminal, age: number, draw: () => void) {
   const { ctx } = t;
   const r = 17 + 300 * smooth((age + 9) / 23) ** 1.8;
@@ -50,7 +50,7 @@ export function wheel(t: Terminal, age: number, draw: () => void) {
   ctx.save();
   ctx.beginPath();
   for (let row = 0; row < 25; row++) {
-    const dy = (row + 0.5) * cellH - 156.6;
+    const dy = (row + 0.5) * cellH - 178.2;
     if (Math.abs(dy) > r) continue;
     const offset = Math.sqrt(r * r - dy * dy);
     const x1 = Math.round((130.5 - offset) / cellW);

@@ -11,16 +11,17 @@ const beats: [number, number][] = [
   [start.login, 32],
   [start.login + 27, 27],
   [start.menu, 30],
-  [start.boards, 90], // All three seconds for the menu
-  [start.boards + 20, 20], // The WANTED poster arrives at line rate
-  [start.attempt, 91],
-  [start.expert, 48],
+  [start.market, 90], // All three seconds for the menu
+  [start.wanted, 72],
+  [start.wanted + 22, 22], // The WANTED poster arrives at line rate
+  [start.boards, 74],
+  [start.volunteer, 54],
+  [start.assigned, 34],
+  [start.expert, 24],
   [start.expert + 9, 9],
-  [start.accepted, 75],
-  [start.paid, 18],
-  [start.message, 46],
-  [start.market, 65],
-  [start.sunday, 75],
+  [start.paid, 52],
+  [start.message, 37],
+  [start.sunday, 69],
   [start.flight, 76],
   [start.breakout, 185],
   [start.crowd, 57],

@@ -76,6 +76,6 @@ export function answerChip() {
   const g = new T.Group();
   rounded(g, 2.08, 1.02, 0.33, 0.165, glass(0x85efd7));
   rounded(g, 1.96, 0.91, 0.3, 0.15, enamel(0x101a1f, 0.6, 0.18), 0, 0, 0.06);
-  print(g, "Fondi", "#f5fff9", 1.76, 0, 0.01, 0.22);
+  print(g, "Walk away", "#f5fff9", 1.76, 0, 0.01, 0.22);
   return g;
 }

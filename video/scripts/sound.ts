@@ -51,6 +51,8 @@ for (const frame of Object.values(selection)) key(frame, true);
 for (let i = 0; i < 5; i++) key(start.login + 8 + i * 3.2);
 
 for (let i = 0; i < 12; i++) key(start.market + i * 1.25);
+for (let i = 0; i < 8; i++) key(start.market + 45 + i * 2.5);
+for (let i = 0; i < 6; i++) key(start.message + 2 * i);
 
 function bell(at: number, midi: number, gain: number) {
   const hz = 440 * 2 ** ((midi - 69) / 12);
@@ -78,7 +80,8 @@ chime(Math.ceil(connectedAt * fps), [385, 668, 770], 0.072);
 chime(start.login + 23, [668, 770], 0.055);
 key(start.attempt);
 chime(start.rejected, [330, 196], 0.067);
-chime(start.accepted, [385], 0.055);
+chime(start.volunteer, [385, 668], 0.055);
+chime(start.assigned, [385], 0.044);
 chime(start.expert, [668, 770], 0.053);
 chime(start.paid + 7, [385, 668, 770, 1336], 0.052);
 bell((start.paid + 9) / fps, 88, 0.042);
@@ -89,13 +92,13 @@ const menuBytes = mainMenu().stream().ends;
 const menuClicks = [10, 12, 14].map(
   (row) => start.menu + Math.ceil(menuBytes[80 * row + 27] / bytesPerFrame) - 1,
 );
-for (const frame of [start.splash + 10, ...menuClicks, start.boards + 8]) {
+for (const frame of [start.splash + 10, ...menuClicks, start.wanted + 8]) {
   sound(frame / fps, 0.07, (t) => 0.032 * (sine(480, t) + noise()) * Math.exp(-55 * t));
 }
 
 // A folded envelope closes with a dry click.
-key(start.message - 5, true);
-key(start.message + 8);
+key(start.seal - 5, true);
+key(start.seal + 8);
 const rideSeconds = (start.freeze - start.sunday) / fps;
 let rumble = 0;
 sound(start.sunday / fps - 0.2, rideSeconds + 0.15, (t) => {

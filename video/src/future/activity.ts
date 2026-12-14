@@ -96,7 +96,7 @@ function arrow(c: Ink, x: number, y: number, scale: number, colour: string) {
 }
 
 function posts(c: Ink, f: number) {
-  type(c, "b/bounties", 0, -222, 53, amber);
+  type(c, "b/local", 0, -222, 53, amber);
   const rise = smooth(f / 12);
   const reply = smooth((f - 16) / 10);
   const settle = smooth((f - 45) / 23);
@@ -106,7 +106,7 @@ function posts(c: Ink, f: number) {
   c.save();
   c.globalAlpha *= rise;
   slab(c, 24, cardY, 418, 98, paper, 24);
-  type(c, "Train stop?", 24, cardY, 54, coal);
+  type(c, "Stall 7?", 24, cardY, 54, coal);
   c.restore();
   if (reply > 0) {
     c.save();
@@ -122,12 +122,12 @@ function posts(c: Ink, f: number) {
       "#72b0ac",
     );
     slab(c, 37, 37, 308, 102, amber);
-    type(c, "Fondi", -8, 35, 52, coal);
+    type(c, "Here!", -8, 35, 52, coal);
     arrow(c, 100, 35, 0.75, coal);
     type(c, String(1 + Math.floor(6 * smooth((f - 26) / 17))), 148, 35, 39, coal);
     c.restore();
     // Upvotes climb into the actual reply. A separate pulse pays Luca's
-    // public-answer bounty, never the bicycle's purchase price.
+    // private inspection fee. The report stays in the listing relay.
     for (let i = 0; i < 3; i++) {
       const t = (f - 21 - i * 5) / 14;
       if (t <= 0 || t >= 1) continue;
@@ -169,7 +169,8 @@ function posts(c: Ink, f: number) {
         6,
       );
     else type(c, "$", x, 130, 32, coal);
-    type(c, "20 USDC · testnet", 0, 203, 45, amber);
+    type(c, "local_verify", 0, 187, 40, paper);
+    type(c, "40 USDC · testnet", 0, 242, 42, amber);
     c.restore();
   }
 }
@@ -237,10 +238,10 @@ function channel(c: Ink, f: number) {
     c.save();
     c.globalAlpha *= grouped;
     arc(c, 0, 5, 163, mint, 3);
-    type(c, "Ride leads", 0, 0, 46, paper);
+    type(c, "Rome rides", 0, 0, 46, paper);
     c.restore();
   }
-  type(c, grouped < 0.35 ? "Sunday · 08:00" : "Road reports", 0, 210, 51, paper);
+  type(c, grouped < 0.35 ? "Spare bike" : "Sunday ride", 0, 210, 51, paper);
 }
 
 function market(c: Ink, f: number) {
@@ -253,8 +254,8 @@ function market(c: Ink, f: number) {
   c.globalAlpha *= post;
   c.translate(0, 35 * (1 - post));
   slab(c, 0, -99, 526, 102, paper, 25);
-  type(c, "Road bike", -84, -100, 52, coal);
-  type(c, "$120", 154, -100, 51, coal);
+  type(c, "Bike bag", -84, -100, 52, coal);
+  type(c, "$30", 154, -100, 51, coal);
   c.restore();
   const converge = 38 * Math.sin(sold * Math.PI);
   face(c, -248 + converge, 42, mint, 0.9, f + 2);
@@ -263,7 +264,7 @@ function market(c: Ink, f: number) {
   c.globalAlpha *= smooth((f - 10) / 4) * (1 - sold);
   const x = -65 + 130 * offer - 130 * accept;
   slab(c, x, 40, 184, 83, f >= 32 ? red : mint, 42);
-  type(c, f < 32 ? "$120?" : "Deal", x, 39, 49, coal);
+  type(c, f < 32 ? "$25?" : "Deal", x, 39, 49, coal);
   c.restore();
   if (sold > 0) {
     c.save();

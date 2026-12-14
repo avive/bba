@@ -16,10 +16,10 @@ function splash(t: Terminal, age: number) {
 
 const options = mainMenu();
 const highlight = mainMenu(true);
-const boards = mainMenu(true, true);
+const marketplace = mainMenu(true, true);
 function menu(t: Terminal, age: number) {
-  const chosen = t.frame >= selection.B;
-  const screen = chosen ? boards : age >= 55 ? highlight : options;
+  const chosen = t.frame >= selection.M;
+  const screen = chosen ? marketplace : age >= 55 ? highlight : options;
   const z = 1.76;
   if (screen.draw(t, z, age >= 55 ? Infinity : age + 1))
     screen.cursor(t, chosen ? 34 : 33, 17, chosen ? -1 : age, z);
@@ -44,7 +44,7 @@ export function scene(t: Terminal) {
   else if (morning >= -9) {
     ride(t);
     wheel(t, morning, () => sunday(t, morning));
-  } else if (t.frame >= start.boards) ride(t);
+  } else if (t.frame >= start.market) ride(t);
   else if (t.frame >= start.menu) menu(t, t.frame - start.menu);
   else if (t.frame >= start.login) login(t, t.frame - start.login);
   else if (t.frame >= start.splash) splash(t, t.frame - start.splash);
