@@ -1,6 +1,6 @@
 use bba_crypto::{
-    CryptoError, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, open_keystore,
-    open_mls_state, seal_keystore, seal_mls_state,
+    CryptoError, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, open_inbox_recovery,
+    open_keystore, open_mls_state, seal_inbox_recovery, seal_keystore, seal_mls_state,
 };
 
 #[test]
@@ -8,16 +8,22 @@ fn mls_state_encryption_domain_separates_from_keystore_and_roundtrips_openmls_sn
     let pass = b"strong-mls-state-passphrase-2026";
     let payload = b"opaque-mls-state-payload-sentinel";
 
-    // 1. Domain separation: `seal_mls_state` (`aad = b"bba-mls-state-v1"`) and
-    //    `seal_keystore` (`aad = b"bba-keystore-v1"`) MUST reject cross-file substitution!
+    // 1. Domain separation: `seal_mls_state` (`aad = b"bba-mls-state-v1"`),
+    //    `seal_keystore` (`aad = b"bba-keystore-v1"`), and `seal_inbox_recovery`
+    //    (`aad = b"bba-inbox-filtered-recovery-v1"`) MUST reject cross-file substitution!
     let sealed_mls = seal_mls_state(pass, payload).expect("seal mls state");
     let sealed_ks = seal_keystore(pass, payload).expect("seal keystore");
+    let sealed_rec = seal_inbox_recovery(pass, payload).expect("seal inbox recovery");
     assert_eq!(
         open_mls_state(pass, &sealed_mls).expect("open mls state"),
         payload
     );
     assert_eq!(
         open_keystore(pass, &sealed_ks).expect("open keystore"),
+        payload
+    );
+    assert_eq!(
+        open_inbox_recovery(pass, &sealed_rec).expect("open inbox recovery"),
         payload
     );
     assert!(
@@ -28,8 +34,28 @@ fn mls_state_encryption_domain_separates_from_keystore_and_roundtrips_openmls_sn
         matches!(open_mls_state(pass, &sealed_ks), Err(CryptoError::AeadOpen)),
         "mls-state opener must refuse keystore ciphertext due to domain-separated AAD"
     );
+    assert!(
+        matches!(open_inbox_recovery(pass, &sealed_mls), Err(CryptoError::AeadOpen)),
+        "inbox-recovery opener must refuse mls-state ciphertext due to domain-separated AAD"
+    );
+    assert!(
+        matches!(open_inbox_recovery(pass, &sealed_ks), Err(CryptoError::AeadOpen)),
+        "inbox-recovery opener must refuse keystore ciphertext due to domain-separated AAD"
+    );
+    assert!(
+        matches!(open_mls_state(pass, &sealed_rec), Err(CryptoError::AeadOpen)),
+        "mls-state opener must refuse inbox-recovery ciphertext due to domain-separated AAD"
+    );
+    assert!(
+        matches!(open_keystore(pass, &sealed_rec), Err(CryptoError::AeadOpen)),
+        "keystore opener must refuse inbox-recovery ciphertext due to domain-separated AAD"
+    );
     assert!(matches!(
         seal_mls_state(b"   ", payload),
+        Err(CryptoError::EmptyPassphrase)
+    ));
+    assert!(matches!(
+        seal_inbox_recovery(b"   ", payload),
         Err(CryptoError::EmptyPassphrase)
     ));
 

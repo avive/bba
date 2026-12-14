@@ -11,6 +11,7 @@ mod cli_device_management_and_recovery;
 mod cli_doc_delete_and_rfq_paging;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_help_read_inbox_ergonomics;
+mod cli_inbox_filtered_recovery_bounds_and_hardening;
 mod cli_inbox_opaque_plain_text_summary_across_lanes;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;

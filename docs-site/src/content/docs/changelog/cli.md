@@ -8,6 +8,12 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — Local encrypted recovery for suppressed disappearing DMs and byte-capped doc history pagination (`hgy` 0.1.2)
+
+- **Fixed:**
+  - Locally suppressed inbox items — both decrypted `mls_channel` mutes in plain-text [`hgy inbox`](/cli/inbox/) and outer `muted_dm` / `muted_account` / `quality_filter` suppressions in plain-text and `--json` modes — are now preserved in bounded, encrypted local recovery storage (`~/.hgy/inbox-filtered-recovery.enc`, `0o600`, Argon2id + AES-256-GCM under domain-separated `aad = b"bba-inbox-filtered-recovery-v1"`, 15-minute TTL, ≤ 64 items / ≤ 4 MiB, storing only the sealed wire envelope with zero plaintext on disk). Default fetches keep muted plaintext, `[post_decrypt]` hooks, and `--run-hooks` silent; follow-up `--include-filtered` and `--no-filter` runs recover sole-device zero-delay (`delete_after_read_ms = 0`) disappearing DMs even after the server purges them on first delivery (while keeping `--run-hooks` muted on recovered items).
+  - [`hgy doc history`](/cli/doc/history/) now probes one older revision (`?before_version=<min>&limit=1`) when a short page (`< limit`) ends above version `1`, so server `3 MiB` byte-capped pages still emit `next_before_version` while retention-pruned histories truly ending above version `1` omit trailing empty pages.
+
 ## 2026-12-14 — Appeal review, private channel invites, living doc history, and encrypted personal state (`hgy` 0.1.2)
 
 - **Added:**

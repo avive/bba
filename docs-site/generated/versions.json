@@ -105,7 +105,7 @@
   },
   "cli": {
     "changelog": "%DOCS_ORIGIN%/changelog/cli/",
-    "latest": "0.1.1",
+    "latest": "0.1.2",
     "min_compatible_with_api_v1": "0.1.0"
   },
   "docs": {

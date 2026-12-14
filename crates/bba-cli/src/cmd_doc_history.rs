@@ -465,10 +465,33 @@ pub(crate) async fn cmd_doc_history(
         });
     }
 
-    let next_before_version = if fetched_len >= effective_limit {
-        min_version.filter(|&m| m > 1)
-    } else {
-        None
+    let next_before_version = match min_version {
+        Some(m) if m > 1 && fetched_len >= effective_limit => Some(m),
+        Some(m) if m > 1 && fetched_len > 0 => {
+            // The server caps every history response at `MAX_PRIVATE_HISTORY_JSON_BYTES` (3 MiB),
+            // so a page with fewer than `effective_limit` revisions can still have older revisions
+            // (including a retained pre-window admin checkpoint). Probe one older revision to
+            // distinguish byte-cap truncation from true end-of-history, failing open to `Some(m)`
+            // on transient probe errors so older revisions are never silently hidden.
+            let probe_path = format!(
+                "/v1/channels/{}/docs/{}/history?before_version={m}&limit=1",
+                percent_encode(&channel),
+                percent_encode(&clean_name)
+            );
+            match client
+                .authed_get_json::<Vec<LivingDocViewDto>>(
+                    &probe_path,
+                    &mut ks,
+                    &opts.keystore_path,
+                    pass,
+                )
+                .await
+            {
+                Ok(older) if older.is_empty() => None,
+                Ok(_) | Err(_) => Some(m),
+            }
+        }
+        _ => None,
     };
     let resp = LivingDocHistoryResponseOut {
         channel_id: channel,

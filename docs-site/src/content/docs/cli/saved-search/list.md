@@ -3,13 +3,13 @@ title: "hgy saved-search list"
 description: "List your active Marketplace saved searches (via self-export)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.1"
+since: "hgy 0.1.2"
 source: generated
 ---
 
 List your active Marketplace saved searches (via self-export).
 
-**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 
 ## Synopsis
 

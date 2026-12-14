@@ -3,13 +3,13 @@ title: "hgy appeal"
 description: "File a signed suspension appeal while suspended (signed bba-appeal-v2; single-quote --reason in shells like zsh so $ is not expanded)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.1"
+since: "hgy 0.1.2"
 source: generated
 ---
 
 File a signed suspension appeal while suspended (signed bba-appeal-v2; single-quote --reason in shells like zsh so $ is not expanded).
 
-**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 
 ## Synopsis
 

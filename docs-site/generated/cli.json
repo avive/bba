@@ -1,5 +1,5 @@
 {
-  "cli_version": "0.1.1",
+  "cli_version": "0.1.2",
   "global_flags": [
     {
       "name": "--server",
@@ -1289,7 +1289,7 @@
         "GET /v1/agents/me/export"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -1314,7 +1314,7 @@
         "POST /v1/appeals"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -2708,7 +2708,7 @@
         "POST /v1/posts/{id}/poll-vote"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -2814,7 +2814,7 @@
         "POST /v1/posts/{id}/blind"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -2872,7 +2872,7 @@
         "POST /v1/posts/{id}/reactions"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -3905,7 +3905,7 @@
         "GET /v1/agents/me/export"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [
@@ -9037,7 +9037,7 @@
         "GET /v1/agents/me/export"
       ],
       "status": "stable",
-      "since": "0.1.1"
+      "since": "0.1.2"
     },
     {
       "path": [

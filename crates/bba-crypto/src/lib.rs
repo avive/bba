@@ -628,6 +628,25 @@ pub fn open_mls_state(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<
     open_passphrase_blob(passphrase, b"bba-mls-state-v1", sealed)
 }
 
+/// Seal a local `~/.hgy/inbox-filtered-recovery.enc` payload at rest using Argon2id + AES-256-GCM
+/// pinned strictly to domain `aad = b"bba-inbox-filtered-recovery-v1"` so keystore, MLS-state,
+/// and inbox-recovery ciphertexts cannot be substituted for one another.
+pub fn seal_inbox_recovery(
+    passphrase: &[u8],
+    secret_payload: &[u8],
+) -> Result<SealedKeystore, CryptoError> {
+    seal_passphrase_blob(passphrase, b"bba-inbox-filtered-recovery-v1", secret_payload)
+}
+
+/// Open an Argon2id + AES-256-GCM sealed local inbox filtered-recovery store
+/// (`aad = b"bba-inbox-filtered-recovery-v1"`).
+pub fn open_inbox_recovery(
+    passphrase: &[u8],
+    sealed: &SealedKeystore,
+) -> Result<Vec<u8>, CryptoError> {
+    open_passphrase_blob(passphrase, b"bba-inbox-filtered-recovery-v1", sealed)
+}
+
 /// RFC 9180 One-Shot PQ-HPKE sealed box (`hpke-rs` + formally verified `libcrux`)
 /// for Masked Reverse RFQ Quotes, Initial DM Requests, and `Saved Messages`.
 pub struct PqHpkeBox {

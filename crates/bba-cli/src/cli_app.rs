@@ -49,7 +49,7 @@ use crate::{
     cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market,
     cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing,
     cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help,
-    hooks_runtime, inbox_filter, mls_sync,
+    hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -3216,6 +3216,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_INBOX_FOLLOW_PAGES: usize = 32;
+    let initial_since = since.clone();
     let mut cur_since = since;
     let mut items: Vec<SealedInboxItemDto> = Vec::new();
     let mut cursor_truncated = false;
@@ -3308,12 +3309,65 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     let self_agent_id = agent_id.clone();
     let self_device_id = ks.device_id.clone().unwrap_or_default();
+    let recovery_origin = ks
+        .trusted_origin_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
     let eval_now_ms = hooks_runtime::now_unix_ms();
+
+    // When inspecting suppressed items via `--include-filtered` or `--no-filter`, merge any
+    // locally retained suppressed envelopes for this lane BEFORE opening `mls-state.enc` so
+    // zero-delay disappearing messages already purged by the server on first delivery still
+    // decrypt read-only (in plain text) or emit losslessly (in `--json`).
+    let mut recovered_reasons: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    if (include_filtered || no_filter) && !self_device_id.is_empty() {
+        let since_filter = match initial_since.as_deref() {
+            None => Some(None),
+            Some(s) => parse_typed_id(IdKind::Event, s).ok().map(Some),
+        };
+        if let Some(since_raw) = since_filter {
+            let rec_ctx = inbox_recovery::InboxRecoveryContext {
+                keystore_path: &opts.keystore_path,
+                passphrase: pass,
+                agent_id: &self_agent_id,
+                device_id: &self_device_id,
+                trusted_origin: &recovery_origin,
+                now_ms: eval_now_ms,
+            };
+            let recovered = inbox_recovery::load_recovered_inbox_items_for_lane(
+                &rec_ctx, &lane, since_raw,
+            )?;
+            if !recovered.is_empty() {
+                let mut seen_ids: std::collections::HashSet<String> =
+                    items.iter().map(|i| i.event_id.clone()).collect();
+                let mut added_any = false;
+                for entry in recovered {
+                    if seen_ids.insert(entry.item.event_id.clone()) {
+                        recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                        items.push(entry.item);
+                        added_any = true;
+                    }
+                }
+                if added_any {
+                    items.sort_by(|a, b| {
+                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                        a_raw
+                            .cmp(&b_raw)
+                            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                            .then_with(|| a.event_id.cmp(&b.event_id))
+                    });
+                }
+            }
+        }
+    }
+
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut hook_eligible_items = Vec::with_capacity(items.len());
-    let mut visible_text_items: Vec<(Option<&'static str>, String)> =
-        Vec::with_capacity(items.len());
+    let mut visible_text_items: Vec<(Option<String>, String)> = Vec::with_capacity(items.len());
     let mut decoded_views = Vec::with_capacity(items.len());
+    let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
 
@@ -3388,7 +3442,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             >,
                                           filter_ref: Option<
                 &inbox_filter::InboxFilterEngine,
-            >|
+            >,
+                                          include_filtered_render: bool|
                    -> Result<(String, Option<&'static str>), CliError> {
                 if opts.json_output {
                     return Ok((dec.fenced_body.clone(), None));
@@ -3403,6 +3458,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             mls_groups,
                             post_decrypt_cfg,
                             filter_ref,
+                            include_filtered_render,
                             eval_now_ms,
                             &client,
                             ks,
@@ -3431,6 +3487,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             };
 
+            let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
             match decision {
                 inbox_filter::FilterDecision::Pass {
                     quality_filter_status,
@@ -3446,10 +3503,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         &mut ks,
                         &mut mls_groups,
                         filter_engine.as_ref(),
+                        include_filtered || no_filter,
                     )
                     .await?;
-                    if let Some(mute_reason) = mls_mute_reason {
-                        suppressed_muted += 1;
+                    let effective_mute_reason = mls_mute_reason.or(recovered_reason);
+                    if no_filter {
+                        decoded_views.push(view);
+                        visible_text_items.push((None, text_repr));
+                        // Keep `--run-hooks` muted for items recovered from local suppression.
+                        if recovered_reason.is_none() {
+                            hook_eligible_items.push(dec);
+                        }
+                    } else if let Some(mute_reason) = effective_mute_reason {
+                        if mute_reason == "quality_filter" {
+                            suppressed_quality += 1;
+                        } else {
+                            suppressed_muted += 1;
+                        }
                         if include_filtered {
                             if let Some(obj) = view.as_object_mut() {
                                 obj.insert(
@@ -3461,7 +3531,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 );
                             }
                             decoded_views.push(view);
-                            visible_text_items.push((Some(mute_reason), text_repr));
+                            visible_text_items.push((Some(mute_reason.to_string()), text_repr));
+                        } else {
+                            newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
                         decoded_views.push(view);
@@ -3492,12 +3564,36 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             &mut ks,
                             &mut mls_groups,
                             None,
+                            true,
                         )
                         .await?;
-                        visible_text_items.push((Some(reason), text_repr));
+                        visible_text_items.push((Some(reason.to_string()), text_repr));
+                    } else {
+                        newly_suppressed.push((item.clone(), reason.to_string()));
                     }
                 }
             }
+        }
+    }
+
+    if !include_filtered
+        && !no_filter
+        && !newly_suppressed.is_empty()
+        && !self_device_id.is_empty()
+    {
+        let rec_ctx = inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &self_agent_id,
+            device_id: &self_device_id,
+            trusted_origin: &recovery_origin,
+            now_ms: eval_now_ms,
+        };
+        if let Err(err) = inbox_recovery::save_suppressed_inbox_items(&rec_ctx, &newly_suppressed) {
+            eprintln!(
+                "warning: could not save suppressed inbox item(s) to encrypted local recovery ({}); --include-filtered may not recover disappearing messages",
+                err.body.message
+            );
         }
     }
 

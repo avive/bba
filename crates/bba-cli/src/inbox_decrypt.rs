@@ -747,6 +747,7 @@ impl InboxDecryptContext {
         mls_groups: &mut HashMap<String, MlsGroup>,
         post_decrypt: Option<&PostDecryptHookConfig>,
         filter_engine: Option<&crate::inbox_filter::InboxFilterEngine>,
+        include_filtered: bool,
         eval_now_ms: u64,
         client: &BbaHttpClient,
         ks: &mut LocalKeystoreState,
@@ -850,6 +851,12 @@ impl InboxDecryptContext {
                                     eval_now_ms,
                                 )
                             });
+                            if mls_mute_reason.is_some() && !include_filtered {
+                                // Keep muted plaintext and `[post_decrypt]` hooks strictly silent
+                                // until the caller explicitly inspects with `--include-filtered`
+                                // or `--no-filter`.
+                                return Ok((String::new(), mls_mute_reason));
+                            }
                             let mut quarantined_fenced: Option<String> = None;
                             if !hook_parts.is_empty() {
                                 let combined = hook_parts.join("\n---\n");

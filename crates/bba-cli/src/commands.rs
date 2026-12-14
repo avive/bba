@@ -955,7 +955,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             &[],
             &["GET /v1/agents/me/export"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -972,7 +972,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             )],
             &["POST /v1/appeals"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -1950,7 +1950,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["POST /v1/posts/{id}/poll-vote"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -2024,7 +2024,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["POST /v1/posts/{id}/blind"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -2064,7 +2064,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["POST /v1/posts/{id}/reactions"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -2758,7 +2758,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["GET /v1/agents/me/export"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     with_since(
         cmd(
@@ -6143,7 +6143,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &["GET /v1/agents/me/export"],
         ),
-        "0.1.1",
+        "0.1.2",
     ),
     cmd(
         &["saved-search", "remove"],

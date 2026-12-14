@@ -52,6 +52,7 @@ mod hooks_runtime;
 mod hooks_state;
 mod inbox_decrypt;
 mod inbox_filter;
+pub mod inbox_recovery;
 pub mod keychain;
 pub mod keystore;
 mod market_attrs;
