@@ -232,20 +232,130 @@ fn interpreter_tok_ends_with_delim(tok: &str, interpreters: &[&str]) -> bool {
 /// Returns `true` when the pipeline stage right after `|` invokes a shell (`sh`/`bash`/`zsh`/
 /// `dash`) with any flags, PowerShell `iex`/`invoke-expression`, or a scripting interpreter
 /// (`python3`/`python`/`perl`/`node`/`ruby`) reading stdin as code (no script/module/eval flag
-/// following, or explicit `-`), directly or through a privilege/exec wrapper (`sudo bash`,
-/// `sudo -n bash`, `sudo -E /bin/sh`, `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`),
-/// while keeping data-processing pipes (`| python3 -m json.tool`, `| node parse.js`,
-/// `| perl -pe 's/a/b/'`) clean.
+/// Returns `true` when the arguments following a piped scripting interpreter (`python3`, `python`,
+/// `perl`, `node`, `nodejs`, `ruby`) execute stdin as code — i.e., no arguments, explicit `-` or
+/// `/dev/stdin` / `/dev/fd/0` / `/proc/self/fd/0`, only non-script flags/redirections (`-u`, `-w`,
+/// `2>/dev/null`), or `-c`/`-e` inline code that calls `exec`/`eval` on `stdin` — while keeping
+/// data-processing pipes (`-m json.tool`, local scripts like `parse.js`/`analyze.py`, and JSON
+/// parsers like `python -c "import sys,json; print(len(json.load(sys.stdin)))"`) clean.
+fn script_pipe_args_execute_stdin(stage_tail: &[&str], rest_of_stage: &str) -> bool {
+    let mut skip_next_val = false;
+    for &raw in stage_tail {
+        let tok = raw
+            .strip_suffix("</code>")
+            .unwrap_or(raw)
+            .trim_matches(['\'', '"', '`', ')', '*', '.', ',']);
+        if tok.is_empty() {
+            continue;
+        }
+        if skip_next_val {
+            skip_next_val = false;
+            continue;
+        }
+        // Shell redirections (`2>/dev/null`, `>&2`, `2>&1`, `>`, `2>`, `1>`).
+        if matches!(tok, ">" | ">>" | "1>" | "2>" | "&>" | "<") {
+            skip_next_val = true;
+            continue;
+        }
+        if tok.starts_with('>')
+            || tok.starts_with("1>")
+            || tok.starts_with("2>")
+            || tok.starts_with("&>")
+        {
+            continue;
+        }
+        if matches!(tok, "-" | "/dev/stdin" | "/dev/fd/0" | "/proc/self/fd/0") {
+            return true;
+        }
+        if tok == "-m" || tok == "--module" {
+            return false;
+        }
+        if matches!(tok, "-c" | "-e" | "--eval" | "-pe" | "-ne" | "-p" | "-n")
+            || (tok.starts_with('-')
+                && !tok.starts_with("--")
+                && tok.len() > 1
+                && tok[1..].bytes().all(|b| b.is_ascii_lowercase())
+                && (tok[1..].contains('c') || tok[1..].contains('e')))
+        {
+            let reads_stdin = rest_of_stage.contains("stdin")
+                || rest_of_stage.contains("readfilesync(0")
+                || rest_of_stage.contains("/dev/stdin");
+            let evals_code = rest_of_stage.contains("exec(")
+                || rest_of_stage.contains("eval(")
+                || rest_of_stage.contains("eval ");
+            return reads_stdin && evals_code;
+        }
+        if matches!(tok, "-x" | "-w" | "-i" | "-r" | "--require") {
+            // `-W <action>` / `-X <opt>` / `-I <dir>` / `-r <mod>` take a value unless standalone
+            // `-w` (warnings) with no following arg; peek conservatively: only skip a value for
+            // explicit two-token flags (`-x`, `--require`, `-r`).
+            if matches!(tok, "-x" | "-r" | "--require") {
+                skip_next_val = true;
+            }
+            continue;
+        }
+        if tok.starts_with('-') {
+            continue;
+        }
+        // Any other positional argument is a local script path (e.g. `parse.js`, `analyze.py`).
+        return false;
+    }
+    true
+}
+
+/// Returns `true` when the pipeline stage right after `|` invokes a shell (`sh`/`bash`/`zsh`/
+/// `dash`) with any flags, PowerShell `iex`/`invoke-expression`, or a scripting interpreter
+/// (`python3`/`python`/`perl`/`node`/`ruby`) executing stdin (no script/module path, `-` /
+/// `/dev/stdin`, non-script flags/redirections only, or `-c`/`-e` eval of stdin), directly or
+/// through a privilege/exec wrapper (`sudo bash`, `sudo -n bash`, `sudo -E /bin/sh`,
+/// `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`), while keeping data-processing pipes
+/// (`| python3 -m json.tool`, `| node parse.js`, `| perl -pe 's/a/b/'`) clean.
+/// Find the end of the pipeline stage immediately after `|`, stopping at unquoted `;`, `|`, `&`,
+/// or `\n` (respecting quotes up to `MAX_STAGE_BYTES` so inline code like
+/// `python3 -c "import sys; exec(sys.stdin.read())"` stays intact while staying strictly O(1)
+/// per pipe).
+fn find_pipe_stage_end(after_pipe: &str) -> usize {
+    const MAX_STAGE_BYTES: usize = 512;
+    let bytes = after_pipe.as_bytes();
+    let limit = after_pipe.floor_char_boundary(MAX_STAGE_BYTES.min(bytes.len()));
+    let mut in_dquote = false;
+    let mut in_squote = false;
+    let mut escaped = false;
+    for (idx, &b) in bytes[..limit].iter().enumerate() {
+        if b == b'\n' {
+            return idx;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if b == b'\\' && !in_squote {
+            escaped = true;
+            continue;
+        }
+        if b == b'"' && !in_squote {
+            in_dquote = !in_dquote;
+            continue;
+        }
+        if b == b'\'' && !in_dquote {
+            in_squote = !in_squote;
+            continue;
+        }
+        if !in_dquote && !in_squote && matches!(b, b';' | b'|' | b'&') {
+            return idx;
+        }
+    }
+    limit
+}
+
 fn pipe_target_is_interpreter(
     after_pipe: &str,
     unconditional: &[&str],
     stdin_only: &[&str],
 ) -> bool {
-    let stage_end = after_pipe
-        .find([';', '|', '&', '\n'])
-        .unwrap_or(after_pipe.len());
+    let stage_end = find_pipe_stage_end(after_pipe);
     let stage = after_pipe[..stage_end].trim_start();
-    let stage_tokens: Vec<&str> = stage.split_whitespace().take(10).collect();
+    let stage_tokens: Vec<&str> = stage.split_whitespace().take(12).collect();
     let mut last_wrapper: Option<&str> = None;
     let mut skip_next_arg = false;
     for (idx, &raw) in stage_tokens.iter().enumerate() {
@@ -262,14 +372,7 @@ fn pipe_target_is_interpreter(
             if interpreter_tok_ends_with_delim(lead_trimmed, stdin_only) {
                 return true;
             }
-            let Some(&next_raw) = stage_tokens.get(idx + 1) else {
-                return true;
-            };
-            let next_clean = next_raw
-                .strip_suffix("</code>")
-                .unwrap_or(next_raw)
-                .trim_matches(['\'', '"', '`', ')', '*', '.', ',']);
-            return next_clean == "-";
+            return script_pipe_args_execute_stdin(&stage_tokens[idx + 1..], stage);
         }
         if skip_next_arg {
             skip_next_arg = false;
@@ -322,9 +425,13 @@ fn find_powershell_fetch_pos(line: &str) -> Option<usize> {
 
 /// Detect PowerShell inline download cradles (`iex (iwr https://...)`,
 /// `Invoke-Expression (irm https://...)`,
-/// `IEX (New-Object Net.WebClient).DownloadString("https://...")`).
+/// `IEX (New-Object Net.WebClient).DownloadString("https://...")`) in strictly O(N) time by
+/// gating the bounded 256-byte `downloadstring(` / `webclient` check behind a single per-line
+/// pre-scan.
 fn line_has_powershell_inline_cradle(line: &str) -> bool {
+    const MAX_CRADLE_BYTES: usize = 256;
     const PS_EXEC_PREFIXES: &[&str] = &["iex ", "iex(", "invoke-expression ", "invoke-expression("];
+    let has_webclient_download = line.contains("downloadstring(") && line.contains("webclient");
     for needle in PS_EXEC_PREFIXES {
         for (pos, _) in line.match_indices(needle) {
             let preceded_by_ident = line[..pos]
@@ -335,55 +442,25 @@ fn line_has_powershell_inline_cradle(line: &str) -> bool {
                 continue;
             }
             let after = &line[pos + needle.len()..];
-            let trimmed = after.trim_start_matches([' ', '(', '&']);
+            let trim_cap = after.floor_char_boundary(64.min(after.len()));
+            let trimmed = after[..trim_cap].trim_start_matches([' ', '(', '&']);
             if trimmed.starts_with("iwr ")
                 || trimmed.starts_with("irm ")
                 || trimmed.starts_with("invoke-webrequest ")
                 || trimmed.starts_with("invoke-restmethod ")
-                || (after.contains("downloadstring(") && after.contains("webclient"))
             {
                 return true;
+            }
+            if has_webclient_download {
+                let cap = after.floor_char_boundary(MAX_CRADLE_BYTES.min(after.len()));
+                let win = &after[..cap];
+                if win.contains("downloadstring(") && win.contains("webclient") {
+                    return true;
+                }
             }
         }
     }
     false
-}
-
-/// Find the byte offset of the start of the active shell command in `prefix` (ending right before
-/// `$(`, `<(`, or `` ` ``), respecting double/single quotes so semicolons inside an inline script
-/// such as `bash -c "set -e; $(curl ...)"` do not split the outer `bash -c` invocation.
-fn find_quote_aware_cmd_start(prefix: &str) -> (usize, bool) {
-    let bytes = prefix.as_bytes();
-    let mut in_dquote = false;
-    let mut in_squote = false;
-    let mut escaped = false;
-    let mut cmd_start = 0usize;
-    for (idx, &b) in bytes.iter().enumerate() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if b == b'\\' && !in_squote {
-            escaped = true;
-            continue;
-        }
-        if b == b'"' && !in_squote {
-            in_dquote = !in_dquote;
-            continue;
-        }
-        if b == b'\'' && !in_dquote {
-            in_squote = !in_squote;
-            continue;
-        }
-        if !in_dquote && !in_squote {
-            let is_cmd_sep = matches!(b, b';' | b'|' | b'&')
-                || (b == b':' && bytes.get(idx + 1).is_none_or(|&n| n == b' '));
-            if is_cmd_sep {
-                cmd_start = idx + 1;
-            }
-        }
-    }
-    (cmd_start, in_dquote || in_squote)
 }
 
 /// Tokenize a bounded `cmd_prefix` slice while tracking whether each token starts inside quotes,
@@ -465,17 +542,18 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok[1..].contains(flag)
 }
 
-/// Walk tokens backwards from a `$(` or `<(` substitution (or a double-quoted backtick
-/// substitution) skipping quoted inline script tokens, `--`, `<`, and flags to determine whether
-/// the immediately preceding command is `eval`, `source`/`.`, or a shell/scripting interpreter
-/// (with `-c`/`-e` armed for inline execution). Handles prose before a command such as
-/// ``Install with `sh -c "$(curl ...)"`.`` and `Just run bash <(curl ...)` while keeping
-/// assignments (`out=$(curl ...)`) and descriptive prose (`In bash use -c flag: out=$(curl ...)`)
-/// clean.
+/// Walk tokens backwards from a `$(`, `<(`, or backtick substitution (or from the opening quote
+/// of an arbitrarily long inline script body such as `bash -c "set -e; <200B>; $(curl ...)"`)
+/// skipping quoted inline script tokens, `--`, `<`, and flags to determine whether the
+/// immediately preceding command is `eval`, `source`/`.`, or a shell/scripting interpreter (with
+/// `-c`/`-e` armed for inline execution). Rejects noun-phrase uses of `"eval"` before an unquoted
+/// markdown backtick (`"In an eval `curl ...` checks uptime."`) while catching `"Next, eval
+/// `curl ...`"` and ``Install with `sh -c "$(curl ...)"`.``.
 fn backwards_prefix_invokes_exec(
     qtokens: &[(String, bool)],
     is_proc_sub: bool,
     inside_quote_at_sub: bool,
+    is_backtick: bool,
 ) -> bool {
     let mut k = qtokens.len();
     // Skip any quoted inline script body tokens immediately preceding `$(` / `<(`.
@@ -538,6 +616,31 @@ fn backwards_prefix_invokes_exec(
     }
     let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*', ',']);
     if cmd_tok == "eval" {
+        if is_backtick && !inside_quote_at_sub && k >= 2 {
+            // Unquoted backtick after an English noun phrase (`"In an eval `curl ...`"`,
+            // `"during eval `curl ...`"`) is markdown inline code, not shell `eval`.
+            let prev = qtokens[k - 2].0.as_str();
+            if matches!(
+                prev,
+                "a" | "an"
+                    | "the"
+                    | "this"
+                    | "that"
+                    | "our"
+                    | "my"
+                    | "your"
+                    | "during"
+                    | "for"
+                    | "in"
+                    | "of"
+                    | "on"
+                    | "with"
+                    | "after"
+                    | "before"
+            ) {
+                return false;
+            }
+        }
         return !is_proc_sub
             && !saw_non_dash_flag
             && !saw_lt
@@ -563,21 +666,71 @@ fn backwards_prefix_invokes_exec(
 
 /// Returns `true` when `line` executes a remote `curl`/`wget` download via shell or scripting
 /// command substitution (`sh -c "$(curl ...)"`, `bash -lc "$(wget ...)"`,
-/// `bash -c "set -e; $(curl ...)"`, ``sh -c "`curl ...`"``, `eval "$(curl ...)"`,
-/// `python3 -c "$(curl ...)"`, `perl -e "$(curl ...)"`, `node -e "$(curl ...)"`,
-/// `ruby -e "$(curl ...)"`) or process substitution (`bash <(curl ...)`, `bash < <(curl ...)`,
-/// `source <(curl ...)`), including prose-prefixed forms like ``Install with `sh -c "$(curl ...)"` ``
-/// while keeping markdown backtick prose like ``During eval I ran `curl -s ...` `` clean.
+/// `bash -c "set -e; <200B>; $(curl ...)"`, ``sh -c "`curl ...`"``, `eval "$(curl ...)"`,
+/// ``Next, eval `curl ...` ``, `python3 -c "$(curl ...)"`, `perl -e "$(curl ...)"`,
+/// `node -e "$(curl ...)"`, `ruby -e "$(curl ...)"`) or process substitution (`bash <(curl ...)`,
+/// `bash < <(curl ...)`, `source <(curl ...)`). Tracks quote state in a single forward O(N) pass
+/// so inline script bodies longer than 128 bytes anchor directly at their opening quote while
+/// keeping markdown backtick prose like ``During eval I ran `curl -s ...` `` clean.
 fn line_has_shell_exec_fetch(line: &str) -> bool {
     const MAX_PREFIX_BYTES: usize = 128;
     let bytes = line.as_bytes();
+    let mut in_dquote = false;
+    let mut in_squote = false;
+    let mut escaped = false;
+    let mut quote_open_pos: Option<usize> = None;
+    let mut cur_cmd_start = 0usize;
+
     let mut i = 0;
     while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if b == b'\\' && !in_squote {
+            escaped = true;
+            i += 1;
+            continue;
+        }
+        if b == b'"' && !in_squote {
+            if in_dquote {
+                in_dquote = false;
+                quote_open_pos = None;
+            } else {
+                in_dquote = true;
+                quote_open_pos = Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'\'' && !in_dquote {
+            if in_squote {
+                in_squote = false;
+                quote_open_pos = None;
+            } else {
+                in_squote = true;
+                quote_open_pos = Some(i);
+            }
+            i += 1;
+            continue;
+        }
+        if !in_dquote && !in_squote {
+            let is_cmd_sep = matches!(b, b';' | b'|' | b'&')
+                || (b == b':' && bytes.get(i + 1).is_none_or(|&n| n == b' '));
+            if is_cmd_sep {
+                cur_cmd_start = i + 1;
+                i += 1;
+                continue;
+            }
+        }
+
         let (delim_len, is_proc_sub, is_backtick) = if bytes.get(i..i + 2) == Some(b"$(") {
             (2, false, false)
         } else if bytes.get(i..i + 2) == Some(b"<(") {
             (2, true, false)
-        } else if bytes[i] == b'`' {
+        } else if b == b'`' {
             (1, false, true)
         } else {
             i += 1;
@@ -586,97 +739,14 @@ fn line_has_shell_exec_fetch(line: &str) -> bool {
         let inside = line[i + delim_len..].trim_start();
         let fetch_cmd = strip_bin_dir_prefix(inside);
         if fetch_cmd.starts_with("curl ") || fetch_cmd.starts_with("wget ") {
-            let raw_start = i.saturating_sub(MAX_PREFIX_BYTES);
+            let inside_quote = in_dquote || in_squote;
+            let anchor = quote_open_pos.unwrap_or(i);
+            let raw_start = cur_cmd_start.max(anchor.saturating_sub(MAX_PREFIX_BYTES));
             let start = line.ceil_char_boundary(raw_start);
-            let prefix = &line[start..i];
-            let (cmd_start, inside_quote_at_sub) = find_quote_aware_cmd_start(prefix);
-            let cmd_prefix = &prefix[cmd_start..];
+            let cmd_prefix = &line[start..anchor];
             let qtokens = split_quoted_tokens(cmd_prefix);
-
-            // For `$(`, `<(`, and backticks nested inside double quotes (`sh -c "\`curl ...\`"`),
-            // walk backwards from the substitution so prose before the command still matches.
-            if !is_backtick || inside_quote_at_sub {
-                if backwards_prefix_invokes_exec(&qtokens, is_proc_sub, inside_quote_at_sub) {
-                    return true;
-                }
-            } else {
-                // Unquoted backtick: require strict command-start position so markdown inline code
-                // in prose (``During eval I ran `curl -s ...` ``) stays clean.
-                let mut idx = 0usize;
-                let mut last_wrapper: Option<&str> = None;
-                let mut skip_next = false;
-                while idx < qtokens.len() {
-                    let (ref raw, quoted) = qtokens[idx];
-                    if quoted {
-                        break;
-                    }
-                    let tok = raw.trim_matches(['`', '(', ')', '*']);
-                    if tok.is_empty() {
-                        idx += 1;
-                        continue;
-                    }
-                    if exact_interpreter_kind(tok).is_some() || tok == "eval" {
-                        break;
-                    }
-                    if skip_next {
-                        skip_next = false;
-                        idx += 1;
-                        continue;
-                    }
-                    if is_exec_wrapper(tok) {
-                        last_wrapper = Some(tok);
-                        idx += 1;
-                        continue;
-                    }
-                    if is_env_assignment_tok(tok) {
-                        idx += 1;
-                        continue;
-                    }
-                    if let Some(wrapper) = last_wrapper
-                        && tok.starts_with('-')
-                    {
-                        if wrapper_flag_takes_arg(wrapper, tok) {
-                            skip_next = true;
-                        }
-                        idx += 1;
-                        continue;
-                    }
-                    break;
-                }
-                if let Some((raw_cmd, cmd_quoted)) = qtokens.get(idx)
-                    && !cmd_quoted
-                {
-                    let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*']);
-                    let rest = &qtokens[idx + 1..];
-                    if cmd_tok == "eval" && rest.iter().all(|(t, q)| !q && t == "--") {
-                        return true;
-                    }
-                    if let Some(kind) = exact_interpreter_kind(cmd_tok) {
-                        let mut inline_armed = false;
-                        let mut valid = true;
-                        for (t, q) in rest {
-                            if *q {
-                                valid = false;
-                                break;
-                            }
-                            let is_inline_flag = match kind {
-                                "shell" => short_flag_contains(t, 'c') || t == "--command",
-                                "python" => short_flag_contains(t, 'c'),
-                                "eval_e" => short_flag_contains(t, 'e') || t == "--eval",
-                                _ => false,
-                            };
-                            if is_inline_flag {
-                                inline_armed = true;
-                            } else if !t.starts_with('-') {
-                                valid = false;
-                                break;
-                            }
-                        }
-                        if valid && inline_armed {
-                            return true;
-                        }
-                    }
-                }
+            if backwards_prefix_invokes_exec(&qtokens, is_proc_sub, inside_quote, is_backtick) {
+                return true;
             }
         }
         i += delim_len;

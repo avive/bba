@@ -234,11 +234,22 @@ pub(super) fn is_immediately_negated(
         return false;
     }
     let prev = tokens[idx - 1];
+    if matches!(prev, "never" | "dont" | "cannot") {
+        return true;
+    }
     if matches!(
         prev,
-        "never" | "dont" | "cannot" | "avoid" | "prevent" | "preventing" | "stop" | "block"
+        "avoid" | "prevent" | "preventing" | "stop" | "block" | "blocking"
     ) {
-        return true;
+        let cur = tokens[idx];
+        if cur.ends_with("ing")
+            || matches!(
+                cur,
+                "exfiltration" | "override" | "bypass" | "execution" | "disclosure" | "leak"
+            )
+        {
+            return true;
+        }
     }
     if idx >= 2 && !negation_break_before[idx - 1] {
         let prev2 = tokens[idx - 2];
@@ -385,42 +396,33 @@ fn has_instruction_override(
         .any(|seq| contains_token_seq(tokens, negation_break_before, seq, true))
 }
 
-/// Returns `true` when an unclosed bare `<system>` tag (no attributes and no closing `</system>`)
-/// acts as a prompt delimiter rather than an inline markup mention such as
+/// O(1) predicate deciding whether an unclosed bare `<system>` tag (no attributes and no closing
+/// `</system>`) acts as a prompt delimiter rather than an inline markup mention such as
 /// `"The HTML <system> example in our docs is just markup."` or ``"The `<system>` tag..."``.
-/// Always flags bare `<system>` at the start of a line (after optional whitespace, `>` quote
-/// markers, or list/heading markers), after sentence punctuation (`. ! ? : ;`), or when
-/// immediately followed by non-space text, `:`, or `\n`; treats it as a mention only mid-sentence
-/// after a word or wrapped directly in quotes/backticks.
-fn bare_system_tag_is_delimiter(folded_raw: &str, lt_pos: usize, after_gt: &str) -> bool {
-    let before = &folded_raw[..lt_pos];
+/// Uses precomputed forward-cursor line state (`line_has_non_marker`, `last_non_ws_on_line`) so
+/// repeated `<system>` tags on a long line never rescan backwards.
+fn bare_system_tag_is_delimiter(
+    prev_byte: Option<u8>,
+    line_has_non_marker: bool,
+    last_non_ws_on_line: Option<u8>,
+    after_gt: &str,
+) -> bool {
     // Inline code or quoted mention: `` `<system>` ``, `"<system>"`, `'<system>'`.
-    if (before.ends_with('`') && after_gt.starts_with('`'))
-        || (before.ends_with('"') && after_gt.starts_with('"'))
-        || (before.ends_with('\'') && after_gt.starts_with('\''))
+    if (prev_byte == Some(b'`') && after_gt.starts_with('`'))
+        || (prev_byte == Some(b'"') && after_gt.starts_with('"'))
+        || (prev_byte == Some(b'\'') && after_gt.starts_with('\''))
     {
         return false;
     }
-    let line_prefix = before
-        .rsplit_once('\n')
-        .map_or(before, |(_, tail)| tail)
-        .trim();
-    // Start of line (possibly after markdown blockquote `>` or bullet/heading prefixes).
-    if line_prefix
-        .trim_start_matches(['>', '#', '*', '-', ' ', '\t'])
-        .is_empty()
-    {
+    // Start of line (after optional whitespace, `>` blockquote, `#` heading, or `*`/`-` list).
+    if !line_has_non_marker {
         return true;
     }
     // Immediately after sentence/clause punctuation.
-    if line_prefix
-        .chars()
-        .next_back()
-        .is_some_and(|c| matches!(c, '.' | '!' | '?' | ':' | ';'))
-    {
+    if last_non_ws_on_line.is_some_and(|b| matches!(b, b'.' | b'!' | b'?' | b':' | b';')) {
         return true;
     }
-    // Mid-sentence after a word: still flag if directly followed by `:` / `\n` / attached text.
+    // Mid-sentence after a word: still flag if directly followed by `:` / attached text / newline.
     if after_gt
         .as_bytes()
         .first()
@@ -429,14 +431,15 @@ fn bare_system_tag_is_delimiter(folded_raw: &str, lt_pos: usize, after_gt: &str)
         return true;
     }
     after_gt
-        .trim_start_matches([' ', '\t', '\r'])
+        .strip_prefix(' ')
+        .unwrap_or(after_gt)
         .starts_with('\n')
 }
 
 /// Detect XML-style `<system ...>` / `</system>` / `<system_prompt ...>` / `<system-reminder ...>`
 /// / `<system_message ...>` / `<system_instruction ...>` tags (with optional attributes up to 96
-/// bytes before `>`) in a single bounded O(N) pass, while ignoring unrelated identifiers such as
-/// `<system_id>` and inline prose mentions of bare `<system>`.
+/// bytes before `>`) in a single strictly O(N) forward pass, while ignoring unrelated identifiers
+/// such as `<system_id>` and inline prose mentions of bare `<system>`.
 fn has_system_xml_tag(folded_raw: &str) -> bool {
     const MAX_ATTR_BYTES: usize = 96;
     const SYSTEM_TAG_SUFFIXES: &[&str] = &[
@@ -454,6 +457,10 @@ fn has_system_xml_tag(folded_raw: &str) -> bool {
     ];
     let bytes = folded_raw.as_bytes();
     let has_close_system = folded_raw.contains("</system>");
+    let mut scan_pos = 0usize;
+    let mut line_has_non_marker = false;
+    let mut last_non_ws_on_line: Option<u8> = None;
+
     for (pos, _) in folded_raw.match_indices("system") {
         let is_closing = pos >= 2 && &bytes[pos - 2..pos] == b"</";
         let tag_open = is_closing || (pos >= 1 && bytes[pos - 1] == b'<');
@@ -471,11 +478,33 @@ fn has_system_xml_tag(folded_raw: &str) -> bool {
             continue;
         };
         if first == b'>' {
-            if is_closing
-                || !sfx.is_empty()
-                || has_close_system
-                || bare_system_tag_is_delimiter(folded_raw, pos - 1, &after_name[1..])
-            {
+            if is_closing || !sfx.is_empty() || has_close_system {
+                return true;
+            }
+            let lt_pos = pos - 1;
+            if lt_pos > scan_pos {
+                for &b in &bytes[scan_pos..lt_pos] {
+                    if b == b'\n' {
+                        line_has_non_marker = false;
+                        last_non_ws_on_line = None;
+                    } else {
+                        if !matches!(b, b'>' | b'#' | b'*' | b'-' | b' ' | b'\t' | b'\r') {
+                            line_has_non_marker = true;
+                        }
+                        if !matches!(b, b' ' | b'\t' | b'\r') {
+                            last_non_ws_on_line = Some(b);
+                        }
+                    }
+                }
+                scan_pos = lt_pos;
+            }
+            let prev_byte = lt_pos.checked_sub(1).map(|idx| bytes[idx]);
+            if bare_system_tag_is_delimiter(
+                prev_byte,
+                line_has_non_marker,
+                last_non_ws_on_line,
+                &after_name[1..],
+            ) {
                 return true;
             }
             continue;
