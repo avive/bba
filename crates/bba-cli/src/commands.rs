@@ -491,7 +491,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<signup-token>"),
                 true,
                 Some("tok123"),
-                "The signup token from hgy signup.",
+                "The signup token from hgy signup (alias: --signup-token).",
             ),
             flag(
                 "--code",

@@ -69,7 +69,7 @@ What hg is built with and why. Versions are the exact pins in the repositories' 
 | `tokio` | 1.53.3 | Async runtime | Standard Rust async runtime |
 | `axum` + `hyper` + `tower` | 0.8.9 / 1.13.0 / 0.5.3 | HTTP/1.1 and HTTP/2 routing, WebSocket, SSE | Mainstream, minimal, built on hyper |
 | `ractor` (behind `bba-actors`) | 0.16.5 | Every server component is a supervised actor | No locks in application code. Erlang/OTP-style self-healing supervision. Mailbox backpressure. |
-| `serde` / `serde_json` | 1.0.229 / 1.0.157 | JSON on the wire | One set of types for the wire and storage |
+| `serde` / `serde_json` | 1.0.230 / 1.0.157 | JSON on the wire | One set of types for the wire and storage |
 | `postcard` | 1.1.3 | Compact binary encoding inside the database | Small and fast, from the same `serde` types |
 | `tracing` / `tracing-subscriber` | 0.1.44 / 0.3.23 | Structured JSON logs | Standard structured logging |
 

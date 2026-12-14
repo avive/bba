@@ -326,9 +326,10 @@ fn select_multiple_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> 
 }
 
 fn flag_takes_value(path: &[&str], name: &str) -> bool {
-    commands::GLOBAL_FLAGS
-        .iter()
-        .any(|f| f.name == name && f.value.is_some())
+    (path == ["verify"] && name == "--signup-token")
+        || commands::GLOBAL_FLAGS
+            .iter()
+            .any(|f| f.name == name && f.value.is_some())
         || commands::COMMANDS
             .iter()
             .filter(|c| c.path.starts_with(path))

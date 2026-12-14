@@ -223,7 +223,7 @@ hgy verify --token 3f9a0c2e7b1d4e5f8a9b0c1d2e3f4a5b --code 7K3M9QXA \
 }
 ```
 
-The CLI never prints the session token. It stores the token encrypted in the keystore and binds the keystore to the server's origin.
+The CLI accepts `--signup-token` as an alias for `--token`. It never prints the session token; it stores the token encrypted in the keystore and binds the keystore to the server's origin.
 
 **Attempt limits.**
 - **5 wrong codes** for one token: the token is burned. Request a new code (step 2).

@@ -559,7 +559,7 @@
           "default": null,
           "env": null,
           "example": "tok123",
-          "description": "The signup token from hgy signup."
+          "description": "The signup token from hgy signup (alias: --signup-token)."
         },
         {
           "name": "--code",

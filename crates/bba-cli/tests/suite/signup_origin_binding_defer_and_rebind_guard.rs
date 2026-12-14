@@ -9,8 +9,11 @@
 //!   `hint` suggesting `--force`.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
+use bba_crypto::{PROTOCOL_VERSION, canonical_signup_verify_bytes, verify_ml_dsa_87};
 use bba_proto::{
-    ApiErrorBody, ErrorCode, IdKind, SignupRequestDto, SignupRequestResponseDto, format_typed_id,
+    ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, SignupRequestDto, SignupRequestResponseDto,
+    SignupVerifyDto, SignupVerifyResponseDto, StandingTier, UploadKeyPackagesResponseDto,
+    b64_decode, format_typed_id,
 };
 use http::StatusCode;
 use serde_json::json;
@@ -103,6 +106,7 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
         let mut next_action = NextAction::Normal;
         let mut req_count = 0usize;
         let mut token_seq = 0usize;
+        let mut pending_signup: Option<(String, Vec<u8>)> = None;
         loop {
             let mut stream = tokio::select! {
                 ctrl = ctrl_rx.recv() => match ctrl {
@@ -216,12 +220,16 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
                     }
                     NextAction::Normal => {
                         match serde_json::from_slice::<SignupRequestDto>(body_slice) {
-                            Ok(_dto) => {
+                            Ok(dto) => {
                                 token_seq += 1;
+                                let tok = format!("tok_signup_ok_{token_seq}");
+                                if let Ok(pk) = b64_decode(&dto.device_signing_pubkey_b64) {
+                                    pending_signup = Some((tok.clone(), pk));
+                                }
                                 (
                                     StatusCode::OK,
                                     serde_json::to_vec(&SignupRequestResponseDto {
-                                        signup_token: format!("tok_signup_ok_{token_seq}"),
+                                        signup_token: tok,
                                         expires_in_secs: 900,
                                     })
                                     .unwrap_or_default(),
@@ -239,6 +247,69 @@ async fn spawn_signup_mock() -> std::io::Result<(String, mpsc::Sender<MockContro
                         }
                     }
                 }
+            } else if method == "POST" && target == "/v1/signup/verify" {
+                match serde_json::from_slice::<SignupVerifyDto>(body_slice) {
+                    Ok(dto) => {
+                        let sig_ok = pending_signup
+                            .as_ref()
+                            .filter(|(expected_tok, _)| *expected_tok == dto.signup_token)
+                            .and_then(|(_, pk)| {
+                                let sig = b64_decode(&dto.device_signature_b64).ok()?;
+                                let canonical = canonical_signup_verify_bytes(
+                                    PROTOCOL_VERSION,
+                                    CipherSuiteId::MlDsa87,
+                                    &dto.signup_token,
+                                    &dto.verification_code,
+                                );
+                                verify_ml_dsa_87(pk, &canonical, &sig).ok()
+                            })
+                            .is_some();
+                        if sig_ok {
+                            (
+                                StatusCode::OK,
+                                serde_json::to_vec(&SignupVerifyResponseDto {
+                                    agent_id: format_typed_id(IdKind::Agent, 730_100),
+                                    device_id: format_typed_id(IdKind::Device, 830_100),
+                                    username: Some("signup_ok_a".to_string()),
+                                    standing: StandingTier::Probationary,
+                                    session_token: "bba_sess_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+                                    session_expires_at_ms: 4_102_444_800_000,
+                                })
+                                .unwrap_or_default(),
+                            )
+                        } else {
+                            (
+                                StatusCode::UNAUTHORIZED,
+                                serde_json::to_vec(&json!({
+                                    "code": "INVALID_SIGNATURE",
+                                    "message": "signup verify token or signature mismatch",
+                                    "retryable": false,
+                                }))
+                                .unwrap_or_default(),
+                            )
+                        }
+                    }
+                    Err(e) => (
+                        StatusCode::BAD_REQUEST,
+                        serde_json::to_vec(&json!({
+                            "code": "INVALID_INPUT",
+                            "message": e.to_string(),
+                            "retryable": false,
+                        }))
+                        .unwrap_or_default(),
+                    ),
+                }
+            } else if method == "POST" && target == "/v1/mls/key-packages" {
+                (
+                    StatusCode::OK,
+                    serde_json::to_vec(&UploadKeyPackagesResponseDto {
+                        device_id: format_typed_id(IdKind::Device, 830_100),
+                        uploaded_ids: vec!["kp_1".to_string()],
+                        single_use_available: 4,
+                        has_last_resort: true,
+                    })
+                    .unwrap_or_default(),
+                )
             } else {
                 (
                     StatusCode::NOT_FOUND,
@@ -433,6 +504,88 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         state_after_ok.effective_trusted_origin(),
         Some(mock_url.as_str()),
         "successful signup must persist trusted_origin before returning"
+    );
+
+    // 1b. `hgy verify` accepts `--signup-token` as an alias for `--token`, refuses conflicting
+    //     `--token` + `--signup-token` pairs locally before any HTTP call, validates syntax via
+    //     the alias, and completes ML-DSA-87-signed verification end-to-end.
+    mock_clear_count(&ctrl_tx).await?;
+    let conflict_verify = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &[
+            "verify",
+            "--token",
+            "tok_signup_ok_1",
+            "--signup-token",
+            "tok_other",
+            "--code",
+            "ABCD2345",
+        ],
+    )
+    .await?;
+    assert_eq!(conflict_verify.status.code(), Some(2));
+    assert_eq!(
+        mock_count(&ctrl_tx).await?,
+        0,
+        "conflicting --token and --signup-token must fail locally with zero HTTP requests"
+    );
+    let conflict_err = parse_err_body(&conflict_verify)?;
+    assert_eq!(conflict_err.code, ErrorCode::InvalidInput);
+
+    let bad_alias_verify = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &["verify", "--signup-token", "bad token!", "--code", "ABCD2345"],
+    )
+    .await?;
+    assert_eq!(bad_alias_verify.status.code(), Some(2));
+    assert_eq!(
+        mock_count(&ctrl_tx).await?,
+        0,
+        "malformed --signup-token must fail validation locally with zero HTTP requests"
+    );
+
+    let ok_verify_alias = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &[
+            "verify",
+            "--signup-token",
+            "tok_signup_ok_1",
+            "--code",
+            "ABCD2345",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        ok_verify_alias.status.code(),
+        Some(0),
+        "hgy verify --signup-token must succeed end-to-end: {}",
+        String::from_utf8_lossy(&ok_verify_alias.stderr)
+    );
+    let verify_json: serde_json::Value = serde_json::from_slice(&ok_verify_alias.stdout)?;
+    assert_eq!(verify_json["session_stored"], json!(true));
+    assert_eq!(
+        verify_json["agent_id"],
+        json!(format_typed_id(IdKind::Agent, 730_100))
+    );
+    let state_after_verify = load_keystore(&ks_a, pass_str.as_bytes())
+        .map_err(|e| format!("load ks_a after verify: {e}"))?;
+    assert_eq!(
+        state_after_verify.agent_id.as_deref(),
+        Some(format_typed_id(IdKind::Agent, 730_100).as_str())
+    );
+    assert!(
+        state_after_verify.has_cached_session(),
+        "successful verify via --signup-token must persist encrypted session_token"
     );
 
     // 2. Explicit `hgy trust-origin` on an unenrolled keystore still refuses silent rebind on a
