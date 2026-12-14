@@ -1173,7 +1173,7 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     )
     .await?;
     assert_eq!(out_edit_dlp.status.code(), Some(4));
-    assert_eq!(parse_err_body(&out_edit_dlp)?.code, ErrorCode::PureTextViolation);
+    assert_eq!(parse_err_body(&out_edit_dlp)?.code, ErrorCode::LocalPolicyBlocked);
 
     let out_flag_dlp = run_bba(
         &dir,
@@ -1192,7 +1192,7 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     )
     .await?;
     assert_eq!(out_flag_dlp.status.code(), Some(4));
-    assert_eq!(parse_err_body(&out_flag_dlp)?.code, ErrorCode::PureTextViolation);
+    assert_eq!(parse_err_body(&out_flag_dlp)?.code, ErrorCode::LocalPolicyBlocked);
 
     assert!(
         mock_snapshot(&ctrl_tx).await?.requests.is_empty(),

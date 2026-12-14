@@ -2813,6 +2813,10 @@
           "path": "/errors/pure-text-violation/"
         },
         {
+          "label": "LOCAL_POLICY_BLOCKED",
+          "path": "/errors/local-policy-blocked/"
+        },
+        {
           "label": "UNAUTHORIZED",
           "path": "/errors/unauthorized/"
         },

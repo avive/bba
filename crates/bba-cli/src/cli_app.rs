@@ -3319,10 +3319,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                           mls_groups: &mut std::collections::HashMap<
                 String,
                 bba_crypto::MlsGroup,
+            >,
+                                          filter_ref: Option<
+                &inbox_filter::InboxFilterEngine,
             >|
-                   -> Result<String, CliError> {
+                   -> Result<(String, Option<&'static str>), CliError> {
                 if opts.json_output {
-                    return Ok(dec.fenced_body.clone());
+                    return Ok((dec.fenced_body.clone(), None));
                 }
                 let is_mls_envelope = is_mls_item(item);
                 if dec.is_opaque && is_mls_envelope {
@@ -3333,6 +3336,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             read_only_mls.as_ref(),
                             mls_groups,
                             post_decrypt_cfg,
+                            filter_ref,
+                            eval_now_ms,
                             &client,
                             ks,
                             &opts.keystore_path,
@@ -3340,11 +3345,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         )
                         .await
                 } else if dec.is_opaque {
-                    Ok(decrypt_ctx
-                        .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
-                        .await)
+                    Ok((
+                        decrypt_ctx
+                            .format_opaque_inbox_summary(
+                                item,
+                                &client,
+                                ks,
+                                &opts.keystore_path,
+                                pass,
+                            )
+                            .await,
+                        None,
+                    ))
                 } else {
-                    Ok(InboxDecryptContext::format_decrypted_inbox_text(item, &dec))
+                    Ok((
+                        InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
+                        None,
+                    ))
                 }
             };
 
@@ -3358,11 +3375,33 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     {
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
-                    decoded_views.push(view);
-                    let text_repr =
-                        render_text_item(&mut decrypt_ctx, &mut ks, &mut mls_groups).await?;
-                    visible_text_items.push((None, text_repr));
-                    hook_eligible_items.push(dec);
+                    let (text_repr, mls_mute_reason) = render_text_item(
+                        &mut decrypt_ctx,
+                        &mut ks,
+                        &mut mls_groups,
+                        filter_engine.as_ref(),
+                    )
+                    .await?;
+                    if let Some(mute_reason) = mls_mute_reason {
+                        suppressed_muted += 1;
+                        if include_filtered {
+                            if let Some(obj) = view.as_object_mut() {
+                                obj.insert(
+                                    "filtered".into(),
+                                    json!({
+                                        "suppressed": true,
+                                        "reason": mute_reason,
+                                    }),
+                                );
+                            }
+                            decoded_views.push(view);
+                            visible_text_items.push((Some(mute_reason), text_repr));
+                        }
+                    } else {
+                        decoded_views.push(view);
+                        visible_text_items.push((None, text_repr));
+                        hook_eligible_items.push(dec);
+                    }
                 }
                 inbox_filter::FilterDecision::Suppress { reason } => {
                     if reason == "quality_filter" {
@@ -3382,8 +3421,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             );
                         }
                         decoded_views.push(view);
-                        let text_repr =
-                            render_text_item(&mut decrypt_ctx, &mut ks, &mut mls_groups).await?;
+                        let (text_repr, _) = render_text_item(
+                            &mut decrypt_ctx,
+                            &mut ks,
+                            &mut mls_groups,
+                            None,
+                        )
+                        .await?;
                         visible_text_items.push((Some(reason), text_repr));
                     }
                 }

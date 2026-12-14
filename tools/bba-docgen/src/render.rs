@@ -655,6 +655,9 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         ErrorCode::MethodNotAllowed => body.push_str(
             "Any known API path called with a method it does not support. The response carries an `Allow` header listing the methods that path accepts.\n",
         ),
+        ErrorCode::LocalPolicyBlocked => body.push_str(
+            "Emitted locally by the `hgy` CLI before sending a request (never returned by server HTTP routes).\n",
+        ),
         _ if routes.is_empty() => body.push_str("No route lists this code directly.\n"),
         _ => {}
     }

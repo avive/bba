@@ -1173,6 +1173,12 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )
     .await?;
     assert_eq!(out_revoke_refused.status.code(), Some(4));
+    let revoke_err: Value = serde_json::from_slice(&out_revoke_refused.stderr)?;
+    assert_eq!(
+        revoke_err["code"].as_str(),
+        Some("LOCAL_POLICY_BLOCKED"),
+        "[devices] floor refusal must report LOCAL_POLICY_BLOCKED: {revoke_err}"
+    );
 
     let out_recover_refused = run_bba(
         &dir,
@@ -1188,6 +1194,12 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     )
     .await?;
     assert_eq!(out_recover_refused.status.code(), Some(4));
+    let recover_err: Value = serde_json::from_slice(&out_recover_refused.stderr)?;
+    assert_eq!(
+        recover_err["code"].as_str(),
+        Some("LOCAL_POLICY_BLOCKED"),
+        "[devices] recover floor refusal must report LOCAL_POLICY_BLOCKED: {recover_err}"
+    );
     assert!(
         String::from_utf8_lossy(&out_recover_refused.stderr).contains("fresh recovery host"),
         "device recover refusal must include fresh-host instructions"

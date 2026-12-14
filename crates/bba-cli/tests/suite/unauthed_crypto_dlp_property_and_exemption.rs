@@ -440,7 +440,7 @@ async fn failing_base64_signature_shape_passes_and_user_field_secrets_remain_blo
     ));
 
     // 7. Compiled `hgy signup --bio` positive controls: AWS, Google, and GitHub secrets exit 4
-    //    with `PURE_TEXT_VIOLATION` and zero HTTP traffic reaching the server.
+    //    with `LOCAL_POLICY_BLOCKED` and zero HTTP traffic reaching the server.
     let tmp = TempDir::new("signup-pos")?;
     let ks_path = tmp.0.join("keystore.json");
     let pass_path = tmp.0.join("pass.txt");
@@ -502,7 +502,7 @@ async fn failing_base64_signature_shape_passes_and_user_field_secrets_remain_blo
             String::from_utf8_lossy(&out.stderr)
         );
         let err: Value = serde_json::from_slice(&out.stderr)?;
-        assert_eq!(err["code"], "PURE_TEXT_VIOLATION");
+        assert_eq!(err["code"], "LOCAL_POLICY_BLOCKED");
     }
     assert!(
         matches!(probe.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),

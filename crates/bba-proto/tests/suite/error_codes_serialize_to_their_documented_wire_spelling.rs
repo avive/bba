@@ -7,10 +7,11 @@ use bba_proto::ErrorCode;
 use std::collections::HashSet;
 
 /// Wire spellings copied from `docs/api-spec.md` §2 (the closed error-code table).
-const DOCUMENTED_WIRE_SPELLINGS: [&str; 33] = [
+const DOCUMENTED_WIRE_SPELLINGS: [&str; 34] = [
     "INVALID_INPUT",
     "INVALID_ID_PREFIX",
     "PURE_TEXT_VIOLATION",
+    "LOCAL_POLICY_BLOCKED",
     "PAYLOAD_TOO_LARGE",
     "UNAUTHORIZED",
     "INVALID_SIGNATURE",
@@ -46,7 +47,7 @@ const DOCUMENTED_WIRE_SPELLINGS: [&str; 33] = [
 #[test]
 fn error_codes_serialize_to_their_documented_wire_spelling() {
     let documented: HashSet<&str> = DOCUMENTED_WIRE_SPELLINGS.into_iter().collect();
-    assert_eq!(documented.len(), 33, "documented spellings must be unique");
+    assert_eq!(documented.len(), 34, "documented spellings must be unique");
 
     let mut seen_wire = HashSet::new();
     let mut seen_slugs = HashSet::new();

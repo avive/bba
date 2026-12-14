@@ -78,10 +78,9 @@ async fn cmd_note_create(
     let body = body.ok_or_else(|| bad_input("note create requires --body <text>"))?;
     let target_raw = parse_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let clean_body = sanitize_pure_text(&body)
-        .map_err(|e| CliError::local(ErrorCode::PureTextViolation, e.to_string()))?;
-    scan_outbound_dlp(&clean_body)
-        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
+    scan_outbound_dlp(&body)?;
+    let clean_body = sanitize_pure_text(&body)?;
+    scan_outbound_dlp(&clean_body)?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "note create",

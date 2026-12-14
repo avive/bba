@@ -106,7 +106,7 @@ fn load_hooks_config_for_opts_inner(
 /// Fail-closed owner floor check gating privileged device lifecycle commands
 /// (`hgy device add`, `hgy device revoke`, `hgy device recover`).
 ///
-/// Refuses with exit code `4` (`ErrorCode::PureTextViolation`) unless the trusted owner floor
+/// Refuses with exit code `4` (`ErrorCode::LocalPolicyBlocked`) unless the trusted owner floor
 /// (`/etc/hgy/hooks.toml` or real OS passwd-home `~/.config/hgy/hooks.toml`) explicitly grants
 /// `action` under `[devices].allow`. Never grantable via `--hooks-config`, `HGY_HOOKS_CONFIG`,
 /// `XDG_CONFIG_HOME`, or spoofed `HOME`.
@@ -130,7 +130,7 @@ pub fn enforce_device_lifecycle_floor(
         String::new()
     };
     Err(CliError::local(
-        ErrorCode::PureTextViolation,
+        ErrorCode::LocalPolicyBlocked,
         format!(
             "`hgy device {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/hgy/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[devices]\nallow = [\"{name}\"]\n\n(Any subset of `[\"add\", \"revoke\", \"recover\"]` is supported; `--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[devices]` permissions.){fresh_host_note}"
         ),
@@ -477,12 +477,18 @@ pub async fn run_hook_test_invocation(
 ) -> Result<Value, CliError> {
     if kind == HookKind::PreSend {
         let pre_err = match sanitize_pure_text(body) {
-            Err(e) => Some(format!("Stage-0 pure-text validation failed: {e}")),
-            Ok(ref cleaned) => scan_outbound_dlp(cleaned)
-                .err()
-                .map(|e| format!("outbound DLP blocked sample payload: {e}")),
+            Err(e) => Some((
+                ErrorCode::PureTextViolation,
+                format!("Stage-0 pure-text validation failed: {e}"),
+            )),
+            Ok(ref cleaned) => scan_outbound_dlp(cleaned).err().map(|e| {
+                (
+                    ErrorCode::LocalPolicyBlocked,
+                    format!("outbound DLP blocked sample payload: {e}"),
+                )
+            }),
         };
-        if let Some(reason) = pre_err {
+        if let Some((code, reason)) = pre_err {
             let obj = json!({
                 "kind": kind.as_str(),
                 "timeout_ms": timeout_ms,
@@ -497,7 +503,7 @@ pub async fn run_hook_test_invocation(
             });
             println!("{}", serde_json::to_string_pretty(&obj).unwrap_or_default());
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                code,
                 format!("hook-test (pre_send) denied sample payload: {reason}"),
             ));
         }
@@ -616,11 +622,11 @@ pub async fn run_hook_test_invocation(
     match verdict {
         HookVerdict::Allow => Ok(obj),
         HookVerdict::Deny { reason } => Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!("hook-test ({}) denied sample payload: {reason}", kind.as_str()),
         )),
         HookVerdict::Quarantine { reason } => Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "hook-test ({}) quarantined sample payload: {reason}",
                 kind.as_str()
@@ -628,7 +634,7 @@ pub async fn run_hook_test_invocation(
         )),
         HookVerdict::FailClosed { reason, is_hang } => {
             let err = CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!("hook-test ({}) failed closed: {reason}", kind.as_str()),
             );
             Err(if is_hang {
@@ -784,7 +790,7 @@ async fn run_pre_send_hooks_with_config(
             let Some(rem) = dl.checked_duration_since(std::time::Instant::now()) else {
                 return (
                     Err(CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!(
                             "pre_send hook failed closed: removal pass wall-clock budget exhausted on outbound `{command}`"
                         ),
@@ -796,7 +802,7 @@ async fn run_pre_send_hooks_with_config(
             if rem.is_zero() {
                 return (
                     Err(CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!(
                             "pre_send hook failed closed: removal pass wall-clock budget exhausted on outbound `{command}`"
                         ),
@@ -827,7 +833,7 @@ async fn run_pre_send_hooks_with_config(
         {
             return (
                 Err(CliError::local(
-                    ErrorCode::PureTextViolation,
+                    ErrorCode::LocalPolicyBlocked,
                     format!(
                         "pre_send hook failed closed: removal pass wall-clock budget exhausted ({} ms remaining < configured timeout_ms={}) on outbound `{command}`",
                         timeout.as_millis(),
@@ -843,7 +849,7 @@ async fn run_pre_send_hooks_with_config(
             HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                 return (
                     Err(CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!("pre_send hook blocked outbound `{command}`: {reason}"),
                     )),
                     total_hook_elapsed,
@@ -851,7 +857,7 @@ async fn run_pre_send_hooks_with_config(
             }
             HookVerdict::FailClosed { reason, is_hang } => {
                 let err = CliError::local(
-                    ErrorCode::PureTextViolation,
+                    ErrorCode::LocalPolicyBlocked,
                     format!("pre_send hook failed closed: {reason} on outbound `{command}`"),
                 );
                 return (
@@ -908,7 +914,7 @@ fn extract_eip3009_authorization(
     let top_auth = obj.get("authorization");
     if nested_auth.is_some() && top_auth.is_some() {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             "pre_pay rejected ambiguous x402 proof carrying both payload.authorization and top-level authorization",
         ));
     }
@@ -995,7 +1001,7 @@ pub fn resolve_authoritative_payment_details(
     let auth_atomic = match auth_obj.and_then(|a| a.get("value")) {
         Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
             CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 "pre_pay rejected x402 proof with malformed authorization.value",
             )
         })?),
@@ -1006,7 +1012,7 @@ pub fn resolve_authoritative_payment_details(
     let accepted_amount = match accepted_obj.and_then(|a| a.get("amount")) {
         Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
             CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 "pre_pay rejected x402 proof with malformed accepted.amount",
             )
         })?),
@@ -1015,7 +1021,7 @@ pub fn resolve_authoritative_payment_details(
     let accepted_max_amount = match accepted_obj.and_then(|a| a.get("maxAmountRequired")) {
         Some(v) => Some(parse_atomic_u128(v).ok_or_else(|| {
             CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 "pre_pay rejected x402 proof with malformed accepted.maxAmountRequired",
             )
         })?),
@@ -1025,7 +1031,7 @@ pub fn resolve_authoritative_payment_details(
         && a != b
     {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "pre_pay rejected inconsistent x402 proof: accepted.amount ({a}) disagrees with accepted.maxAmountRequired ({b})"
             ),
@@ -1037,7 +1043,7 @@ pub fn resolve_authoritative_payment_details(
         && a != b
     {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "pre_pay rejected inconsistent x402 proof: authorization.value ({a} base units) disagrees with accepted amount ({b} base units)"
             ),
@@ -1050,7 +1056,7 @@ pub fn resolve_authoritative_payment_details(
             && a != hint_atomic
         {
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "pre_pay rejected conflicting --amount-cents ({hint}c = {hint_atomic} base units) against signed x402 authorization value ({a} base units)"
                 ),
@@ -1061,7 +1067,7 @@ pub fn resolve_authoritative_payment_details(
             && acc != hint_atomic
         {
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "pre_pay rejected conflicting --amount-cents ({hint}c = {hint_atomic} base units) against x402 accepted amount ({acc} base units)"
                 ),
@@ -1087,7 +1093,7 @@ pub fn resolve_authoritative_payment_details(
         && !a_to.eq_ignore_ascii_case(acc_to)
     {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "pre_pay rejected inconsistent x402 proof: authorization.to ({a_to}) disagrees with accepted.payTo ({acc_to})"
             ),
@@ -1211,19 +1217,19 @@ async fn prompt_interactive_payment_confirmation(
     .await
     .map_err(|e| {
         CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!("pre_pay blocked `{command}`: interactive confirmation task failed: {e}"),
         )
     })?
     .map_err(|e| {
         CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!("pre_pay blocked `{command}`: {e}"),
         )
     })?;
     if !confirmed {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!("pre_pay blocked `{command}`: interactive payment confirmation declined"),
         ));
     }
@@ -1256,7 +1262,7 @@ pub async fn check_pre_pay_guardrail(
     };
     let Some(amount_cents) = amount_cents_opt else {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "pre_pay guardrail cannot verify payment amount for `{command}` (pass a standard x402 JSON proof with verifiable authorization amount)"
             ),
@@ -1267,7 +1273,7 @@ pub async fn check_pre_pay_guardrail(
         && amount_cents > max_single
     {
         return Err(CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!(
                 "pre_pay blocked `{command}`: amount {amount_cents}c exceeds max_single_tx_usdc_cents ({max_single}c)"
             ),
@@ -1292,7 +1298,7 @@ pub async fn check_pre_pay_guardrail(
         if opts.non_interactive || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
         {
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "pre_pay blocked `{command}`: amount {amount_cents}c exceeds confirm_above_cents ({confirm_above}c); configure [pre_pay].command or confirm interactively on a TTY"
                 ),
@@ -1326,13 +1332,13 @@ pub async fn check_pre_pay_guardrail(
                 HookVerdict::Allow => {}
                 HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                     return Err(CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!("pre_pay hook rejected `{command}`: {reason}"),
                     ));
                 }
                 HookVerdict::FailClosed { reason, is_hang } => {
                     let err = CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!("pre_pay hook failed closed: {reason} on `{command}`"),
                     );
                     return Err(if is_hang {

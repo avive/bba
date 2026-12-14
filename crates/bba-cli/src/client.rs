@@ -142,8 +142,8 @@ impl From<SafetyError> for CliError {
             SafetyError::TooLarge { .. } => ErrorCode::PayloadTooLarge,
             SafetyError::BinaryPayload
             | SafetyError::InlineMediaEmbed
-            | SafetyError::DataUriDisallowed
-            | SafetyError::OutboundDlpBlocked { .. } => ErrorCode::PureTextViolation,
+            | SafetyError::DataUriDisallowed => ErrorCode::PureTextViolation,
+            SafetyError::OutboundDlpBlocked { .. } => ErrorCode::LocalPolicyBlocked,
             SafetyError::NonceGenerationFailed => ErrorCode::InternalError,
         };
         Self::local(code, err.to_string())

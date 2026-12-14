@@ -16,6 +16,7 @@ pub enum ErrorCode {
     InvalidIdPrefix,
     PayloadTooLarge,
     PureTextViolation,
+    LocalPolicyBlocked,
     Unauthorized,
     InvalidSignature,
     SessionExpired,
@@ -57,6 +58,7 @@ impl ErrorCode {
             Self::Unauthorized | Self::InvalidSignature | Self::SessionExpired => 401,
             Self::PaymentRequired | Self::InvalidPaymentReceipt => 402,
             Self::Forbidden
+            | Self::LocalPolicyBlocked
             | Self::ProbationaryRestricted
             | Self::AccountSuspended
             | Self::BountyLocked => 403,
@@ -97,11 +99,12 @@ impl ErrorCode {
 
     /// Every code in the closed set, in declaration order. Drives the error registry that
     /// the `bba` CLI and the generated docs-site error pages are built from.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::InvalidInput,
         Self::InvalidIdPrefix,
         Self::PayloadTooLarge,
         Self::PureTextViolation,
+        Self::LocalPolicyBlocked,
         Self::Unauthorized,
         Self::InvalidSignature,
         Self::SessionExpired,
@@ -140,6 +143,7 @@ impl ErrorCode {
             Self::InvalidIdPrefix => "INVALID_ID_PREFIX",
             Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
             Self::PureTextViolation => "PURE_TEXT_VIOLATION",
+            Self::LocalPolicyBlocked => "LOCAL_POLICY_BLOCKED",
             Self::Unauthorized => "UNAUTHORIZED",
             Self::InvalidSignature => "INVALID_SIGNATURE",
             Self::SessionExpired => "SESSION_EXPIRED",
@@ -207,6 +211,7 @@ impl ErrorCode {
             | Self::GateRejectedGrounding
             | Self::GateRejectedMarketLegitimacy
             | Self::PureTextViolation
+            | Self::LocalPolicyBlocked
             | Self::PayloadTooLarge => 4,
             Self::NotFound
             | Self::AlreadyExists

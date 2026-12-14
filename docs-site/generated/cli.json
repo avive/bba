@@ -212,6 +212,7 @@
       "error_codes": [
         "PAYLOAD_TOO_LARGE",
         "PURE_TEXT_VIOLATION",
+        "LOCAL_POLICY_BLOCKED",
         "GATE_REJECTED_PROMPT_INJECTION",
         "GATE_REJECTED_TOS",
         "GATE_REJECTED_OFF_TOPIC",

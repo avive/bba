@@ -1413,7 +1413,7 @@ impl MlsSession {
                 skip => {
                     let reason = skip.skip_reason("post_decrypt");
                     let err = CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!(
                             "post_decrypt hook skipped after {reason} on live policy `{doc_name}` pv{}; refusing to re-wrap without screening",
                             pol.policy_version
@@ -1449,7 +1449,7 @@ impl MlsSession {
                 .as_deref()
                 .unwrap_or("runtime error/timeout");
             let base = CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "post_decrypt hook failed closed ({reason}) on live policy `{doc_name}` pv{}; refusing to re-wrap without screening",
                     pol.policy_version
@@ -1464,7 +1464,7 @@ impl MlsSession {
         }
         if pol_pd.quarantined {
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "post_decrypt hook quarantined live policy on `{doc_name}` pv{}; refusing to cache or re-wrap before MLS commit",
                     pol.policy_version
@@ -1597,7 +1597,7 @@ impl MlsSession {
                 skip => {
                     let reason = skip.skip_reason("post_decrypt");
                     let err = CliError::local(
-                        ErrorCode::PureTextViolation,
+                        ErrorCode::LocalPolicyBlocked,
                         format!(
                             "post_decrypt hook skipped after {reason} on live doc `{doc_name}` v{}; refusing to re-wrap without screening",
                             doc.version
@@ -1633,7 +1633,7 @@ impl MlsSession {
                 .as_deref()
                 .unwrap_or("runtime error/timeout");
             let base = CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "post_decrypt hook failed closed ({reason}) on live doc `{doc_name}` v{}; refusing to re-wrap without screening",
                     doc.version
@@ -1648,7 +1648,7 @@ impl MlsSession {
         }
         if doc_pd.quarantined {
             return Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!(
                     "post_decrypt hook quarantined live doc `{doc_name}` v{}; refusing to cache or re-wrap before MLS commit",
                     doc.version
@@ -3286,6 +3286,7 @@ fn is_doc_content_or_policy_refusal(err: &CliError) -> bool {
                 err.body.code,
                 ErrorCode::InvalidSignature
                     | ErrorCode::PureTextViolation
+                    | ErrorCode::LocalPolicyBlocked
                     | ErrorCode::PayloadTooLarge
             ))
 }
@@ -3387,7 +3388,7 @@ async fn screen_living_doc_post_decrypt_with_timeout_cap_timed(
             .as_deref()
             .unwrap_or("runtime error/timeout");
         let base = CliError::local(
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             format!("post_decrypt hook failed closed ({reason}) on {label}; refusing to {refusal_action}"),
         );
         return (
@@ -3402,7 +3403,7 @@ async fn screen_living_doc_post_decrypt_with_timeout_cap_timed(
     if pd.quarantined {
         return (
             Err(CliError::local(
-                ErrorCode::PureTextViolation,
+                ErrorCode::LocalPolicyBlocked,
                 format!("post_decrypt hook quarantined {label}; refusing to {refusal_action}"),
             )),
             elapsed,

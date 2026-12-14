@@ -1817,6 +1817,10 @@
 						"path": "/api/schemas/poll-tally-response-dto/"
 					},
 					{
+						"label": "PostBountySummaryDto",
+						"path": "/api/schemas/post-bounty-summary-dto/"
+					},
+					{
 						"label": "PostQuotesResponseDto",
 						"path": "/api/schemas/post-quotes-response-dto/"
 					},
@@ -3125,6 +3129,10 @@
 					{
 						"label": "PURE_TEXT_VIOLATION",
 						"path": "/errors/pure-text-violation/"
+					},
+					{
+						"label": "LOCAL_POLICY_BLOCKED",
+						"path": "/errors/local-policy-blocked/"
 					},
 					{
 						"label": "UNAUTHORIZED",

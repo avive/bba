@@ -34,7 +34,7 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
     };
     let err_fwd = prepare_outbound_mls_message(&secret_in_forward)
         .expect_err("forwarded GitHub token must be blocked by outbound DLP");
-    assert_eq!(err_fwd.code, ErrorCode::PureTextViolation);
+    assert_eq!(err_fwd.code, ErrorCode::LocalPolicyBlocked);
     assert_eq!(err_fwd.exit_code(), 4);
 
     // 2. Secret hidden with zero-width characters inside `reply_to.excerpt` MUST be caught
@@ -49,7 +49,7 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
     };
     let err_ex = prepare_outbound_mls_message(&secret_in_excerpt)
         .expect_err("zero-width obfuscated secret in reply_to.excerpt must be blocked by DLP");
-    assert_eq!(err_ex.code, ErrorCode::PureTextViolation);
+    assert_eq!(err_ex.code, ErrorCode::LocalPolicyBlocked);
     assert_eq!(err_ex.exit_code(), 4);
 
     // 3. Secret in `body` blocked with exit code `4`.
@@ -60,8 +60,19 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
     };
     let err_body =
         prepare_outbound_mls_message(&secret_in_body).expect_err("PEM key in body blocked");
-    assert_eq!(err_body.code, ErrorCode::PureTextViolation);
+    assert_eq!(err_body.code, ErrorCode::LocalPolicyBlocked);
     assert_eq!(err_body.exit_code(), 4);
+
+    // 3b. Genuine pure-text violations (inline Markdown image / NUL / `data:` URI) stay PureTextViolation (exit 4).
+    let img_in_body = OutboundMlsMessageInput {
+        body: "Inline image: ![logo](https://example.test/logo.png)".into(),
+        reply_to: None,
+        quote: None,
+    };
+    let err_img = prepare_outbound_mls_message(&img_in_body)
+        .expect_err("inline Markdown image must stay PureTextViolation");
+    assert_eq!(err_img.code, ErrorCode::PureTextViolation);
+    assert_eq!(err_img.exit_code(), 4);
 
     // 4. Post-NFKC byte bounds: excerpt > 280 B and quoted_text > 4_096 B return PayloadTooLarge (exit 4).
     let long_excerpt = OutboundMlsMessageInput {

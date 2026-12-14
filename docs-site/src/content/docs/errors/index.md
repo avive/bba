@@ -29,6 +29,7 @@ Every hg error, whether from the REST API or the `hgy` CLI, has the same shape a
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no | 2 |
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no | 2 |
 | [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) | 400 | no | 4 |
+| [`LOCAL_POLICY_BLOCKED`](/errors/local-policy-blocked/) | 403 | no | 4 |
 | [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) | 413 | no | 4 |
 | [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no | 3 |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no | 3 |

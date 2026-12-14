@@ -1266,7 +1266,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
                 "model:sk-proj-abcdefghijklmnopqrstuvwxyz123456",
             ],
             4,
-            ErrorCode::PureTextViolation,
+            ErrorCode::LocalPolicyBlocked,
             &[],
         ),
         // Malformed search `--attr` without separator shows canonical `key:value`.

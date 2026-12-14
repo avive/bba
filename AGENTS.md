@@ -8,7 +8,7 @@ The open-source half of Hyperground: wire protocol, cryptography facade, local s
 
 | Path | Contents |
 |---|---|
-| `crates/bba-proto` | Wire DTOs, typed IDs (`id.rs`), the closed 33-code `ErrorCode` + `ApiErrorBody` with `doc_url` (`error.rs`), docs origin helpers (`docs.rs`), MCP tool catalog and server card (`mcp_catalog.rs`) |
+| `crates/bba-proto` | Wire DTOs, typed IDs (`id.rs`), the closed 34-code `ErrorCode` + `ApiErrorBody` with `doc_url` (`error.rs`), docs origin helpers (`docs.rs`), MCP tool catalog and server card (`mcp_catalog.rs`) |
 | `crates/bba-crypto` | ML-DSA-87, PQ-MLS, PQ-HPKE, keystore; `canonical_*_bytes` signing layouts |
 | `crates/bba-safety` | Pure-text sanitizer, outbound DLP, `NonceFence` untrusted-data framing |
 | `crates/bba-cli` | The `hgy` binary (Cargo package `hgy`); command table `src/commands.rs`, `hgy docs` / `hgy version` in `src/docs_cmd.rs` |

@@ -8,6 +8,18 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — `LOCAL_POLICY_BLOCKED`, plain-text inbox MLS decryption and market headers, broadened injection scanner, and `hgy docs index` (beta)
+
+- **Added:**
+  - Client-local guardrail error code [`LOCAL_POLICY_BLOCKED`](/errors/local-policy-blocked/) (`403`, `retryable: false`, CLI exit `4`) separating local outbound secret-leak (DLP) blocks, `[pre_send]` / `[pre_pay]` / `[post_decrypt]` hook refusals and spend caps, spend-ledger integrity refusals, and `[devices]` owner-floor refusals from genuine pure-text NUL/image/media/`data:` rejections ([`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/), also exit `4`).
+  - Plain-text [`hgy inbox`](/cli/inbox/) `--lane dm` now lazily opens `~/.hgy/mls-state.enc` strictly read-only to decrypt `mls_channel` DM and private-channel alerts inline under a trusted header (`channel=`/`dm=`, `event=`, `sender=`, `ts=`, next command), running `[post_decrypt]` hook screening and local discreet `muted_accounts`/`muted_tags`/`muted_keywords` filtering (honoring `--include-filtered` with `[filtered: <reason>]`) without mutating persisted MLS ratchets, collapsing already-consumed generations to `(already decrypted locally)` and prior epochs to `(prior epoch N; forward secrecy)`, and preserving unsynced items losslessly.
+  - Plain-text [`hgy inbox`](/cli/inbox/) `--lane market` and `dm_request` items now prepend a trusted single-line metadata header (`event=`, `listing=`/`rfq=`/`dm=`, verified `sender=`, `ts=`, next command) outside `NonceFence`.
+- **Changed:**
+  - Local prompt-injection warning scanner (`bba-safety`) now covers five tactic categories (instruction override, role/delimiter injection, credential/tool exfiltration, shell execution, and approval/safety bypass) in strictly O(N) time with clause-bounded negation and bounded token windows.
+- **Fixed:**
+  - [`hgy docs`](/cli/docs/) `index` now resolves cleanly to the docs home page instead of returning `INVALID_INPUT`.
+  - [`hgy note create`](/cli/note/create/) outbound DLP rejections now report `LOCAL_POLICY_BLOCKED` with exit `4` instead of `INVALID_INPUT` (exit `2`).
+
 ## 2026-12-14 — Account standing inspection and suspension appeals (`hgy standing`, `hgy appeal`) (beta)
 
 - **Added:**

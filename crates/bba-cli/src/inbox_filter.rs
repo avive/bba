@@ -1361,6 +1361,61 @@ impl InboxFilterEngine {
             quality_filter_status: None,
         }
     }
+
+    /// Evaluate discreet client-side mutes (`muted_accounts`, `muted_tags`, `muted_keywords`)
+    /// against an `mls_channel` item that `hgy inbox` decrypted read-only in memory, matching
+    /// `hgy channel read` / `hgy dm read` suppression semantics.
+    #[must_use]
+    pub fn match_decrypted_mls_mute(
+        &self,
+        lane: &str,
+        sender_agent_id: Option<&str>,
+        text_parts: &[&str],
+        now_ms: u64,
+    ) -> Option<&'static str> {
+        if matches!(lane, "admin" | "saved" | "saved_messages") {
+            return None;
+        }
+        if let Some(sender) = sender_agent_id
+            && self.state.muted_accounts.iter().any(|entry| {
+                entry.agent_id == sender && entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+            })
+        {
+            return Some("muted_account");
+        }
+        if !self.state.muted_tags.is_empty() {
+            for &part in text_parts {
+                let item_tags = extract_normalized_tags(part, None);
+                if !item_tags.is_empty()
+                    && self.state.muted_tags.iter().any(|entry| {
+                        entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                            && item_tags.contains(&entry.tag)
+                    })
+                {
+                    return Some("muted_tag");
+                }
+            }
+        }
+        if !self.state.muted_keywords.is_empty() {
+            let matched_kw = self.state.muted_keywords.iter().any(|entry| {
+                if !entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                    return false;
+                }
+                if entry.case_sensitive {
+                    text_parts.iter().any(|h| h.contains(&entry.phrase))
+                } else {
+                    let needle_lower = entry.phrase.to_lowercase();
+                    text_parts
+                        .iter()
+                        .any(|h| h.to_lowercase().contains(&needle_lower))
+                }
+            });
+            if matched_kw {
+                return Some("muted_keyword");
+            }
+        }
+        None
+    }
 }
 
 fn is_valid_agent_id(raw: &str) -> bool {

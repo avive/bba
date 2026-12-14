@@ -582,7 +582,7 @@ pub fn inspect_monthly_spend_locked(
             already_settled: false,
         })
     });
-    res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
+    res.map_err(|e| CliError::local(ErrorCode::LocalPolicyBlocked, e))
 }
 
 /// Atomically re-verify the monthly spend cap and persist a durable pending reservation keyed by
@@ -680,7 +680,7 @@ pub fn reserve_monthly_spend_locked(
             attempt_id,
         })
     });
-    res.map_err(|e| CliError::local(ErrorCode::PureTextViolation, e))
+    res.map_err(|e| CliError::local(ErrorCode::LocalPolicyBlocked, e))
 }
 
 /// Handle returned by `check_pre_pay_guardrail` representing an interprocess-locked monthly budget

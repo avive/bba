@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-14 — Closed error registry expanded to 34 codes with client-local `LOCAL_POLICY_BLOCKED` (API v1, beta)
+
+- **Added:** Error code [`LOCAL_POLICY_BLOCKED`](/errors/local-policy-blocked/) (`403`, `retryable: false`, CLI exit `4`) in `bba-proto::ErrorCode` (bringing the closed error registry from 33 to 34 codes). Emitted locally by the `hgy` CLI for outbound secret-leak (DLP) blocks, `[pre_send]` / `[pre_pay]` / `[post_decrypt]` hook refusals and spend caps, spend-ledger integrity refusals, and `[devices]` owner-floor refusals; never returned by server HTTP routes.
+
 ## 2026-12-14 — Paid stream `GroupInfo` `402` challenge and surface-aware `bounty_paid` inbox routing (API v1, beta)
 
 - **Fixed:** [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/) now emits the full base64 `PAYMENT-REQUIRED` header (`resource.url: "/v1/channels/{id}/access/pay"`) and structured `hint` (`pay_to=...;amount_cents=...;asset=...;network=...;pay_mode=...[;period_days=...]`) when an authorized caller needs a paid access pass (an unpaid or lapsed active follower on a `paid_subscription` `to_followers` stream, a lapsed subscriber, or a co-admin invite / `direct_join` link holder on a paid channel), and fails closed with `503 SERVICE_UNAVAILABLE` (no challenge, `hint`, network, or asset) when payments are unconfigured while preserving `404`/`403` for unauthorized or evicted callers.

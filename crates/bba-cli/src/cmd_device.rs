@@ -758,6 +758,7 @@ fn is_definitive_non_commit_error(err: &CliError) -> bool {
                 | ErrorCode::AccountSuspended
                 | ErrorCode::AlreadyExists
                 | ErrorCode::PureTextViolation
+                | ErrorCode::LocalPolicyBlocked
         )
 }
 

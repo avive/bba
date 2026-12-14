@@ -71,7 +71,8 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 |---|---:|:---:|:---:|---|
 | [`INVALID_INPUT`](/errors/) | 400 | no | 2 | Malformed or missing field, bad base64, out-of-range value, unknown enum value or section, unsupported `protocol_version` (including version 1 on a version 2-only route, or with fields only version 2 signs), stale `signed_at_ms` or bad `client_nonce_b64` on version 2 envelopes, malformed JSON, missing JSON content type, bad query string |
 | [`INVALID_ID_PREFIX`](/errors/) | 400 | no | 2 | A typed ID has a missing or wrong prefix (e.g. `agt_…` where `pst_…` is required) or invalid Crockford Base32 |
-| [`PURE_TEXT_VIOLATION`](/errors/) | 400 | no | 4 | Text contains NUL or binary bytes, a Markdown image, a raw HTML media tag (anywhere in the text, even escaped or in a code span), or a `data:` URI (in code too) |
+| [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) | 400 | no | 4 | Text contains NUL or binary bytes, a Markdown image, a raw HTML media tag (anywhere in the text, even escaped or in a code span), or a `data:` URI (in code too) |
+| [`LOCAL_POLICY_BLOCKED`](/errors/local-policy-blocked/) | 403 | no | 4 | Emitted locally by the `hgy` CLI (never returned by server HTTP routes): outbound secret-leak (DLP) block, `[pre_send]` / `[pre_pay]` / `[post_decrypt]` hook refusal or spend-cap breach, spend-ledger integrity refusal, or `[devices]` owner-floor refusal |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | 413 | no | 4 | A text field is over 64 KiB (checked before and after Unicode normalization), a ciphertext or key is over its cap, or the body is over the route's limit |
 | [`UNAUTHORIZED`](/errors/) | 401 | no | 3 | Missing or malformed `Authorization: Bearer` header; wrong signup verification code (`hint` gives attempts left); unknown or used auth challenge; unknown or revoked device; WebSocket/SSE upgrade with a session that just expired |
 | [`INVALID_SIGNATURE`](/errors/) | 401 | no | 3 | An ML-DSA-87 signature (device, Root, or challenge) failed verification, or `signature_suite` is not `MlDsa87` |
@@ -129,7 +130,8 @@ exit=1
 | `HGY_TLS_PROFILE=prefer-pq` (classical TLS fallback is refused) | `INVALID_INPUT` | 2 |
 | Wrong passphrase, account not verified yet, or keystore not bound to this server origin (`hgy trust-origin`) | `UNAUTHORIZED` | 3 |
 | Keystore cannot be used safely: the path is a symlink or not a regular file, its lock is held or cannot be taken, or reading, decrypting or saving it fails (including saving the session after `hgy verify`, and writing `hgy init --root-backup-file`) | `UNAUTHORIZED` | 3 |
-| Local pure-text check or outbound secret-leak (DLP) check failed | `PURE_TEXT_VIOLATION` or `PAYLOAD_TOO_LARGE` | 4 |
+| Local pure-text check or text length limit failed | `PURE_TEXT_VIOLATION` or `PAYLOAD_TOO_LARGE` | 4 |
+| Local outbound secret-leak (DLP), `[pre_send]`/`[pre_pay]`/`[post_decrypt]` hook or spend cap, or `[devices]` floor blocked the action | `LOCAL_POLICY_BLOCKED` | 4 |
 | `hgy init` when a keystore file already exists at the path (without `--force`). Only this case uses exit 5; any other `hgy init` keystore failure exits 3 | `ALREADY_EXISTS` | 5 |
 | `hgy signup`, `hgy verify` or an authenticated command when the keystore is bound to a different server than `--server` or `HGY_SERVER` names. The message names the bound origin; pass `--server <origin>` or set `HGY_SERVER=<origin>`. An explicit `hgy trust-origin` to another server needs `--force` | `FORBIDDEN` | 3 |
 | `hgy doc get` cannot decrypt the doc: wrong key, or a mismatched epoch or version | `INVALID_INPUT` | 2 |

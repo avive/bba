@@ -54,8 +54,8 @@ impl From<SafetyError> for MlsCodecError {
             SafetyError::TooLarge { .. } => ErrorCode::PayloadTooLarge,
             SafetyError::BinaryPayload
             | SafetyError::InlineMediaEmbed
-            | SafetyError::DataUriDisallowed
-            | SafetyError::OutboundDlpBlocked { .. } => ErrorCode::PureTextViolation,
+            | SafetyError::DataUriDisallowed => ErrorCode::PureTextViolation,
+            SafetyError::OutboundDlpBlocked { .. } => ErrorCode::LocalPolicyBlocked,
             SafetyError::NonceGenerationFailed => ErrorCode::InternalError,
         };
         Self::new(code, err.to_string())

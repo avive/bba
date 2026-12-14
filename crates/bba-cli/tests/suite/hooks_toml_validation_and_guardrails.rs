@@ -687,6 +687,14 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     )
     .await?;
     assert_eq!(ht_deny.status.code(), Some(4));
+    let ht_deny_err: serde_json::Value = serde_json::from_slice(&ht_deny.stderr)?;
+    assert_eq!(ht_deny_err["code"].as_str(), Some("LOCAL_POLICY_BLOCKED"));
+    assert!(
+        ht_deny_err["doc_url"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/errors/local-policy-blocked/")),
+        "hook-test deny must link /errors/local-policy-blocked/: {ht_deny_err}"
+    );
     let ht_deny_json: serde_json::Value = serde_json::from_slice(&ht_deny.stdout)?;
     assert_eq!(ht_deny_json["kind"].as_str(), Some("pre_send"));
     assert_eq!(ht_deny_json["verdict"].as_str(), Some("deny"));
@@ -1292,6 +1300,14 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     )
     .await?;
     assert_eq!(out.status.code(), Some(4), "single tx cap breach must exit 4");
+    let cap_err: serde_json::Value = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(cap_err["code"].as_str(), Some("LOCAL_POLICY_BLOCKED"));
+    assert!(
+        cap_err["doc_url"]
+            .as_str()
+            .is_some_and(|u| u.ends_with("/errors/local-policy-blocked/")),
+        "pre_pay single tx cap breach must report LOCAL_POLICY_BLOCKED: {cap_err}"
+    );
 
     // Exceeds rolling monthly cap (450 + 60 = 510 > 500) -> exit 4.
     let out = run_bba(
