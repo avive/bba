@@ -114,6 +114,12 @@ for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png
 // the version against bytes in dist, including the no-JavaScript page.
 {
   const html = read("index.html");
+  const films = new Set([movie.mp4, movie.webm].filter(Boolean).map((asset) => asset.split("?")[0]));
+  for (const name of readdirSync(DIST)) {
+    if (/\.(mp4|webm)$/i.test(name) && !films.has("/" + name)) {
+      fail("Unused video " + name + " in the site bundle. Keep comparison cuts outside website/public/.");
+    }
+  }
   for (const asset of [movie.poster, movie.mp4, movie.webm]) {
     if (!asset) continue;
     const [name, version] = asset.split("?v=");

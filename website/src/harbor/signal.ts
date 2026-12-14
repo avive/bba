@@ -27,26 +27,33 @@ function seaBed(v: View) {
 
 // Project a moving sheet of wave samples. At the horizon each row of
 // pixels is close to its neighbour. At the camera we can see through it.
-function water(c: CanvasRenderingContext2D, v: View, t: number, ptr: number, surge: number) {
+function water(
+  c: CanvasRenderingContext2D,
+  v: View,
+  t: number,
+  ptr: number,
+  surge: number,
+  xs: Float32Array,
+  ys: Float32Array,
+) {
   const { w, h, shore } = v;
   const middle = w * 0.5,
     depth = h - shore;
   const span = Math.min(w * 0.5, 235),
-    n = 110;
+    n = v.mobile ? 72 : 110;
+  const rows = v.mobile ? 35 : 49;
   const delta = (span * 2) / n;
-  const ys = new Float32Array(n + 1);
-  const xs = new Float32Array(n + 1);
   const lines = new Path2D();
   const specks = [new Path2D(), new Path2D(), new Path2D()];
-  for (let j = 0; j < 53; j++) {
-    const u = (j + 1) / 49,
+  const lane = (t * 0.41) % 1;
+  for (let j = 0; j < rows + 4; j++) {
+    const u = (j + 1) / rows,
       z = u * u;
     const drift = (ptr * 0.05 - 0.04) * span * z;
     const y = shore + 3 + (depth - 1) * z;
     const width = delta * (0.62 + 0.57 * z);
     const rise = (0.4 + z) * 3.6;
     const phi = 9 * u - t * 1.9;
-    const lane = (t * 0.41) % 1;
     const flare = Math.exp(-((u - lane) ** 2) * 165) * Math.sin(lane * Math.PI);
     for (let i = 0; i <= n; i++) {
       const x = (i - n / 2) * width + middle + drift;
@@ -56,7 +63,8 @@ function water(c: CanvasRenderingContext2D, v: View, t: number, ptr: number, sur
         Math.sin(angle) * 0.8 +
         0.55 * Math.sin(dx * 0.087 + 10 * u + t * 1.4) +
         0.62 * Math.cos(0.034 * dx - 18 * u + t * 2);
-      const Y = y + rise * (amplitude - surge * Math.cos(dx * 0.04 + u * 12) * 0.78);
+      const displacement = surge ? surge * Math.cos(dx * 0.04 + u * 12) * 0.78 : 0;
+      const Y = y + rise * (amplitude - displacement);
       const tint = amplitude + flare * 1.7 + surge;
       const size = (0.16 + 0.48 * u) * (1 + Math.max(0, tint) * 0.36);
       if (i === 0) lines.moveTo(x, Y);
@@ -159,6 +167,9 @@ export function operate(canvas: HTMLCanvasElement, host: HTMLElement) {
     boost = -20;
   let target = 0,
     look = 0;
+  const xs = new Float32Array(111),
+    ys = new Float32Array(111);
+  let sized = false;
   let v: View, back: HTMLCanvasElement, front: HTMLCanvasElement, sea: HTMLCanvasElement;
   let sprites: Pixels;
   const paint = () => {
@@ -172,7 +183,7 @@ export function operate(canvas: HTMLCanvasElement, host: HTMLElement) {
     c.drawImage(sea, 0, v.shore);
     const age = t - boost;
     const pulse = age < 2.4 ? Math.sin((age * Math.PI) / 2.4) : 0;
-    water(c, v, t, look, pulse);
+    water(c, v, t, look, pulse, xs, ys);
     s.clearRect(0, 0, v.w, v.h);
     stars(sprites, v, t);
     courier(new Pixels(c), v, t, age < 1.12 ? age : -1);
@@ -182,7 +193,11 @@ export function operate(canvas: HTMLCanvasElement, host: HTMLElement) {
   };
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = host;
-    if (!w || !h) return;
+    if (!w || !h) {
+      sized = false;
+      sync();
+      return;
+    }
     const ratio = Math.min(window.devicePixelRatio || 1, 2, 2120 / w);
     canvas.width = round(w * ratio);
     canvas.height = round(h * ratio);
@@ -196,7 +211,9 @@ export function operate(canvas: HTMLCanvasElement, host: HTMLElement) {
     front = docks(v);
     sea = seaBed(v);
     sprites = bitmap(v.w, v.h);
+    sized = true;
     paint();
+    sync();
   };
   function animate(now: number) {
     if (now - then >= 1000 / 31) {
@@ -210,29 +227,31 @@ export function operate(canvas: HTMLCanvasElement, host: HTMLElement) {
   }
   function sync() {
     cancelAnimationFrame(raf);
-    if (active && inFrame && !document.hidden) {
+    if (active && sized && inFrame && !document.hidden) {
       then = performance.now();
       raf = requestAnimationFrame(animate);
     }
   }
   const visibility = new IntersectionObserver((entries) => {
-    inFrame = entries[0]!.isIntersecting;
+    inFrame = entries.at(-1)?.isIntersecting ?? false;
     sync();
   });
   const resizeEvents = new ResizeObserver(resize);
-  function atMonitor(clientX: number, clientY: number) {
-    const bounds = host.getBoundingClientRect();
+  function atMonitor(clientX: number, clientY: number, bounds = host.getBoundingClientRect()) {
+    if (!sized || !bounds.width || !bounds.height) return false;
     const x = ((clientX - bounds.left) * v.w) / bounds.width - v.terminal;
     const y = ((clientY - bounds.bottom) * v.h) / bounds.height;
     return x >= -41 && x <= 43 && y >= -93 && y <= -4;
   }
   function pointer(e: PointerEvent) {
     const bounds = host.getBoundingClientRect();
-    canvas.classList.toggle("over-monitor", atMonitor(e.clientX, e.clientY));
+    if (!bounds.width || !sized) return;
+    canvas.classList.toggle("over-monitor", atMonitor(e.clientX, e.clientY, bounds));
     target = (2 * (e.clientX - bounds.left)) / bounds.width - 1;
   }
   function leave() {
     target = 0;
+    canvas.classList.remove("over-monitor");
   }
   resize();
   visibility.observe(host);

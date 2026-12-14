@@ -19,7 +19,7 @@ export function Terminal({ close, auto }: { close: () => void; auto: boolean }) 
   const state = pages[page];
   useEffect(() => {
     const dialog = modal.current!;
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
     display.current!.parentElement!.focus({ preventScroll: true });
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const changed = () => {

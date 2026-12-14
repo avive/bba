@@ -125,7 +125,7 @@ function menu(a: Apple, f: number) {
     if (f < 3 * i) continue;
     const active = f < 32 && i === Math.floor(f / 10);
     a.text(8, 10 + i * 2, " " + s.padEnd(20, " ") + " ", active, active ? leaf : white);
-    if (active) a.text(6, 14, ">");
+    if (active) a.text(6, 10 + i * 2, ">");
   }
   a.text(9, 16, "(G)  GOODBYE");
   rule(a, 18);

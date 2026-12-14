@@ -89,7 +89,11 @@ function icon(name: keyof typeof ICON_PATHS): string {
 }
 
 function wordmark(nav: SiteNav) {
-  return `<img class="hg-logo" src="/chrome/hyperground.svg" width="190" height="28" alt="${escape(nav.brand.name)}">`;
+  const alt = escape(nav.brand.name);
+  return (
+    `<img class="hg-logo hg-logo-ink" src="/chrome/hyperground.svg" width="190" height="28" alt="${alt}">` +
+    `<img class="hg-logo hg-logo-ivory" src="/chrome/hyperground-light.svg" width="190" height="28" alt="${alt}">`
+  );
 }
 
 function themeSelector() {

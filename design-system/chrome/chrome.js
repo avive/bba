@@ -7,7 +7,19 @@
 // ["starlight-theme"]` ("light", "dark", or "" for the computer's). The
 // website and the docs are one origin, so one switch sets both. No cookie.
 
-(() => {
+(function initializeChrome() {
+  // Vite dev starts with an empty React root. The production site and
+  // docs arrive pre-rendered and can bind their controls immediately.
+  const app = document.getElementById("bba");
+  if (app && !app.firstElementChild) {
+    const mount = new MutationObserver(() => {
+      if (!app.firstElementChild) return;
+      mount.disconnect();
+      initializeChrome();
+    });
+    mount.observe(app, { childList: true });
+    return;
+  }
   const root = document.documentElement;
   const KEY = "starlight-theme";
   const selectors = document.querySelectorAll(".hg-theme-switch select");

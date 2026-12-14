@@ -2,7 +2,8 @@ import { Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { movie } from "../dial-in-assets.ts";
 
-type Player = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+type Player = HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitDisplayingFullscreen?: boolean };
+const hasSound = (film: Player) => !film.muted && film.volume > 0;
 const clock = (n: number) => Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 
 // An explicit pause wins over visibility changes. Never resume audio
@@ -15,25 +16,48 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
   const [time, setTime] = useState(0);
   const [failed, setFailed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const requested = useRef(false);
+  // Only a visibility pause of a muted video can queue an automatic resume.
+  // Consume the request before play(), so a later native pause stays paused.
+  const resume = useRef(false);
+  const seekTarget = useRef<number | null>(null);
+  const [canExpand, setCanExpand] = useState(true);
   const firstListen = useRef(true);
   const sync = useRef<() => void>(() => {});
   const obscured = useRef(covered);
+  function start(film: Player) {
+    resume.current = false;
+    void film.play().catch(() => {
+      // A rapid pause can abort a pending play. Keep all custom controls.
+      if (film.paused) setPlaying(false);
+    });
+  }
   useEffect(() => {
     const film = player.current!;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let inView = false;
+    let nativeFullscreen = !!film.webkitDisplayingFullscreen;
     function update() {
-      const full = document.fullscreenElement === film;
+      const full = document.fullscreenElement === film || nativeFullscreen;
       setFullscreen(full);
       if (obscured.current || document.hidden || (!full && !inView)) {
-        if (!film.muted && !film.paused) requested.current = false;
-        film.pause();
-      } else if (requested.current && film.paused) void film.play().catch(() => setPlaying(false));
+        if (!film.paused) {
+          resume.current = film.muted;
+          film.pause();
+        }
+      } else if (resume.current && film.paused && film.muted) start(film);
+    }
+    function beginFullscreen() {
+      nativeFullscreen = true;
+      update();
+    }
+    function endFullscreen() {
+      nativeFullscreen = false;
+      update();
     }
     function preference() {
-      requested.current = !motion.matches;
+      resume.current = !motion.matches && film.muted;
       if (motion.matches) {
+        seekTarget.current = null;
         film.pause();
         film.load();
         setTime(0);
@@ -45,18 +69,22 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
     preference();
     setEnhanced(true);
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        inView = (entry?.intersectionRatio ?? 0) >= 0.25;
+      (entries) => {
+        inView = (entries.at(-1)?.intersectionRatio ?? 0) >= 0.25;
         update();
       },
       { threshold: [0, 0.25] },
     );
     observer.observe(film);
+    film.addEventListener("webkitbeginfullscreen", beginFullscreen);
+    film.addEventListener("webkitendfullscreen", endFullscreen);
     document.addEventListener("visibilitychange", update);
     document.addEventListener("fullscreenchange", update);
     motion.addEventListener("change", preference);
     return () => {
       observer.disconnect();
+      film.removeEventListener("webkitbeginfullscreen", beginFullscreen);
+      film.removeEventListener("webkitendfullscreen", endFullscreen);
       document.removeEventListener("visibilitychange", update);
       document.removeEventListener("fullscreenchange", update);
       motion.removeEventListener("change", preference);
@@ -69,24 +97,48 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
 
   function toggle() {
     const film = player.current!;
-    requested.current = film.paused;
-    if (film.paused) void film.play().catch(() => setEnhanced(false));
+    resume.current = false;
+    if (film.paused) start(film);
     else film.pause();
+  }
+  function seek(seconds: number) {
+    const film = player.current!;
+    setTime(seconds);
+    if (film.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      film.currentTime = seconds;
+    } else {
+      const pending = seekTarget.current !== null;
+      seekTarget.current = seconds;
+      if (!pending && film.paused) {
+        film.preload = "auto";
+        film.load();
+      }
+    }
   }
   function sound() {
     const film = player.current!;
-    if (firstListen.current) {
+    if (hasSound(film)) {
+      film.muted = true;
+      return;
+    }
+    if (firstListen.current && film.muted) {
+      seekTarget.current = null;
       film.currentTime = 0;
       firstListen.current = false;
     }
-    film.muted = !film.muted;
-    if (!film.muted && film.paused) toggle();
+    if (film.volume === 0) film.volume = 1;
+    film.muted = false;
+    if (film.paused) start(film);
   }
-  function enlarge() {
+  async function enlarge() {
     const film = player.current!;
-    if (film.requestFullscreen) void film.requestFullscreen().catch(() => setEnhanced(false));
-    else if (film.webkitEnterFullscreen) film.webkitEnterFullscreen();
-    else setEnhanced(false);
+    try {
+      if (film.requestFullscreen && document.fullscreenEnabled) await film.requestFullscreen();
+      else if (film.webkitEnterFullscreen) film.webkitEnterFullscreen();
+      else setCanExpand(false);
+    } catch {
+      setCanExpand(false);
+    }
   }
   const Motion = playing ? Pause : Play;
   const Speaker = audible ? Volume2 : VolumeX;
@@ -105,10 +157,22 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
           preload="none"
           aria-label="Dial in to Hyperground"
           aria-describedby="dial-in-story"
-          onPlaying={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onVolumeChange={(event) => setAudible(!event.currentTarget.muted)}
-          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+          onPlay={(event) => setPlaying(!event.currentTarget.paused)}
+          onPause={(event) => setPlaying(!event.currentTarget.paused)}
+          onError={() => setFailed(true)}
+          onVolumeChange={(event) => {
+            const live = hasSound(event.currentTarget);
+            if (live) firstListen.current = false;
+            setAudible(live);
+          }}
+          onLoadedMetadata={(event) => {
+            if (seekTarget.current === null) return;
+            event.currentTarget.currentTime = seekTarget.current;
+            seekTarget.current = null;
+          }}
+          onTimeUpdate={(event) => {
+            if (seekTarget.current === null) setTime(event.currentTarget.currentTime);
+          }}
         >
           {movie.webm && <source src={movie.webm} type="video/webm" />}
           <source src={movie.mp4} type="video/mp4" onError={() => setFailed(true)} />
@@ -158,16 +222,14 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
                 step={0.1}
                 value={time}
                 aria-valuetext={clock(time) + " of " + clock(movie.seconds)}
-                onChange={(event) => {
-                  const n = event.currentTarget.valueAsNumber;
-                  setTime(n);
-                  player.current!.currentTime = n;
-                }}
+                onChange={(event) => seek(event.currentTarget.valueAsNumber)}
               />
               <span className="port-length">{clock(movie.seconds)}</span>
-              <button type="button" onClick={enlarge} aria-label="Fullscreen film">
-                <Maximize aria-hidden="true" />
-              </button>
+              {canExpand && (
+                <button type="button" onClick={enlarge} aria-label="Fullscreen film">
+                  <Maximize aria-hidden="true" />
+                </button>
+              )}
             </>
           )
         )}

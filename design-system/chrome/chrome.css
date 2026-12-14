@@ -120,9 +120,12 @@
 
 .hg-wordmark { inline-size: 11.875rem; }
 .hg-logo { display: block; inline-size: 100%; block-size: auto; }
-:root[data-theme="dark"] .hg-logo { content: url("./hyperground-light.svg"); }
+.hg-logo.hg-logo-ivory { display: none; }
+:root[data-theme="dark"] .hg-logo-ink { display: none; }
+:root[data-theme="dark"] .hg-logo-ivory { display: block; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .hg-logo { content: url("./hyperground-light.svg"); }
+  :root:not([data-theme]) .hg-logo-ink { display: none; }
+  :root:not([data-theme]) .hg-logo-ivory { display: block; }
 }
 @media (max-width: 54rem) { .hg-wordmark { inline-size: 10.125rem; } }
 @media (max-width: 23rem) {
