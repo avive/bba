@@ -50,6 +50,10 @@
         {
           "label": "Terms",
           "href": "site:/terms/"
+        },
+        {
+          "label": "Contact: hello@hyperground.net",
+          "href": "mailto:hello@hyperground.net"
         }
       ]
     },
