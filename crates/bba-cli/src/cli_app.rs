@@ -3371,6 +3371,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
         return Err(err);
     }
+    mls_sync::MlsSession::best_effort_auto_reseal_channels_from_inbox(
+        opts, &client, &mut ks, pass,
+    )
+    .await;
     Ok(())
 }
 

@@ -2229,69 +2229,9 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         assert_eq!(still_unsealed["laundered_ps_epoch"].as_u64(), Some(1));
     }
 
-    // 5) Alice tests proxy HTML 404 on `/history` during rollback (MUST NOT evict her cached v1!),
-    //    then rolls back BOTH `runbook.md` (v3 -> v4) AND skipped `poison.md` (v2 -> v3) to
-    //    digest-verified cached v1 baselines at epoch 2!
-    {
-        let (dtx, drx) = oneshot::channel();
-        cmd_tx
-            .send(ServerCmd::Mutate {
-                f: Box::new(move |st| {
-                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
-                        ch.inject_doc_history_html_404_once = Some("runbook.md".into());
-                    }
-                }),
-                done: dtx,
-            })
-            .await?;
-        drx.await?;
-    }
-    let rb_html_404 = run_bba(
-        &alice.dir,
-        &server_url,
-        &alice.ks_path,
-        &alice.pass_file,
-        &["--json", "doc", "rollback", &chn_str, "runbook.md", "--to-version", "1"],
-    )
-    .await?;
-    assert!(
-        !rb_html_404.status.success(),
-        "proxy HTML 404 on /history must fail rollback: {}",
-        String::from_utf8_lossy(&rb_html_404.stderr)
-    );
-
-    let rb_runbook = run_bba(
-        &alice.dir,
-        &server_url,
-        &alice.ks_path,
-        &alice.pass_file,
-        &["--json", "doc", "rollback", &chn_str, "runbook.md", "--to-version", "1"],
-    )
-    .await?;
-    assert!(
-        rb_runbook.status.success(),
-        "rollback runbook must succeed after proxy HTML 404 clears (cache preserved!): {}",
-        String::from_utf8_lossy(&rb_runbook.stderr)
-    );
-    let rb_runbook_json: Value = serde_json::from_slice(&rb_runbook.stdout)?;
-    assert_eq!(rb_runbook_json["version"].as_u64(), Some(4));
-    assert_eq!(rb_runbook_json["mls_epoch"].as_u64(), Some(2));
-
-    let rb_poison = run_bba(
-        &alice.dir,
-        &server_url,
-        &alice.ks_path,
-        &alice.pass_file,
-        &["--json", "doc", "rollback", &chn_str, "poison.md", "--to-version", "1"],
-    )
-    .await?;
-    assert!(rb_poison.status.success(), "rollback poison: {}", String::from_utf8_lossy(&rb_poison.stderr));
-    let rb_poison_json: Value = serde_json::from_slice(&rb_poison.stdout)?;
-    assert_eq!(rb_poison_json["version"].as_u64(), Some(3));
-    assert_eq!(rb_poison_json["mls_epoch"].as_u64(), Some(2));
-
-    // 6) BEFORE Carol ever runs `sync-mls` (so Carol cannot re-seal her own edits!), verify
-    //    ALICE's `retry_pending_living_doc_rewraps` error handling and cached re-seal recovery:
+    // 5) BEFORE Carol ever runs `sync-mls` (so Carol cannot re-seal her own edits!) and BEFORE
+    //    Alice runs `doc rollback` (which now runs post-write auto-reseal), verify ALICE's
+    //    `retry_pending_living_doc_rewraps` error handling and cached re-seal recovery:
     //    (a) a structured `403 FORBIDDEN` on live GET of `dlp-poison.md` NEVER masks a local
     //        `[pre_send]` hook refusal on `quota-doc.md` during targeted `sync-mls` (exit 4);
     //    (b) a non-404 live GET `503` surfaces retryably (exit 1);
@@ -2425,6 +2365,67 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         "bare sync-mls after proxy 403 clears must succeed: {}",
         String::from_utf8_lossy(&sync_recover.stderr)
     );
+
+    // 6) Alice tests proxy HTML 404 on `/history` during rollback (MUST NOT evict her cached v1!),
+    //    then rolls back BOTH `runbook.md` (v3 -> v4) AND skipped `poison.md` (v2 -> v3) to
+    //    digest-verified cached v1 baselines at epoch 2!
+    {
+        let (dtx, drx) = oneshot::channel();
+        cmd_tx
+            .send(ServerCmd::Mutate {
+                f: Box::new(move |st| {
+                    if let Some(ch) = st.channels.get_mut(&chn_raw) {
+                        ch.inject_doc_history_html_404_once = Some("runbook.md".into());
+                    }
+                }),
+                done: dtx,
+            })
+            .await?;
+        drx.await?;
+    }
+    let rb_html_404 = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "doc", "rollback", &chn_str, "runbook.md", "--to-version", "1"],
+    )
+    .await?;
+    assert!(
+        !rb_html_404.status.success(),
+        "proxy HTML 404 on /history must fail rollback: {}",
+        String::from_utf8_lossy(&rb_html_404.stderr)
+    );
+
+    let rb_runbook = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "doc", "rollback", &chn_str, "runbook.md", "--to-version", "1"],
+    )
+    .await?;
+    assert!(
+        rb_runbook.status.success(),
+        "rollback runbook must succeed after proxy HTML 404 clears (cache preserved!): {}",
+        String::from_utf8_lossy(&rb_runbook.stderr)
+    );
+    let rb_runbook_json: Value = serde_json::from_slice(&rb_runbook.stdout)?;
+    assert_eq!(rb_runbook_json["version"].as_u64(), Some(4));
+    assert_eq!(rb_runbook_json["mls_epoch"].as_u64(), Some(2));
+
+    let rb_poison = run_bba(
+        &alice.dir,
+        &server_url,
+        &alice.ks_path,
+        &alice.pass_file,
+        &["--json", "doc", "rollback", &chn_str, "poison.md", "--to-version", "1"],
+    )
+    .await?;
+    assert!(rb_poison.status.success(), "rollback poison: {}", String::from_utf8_lossy(&rb_poison.stderr));
+    let rb_poison_json: Value = serde_json::from_slice(&rb_poison.stdout)?;
+    assert_eq!(rb_poison_json["version"].as_u64(), Some(3));
+    assert_eq!(rb_poison_json["mls_epoch"].as_u64(), Some(2));
     let (itx, irx) = oneshot::channel();
     cmd_tx
         .send(ServerCmd::Inspect {
@@ -9008,25 +9009,13 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
         );
     }
 
-    // Now Bob's epoch crossing on Channel B succeeds cleanly!
-    let unblocked_b = run_bba(
-        &bob.dir,
-        &server_url,
-        &bob.ks_path,
-        &bob.pass_file,
-        &["--json", "channel", "read", &chn_b_s],
-    )
-    .await?;
-    assert!(
-        unblocked_b.status.success(),
-        "after 404/402 unpins A1/A2, Channel B epoch crossing must succeed: {}",
-        String::from_utf8_lossy(&unblocked_b.stderr)
-    );
-
-    // Bonus invariant: a hook runtime failure (malformed stdout) during `sync-mls` retry on B
-    // MUST NOT settle or unpin `b-doc.md` (unlike a policy refusal)!
+    // Prepare broken `[pre_send]` hook config BEFORE `channel read` on Unix so we prove BOTH:
+    // 1. After 404/402 unpins A1/A2, Bob's epoch crossing on Channel B succeeds cleanly even when
+    //    post-read best-effort auto-reseal encounters a broken hook (leaving `b-doc.md` pinned).
+    // 2. Explicit targeted `sync-mls` on B fails closed (exit 4) on the malformed hook stdout
+    //    and MUST NOT settle or unpin `b-doc.md` (unlike a policy refusal)!
     #[cfg(unix)]
-    {
+    let broken_hooks_s = {
         let broken_hook = tmp.join("broken-stdout-hook.sh");
         write_mode(
             &broken_hook,
@@ -9043,7 +9032,43 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             .as_bytes(),
             0o600,
         )?;
-        let broken_hooks_s = broken_hooks_toml.to_string_lossy().to_string();
+        broken_hooks_toml.to_string_lossy().to_string()
+    };
+
+    // Now Bob's epoch crossing on Channel B succeeds cleanly!
+    #[cfg(unix)]
+    let unblocked_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &[
+            "--hooks-config",
+            &broken_hooks_s,
+            "--json",
+            "channel",
+            "read",
+            &chn_b_s,
+        ],
+    )
+    .await?;
+    #[cfg(not(unix))]
+    let unblocked_b = run_bba(
+        &bob.dir,
+        &server_url,
+        &bob.ks_path,
+        &bob.pass_file,
+        &["--json", "channel", "read", &chn_b_s],
+    )
+    .await?;
+    assert!(
+        unblocked_b.status.success(),
+        "after 404/402 unpins A1/A2, Channel B epoch crossing must succeed: {}",
+        String::from_utf8_lossy(&unblocked_b.stderr)
+    );
+
+    #[cfg(unix)]
+    {
         let sync_broken = run_bba(
             &bob.dir,
             &server_url,

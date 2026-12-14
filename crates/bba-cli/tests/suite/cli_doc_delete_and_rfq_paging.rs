@@ -1040,59 +1040,6 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let del2: DeleteLivingDocResponseDto = serde_json::from_slice(&out_del2.stdout)?;
     assert_eq!(del2.deleted_version, 3);
 
-    // 2a. Short-page history pagination: `paged.md` history returns 2 items per page (`< 51`,
-    //     modeling the 3 MiB per-page cap). `hgy doc rollback --to-version 1` MUST continue paging
-    //     across 3 short pages via `before_version`, match the cached v1 digest, and succeed!
-    // A pruned historical revision (`--to-version 2`, absent from server history while `paged.md`
-    // still exists) returns local `NotFound` (exit 5) and MUST NOT evict the cached v1 snapshot!
-    let out_rb_pruned = run_bba(
-        &dir,
-        &server_url,
-        &ks_path,
-        &pass_file,
-        &[
-            "doc",
-            "rollback",
-            "--channel",
-            &chn_str,
-            "--name",
-            "paged.md",
-            "--to-version",
-            "2",
-        ],
-    )
-    .await?;
-    assert_eq!(
-        out_rb_pruned.status.code(),
-        Some(5),
-        "pruned historical version rollback must exit 5 (NotFound): {}",
-        String::from_utf8_lossy(&out_rb_pruned.stderr)
-    );
-
-    let out_rb_paged = run_bba(
-        &dir,
-        &server_url,
-        &ks_path,
-        &pass_file,
-        &[
-            "doc",
-            "rollback",
-            "--channel",
-            &chn_str,
-            "--name",
-            "paged.md",
-            "--to-version",
-            "1",
-        ],
-    )
-    .await?;
-    assert_eq!(
-        out_rb_paged.status.code(),
-        Some(0),
-        "rollback across short (<51) history pages must succeed: {}",
-        String::from_utf8_lossy(&out_rb_paged.stderr)
-    );
-
     // 2b. Validation errors: `--expected-head-sha384` without `--expected-version` (exit 2) and
     //     `--expected-version 0` (exit 2).
     let out_head_only = run_bba(
@@ -1128,8 +1075,10 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     .await?;
     assert_eq!(out_ver_zero.status.code(), Some(2));
 
-    // 2c. Delete+recreate race protection: `recreated.md` has STALE v1 cached in `mls-state.enc`
-    //     while server has RECREATED v1 with a different ciphertext digest.
+    // 2c. Delete+recreate race protection (run BEFORE `paged.md` rollback so post-rollback
+    //     auto-reseal does not prune `recreated.md`'s stale epoch-0 cache first):
+    //     `recreated.md` has STALE v1 cached in `mls-state.enc` while server has RECREATED v1 with
+    //     a different ciphertext digest.
     //     - `hgy doc rollback --to-version 1` MUST refuse stale cache (exit 5 NotFound) and never POST!
     //     - `hgy doc delete --expected-version 1` prefers the local cached digest, so the server
     //       rejects with `409 Conflict` (exit 1) instead of silently deleting the recreated doc!
@@ -1219,6 +1168,59 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             "bba doc delete must evict deleted doc from local mls-state.enc"
         );
     }
+
+    // 2a. Short-page history pagination: `paged.md` history returns 2 items per page (`< 51`,
+    //     modeling the 3 MiB per-page cap). `hgy doc rollback --to-version 1` MUST continue paging
+    //     across 3 short pages via `before_version`, match the cached v1 digest, and succeed!
+    // A pruned historical revision (`--to-version 2`, absent from server history while `paged.md`
+    // still exists) returns local `NotFound` (exit 5) and MUST NOT evict the cached v1 snapshot!
+    let out_rb_pruned = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "rollback",
+            "--channel",
+            &chn_str,
+            "--name",
+            "paged.md",
+            "--to-version",
+            "2",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_rb_pruned.status.code(),
+        Some(5),
+        "pruned historical version rollback must exit 5 (NotFound): {}",
+        String::from_utf8_lossy(&out_rb_pruned.stderr)
+    );
+
+    let out_rb_paged = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "doc",
+            "rollback",
+            "--channel",
+            &chn_str,
+            "--name",
+            "paged.md",
+            "--to-version",
+            "1",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_rb_paged.status.code(),
+        Some(0),
+        "rollback across short (<51) history pages must succeed: {}",
+        String::from_utf8_lossy(&out_rb_paged.stderr)
+    );
 
     // 3. `[pre_send]` hook refusal on `doc delete` AND `social stream evict-pending` both fail
     //    closed with exit 4 and ZERO server mutations.
@@ -1425,6 +1427,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         policies: HashMap<String, LivingDocPolicyViewDto>,
         forbid_policy_put_doc: String,
         forbid_policy_put_active: bool,
+        fail_spec_policy_put_once: bool,
         member_notes_policy_put_hits: usize,
         authed_requests_seen: usize,
         authed_requests_missing_mlspub1: usize,
@@ -1501,6 +1504,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         policies: HashMap::new(),
         forbid_policy_put_doc: "member-notes.md".to_string(),
         forbid_policy_put_active: false,
+        fail_spec_policy_put_once: false,
         member_notes_policy_put_hits: 0,
         authed_requests_seen: 0,
         authed_requests_missing_mlspub1: 0,
@@ -1760,8 +1764,12 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         publisher_signature_b64: req.new_group_info_signature_b64,
                     });
                     // Now enforce simulated non-admin `403 FORBIDDEN` on `member-notes.md` policy
-                    // PUT during catch-up re-seal to prove doc body re-seal still succeeds!
+                    // PUT during catch-up re-seal to prove doc body re-seal still succeeds, plus
+                    // a one-shot `503` on `spec.md` policy PUT during Alice's `doc put` post-write
+                    // auto-reseal so read-only `doc get` can still verify its own-cache hint
+                    // before bare `sync-mls` finishes healing `spec.md`.
                     st.forbid_policy_put_active = true;
+                    st.fail_spec_policy_put_once = true;
                     json_r(
                         StatusCode::OK,
                         &PrivateChannelDto {
@@ -1806,7 +1814,14 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                     if name == st.forbid_policy_put_doc {
                         st.member_notes_policy_put_hits += 1;
                     }
-                    if st.forbid_policy_put_active && name == st.forbid_policy_put_doc {
+                    if st.fail_spec_policy_put_once && name == "spec.md" {
+                        st.fail_spec_policy_put_once = false;
+                        err_r(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "SERVICE_UNAVAILABLE",
+                            "transient spec policy re-seal outage",
+                        )
+                    } else if st.forbid_policy_put_active && name == st.forbid_policy_put_doc {
                         err_r(
                             StatusCode::FORBIDDEN,
                             "FORBIDDEN",
@@ -2058,8 +2073,17 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
                 && m.contains("current channel epoch is 1")
+                && m.contains("wait for an existing editor")
                 && m.contains("hgy channel sync-mls --channel")),
         "unexpected doc get epoch-mismatch error: {doc_err_json}"
+    );
+    assert!(
+        doc_err_json["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("wait for an existing editor")
+                && h.contains("hgy channel read")
+                && h.contains("hgy inbox")),
+        "unexpected doc get epoch-mismatch hint: {doc_err_json}"
     );
 
     let out_bob_pol_before = run_bba(
@@ -2089,15 +2113,18 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         pol_err_json["message"]
             .as_str()
             .is_some_and(|m| m.contains("sealed under epoch 0")
-                && m.contains("current channel epoch is 1")),
+                && m.contains("current channel epoch is 1")
+                && m.contains("wait for an existing channel admin")),
         "unexpected doc policy-get epoch-mismatch error: {pol_err_json}"
     );
 
     // 3b. Verify `hgy doc put --expected-version 1` by Alice right after Bob's External Commit
-    //     catches up epoch `0 -> 1` WITHOUT auto-resealing cached docs inside `catch_up_commits`
+    //     catches up epoch `0 -> 1` WITHOUT auto-resealing cached docs BEFORE the user's write
     //     (preventing both CAS races on user writes AND premature re-seal before `remove-member`!),
-    //     so `--expected-version 1` succeeds cleanly as v2 at epoch 1 while `spec.md` stays at
-    //     epoch 0 until Alice runs `hgy channel sync-mls`.
+    //     so `--expected-version 1` succeeds cleanly as v2 at epoch 1; THEN post-write best-effort
+    //     auto-reseal heals `member-notes.md` (body re-sealed to epoch 1 even though policy PUT
+    //     returns `403 FORBIDDEN`) while tolerating the one-shot `503` on `spec.md` (leaving
+    //     `spec.md` at epoch 0 without failing `doc put`)!
     let out_alice_cas_put = run_bba(
         &alice_dir,
         &server_url,

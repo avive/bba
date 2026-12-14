@@ -397,6 +397,11 @@ pub(crate) async fn execute_doc_rollback(
             digest,
         );
         session.save(passphrase)?;
+        session
+            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                client, ks, opts, passphrase, channel,
+            )
+            .await;
     }
 
     if opts.json_output {

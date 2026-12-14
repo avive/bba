@@ -3139,10 +3139,10 @@ impl MlsSession {
     /// Best-effort automatic re-seal of locally cached Living Docs and policies after advancing
     /// past a peer commit (such as an External Commit join) or self-resyncing to a newer epoch.
     ///
-    /// Performs zero HTTP requests when this device has no cached docs/policies on `channel_id`,
-    /// silently ignores `FORBIDDEN` (caller is not an editor/admin) and `CONFLICT` (another member
-    /// already re-sealed concurrently), and logs any other deferred error to stderr without
-    /// breaking commit catch-up.
+    /// Performs zero HTTP requests when this device has no unsettled prior-epoch cached docs or
+    /// policies on `channel_id`, silently ignores `FORBIDDEN` (caller is not an editor/admin) and
+    /// `CONFLICT` (another member already re-sealed concurrently), and logs any other deferred
+    /// error to stderr without breaking the caller's command.
     pub(crate) async fn best_effort_rewrap_cached_living_docs_after_epoch_advance(
         &mut self,
         client: &BbaHttpClient,
@@ -3151,11 +3151,43 @@ impl MlsSession {
         passphrase: &[u8],
         channel_id: &str,
     ) {
+        let Some(group) = self
+            .load_channel_group(channel_id)
+            .ok()
+            .flatten()
+            .filter(|g| g.is_active())
+        else {
+            if self.state.clear_channel_pending_doc_rewraps(channel_id) {
+                let _ = self.save(passphrase);
+            }
+            return;
+        };
+        let cur_epoch = group.epoch().as_u64();
         if self
             .state
-            .cached_doc_names_for_channel(channel_id)
-            .is_empty()
+            .clear_stale_current_epoch_pending_doc_rewraps(channel_id, cur_epoch)
+            > 0
         {
+            let _ = self.save(passphrase);
+        }
+        let cached_docs = self.state.cached_doc_names_for_channel(channel_id);
+        let has_unsettled_prior_epoch = cached_docs.iter().any(|doc_name| {
+            let doc_needs = self
+                .state
+                .has_doc_snapshot_below_epoch(channel_id, doc_name, cur_epoch)
+                && !self
+                    .state
+                    .is_doc_rewrap_settled_at_epoch(channel_id, doc_name, false, cur_epoch);
+            let pol_needs = self
+                .state
+                .get_doc_policy(channel_id, doc_name)
+                .is_some_and(|p| p.mls_epoch < cur_epoch)
+                && !self
+                    .state
+                    .is_doc_rewrap_settled_at_epoch(channel_id, doc_name, true, cur_epoch);
+            doc_needs || pol_needs
+        });
+        if !has_unsettled_prior_epoch {
             return;
         }
         match self
@@ -3172,6 +3204,69 @@ impl MlsSession {
                     err.body.code.wire_name(),
                     err.body.message
                 );
+            }
+        }
+    }
+
+    /// Opportunistically advance solo epoch-0 non-DM channels (`local_epoch == 0` with strictly
+    /// one local device leaf) and re-seal unsettled prior-epoch cached Living Docs/policies when
+    /// running `hgy inbox`.
+    ///
+    /// Performs zero disk writes and zero HTTP requests when `mls-state.enc` does not exist yet or
+    /// holds no joined non-DM channels with cached Living Docs/policies. Multi-member channels
+    /// (`local_epoch >= 1` or `members().count() > 1`) never advance past unread commits here, and
+    /// any error or unread-preserving deferral stays silent so `hgy inbox` output is unaffected.
+    pub(crate) async fn best_effort_auto_reseal_channels_from_inbox(
+        opts: &GlobalOpts,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        passphrase: &[u8],
+    ) {
+        if ks.agent_id.is_none() || ks.device_id.is_none() {
+            return;
+        }
+        let Ok(Some(mut session)) = Self::open_if_exists(opts, ks, passphrase) else {
+            return;
+        };
+        let candidate_channels: Vec<String> = session
+            .channel_group_ids
+            .keys()
+            .filter(|chn| !session.state.cached_doc_names_for_channel(chn).is_empty())
+            .cloned()
+            .collect();
+        if candidate_channels.is_empty() {
+            return;
+        }
+        for chn in candidate_channels {
+            let is_solo_epoch_zero = session
+                .load_channel_group(&chn)
+                .ok()
+                .flatten()
+                .is_some_and(|g| {
+                    g.is_active() && g.epoch().as_u64() == 0 && g.members().count() == 1
+                });
+            let mut deferred = false;
+            if is_solo_epoch_zero {
+                match session
+                    .sync_channel_commits_defer_unread_quiet(
+                        client, ks, opts, passphrase, &chn, None, false,
+                    )
+                    .await
+                {
+                    Ok(outcome) => {
+                        deferred = outcome.deferred_for_unread;
+                    }
+                    Err(_) => {
+                        continue;
+                    }
+                }
+            }
+            if !deferred {
+                session
+                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                        client, ks, opts, passphrase, &chn,
+                    )
+                    .await;
             }
         }
     }

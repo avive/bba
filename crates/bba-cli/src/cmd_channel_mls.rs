@@ -812,8 +812,10 @@ pub(crate) async fn cmd_channel_sync_mls(
                     } else {
                         // Re-seal any cached living docs/policies still stuck on an earlier epoch
                         // (for example after a peer's External Commit join or a previously deferred
-                        // re-seal). Runs strictly inside `sync-mls` (never inside `remove-member`,
-                        // `doc put`, or read commands) and skips already-settled epochs on disk.
+                        // re-seal). Runs strictly post-advance (never pre-write inside
+                        // `catch_up_commits`, pre-commit inside `remove-member`, or inside
+                        // read-only `doc get`/`policy-get`) and skips already-settled epochs on
+                        // disk.
                         session
                             .best_effort_rewrap_cached_living_docs_after_epoch_advance(
                                 &client, &mut ks, opts, pass, &chn,

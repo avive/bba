@@ -430,6 +430,13 @@ async fn execute_mls_payload_send(
                     );
                 }
                 session.save(pass)?;
+                if let MlsChatTarget::Channel { channel_id } = target {
+                    session
+                        .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                            &client, &mut ks, opts, pass, channel_id,
+                        )
+                        .await;
+                }
                 if !opts.json_output
                     && let MlsChatTarget::Channel { channel_id } = target
                 {
@@ -1190,9 +1197,13 @@ pub(crate) async fn run_mls_read(
         }
     };
 
-    let local_epoch_before_sync =
+    let (local_epoch_before_sync, solo_epoch_zero_before_sync) =
         if let Some(mut local_group) = session.load_channel_group(channel_id)? {
             let ep = local_group.epoch().as_u64();
+            let solo_ep0 = local_group.is_active()
+                && ep == 0
+                && local_group.members().count() == 1
+                && !session.state.pending_commits.contains_key(channel_id);
             if let Some(ref topic_slug) = args.topic {
                 // On a `--topic`-filtered read, `wire_msgs` is a subset of same-epoch channel
                 // traffic. Decrypt against a bounded, advancing per-topic receive-ratchet snapshot
@@ -1340,9 +1351,9 @@ pub(crate) async fn run_mls_read(
                     &mut ratchet_distance_deferred,
                 );
             }
-            ep
+            (ep, solo_ep0)
         } else {
-            0
+            (0, false)
         };
 
     // Multi-page and topic-filtered epoch-draining guard (preserving `max_past_epochs(0)` forward
@@ -1421,6 +1432,10 @@ pub(crate) async fn run_mls_read(
         Some(server_page_max_epoch)
     } else if retained_future_max_epoch.is_some() {
         Some(retained_future_max_epoch)
+    } else if solo_epoch_zero_before_sync {
+        // A solo epoch-0 group has zero peer leaves, so advancing `0 -> 1` cannot skip unread
+        // peer messages even when the current page holds the creator's own epoch-0 messages.
+        Some(Some(1))
     } else {
         None
     };
@@ -2212,6 +2227,14 @@ pub(crate) async fn run_mls_read(
     }
     if let Some(err) = save_error {
         return Err(err);
+    }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    if dm_peer_raw.is_none() {
+        session
+            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                &client, &mut ks, opts, pass, channel_id,
+            )
+            .await;
     }
     Ok(())
 }

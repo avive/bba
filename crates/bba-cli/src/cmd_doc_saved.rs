@@ -536,6 +536,11 @@ pub(crate) async fn cmd_doc(
                     digest,
                 );
                 session.save(pass)?;
+                session
+                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                        &client, &mut ks, opts, pass, &channel,
+                    )
+                    .await;
             }
             if opts.json_output {
                 println!(
@@ -565,7 +570,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 false,
-                crate::mls_sync::CommitCatchUpMode::DeferUnread,
+                crate::mls_sync::CommitCatchUpMode::Skip,
             )
             .await?;
             let view: LivingDocViewDto = match client
@@ -594,6 +599,30 @@ pub(crate) async fn cmd_doc(
                 }
                 Err(err) => return Err(err),
             };
+            if epoch.is_none()
+                && let Some(ref mut session) = resolved.session
+            {
+                let needs_sync = view.mls_epoch > resolved.mls_epoch
+                    || session.state.pending_commits.contains_key(&channel)
+                    || !session
+                        .load_channel_group(&channel)?
+                        .is_some_and(|g| g.is_active());
+                if needs_sync {
+                    let _ = session
+                        .sync_channel_commits_defer_unread(
+                            &client, &mut ks, opts, pass, &channel, None,
+                        )
+                        .await?;
+                    if let Some(group) = session.load_channel_group(&channel)? {
+                        let derived = session
+                            .mls
+                            .derive_living_doc_key(&group, channel_raw, &name)
+                            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                        resolved.key = zeroize::Zeroizing::new(derived);
+                        resolved.mls_epoch = group.epoch().as_u64();
+                    }
+                }
+            }
             if resolved.session.is_some() && view.mls_epoch != resolved.mls_epoch {
                 let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
                     !s.state
@@ -612,7 +641,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after an editor who cached v{} at epoch {} re-seals it via `hgy channel sync-mls --channel {channel}`, or after an editor publishes a new version via `hgy doc put`",
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing editor who cached v{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}`, or to publish a new version via `hgy doc put`, then retry",
                             view.version,
                             view.mls_epoch,
                             resolved.mls_epoch,
@@ -636,13 +665,13 @@ pub(crate) async fn cmd_doc(
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `hgy channel sync-mls --channel {channel}` (after draining unread messages via `hgy channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `hgy channel read {channel}`, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc get`",
                         view.version, view.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "if an editor holds a cached epoch-{} snapshot of `{name}` v{}, they can re-seal it with `hgy channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an editor must publish a fresh version via `hgy doc put`",
-                        view.mls_epoch, view.version
+                        "wait for an existing editor who cached `{name}` v{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (or publish a fresh version via `hgy doc put`), then retry `hgy doc get`",
+                        view.version, view.mls_epoch
                     )
                 };
                 err.body = err.body.with_hint(hint);
@@ -1084,6 +1113,11 @@ pub(crate) async fn cmd_doc(
                     digest,
                 );
                 session.save(pass)?;
+                session
+                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                        &client, &mut ks, opts, pass, &channel,
+                    )
+                    .await;
             }
             if opts.json_output {
                 println!(
@@ -1113,7 +1147,7 @@ pub(crate) async fn cmd_doc(
                 key_file.as_deref(),
                 epoch,
                 false,
-                crate::mls_sync::CommitCatchUpMode::DeferUnread,
+                crate::mls_sync::CommitCatchUpMode::Skip,
             )
             .await?;
             let pol: LivingDocPolicyViewDto = match client
@@ -1140,6 +1174,30 @@ pub(crate) async fn cmd_doc(
                 }
                 Err(err) => return Err(err),
             };
+            if epoch.is_none()
+                && let Some(ref mut session) = resolved.session
+            {
+                let needs_sync = pol.mls_epoch > resolved.mls_epoch
+                    || session.state.pending_commits.contains_key(&channel)
+                    || !session
+                        .load_channel_group(&channel)?
+                        .is_some_and(|g| g.is_active());
+                if needs_sync {
+                    let _ = session
+                        .sync_channel_commits_defer_unread(
+                            &client, &mut ks, opts, pass, &channel, None,
+                        )
+                        .await?;
+                    if let Some(group) = session.load_channel_group(&channel)? {
+                        let derived = session
+                            .mls
+                            .derive_living_doc_key(&group, channel_raw, &name)
+                            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                        resolved.key = zeroize::Zeroizing::new(derived);
+                        resolved.mls_epoch = group.epoch().as_u64();
+                    }
+                }
+            }
             if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
                 let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
                     !s.state
@@ -1157,7 +1215,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); it can only be decrypted after a channel admin who cached pv{} at epoch {} re-seals it via `hgy channel sync-mls --channel {channel}`, or republishes it via `hgy doc policy-put`",
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing channel admin who cached pv{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}`, or to republish it via `hgy doc policy-put`, then retry",
                             pol.policy_version,
                             pol.mls_epoch,
                             resolved.mls_epoch,
@@ -1181,13 +1239,13 @@ pub(crate) async fn cmd_doc(
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy channel sync-mls --channel {channel}` (after draining unread messages via `hgy channel read {channel}` or with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy channel read {channel}`, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "if a channel admin holds a cached epoch-{} snapshot of `{name}` policy pv{}, they can re-seal it with `hgy channel sync-mls --channel {channel}` (after draining unread messages or with `--skip-unread` if behind); otherwise an admin must republish it via `hgy doc policy-put`",
-                        pol.mls_epoch, pol.policy_version
+                        "wait for an existing channel admin who cached `{name}` policy pv{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (or republish it via `hgy doc policy-put`), then retry `hgy doc policy-get`",
+                        pol.policy_version, pol.mls_epoch
                     )
                 };
                 err.body = err.body.with_hint(hint);

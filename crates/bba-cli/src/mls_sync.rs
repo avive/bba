@@ -2851,366 +2851,485 @@ impl MlsSession {
         allow_external_commit: bool,
         reconcile_mode: PendingCommitReconcileMode,
     ) -> Result<CatchUpOutcome, CliError> {
-        let reconciled = self
-            .reconcile_pending_commit_with_mode(
-                client,
-                ks,
-                opts,
-                passphrase,
-                channel_id,
-                reconcile_mode,
-            )
-            .await?;
-        let Some(group) = self.load_channel_group(channel_id)? else {
-            return Ok(CatchUpOutcome::default());
-        };
+        self.sync_channel_commits_defer_unread_inner(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            allow_external_commit,
+            reconcile_mode,
+            false,
+        )
+        .await
+    }
+
+    /// Quiet variant of [`Self::sync_channel_commits_defer_unread_with_options`] used by
+    /// background opportunistic helpers (such as `hgy inbox`) so multi-member unread-preserving
+    /// deferrals never print stderr notices or trigger extra DM-list lookups.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates quiet unread-safe commit check for background inbox re-seal"
+    )]
+    pub(crate) async fn sync_channel_commits_defer_unread_quiet(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+    ) -> Result<CatchUpOutcome, CliError> {
+        self.sync_channel_commits_defer_unread_inner(
+            client,
+            ks,
+            opts,
+            passphrase,
+            channel_id,
+            dm_peer_agent_raw,
+            allow_external_commit,
+            PendingCommitReconcileMode::ObserveOnly,
+            true,
+        )
+        .await
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "orchestrates unread-safe commit deferral, lossless solo epoch-0 advance, External Commit resync, and quiet mode"
+    )]
+    async fn sync_channel_commits_defer_unread_inner(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        dm_peer_agent_raw: Option<u64>,
+        allow_external_commit: bool,
+        reconcile_mode: PendingCommitReconcileMode,
+        quiet_defer_warning: bool,
+    ) -> Result<CatchUpOutcome, CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let merged = usize::from(reconciled);
-        if !group.is_active() {
-            if !allow_external_commit {
-                return Err(CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "deferring External Commit resync on inactive channel {channel_id} while pending Welcome verification retries"
-                    ),
-                ));
-            }
-            eprintln!(
-                "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
-            );
-            match self
-                .join_via_external_commit(
-                    client, ks, opts, passphrase, channel_id, None, None, None,
+        let mut merged = 0usize;
+        let mut cur_reconcile_mode = reconcile_mode;
+
+        for pass_idx in 0..2usize {
+            let reconciled = self
+                .reconcile_pending_commit_with_mode(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    cur_reconcile_mode,
                 )
-                .await
-            {
-                Ok(_) => {
-                    return Ok(CatchUpOutcome {
-                        merged_commits: merged + 1,
-                        rejoined_via_external_commit: true,
-                        deferred_for_unread: false,
-                    });
-                }
-                Err(rejoin_err) => {
+                .await?;
+            cur_reconcile_mode = PendingCommitReconcileMode::ObserveOnly;
+            merged += usize::from(reconciled);
+            let Some(group) = self.load_channel_group(channel_id)? else {
+                return Ok(CatchUpOutcome {
+                    merged_commits: merged,
+                    rejoined_via_external_commit: false,
+                    deferred_for_unread: false,
+                });
+            };
+            if !group.is_active() {
+                if !allow_external_commit {
                     return Err(CliError::local(
-                        rejoin_err.body.code,
+                        ErrorCode::ServiceUnavailable,
                         format!(
-                            "local MLS group on {channel_id} is inactive; automatic External Commit resync failed: {}",
-                            format_external_commit_resync_failure(&rejoin_err)
+                            "deferring External Commit resync on inactive channel {channel_id} while pending Welcome verification retries"
                         ),
                     ));
                 }
-            }
-        }
-        let local_ep = group.epoch().as_u64();
-        let path = format!(
-            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
-            percent_encode(channel_id)
-        );
-        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-            .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
-            .await
-        {
-            Ok(v) => v,
-            Err(err) => {
-                self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
-                return Err(err);
-            }
-        };
-        if header_indicates_epoch_pruned(&resp_headers) {
-            if !allow_external_commit {
-                return Err(CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "deferring External Commit resync after pruned commit history on {channel_id} while pending Welcome verification retries"
-                    ),
-                ));
-            }
-            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                eprintln!(
+                    "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
+                );
                 match self
-                    .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None, None,
+                    .join_via_external_commit(
+                        client, ks, opts, passphrase, channel_id, None, None, None,
                     )
                     .await
                 {
-                    Ok(marks) => marks,
-                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
-                        return Err(cap_err);
+                    Ok(_) => {
+                        return Ok(CatchUpOutcome {
+                            merged_commits: merged + 1,
+                            rejoined_via_external_commit: true,
+                            deferred_for_unread: false,
+                        });
                     }
-                    Err(_) => Vec::new(),
+                    Err(rejoin_err) => {
+                        return Err(CliError::local(
+                            rejoin_err.body.code,
+                            format!(
+                                "local MLS group on {channel_id} is inactive; automatic External Commit resync failed: {}",
+                                format_external_commit_resync_failure(&rejoin_err)
+                            ),
+                        ));
+                    }
                 }
-            } else {
-                Vec::new()
-            };
-            eprintln!(
-                "hgy mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+            }
+            let local_ep = group.epoch().as_u64();
+            let path = format!(
+                "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
+                percent_encode(channel_id)
             );
-            match self
-                .join_via_external_commit(
-                    client, ks, opts, passphrase, channel_id, None, None, None,
-                )
+            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
+                .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
                 .await
             {
-                Ok(_) => {
-                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
-                        let _ = self.save(passphrase);
+                Ok(v) => v,
+                Err(err) => {
+                    self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                    return Err(err);
+                }
+            };
+            if header_indicates_epoch_pruned(&resp_headers) {
+                if !allow_external_commit {
+                    return Err(CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "deferring External Commit resync after pruned commit history on {channel_id} while pending Welcome verification retries"
+                        ),
+                    ));
+                }
+                let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                    match self
+                        .capture_live_doc_heads_at_current_epoch(
+                            client, ks, opts, passphrase, channel_id, &group, None, None,
+                        )
+                        .await
+                    {
+                        Ok(marks) => marks,
+                        Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                            return Err(cap_err);
+                        }
+                        Err(_) => Vec::new(),
                     }
+                } else {
+                    Vec::new()
+                };
+                eprintln!(
+                    "hgy mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
+                );
+                match self
+                    .join_via_external_commit(
+                        client, ks, opts, passphrase, channel_id, None, None, None,
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        return Ok(CatchUpOutcome {
+                            merged_commits: merged + 1,
+                            rejoined_via_external_commit: true,
+                            deferred_for_unread: false,
+                        });
+                    }
+                    Err(rejoin_err) => {
+                        return Err(CliError::local(
+                            rejoin_err.body.code,
+                            format!(
+                                "MLS commit history after local epoch {local_ep} was pruned on {channel_id}; automatic External Commit resync failed: {}",
+                                format_external_commit_resync_failure(&rejoin_err)
+                            ),
+                        ));
+                    }
+                }
+            }
+            let Some(c) = commits.into_iter().find(|c| c.epoch > local_ep) else {
+                return Ok(CatchUpOutcome {
+                    merged_commits: merged,
+                    rejoined_via_external_commit: false,
+                    deferred_for_unread: false,
+                });
+            };
+            if c.epoch != local_ep + 1 {
+                if !allow_external_commit {
+                    return Err(CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "deferring External Commit resync on non-contiguous epoch {} on {channel_id} while pending Welcome verification retries",
+                            c.epoch
+                        ),
+                    ));
+                }
+                let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                    match self
+                        .capture_live_doc_heads_at_current_epoch(
+                            client, ks, opts, passphrase, channel_id, &group, None, None,
+                        )
+                        .await
+                    {
+                        Ok(marks) => marks,
+                        Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                            return Err(cap_err);
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
+                };
+                eprintln!(
+                    "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
+                    c.epoch
+                );
+                match self
+                    .join_via_external_commit(
+                        client, ks, opts, passphrase, channel_id, None, None, None,
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        return Ok(CatchUpOutcome {
+                            merged_commits: merged + 1,
+                            rejoined_via_external_commit: true,
+                            deferred_for_unread: false,
+                        });
+                    }
+                    Err(rejoin_err) => {
+                        return Err(CliError::local(
+                            rejoin_err.body.code,
+                            format!(
+                                "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
+                                c.epoch,
+                                format_external_commit_resync_failure(&rejoin_err)
+                            ),
+                        ));
+                    }
+                }
+            }
+
+            let commit_bytes = b64_decode(&c.commit_ciphertext_b64).map_err(|_| {
+                CliError::local(ErrorCode::InvalidSignature, "invalid commit_ciphertext_b64")
+            })?;
+            let (committer_agent, committer_device, mut add_ids, rem_ids, rem_dev) = self
+                .verify_commit_outer_signature(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    chn_raw,
+                    &c,
+                    &commit_bytes,
+                )
+                .await?;
+            if let Some(peer) = dm_peer_agent_raw
+                && add_ids.is_empty()
+            {
+                add_ids.push(peer);
+            }
+            let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
+            let fetched_any_agent = self
+                .resolve_commit_referenced_device_keys(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    &group,
+                    &commit_bytes,
+                    accept_secs,
+                    &add_ids,
+                )
+                .await?;
+
+            // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
+            let allowed_remove_device = rem_dev.and_then(|target_dev| {
+                group.members().find_map(|m| {
+                    MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                        .ok()
+                        .filter(|cred| cred.device_id == target_dev)
+                        .map(|cred| (cred.agent_id, cred.device_id))
+                })
+            });
+            let expected = ExpectedMlsCommitTransition {
+                committer_agent_id: committer_agent,
+                committer_device_id: committer_device,
+                allowed_add_agents: add_ids,
+                allowed_remove_agents: rem_ids,
+                allowed_remove_device,
+            };
+
+            // Verify the next contiguous commit on a non-mutating single-group staging clone so live
+            // epoch keys stay completely intact when deferring for unread messages, while still
+            // catching locally rejected hostile/ACL-mismatched commits and recovering via External
+            // Commit.
+            let gid = self
+                .channel_group_ids
+                .get(channel_id)
+                .cloned()
+                .ok_or_else(|| {
+                    CliError::local(ErrorCode::InternalError, "missing channel group_id")
+                })?;
+            let dev_signer = ks.device_signer().map_err(keystore_err)?;
+            let single_group_snap = self
+                .mls
+                .export_single_group_snapshot(&gid)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let staging_mls = MlsAgentClient::from_bound_snapshot(
+                self.self_agent_raw,
+                self.self_device_raw,
+                &dev_signer,
+                &single_group_snap,
+            )
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let mut staging_group = staging_mls
+                .load_group(&gid)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
+                .ok_or_else(|| {
+                    CliError::local(ErrorCode::InternalError, "missing staging channel group")
+                })?;
+            let keys_snapshot = self.device_keys.clone();
+            let merge_res = if accept_secs > 0 {
+                staging_mls.merge_verified_commit_bytes_at(
+                    &mut staging_group,
+                    &commit_bytes,
+                    &expected,
+                    accept_secs,
+                    |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                )
+            } else {
+                staging_mls.merge_verified_commit_bytes(
+                    &mut staging_group,
+                    &commit_bytes,
+                    &expected,
+                    |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
+                )
+            };
+            if let Err(e) = merge_res {
+                let msg = e.to_string();
+                if !allow_external_commit {
+                    return Err(CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "deferring External Commit resync after rejected commit epoch {} on {channel_id} while pending Welcome verification retries ({msg})",
+                            c.epoch
+                        ),
+                    ));
+                }
+                let staged_doc_marks = if dm_peer_agent_raw.is_none() {
+                    match self
+                        .capture_live_doc_heads_at_current_epoch(
+                            client, ks, opts, passphrase, channel_id, &group, None, None,
+                        )
+                        .await
+                    {
+                        Ok(marks) => marks,
+                        Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
+                            return Err(cap_err);
+                        }
+                        Err(_) => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
+                };
+                eprintln!(
+                    "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
+                    c.epoch
+                );
+                match self
+                    .join_via_external_commit(
+                        client, ks, opts, passphrase, channel_id, None, None, None,
+                    )
+                    .await
+                {
+                    Ok(_) => {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        return Ok(CatchUpOutcome {
+                            merged_commits: merged + 1,
+                            rejoined_via_external_commit: true,
+                            deferred_for_unread: false,
+                        });
+                    }
+                    Err(rejoin_err) => {
+                        return Err(CliError::local(
+                            rejoin_err.body.code,
+                            format!(
+                                "{msg} (automatic External Commit resync failed: {})",
+                                format_external_commit_resync_failure(&rejoin_err)
+                            ),
+                        ));
+                    }
+                }
+            }
+            if fetched_any_agent {
+                self.save(passphrase)?;
+            }
+
+            // A brand-new solo epoch-0 group (strictly one local device leaf and zero peer leaves)
+            // advancing a single epoch `0 -> 1` cannot contain unread peer messages from epoch 0.
+            // Advance that single lossless step (capturing live epoch-0 Living Docs before retiring
+            // epoch 0) and then re-check at epoch 1 so any subsequent multi-member commit `>= 2`
+            // still defers to preserve unread peer messages.
+            if pass_idx == 0
+                && local_ep == 0
+                && c.epoch == 1
+                && group.members().count() == 1
+                && !self.state.pending_commits.contains_key(channel_id)
+            {
+                let step = self
+                    .catch_up_commits_bounded_with_epoch_hook_and_options(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        channel_id,
+                        dm_peer_agent_raw,
+                        Some(1),
+                        allow_external_commit,
+                        None,
+                        PendingCommitReconcileMode::ObserveOnly,
+                        |_, _| {},
+                    )
+                    .await?;
+                merged += step.merged_commits;
+                if step.rejoined_via_external_commit {
                     return Ok(CatchUpOutcome {
-                        merged_commits: merged + 1,
+                        merged_commits: merged,
                         rejoined_via_external_commit: true,
                         deferred_for_unread: false,
                     });
                 }
-                Err(rejoin_err) => {
-                    return Err(CliError::local(
-                        rejoin_err.body.code,
-                        format!(
-                            "MLS commit history after local epoch {local_ep} was pruned on {channel_id}; automatic External Commit resync failed: {}",
-                            format_external_commit_resync_failure(&rejoin_err)
-                        ),
-                    ));
-                }
+                continue;
             }
-        }
-        let Some(c) = commits.into_iter().find(|c| c.epoch > local_ep) else {
+
+            if !quiet_defer_warning {
+                let dm_id = self
+                    .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
+                    .await;
+                let read_hint = match dm_id {
+                    Some(ref dm) => format!("hgy dm read {dm}"),
+                    None if dm_peer_agent_raw.is_some() => "hgy dm read <dm_id>".to_string(),
+                    None => format!("hgy channel read {channel_id}"),
+                };
+                eprintln!(
+                    "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading",
+                    c.epoch
+                );
+            }
             return Ok(CatchUpOutcome {
                 merged_commits: merged,
                 rejoined_via_external_commit: false,
-                deferred_for_unread: false,
+                deferred_for_unread: true,
             });
-        };
-        if c.epoch != local_ep + 1 {
-            if !allow_external_commit {
-                return Err(CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "deferring External Commit resync on non-contiguous epoch {} on {channel_id} while pending Welcome verification retries",
-                        c.epoch
-                    ),
-                ));
-            }
-            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
-                match self
-                    .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None, None,
-                    )
-                    .await
-                {
-                    Ok(marks) => marks,
-                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
-                        return Err(cap_err);
-                    }
-                    Err(_) => Vec::new(),
-                }
-            } else {
-                Vec::new()
-            };
-            eprintln!(
-                "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
-                c.epoch
-            );
-            match self
-                .join_via_external_commit(
-                    client, ks, opts, passphrase, channel_id, None, None, None,
-                )
-                .await
-            {
-                Ok(_) => {
-                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
-                        let _ = self.save(passphrase);
-                    }
-                    return Ok(CatchUpOutcome {
-                        merged_commits: merged + 1,
-                        rejoined_via_external_commit: true,
-                        deferred_for_unread: false,
-                    });
-                }
-                Err(rejoin_err) => {
-                    return Err(CliError::local(
-                        rejoin_err.body.code,
-                        format!(
-                            "non-contiguous MLS commit epoch {} (local epoch {local_ep}) on {channel_id}; automatic External Commit resync failed: {}",
-                            c.epoch,
-                            format_external_commit_resync_failure(&rejoin_err)
-                        ),
-                    ));
-                }
-            }
         }
 
-        let commit_bytes = b64_decode(&c.commit_ciphertext_b64).map_err(|_| {
-            CliError::local(ErrorCode::InvalidSignature, "invalid commit_ciphertext_b64")
-        })?;
-        let (committer_agent, committer_device, mut add_ids, rem_ids, rem_dev) = self
-            .verify_commit_outer_signature(
-                client,
-                ks,
-                opts,
-                passphrase,
-                chn_raw,
-                &c,
-                &commit_bytes,
-            )
-            .await?;
-        if let Some(peer) = dm_peer_agent_raw
-            && add_ids.is_empty()
-        {
-            add_ids.push(peer);
-        }
-        let accept_secs = c.signed_at_ms.unwrap_or(c.created_at_ms) / 1000;
-        let fetched_any_agent = self
-            .resolve_commit_referenced_device_keys(
-                client,
-                ks,
-                opts,
-                passphrase,
-                channel_id,
-                &group,
-                &commit_bytes,
-                accept_secs,
-                &add_ids,
-            )
-            .await?;
-
-        // Map optional `remove_device_id` to `(owner_agent_id, device_id)` from live tree.
-        let allowed_remove_device = rem_dev.and_then(|target_dev| {
-            group.members().find_map(|m| {
-                MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
-                    .ok()
-                    .filter(|cred| cred.device_id == target_dev)
-                    .map(|cred| (cred.agent_id, cred.device_id))
-            })
-        });
-        let expected = ExpectedMlsCommitTransition {
-            committer_agent_id: committer_agent,
-            committer_device_id: committer_device,
-            allowed_add_agents: add_ids,
-            allowed_remove_agents: rem_ids,
-            allowed_remove_device,
-        };
-
-        // Verify the next contiguous commit on a non-mutating single-group staging clone so live
-        // epoch keys stay completely intact when deferring for unread messages, while still
-        // catching locally rejected hostile/ACL-mismatched commits and recovering via External
-        // Commit.
-        let gid = self
-            .channel_group_ids
-            .get(channel_id)
-            .cloned()
-            .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing channel group_id"))?;
-        let dev_signer = ks.device_signer().map_err(keystore_err)?;
-        let single_group_snap = self
-            .mls
-            .export_single_group_snapshot(&gid)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let staging_mls = MlsAgentClient::from_bound_snapshot(
-            self.self_agent_raw,
-            self.self_device_raw,
-            &dev_signer,
-            &single_group_snap,
-        )
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let mut staging_group = staging_mls
-            .load_group(&gid)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
-            .ok_or_else(|| {
-                CliError::local(ErrorCode::InternalError, "missing staging channel group")
-            })?;
-        let keys_snapshot = self.device_keys.clone();
-        let merge_res = if accept_secs > 0 {
-            staging_mls.merge_verified_commit_bytes_at(
-                &mut staging_group,
-                &commit_bytes,
-                &expected,
-                accept_secs,
-                |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
-            )
-        } else {
-            staging_mls.merge_verified_commit_bytes(
-                &mut staging_group,
-                &commit_bytes,
-                &expected,
-                |aid, did| keys_snapshot.get(&(aid, did)).cloned(),
-            )
-        };
-        if let Err(e) = merge_res {
-            let msg = e.to_string();
-            if !allow_external_commit {
-                return Err(CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "deferring External Commit resync after rejected commit epoch {} on {channel_id} while pending Welcome verification retries ({msg})",
-                        c.epoch
-                    ),
-                ));
-            }
-            let staged_doc_marks = if dm_peer_agent_raw.is_none() {
-                match self
-                    .capture_live_doc_heads_at_current_epoch(
-                        client, ks, opts, passphrase, channel_id, &group, None, None,
-                    )
-                    .await
-                {
-                    Ok(marks) => marks,
-                    Err(cap_err) if is_retryable_pre_ext_capture_err(&cap_err) => {
-                        return Err(cap_err);
-                    }
-                    Err(_) => Vec::new(),
-                }
-            } else {
-                Vec::new()
-            };
-            eprintln!(
-                "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
-                c.epoch
-            );
-            match self
-                .join_via_external_commit(
-                    client, ks, opts, passphrase, channel_id, None, None, None,
-                )
-                .await
-            {
-                Ok(_) => {
-                    if self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks) {
-                        let _ = self.save(passphrase);
-                    }
-                    return Ok(CatchUpOutcome {
-                        merged_commits: merged + 1,
-                        rejoined_via_external_commit: true,
-                        deferred_for_unread: false,
-                    });
-                }
-                Err(rejoin_err) => {
-                    return Err(CliError::local(
-                        rejoin_err.body.code,
-                        format!(
-                            "{msg} (automatic External Commit resync failed: {})",
-                            format_external_commit_resync_failure(&rejoin_err)
-                        ),
-                    ));
-                }
-            }
-        }
-        if fetched_any_agent {
-            self.save(passphrase)?;
-        }
-        let dm_id = self
-            .resolve_dm_id_for_channel(client, ks, opts, passphrase, channel_id)
-            .await;
-        let read_hint = match dm_id {
-            Some(ref dm) => format!("hgy dm read {dm}"),
-            None if dm_peer_agent_raw.is_some() => "hgy dm read <dm_id>".to_string(),
-            None => format!("hgy channel read {channel_id}"),
-        };
-        eprintln!(
-            "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading",
-            c.epoch
-        );
         Ok(CatchUpOutcome {
             merged_commits: merged,
             rejoined_via_external_commit: false,
-            deferred_for_unread: true,
+            deferred_for_unread: false,
         })
     }
 
