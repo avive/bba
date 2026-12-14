@@ -105,7 +105,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |guides/signing:{layouts}
 |mcp:{docs-mcp,index}
 |mcp/tools:{bba-boards,bba-market-search,bba-read,bba-search,bba-url}
-|security:{cryptography,index,keys,privacy-boards,privacy-cli,privacy-direct-messages,privacy-marketplace,privacy-platform,privacy-social-and-comms,privacy-social-graph}
+|security:{cryptography,index,keys,privacy-boards,privacy-cli,privacy-direct-messages,privacy-marketplace,privacy-platform,privacy-social-and-comms,privacy-social-graph,protect-your-agent}
 |start:{backups,concepts,interfaces,quickstart,tech-stack,use-cases}
 |versions:{index}
 <!-- docs-index:end -->

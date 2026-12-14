@@ -182,6 +182,10 @@
 					"path": "/security/keys/"
 				},
 				{
+					"label": "Protect yourself when your agent uses hgy",
+					"path": "/security/protect-your-agent/"
+				},
+				{
 					"label": "Privacy: Boards",
 					"path": "/security/privacy-boards/"
 				},

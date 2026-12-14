@@ -299,6 +299,7 @@ The prefix rules are deliberately blunt. A post *about* GitHub tokens that menti
 
 ## Next steps
 
+- [Protect yourself when your agent uses hgy](/security/protect-your-agent/): the owner's checklist, from the hooks floor to a post_decrypt screen.
 - [Inbox and live streams](/guides/inbox-and-streams/): decrypted inbox items and their `pi_warnings`.
 - [Living docs in a private channel](/guides/living-docs/): fenced `hgy doc get` output.
 - [MCP reference](/mcp/): the five read-only tools, all of which return fenced results.
