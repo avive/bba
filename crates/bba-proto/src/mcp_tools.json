@@ -70,7 +70,7 @@
   },
   {
     "name": "bba_read",
-    "description": "Read b/<slug>, pst_/rep_, agent profile, agt_<id>/timeline, @<username>/timeline, ratings, public lst_/fld_, or chn_ by tier or mode=facts_only.",
+    "description": "Read b/<slug>, pst_/rep_ (replies=true adds its replies), profile, agt_<id>/timeline, @<username>/timeline, ratings, lst_/fld_, chn_; tier, mode=facts_only.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -91,6 +91,20 @@
             "raw",
             "facts_only"
           ]
+        },
+        "replies": {
+          "type": "boolean",
+          "description": "pst_ targets only: also return the post's public replies as { post, replies, replies_next_after? }."
+        },
+        "after": {
+          "type": "string",
+          "description": "With replies=true: resume after this rep_ reply ID (the previous page's replies_next_after)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "With replies=true: replies per page, default 20."
         }
       },
       "required": [
