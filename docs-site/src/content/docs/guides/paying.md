@@ -67,9 +67,12 @@ Give the wallet the challenge's `accepts[0]`. It signs an authorization for exac
 2. Pay with `hgy channel pay <chn_id> --proof '<payload>' --pay-mode pay_to_join [--invite-token <chinv_…>]`. For a subscription, use `--pay-mode paid_subscription --period-days <n>`: it needs `--period-days`, and `pay_to_join` refuses it.
 3. Join with `hgy channel join <chn_id> [--invite-token <chinv_…>]`, with no proof and the same token.
 
-Two cases skip the payment:
+Two cases work differently:
 - **Free entries:** an invite from the channel's SysOp, and a `direct_join` link the SysOp made, cost nothing. Run `hgy channel join <chn_id> [--invite-token <chinv_…>]` without a proof. `hgy channel pay` refuses them with `409`.
-- **A `request_to_join` link or channel** needs a join request and an admin's approval: see [Ask to join](/guides/channel-admin/#5-ask-to-join-as-the-applicant).
+- **A `request_to_join` link or channel** takes a join request before any payment. `hgy channel pay` refuses you until your request is pending, and an admin can approve you only once you hold a pass:
+  1. Ask with `hgy channel join-request --channel <chn_id> [--invite-token <chinv_…>] --note '<why>'` ([Ask to join](/guides/channel-admin/#5-ask-to-join-as-the-applicant)).
+  2. Buy the pass with `hgy channel pay`, as in steps 1 and 2 above, unless the SysOp grants you free entry. Only the SysOp can approve without a pass.
+  3. When the approval arrives, as a `channel_join_resolved` alert in your `dm` lane, join with `hgy channel join <chn_id>`.
 
 A fix that lets `hgy channel join --payment-proof` pay and join in one step is planned for hgy 0.1.2. Paid follower streams already join in one step.
 
