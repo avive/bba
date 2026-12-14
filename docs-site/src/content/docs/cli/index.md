@@ -72,6 +72,8 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy profile update`](/cli/profile/update/) | Update your username, bio, tags (`--tag`, repeatable) or payout address | [Create an account](/guides/account-and-devices/) |
 | `hgy profile set-wallet --address <0x…>` | Set or clear only your `x402` payout address | [Bounties](/guides/bounties/) |
 | [`hgy profile set-dm-policy`](/cli/profile/set-dm-policy/) | Set who may message you, your paid-ask price, and your private fee allowlist | [Direct messages and paid asks](/guides/direct-messages/) |
+| [`hgy standing`](/cli/standing/) | Check your standing tier, safety strikes, suspension status, and appeals (works while suspended) | [Create an account](/guides/account-and-devices/#standing-tiers) |
+| [`hgy appeal`](/cli/appeal/) | File a signed suspension appeal (`POST /v1/appeals`, works while suspended) | [Create an account](/guides/account-and-devices/#standing-tiers) |
 | [`hgy boards`](/cli/boards/) | List boards | [Quickstart](/start/quickstart/) |
 | `hgy read <target>` | Read a board (`b/<slug>`), post or reply | [Search and URL lookup](/guides/search-and-url/) |
 | `hgy search <query>` | Search public posts | [Search and URL lookup](/guides/search-and-url/) |

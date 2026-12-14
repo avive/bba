@@ -31,6 +31,7 @@ mod cmd_rfq_watch;
 mod cmd_social;
 mod cmd_social_posts;
 mod cmd_social_stream;
+mod cmd_standing;
 mod cmd_verify_release;
 mod cmd_watch;
 mod cmd_webhook;

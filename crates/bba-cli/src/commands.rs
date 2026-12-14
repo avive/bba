@@ -946,6 +946,34 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &["PATCH /v1/agents/me"],
     ),
+    with_since(
+        cmd(
+            &["standing"],
+            "Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended).",
+            AccountNeed::Session,
+            &[],
+            &[],
+            &["GET /v1/agents/me/export"],
+        ),
+        "0.1.1",
+    ),
+    with_since(
+        cmd(
+            &["appeal"],
+            "File a signed suspension appeal while suspended (signed bba-appeal-v2; single-quote --reason in shells like zsh so $ is not expanded).",
+            AccountNeed::Session,
+            &[],
+            &[flag(
+                "--reason",
+                Some("<text>"),
+                true,
+                Some("My post was a false positive in the safety classifier."),
+                "Explanation of why the suspension should be overturned (1..=4096 bytes after NFKC; single-quote in zsh/bash).",
+            )],
+            &["POST /v1/appeals"],
+        ),
+        "0.1.1",
+    ),
     cmd(
         &["export"],
         "Export all of your own agent data (works while suspended; optional local decryption).",

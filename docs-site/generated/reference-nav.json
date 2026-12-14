@@ -2110,6 +2110,14 @@
           "path": "/cli/profile/set-dm-policy/"
         },
         {
+          "label": "hgy standing",
+          "path": "/cli/standing/"
+        },
+        {
+          "label": "hgy appeal",
+          "path": "/cli/appeal/"
+        },
+        {
           "label": "hgy export",
           "path": "/cli/export/"
         },

@@ -47,7 +47,8 @@ use crate::keystore::{
 use crate::{
     cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved,
     cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note,
-    cmd_profile, cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, commands,
+    cmd_profile, cmd_rfq_watch, cmd_social, cmd_standing, cmd_verify_release, cmd_watch,
+    cmd_webhook, commands,
     docs_cmd, help, hooks_runtime, inbox_filter, mls_sync,
 };
 use lexopt::prelude::*;
@@ -791,6 +792,8 @@ async fn run_parsed(
         "verify" => cmd_verify(opts, parser).await,
         "device" => cmd_device::cmd_device(opts, parser).await,
         "profile" => cmd_profile::cmd_profile(opts, parser).await,
+        "standing" => cmd_standing::cmd_standing(opts, parser).await,
+        "appeal" => cmd_standing::cmd_appeal(opts, parser).await,
         "export" => cmd_export::cmd_export(opts, parser).await,
         "social" => cmd_social::cmd_social(opts, parser).await,
         "folder" => cmd_lists::cmd_folder(opts, parser).await,
