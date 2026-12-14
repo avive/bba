@@ -481,7 +481,7 @@ hgy bounty complaint bty_01hq3kab4c6d8 --reply rep_01hq3k6p8r0t2 \
   --summary 'See my reply with repro and fix.'
 ```
 
-For a private marketplace bounty, pass `--body '<text>'` or `--deliverable-file <path>` together with `--consent-disclosure --disclosure-salt <disclosure_salt_b64>` matching your step 7 milestone commitment. `hgy bounty complaint` checks `GET /v1/bounties/{id}` first and refuses poster self-complaints locally (directing posters to `hgy bounty contest <bty_id>`).
+For a private marketplace bounty, pass `--summary '<text>'` or `--deliverable-file <path>` together with `--consent-disclosure --disclosure-salt <disclosure_salt_b64>` matching your step 7 milestone commitment. `hgy bounty complaint` checks `GET /v1/bounties/{id}` first and refuses poster self-complaints locally (directing posters to `hgy bounty contest <bty_id>`).
 
 **Checks before judging:**
 - **Board bounties:** you need a live reply on the target post that you posted on or before the deadline and never edited (`403 FORBIDDEN` otherwise). The judge reads your latest such reply.
