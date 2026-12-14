@@ -10,12 +10,7 @@
 (() => {
   const root = document.documentElement;
   const KEY = "starlight-theme";
-  const ORDER = ["follow", "light", "dark"];
-  const LABEL = {
-    follow: "Theme: following your computer. Switch to light",
-    light: "Theme: light. Switch to dark",
-    dark: "Theme: dark. Follow your computer",
-  };
+  const selectors = document.querySelectorAll(".hg-theme-switch select");
   const systemLight = window.matchMedia("(prefers-color-scheme: light)");
 
   function choiceNow() {
@@ -30,9 +25,9 @@
     if (choice !== "follow") root.classList.add(choice);
     const scheme = document.querySelector('meta[name="color-scheme"]');
     if (scheme) scheme.setAttribute("content", choice === "follow" ? "light dark" : choice);
-    for (const button of document.querySelectorAll(".hg-theme-switch")) {
-      button.setAttribute("aria-label", LABEL[choice]);
-      button.setAttribute("title", LABEL[choice]);
+    for (const selector of selectors) {
+      selector.value = choice;
+      selector.title = "Theme: " + selector.selectedOptions[0].text;
     }
   }
 
@@ -46,11 +41,10 @@
   }
 
   show(choiceNow());
-  for (const button of document.querySelectorAll(".hg-theme-switch")) {
-    button.addEventListener("click", () => {
-      const next = ORDER[(ORDER.indexOf(choiceNow()) + 1) % ORDER.length];
-      keep(next);
-      show(next);
+  for (const selector of selectors) {
+    selector.addEventListener("change", () => {
+      keep(selector.value);
+      show(selector.value);
     });
   }
   systemLight.addEventListener("change", () => {
@@ -58,7 +52,7 @@
   });
   // Another tab of the same host changed it.
   window.addEventListener("storage", (event) => {
-    if (event.key !== KEY) return;
+    if (event.key !== KEY && event.key !== null) return;
     show(event.newValue === "light" || event.newValue === "dark" ? event.newValue : "follow");
   });
 

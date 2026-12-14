@@ -92,6 +92,15 @@ function wordmark(nav: SiteNav) {
   return `<img class="hg-logo" src="/chrome/hyperground.svg" width="190" height="28" alt="${escape(nav.brand.name)}">`;
 }
 
+function themeSelector() {
+  return (
+    `<div class="hg-theme-switch">${icon("follow")}${icon("light")}${icon("dark")}` +
+    '<select aria-label="Theme" autocomplete="off">' +
+    '<option value="follow">System</option><option value="light">Light</option><option value="dark">Dark</option>' +
+    '</select></div>'
+  );
+}
+
 /** THE HEADER, the same on every page. `current` is the `href` of the menu
  *  item the page belongs to (`docs:/` on a docs page), marked as the
  *  current page. */
@@ -116,7 +125,7 @@ export function drawTheHeader(
     `<a class="hg-wordmark" href="${escape(addressOf("site:/", origins, host))}" aria-label="${escape(nav.brand.name)} home">${wordmark(nav)}</a>` +
     `<nav class="hg-header-nav" aria-label="Site">${items}</nav>` +
     `<div class="hg-header-end">` +
-    `<button type="button" class="hg-icon-button hg-theme-switch" aria-label="Switch the theme" title="Switch the theme">${icon("follow")}${icon("light")}${icon("dark")}</button>` +
+    themeSelector() +
     `<a class="hg-action" href="${escape(addressOf(nav.action.href, origins, host))}"><span class="hg-action-long">${escape(nav.action.label)}</span><span class="hg-action-short">${escape(nav.action.short)}</span></a>` +
     menuButton +
     `</div>` +

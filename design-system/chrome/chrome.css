@@ -189,7 +189,59 @@
   outline-offset: 2px;
 }
 
-/* The switch shows the visitor's choice: the computer, light or dark. */
+/* The native select keeps its keyboard and touch behavior even when a
+ * compact header only has room for the chosen icon and the chevron. */
+.hg-theme-switch {
+  position: relative;
+  flex: none;
+  inline-size: 7rem;
+  block-size: 2.5rem;
+  color: var(--hg-fg);
+  border-radius: 7px;
+}
+:root:not([data-hg-chrome-ready]) .hg-theme-switch { visibility: hidden; }
+.hg-theme-switch:hover { background: var(--hg-hover); }
+.hg-theme-switch:focus-within { outline: 2px solid var(--hg-primary); outline-offset: 2px; }
+.hg-header .hg-theme-switch select {
+  display: block;
+  appearance: none;
+  margin: 0;
+  padding: 0 1.3rem 0 2.1rem;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: 500 0.875rem/1.4 var(--hg-font);
+  cursor: pointer;
+  outline: none;
+}
+.hg-theme-switch option { color: var(--hg-fg); background: var(--hg-bg); }
+.hg-theme-switch svg, .hg-theme-switch::after {
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+}
+.hg-theme-switch svg {
+  left: .5rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  transform: translateY(-50%);
+}
+.hg-theme-switch::after {
+  content: "";
+  right: .6rem;
+  width: .44rem;
+  height: .44rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+}
+@media (max-width: 55rem) {
+  .hg-theme-switch { inline-size: 3rem; }
+  .hg-header .hg-theme-switch select { opacity: 0; padding: 0; font-size: 1rem; }
+}
 .hg-theme-switch .hg-icon-light,
 .hg-theme-switch .hg-icon-dark {
   display: none;
