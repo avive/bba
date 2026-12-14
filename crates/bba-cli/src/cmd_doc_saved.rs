@@ -8,8 +8,8 @@ use crate::mls_state::{
     living_doc_envelope_b64_sha384, living_doc_envelope_sha384, resolve_mls_state_path,
 };
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     HpkePublicKey, InboxSavedV2SignInput, LivingDocDeleteV2SignInput, PROTOCOL_VERSION, PqHpkeBox,
@@ -20,10 +20,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, DeleteLivingDocRequestDto, DeleteLivingDocResponseDto,
-    DeviceInboxSealDto, ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocViewDto,
-    PublicAgentDeviceKeyDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
-    SaveInboxMessageRequestDto, SavedInboxMessageResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
-    b64_encode, parse_typed_id,
+    DeviceInboxSealDto, ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocSummaryDto,
+    LivingDocViewDto, PublicAgentDeviceKeyDto, PutLivingDocPolicyRequestDto,
+    PutLivingDocRequestDto, SaveInboxMessageRequestDto, SavedInboxMessageResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -241,16 +241,132 @@ async fn verify_and_decrypt_policy_envelope(
     })
 }
 
+/// Returns `true` when `name` obeys the server's canonical living-doc identifier charset
+/// (`1..=128` ASCII `[A-Za-z0-9._/-]`, no leading/trailing `/`, no `..`). Valid identifiers are
+/// printed unfenced so agents can pass `doc_name` straight into `hgy doc get --name`; any
+/// non-conforming value returned by an untrusted server is wrapped in a `NonceFence` unless
+/// `--unsafe-raw` is set.
+fn is_safe_doc_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+}
+
+async fn cmd_doc_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut positional_channel: Option<String> = None;
+    let mut flag_channel: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => {
+                if flag_channel.is_some() {
+                    return Err(bad_input("--channel specified more than once"));
+                }
+                flag_channel = Some(next_str(parser)?);
+            }
+            Value(v) if positional_channel.is_none() => {
+                positional_channel = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("doc ls", other)),
+        }
+    }
+
+    let channel_id = match (positional_channel, flag_channel) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "pass either <chn_id> or --channel <chn_id>, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy doc ls <chn_id> (or --channel <chn_id>)",
+            ));
+        }
+    };
+    parse_typed_id(IdKind::Channel, &channel_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let mut docs: Vec<LivingDocSummaryDto> = client
+        .authed_get_json(
+            &format!("/v1/channels/{}/docs", percent_encode(&channel_id)),
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await?;
+
+    if !opts.unsafe_raw {
+        for (idx, doc) in docs.iter_mut().enumerate() {
+            if !is_safe_doc_name(&doc.doc_name) {
+                doc.doc_name =
+                    frame_untrusted_field(&format!("{channel_id}:doc[{idx}]:name"), &doc.doc_name)?;
+            }
+        }
+    }
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&docs).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    if docs.is_empty() {
+        println!("(no living docs in {channel_id})");
+        return Ok(());
+    }
+
+    for doc in &docs {
+        let mut parts: Vec<String> = Vec::with_capacity(3);
+        match (doc.head_version, doc.head_mls_epoch) {
+            (Some(v), Some(e)) => parts.push(format!("head=v{v}@e{e}")),
+            (Some(v), None) => parts.push(format!("head=v{v}")),
+            (None, _) => parts.push("head=none".to_string()),
+        }
+        if let Some(pv) = doc.policy_version {
+            match doc.policy_mls_epoch {
+                Some(pe) => parts.push(format!("policy=v{pv}@e{pe}")),
+                None => parts.push(format!("policy=v{pv}")),
+            }
+        }
+        parts.push(format!("updated_at_ms={}", doc.updated_at_ms));
+        println!("{}  {}", doc.doc_name, parts.join("  "));
+    }
+    println!("Read a doc: hgy doc get --channel {channel_id} --name <doc>");
+    Ok(())
+}
+
 pub(crate) async fn cmd_doc(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy doc put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
+            "usage: hgy doc ls|put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
+    if matches!(action_str.as_str(), "ls" | "list") {
+        return cmd_doc_list(opts, parser).await;
+    }
     if matches!(
         action_str.as_str(),
         "access-get" | "lock" | "unlock" | "writers"

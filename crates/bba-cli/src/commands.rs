@@ -3554,6 +3554,25 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel"],
     ),
     cmd(
+        &["doc", "ls"],
+        "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).",
+        AccountNeed::Session,
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
+        &[flag(
+            "--channel",
+            Some("<chn_id>"),
+            false,
+            Some("chn_01hq3k5m7n9p4"),
+            "Channel.",
+        )],
+        &["GET /v1/channels/{id}/docs"],
+    ),
+    cmd(
         &["doc", "put"],
         "Encrypt and write a living doc version.",
         AccountNeed::Session,

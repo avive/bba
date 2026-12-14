@@ -184,6 +184,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         "webhook get",
         "dm list",
         "channel read",
+        "doc ls",
         "doc get",
     ] {
         assert!(
