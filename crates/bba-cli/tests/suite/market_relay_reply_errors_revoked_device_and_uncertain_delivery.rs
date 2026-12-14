@@ -2,7 +2,8 @@
 //! - Missing event or non-`listing_relay` event -> exit 5 (`NOT_FOUND`).
 //! - Unverified legacy item OR message signed by a since-revoked device -> exit 3
 //!   (`INVALID_SIGNATURE`) with hint `"ask the sender to write again from an active device"`.
-//! - Closed listing -> exit 5 (`NOT_FOUND`); bilateral block -> exit 3 (`FORBIDDEN`).
+//! - Closed listing -> exit 1 (`CONFLICT`, `retryable: false`); bilateral block -> exit 3
+//!   (`FORBIDDEN`).
 //! - Uncertain delivery (TCP drop, HTTP 503, truncated 200 body) -> exit 1,
 //!   `SERVICE_UNAVAILABLE`, `retryable: false`, `doc_url`, exact uncertainty message, zero retries.
 //! - Multi-device recipient: default targets the signing device, explicit `--device` targets
