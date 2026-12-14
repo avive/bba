@@ -44,22 +44,35 @@ fn scaled_transfer_timeout(base: Duration, expected_bytes: usize) -> Duration {
         .min(MAX_LARGE_TRANSFER_TIMEOUT)
 }
 
+/// Rarely-set error metadata kept out-of-line so `CliError` stays well below clippy's
+/// `result_large_err` (128-byte) threshold.
+#[derive(Debug, Clone, Default)]
+pub struct CliErrorExtra {
+    /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
+    pub payment_required: Option<String>,
+    /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
+    /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
+    pub hooks_floor_warning: Option<String>,
+    /// Optional explicit CLI process exit code overriding `body.code.cli_exit_code()` (for
+    /// example, exit `75` / `EX_TEMPFAIL` when `hgy watch --wait-secs <n>` times out with no new
+    /// events).
+    pub exit_code_override: Option<u8>,
+}
+
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
 /// every failure emits machine-parseable JSON on `stderr` and a deterministic exit code.
 #[derive(Debug, Clone)]
 pub struct CliError {
     pub body: ApiErrorBody,
-    /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
-    pub payment_required: Option<Box<String>>,
+    /// Out-of-line optional metadata (`payment_required`, `hooks_floor_warning`,
+    /// `exit_code_override`).
+    pub extra: Option<Box<CliErrorExtra>>,
     /// HTTP status code received directly from the server when this error came from an HTTP
     /// response (`None` for local validation, transport, timeout, or response-decode errors).
     pub server_http_status: Option<u16>,
     /// `true` strictly when the HTTP error body parsed as a structured BBA [`ApiErrorBody`] JSON
     /// payload (`false` for local errors or non-JSON proxy/CDN/firewall HTML error pages).
     pub parsed_from_api_error: bool,
-    /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
-    /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
-    pub hooks_floor_warning: Option<Box<String>>,
     /// `true` when this error came from a `[pre_send]` or `[post_decrypt]` hook runtime failure
     /// (spawn/I/O error, timeout, signal termination, or malformed/truncated/non-UTF-8 stdout)
     /// rather than an explicit policy verdict.
@@ -78,14 +91,46 @@ impl CliError {
     pub fn local(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             body: ApiErrorBody::new(code, message),
-            payment_required: None,
+            extra: None,
             server_http_status: None,
             parsed_from_api_error: false,
-            hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
         }
+    }
+
+    pub fn payment_required(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.payment_required.as_deref())
+    }
+
+    pub fn set_payment_required(&mut self, value: Option<String>) {
+        if let Some(v) = value {
+            self.extra.get_or_insert_with(Box::default).payment_required = Some(v);
+        } else if let Some(ref mut e) = self.extra {
+            e.payment_required = None;
+        }
+    }
+
+    pub fn hooks_floor_warning(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.hooks_floor_warning.as_deref())
+    }
+
+    pub fn set_hooks_floor_warning(&mut self, value: String) {
+        self.extra
+            .get_or_insert_with(Box::default)
+            .hooks_floor_warning = Some(value);
+    }
+
+    pub fn with_exit_code(mut self, code: u8) -> Self {
+        self.extra
+            .get_or_insert_with(Box::default)
+            .exit_code_override = Some(code);
+        self
     }
 
     pub fn with_hook_runtime_failure(mut self) -> Self {
@@ -105,12 +150,17 @@ impl CliError {
     ) -> Self {
         // Older servers omit `doc_url`; derive it from `code` so stderr always carries one.
         body.ensure_doc_url();
+        let extra = payment_required.map(|pr| {
+            Box::new(CliErrorExtra {
+                payment_required: Some(pr),
+                ..CliErrorExtra::default()
+            })
+        });
         Self {
             body,
-            payment_required: payment_required.map(Box::new),
+            extra,
             server_http_status: None,
             parsed_from_api_error: true,
-            hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
@@ -123,8 +173,12 @@ impl CliError {
     /// - `3`: auth, signature, payment, or permission failure
     /// - `4`: policy, safety gate, local DLP, pure-text, or size rejection
     /// - `5`: not found or non-retryable state conflict
-    pub const fn exit_code(&self) -> u8 {
-        self.body.code.cli_exit_code()
+    /// - `75`: `hgy watch --wait-secs <n>` timed out with no new events (`EX_TEMPFAIL`)
+    pub fn exit_code(&self) -> u8 {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.exit_code_override)
+            .unwrap_or_else(|| self.body.code.cli_exit_code())
     }
 }
 
@@ -1313,7 +1367,7 @@ impl BbaHttpClient {
                     String::from_utf8_lossy(&bytes)
                 ),
             );
-            fallback.payment_required = payment_required.map(Box::new);
+            fallback.set_payment_required(payment_required);
             fallback.server_http_status = Some(status.as_u16());
             if status.is_server_error() {
                 fallback.delivery_uncertain = true;
