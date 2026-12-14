@@ -70,12 +70,37 @@ function convertAsides(body) {
 	return out.join('\n');
 }
 
-/** Rewrite internal page links (/x/y/ or /x/y/#a) to their Markdown twins under the docs base (/docs/x/y.md#a). */
+/** Rewrite internal page links (/x/y/ or /x/y/#a) to absolute Markdown twin URLs
+ *  (${DOCS_ORIGIN}/x/y.md#a) and other root-relative asset/file links to absolute URLs on the
+ *  docs or site origin so Markdown twins are portable when fetched standalone. */
 function rewriteInternalLinks(body) {
-	return body
-		.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => `](${withBase(twinPathOf(path))}${anchor})`)
-		// Other root-relative links (files such as the signing vectors) get the docs base too.
-		.replace(/\]\((\/[^)\s]*)\)/g, (whole, url) => (DOCS_BASE && !url.startsWith(`${DOCS_BASE}/`) && !url.startsWith('/chrome/') ? `](${withBase(url)})` : whole));
+	// Skip fenced code blocks so code examples containing Markdown link syntax are untouched.
+	const lines = body.split('\n');
+	let inFence = false;
+	return lines
+		.map((line) => {
+			if (/^\s*(```|~~~)/.test(line)) {
+				inFence = !inFence;
+				return line;
+			}
+			if (inFence) return line;
+			return line
+				.replace(/\]\((\/(?:[a-z0-9-]+\/)*)(#[^)\s]*)?\)/g, (_, path, anchor = '') => {
+					const rel =
+						DOCS_BASE && (path === `${DOCS_BASE}/` || path.startsWith(`${DOCS_BASE}/`))
+							? path.slice(DOCS_BASE.length) || '/'
+							: path;
+					return `](${DOCS_ORIGIN}${twinPathOf(rel)}${anchor})`;
+				})
+				// Other root-relative links (files such as /openapi.json or signing vectors) become absolute too.
+				.replace(/\]\((\/[^)\s]*)\)/g, (whole, url) => {
+					if (url.startsWith('//')) return whole;
+					if (url.startsWith('/chrome/')) return `](${API_ORIGIN}${url})`;
+					if (DOCS_BASE && (url === DOCS_BASE || url.startsWith(`${DOCS_BASE}/`))) return `](${API_ORIGIN}${url})`;
+					return `](${DOCS_ORIGIN}${url})`;
+				});
+		})
+		.join('\n');
 }
 
 /**
@@ -121,7 +146,11 @@ function htmlToMarkdown(html) {
 		.replace(/<\/(p|div|section|ul|ol|li|table|tr|blockquote|figure|dl|dd|dt)>/g, '\n')
 		.replace(/<(p|div|section|ul|ol|table|tr|blockquote|figure|dl)\b[^>]*>/g, '\n')
 		.replace(/<br\s*\/?>/g, '\n')
-		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => `[${text.replace(/<[^>]+>/g, '').trim()}](${href})`)
+		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => {
+			const label = text.replace(/<[^>]+>/g, '').trim();
+			const resolved = href.startsWith('/') && !href.startsWith('//') ? `${API_ORIGIN}${href}` : href;
+			return `[${label}](${resolved})`;
+		})
 		.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/g, '**$2**')
 		.replace(/<(em|i)\b[^>]*>([\s\S]*?)<\/\1>/g, '_$2_')
 		.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/g, '`$1`')
@@ -148,13 +177,13 @@ for (const page of EXPLAINERS) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// llms.txt (llmstxt.org v2.1: relative links + Base URL line)
+// llms.txt (llmstxt.org v2.1: absolute HTTP(S) Markdown twin links + Base URL line)
 // ---------------------------------------------------------------------------------------------
 
-const rel = (path) => twinPathOf(path).replace(/^\//, '');
+const absDocUrl = (relPath) => `${DOCS_ORIGIN}/${relPath.replace(/^\//, '')}`;
 const line = (page) => {
 	const description = pageMeta.get(page.path)?.description ?? '';
-	return `- [${pageMeta.get(page.path)?.title ?? page.label}](${rel(page.path)})${description ? `: ${description}` : ''}`;
+	return `- [${pageMeta.get(page.path)?.title ?? page.label}](${DOCS_ORIGIN}${twinPathOf(page.path)})${description ? `: ${description}` : ''}`;
 };
 
 const SECTION_BLURBS = {
@@ -200,7 +229,7 @@ const rootLines = [
 	'',
 	'## Sections',
 	...SECTIONS.filter((s) => s !== 'start' && bySection.get(s).length).map(
-		(s) => `- [${SECTION_BLURBS[s][0]}](${s}/llms.txt): ${SECTION_BLURBS[s][1]}`,
+		(s) => `- [${SECTION_BLURBS[s][0]}](${absDocUrl(`${s}/llms.txt`)}): ${SECTION_BLURBS[s][1]}`,
 	),
 	'',
 ];
@@ -226,7 +255,7 @@ for (const section of SECTIONS) {
 		body.push(line(page));
 	}
 	if (schemaPages.length) {
-		body.push(`- [Wire schemas index](api/schemas/llms.txt): All ${schemaPages.length} JSON Schema wire types (\`api/schemas/*.md\`).`);
+		body.push(`- [Wire schemas index](${absDocUrl('api/schemas/llms.txt')}): All ${schemaPages.length} JSON Schema wire types (\`api/schemas/*.md\`).`);
 		const buckets = [
 			['a-m', 'A–M', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() < 'n')],
 			['n-z', 'N–Z', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() >= 'n')],
@@ -244,7 +273,7 @@ for (const section of SECTIONS) {
 		];
 		for (const [slug, rangeLabel, items] of buckets) {
 			if (!items.length) continue;
-			schemaIndex.push(`- [Wire schemas ${rangeLabel}](api/schemas/${slug}/llms.txt): ${items.length} JSON Schema wire types.`);
+			schemaIndex.push(`- [Wire schemas ${rangeLabel}](${absDocUrl(`api/schemas/${slug}/llms.txt`)}): ${items.length} JSON Schema wire types.`);
 			const bucketBody = [
 				`# hg docs — API wire schemas (${rangeLabel})`,
 				'',

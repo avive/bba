@@ -77,11 +77,17 @@ for (const pagePath of navPaths) {
 	if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${pagePath}: HTML missing og:site_name="Hyperground"`);
 	if (!html.includes('property="og:locale" content="en_US"')) fail(`${pagePath}: HTML missing og:locale="en_US"`);
 
-	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar.
-	const sidebar = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar,
+	//    and <main> precedes the full sidebar in DOM order so content starts early for raw-HTML readers.
+	const sidebarMatch = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html);
+	const sidebar = sidebarMatch?.[1] ?? '';
 	const links = new Set([...sidebar.matchAll(/<a[^>]*\shref="([^"]+)"/g)].map((m) => m[1]));
 	const missing = navPaths.filter((p) => !links.has(withBase(p)));
 	if (missing.length) fail(`${pagePath}: sidebar missing ${missing.length} link(s), e.g. ${missing.slice(0, 3).join(', ')}`);
+	const mainIdx = html.search(/<main\b/);
+	if (sidebarMatch && (mainIdx === -1 || mainIdx > sidebarMatch.index)) {
+		fail(`${pagePath}: <main> must appear before the sidebar <nav aria-label="Main"> in DOM order`);
+	}
 }
 
 // 4. Internal links and anchors resolve (HTML and twins).
@@ -122,26 +128,29 @@ for (const pagePath of navPaths) {
 		if (!resolves(href, pagePath)) fail(`${pagePath}: broken internal link in HTML: ${href}`);
 	}
 	const twin = readIf(join(DIST_DIR, twinPathOf(pagePath))) ?? '';
-	for (const [, href] of twin.matchAll(/\]\((\/[^)\s]*)\)/g)) {
-		if (!resolves(href, pagePath)) fail(`${pagePath}: broken internal link in twin: ${href}`);
+	const twinNoFences = twin.replace(/```[\s\S]*?```/g, '');
+	for (const [, href] of twinNoFences.matchAll(/\]\((\/[^)\s]*)\)/g)) {
+		fail(`${pagePath}: root-relative link in twin (must be absolute HTTP(S)): ${href}`);
 	}
 	for (const [, href] of twin.matchAll(new RegExp(`\\]\\((${DOCS_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^)\\s]*)\\)`, 'g'))) {
 		if (!resolves(href.slice(DOCS_ORIGIN.length), pagePath)) fail(`${pagePath}: broken absolute docs link in twin: ${href}`);
 	}
 }
 
-// 5. llms.txt budgets and link integrity.
+// 5. llms.txt budgets and link integrity (all links must be absolute HTTP(S) URLs).
 for (const file of [...distFiles].filter((f) => f.endsWith('llms.txt'))) {
 	const text = readFileSync(join(DIST_DIR, file), 'utf8');
 	if (text.length > MAX_LLMS_CHARS) fail(`${file}: ${text.length} chars (max ${MAX_LLMS_CHARS})`);
 	if (file === '/llms.txt' && text.length > ROOT_LLMS_TARGET) warnings.push(`/llms.txt: ${text.length} chars (target ≤ ${ROOT_LLMS_TARGET})`);
-	const base = file.replace(/llms\.txt$/, '');
 	for (const [, href] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
-		const abs = href.startsWith('http') ? href.replace(DOCS_ORIGIN, '') : `/${href}`;
-		if (href.startsWith('http') && !href.startsWith(DOCS_ORIGIN)) continue;
+		if (!/^https?:\/\//.test(href)) {
+			fail(`${file}: non-absolute link ${href} (must be absolute HTTP(S) URL)`);
+			continue;
+		}
+		if (!href.startsWith(DOCS_ORIGIN)) continue;
+		const abs = href.slice(DOCS_ORIGIN.length);
 		if (!distFiles.has(abs)) fail(`${file}: broken link ${href}`);
 	}
-	void base;
 }
 
 // 6. CSP completeness: every inline <script>/<style> has its hash in that page's policy.
