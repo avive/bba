@@ -22,7 +22,7 @@ export const TERMS_TEXT: LegalText = {
       ],
     },
     {
-      id: "changes",
+      id: "changes-to-hg",
       heading: "Changes to hg",
       paragraphs: [
         "hg keeps changing. Features can change, and things can break." +

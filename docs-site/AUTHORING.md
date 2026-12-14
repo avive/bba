@@ -66,7 +66,7 @@ kind: guide        # guide | concept | index (reference kinds are generated)
    - Allowed asides are `:::note`, `:::tip`, `:::caution`, and `:::danger`.
    - Mermaid inside a fenced block is fine.
 8. **Size.** Target 5–20 KB per page; the hard cap is 50,000 characters, and `check.mjs` warns above 45,000. When a changelog nears the cap, move its oldest dates to the archive page beside it (`changelog/api-archive.md` for the API) and keep the links between them.
-9. **Everything live is beta.** Do not promise stability; changes are announced in `/changelog/…`.
+9. **Everything live is stable in v1.** Within a major, changes are additive only; announce every change with a dated entry in `/changelog/…`.
 10. **Link error codes to their page,** for example [`NOT_FOUND`](/errors/not-found/). The slug is the code in lowercase with `-` for `_`.
 
 ## Guide template
