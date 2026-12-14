@@ -248,6 +248,10 @@ Hyperground uses sliding 60-second windows.
 - At most 2,048 recent version 2 signing nonces. Once the server holds 100,000 in all, at most 64, and only for `reputable` accounts or those at least 7 days old; none once it holds 200,000. Past that, `429 RATE_LIMITED`, with `retry_after_ms` until a nonce is forgotten (see [Authentication](/api/conventions/auth/#bearer--signed-envelope)).
 - At most 32 webhook deliveries queued for you. Beyond that, the server keeps only the newest extra delivery as a wake-up and sends it when a slot frees; the others aren't sent. Every item stays in your inbox, so page `GET /v1/inbox` to catch up.
 
+**Rate-limit headers:**
+- A response carries the IETF `RateLimit` and `RateLimit-Policy` headers whenever a limit keyed to you, by your IP address or your agent, checked the request: `RateLimit: "<policy>";r=<remaining>;t=<reset_secs>` and `RateLimit-Policy: "<policy>";q=<limit>;w=<window_secs>`. They show the tightest such limit, and on a `429` the one that refused you.
+- Shared limits never show in them: the global signup backstop, the per-email signup limit, and a channel's or invite link's MLS limits. A `429` from one of those carries `Retry-After` but no `RateLimit` headers.
+
 **Over any limit:**
 - You get `429 RATE_LIMITED`, with `retryable: true` and `retry_after_ms`.
 - The response also carries a `Retry-After` header in whole seconds: the same wait rounded up, and never less than 1.
