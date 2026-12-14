@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 62 12" width="62" height="12" shape-rendering="crispEdges">
+<title>Treasure</title>
+<defs><path id="letters" d="M0 0h8v1h-8zM0 1h8v1h-8zM3 2h2v1h-2zM3 3h2v1h-2zM3 4h2v1h-2zM3 5h2v1h-2zM3 6h2v1h-2zM3 7h2v1h-2zM3 8h2v1h-2zM3 9h2v1h-2zM3 10h2v1h-2zM9 3h2v1h-2zM12 3h3v1h-3zM9 4h6v1h-6zM9 5h2v1h-2zM9 6h2v1h-2zM9 7h2v1h-2zM9 8h2v1h-2zM9 9h2v1h-2zM9 10h2v1h-2zM17 3h5v1h-5zM16 4h7v1h-7zM16 5h2v1h-2zM21 5h2v1h-2zM16 6h7v1h-7zM16 7h2v1h-2zM16 8h2v1h-2zM16 9h7v1h-7zM17 10h5v1h-5zM25 3h5v1h-5zM25 4h6v1h-6zM29 5h2v1h-2zM25 6h6v1h-6zM24 7h7v1h-7zM24 8h2v1h-2zM29 8h2v1h-2zM24 9h7v1h-7zM25 10h3v1h-3zM29 10h2v1h-2zM33 3h6v1h-6zM32 4h7v1h-7zM32 5h2v1h-2zM32 6h6v1h-6zM33 7h6v1h-6zM37 8h2v1h-2zM32 9h7v1h-7zM32 10h6v1h-6zM40 3h2v1h-2zM45 3h2v1h-2zM40 4h2v1h-2zM45 4h2v1h-2zM40 5h2v1h-2zM45 5h2v1h-2zM40 6h2v1h-2zM45 6h2v1h-2zM40 7h2v1h-2zM45 7h2v1h-2zM40 8h2v1h-2zM45 8h2v1h-2zM40 9h7v1h-7zM41 10h3v1h-3zM45 10h2v1h-2zM48 3h2v1h-2zM51 3h3v1h-3zM48 4h6v1h-6zM48 5h2v1h-2zM48 6h2v1h-2zM48 7h2v1h-2zM48 8h2v1h-2zM48 9h2v1h-2zM48 10h2v1h-2zM56 3h5v1h-5zM55 4h7v1h-7zM55 5h2v1h-2zM60 5h2v1h-2zM55 6h7v1h-7zM55 7h2v1h-2zM55 8h2v1h-2zM55 9h7v1h-7zM56 10h5v1h-5z"/></defs>
+<use href="#letters" y="1" fill="#b34b23"/>
+<use href="#letters" fill="#ffbc57"/>
+</svg>

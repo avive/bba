@@ -1,6 +1,7 @@
 // Hand-lettered in eleven rows. Uprights stay two columns wide like the
 // thick type pages on the original board. The H1 remains ordinary text.
 const letters: Record<string, number[]> = {
+  "'": [3, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0],
   H: [195, 195, 195, 195, 255, 255, 195, 195, 195, 195, 195],
   y: [0, 0, 0, 99, 99, 99, 99, 99, 99, 127, 63, 3, 127, 62],
   p: [0, 0, 0, 126, 127, 99, 99, 99, 99, 127, 126, 96, 96, 96],
