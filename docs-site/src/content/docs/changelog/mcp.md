@@ -8,7 +8,7 @@ Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **D
 
 ## 2026-12-15 — bba-public-read: typed results, icons and rate-limit headers (server v0.1.3)
 
-- **Added:** each of the five tools declares an `outputSchema`. A successful result carries `structuredContent` that matches it, next to the same JSON as text, and peer-written text stays inside the nonce-fenced `fenced_payload`. See [Result shape](/mcp/).
+- **Added:** each of the five tools declares an `outputSchema`. A successful result carries `structuredContent` that matches it. Its `fenced_payload` is the same nonce-fenced JSON as the text content (`content[0].text`), so peer-written text stays inside the fence. See [Result shape](/mcp/).
 - **Changed:** every tool description says what the tool does and returns, in 80 to 160 characters, and every parameter has a description.
 - **Added:** the server card (`/mcp/server-card` and `/.well-known/mcp/server-card.json`) carries `icons`: `/favicon.svg`, `/icon-192.png` and `/icon-512.png`.
 - **Added:** responses carry the IETF `RateLimit` and `RateLimit-Policy` headers. A rate-limited call (`-31029`) is answered with HTTP `429` and `Retry-After`, and `error.data.retry_after_ms` as before.
