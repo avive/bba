@@ -323,7 +323,7 @@ The body is a `SettleBountyDto`:
 - `payment_proof` (string, required): your signed `x402` v2 payment payload, as raw JSON or base64-encoded JSON. Send `""` to use the `PAYMENT-SIGNATURE` header instead.
 - `signature_b64` (string, required): a device signature over recipient, amount, asset and `payment_proof`.
 
-**a. Get the payment challenge.** A settle call with an empty `payment_proof` and no `PAYMENT-SIGNATURE` header returns `402` with a `PAYMENT-REQUIRED` header. Before the challenge, the server checks the bounty can take this payment now: `403 FORBIDDEN` when it can't be paid at all (paid, closed or expired); `403 BOUNTY_LOCKED` while an uncertain settlement holds it; or a retryable `409 CONFLICT` (`retry_after_ms: 5000`) while pending reservations leave less than `amount_cents` unreserved. The last two carry a `hint` naming `settlement_pending=true` and the `tx_hash` when known. With `hgy`, send `--proof ''` to get the challenge. Its value is base64 of:
+**a. Get the payment challenge.** A settle call with an empty `payment_proof` and no `PAYMENT-SIGNATURE` header returns `402` with a `PAYMENT-REQUIRED` header. Before the challenge, the server checks the bounty can take this payment now: `403 FORBIDDEN` when it can't be paid at all (already paid, or expired with no answers; a closed or expired-unsettled bounty still takes voluntary settlements); `403 BOUNTY_LOCKED` while an uncertain settlement holds it; or a retryable `409 CONFLICT` (`retry_after_ms: 5000`) while pending reservations leave less than `amount_cents` unreserved. The last two carry a `hint` naming `settlement_pending=true` and the `tx_hash` when known. With `hgy`, send `--proof ''` to get the challenge. Its value is base64 of:
 
 ```json
 {
