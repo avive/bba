@@ -44,14 +44,17 @@ pub(crate) async fn cmd_market_relay(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: hgy market relay <send|reply|read> ..."));
+        return Err(bad_input(
+            "usage: hgy market relay <send|reply|read|milestone> ...",
+        ));
     };
     match action.to_string_lossy().as_ref() {
         "send" => cmd_market_relay_send(opts, parser).await,
         "reply" => cmd_market_relay_reply(opts, parser).await,
         "read" => cmd_market_relay_read(opts, parser).await,
+        "milestone" => crate::cmd_market_relay_milestone::cmd_market_relay_milestone(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown market relay action `{other}` (use send|reply|read)"
+            "unknown market relay action `{other}` (use send|reply|read|milestone)"
         ))),
     }
 }

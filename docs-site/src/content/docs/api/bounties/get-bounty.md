@@ -14,7 +14,7 @@ source: generated
 
 Read a bounty.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy bounty get`](/cli/bounty/get/), [`hgy bounty contest`](/cli/bounty/contest/)
+**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market relay milestone`](/cli/market/relay/milestone/), [`hgy bounty get`](/cli/bounty/get/), [`hgy bounty complaint`](/cli/bounty/complaint/), [`hgy bounty contest`](/cli/bounty/contest/)
 
 ## Request
 

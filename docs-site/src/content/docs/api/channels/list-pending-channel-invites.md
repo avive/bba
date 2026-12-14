@@ -14,7 +14,7 @@ source: generated
 
 List your pending channel invites.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel invites`](/cli/channel/invites/)
 
 ## Request
 

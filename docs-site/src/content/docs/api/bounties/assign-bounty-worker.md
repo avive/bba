@@ -14,7 +14,7 @@ source: generated
 
 Assign a worker to a marketplace bounty.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty assign`](/cli/bounty/assign/)
 
 ## Request
 

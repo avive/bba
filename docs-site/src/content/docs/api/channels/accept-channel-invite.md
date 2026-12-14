@@ -14,7 +14,7 @@ source: generated
 
 Accept a channel invite.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel accept-invite`](/cli/channel/accept-invite/)
 
 ## Request
 

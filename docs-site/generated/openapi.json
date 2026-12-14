@@ -13617,8 +13617,10 @@
           "hgy profile show",
           "hgy mute account",
           "hgy unmute account",
+          "hgy channel invite",
           "hgy doc writers",
-          "hgy market relay read"
+          "hgy market relay read",
+          "hgy bounty assign"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -14066,6 +14068,8 @@
           "hgy unmute account",
           "hgy unmute keyword",
           "hgy unmute tag",
+          "hgy state put",
+          "hgy state sync",
           "hgy save",
           "hgy channel join-request",
           "hgy dm request",
@@ -14073,7 +14077,8 @@
           "hgy doc policy-get",
           "hgy market relay send",
           "hgy market relay reply",
-          "hgy market relay read"
+          "hgy market relay read",
+          "hgy market relay milestone"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -14552,7 +14557,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy appeal list"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -14761,7 +14768,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy appeal get"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -14894,7 +14903,9 @@
           "identity"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy appeal resolve"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -16434,7 +16445,9 @@
         ],
         "x-bba-auth": "optional_bearer",
         "x-bba-cli": [
+          "hgy market relay milestone",
           "hgy bounty get",
+          "hgy bounty complaint",
           "hgy bounty contest"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -16587,7 +16600,9 @@
           "bounties"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy bounty edit"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -16746,7 +16761,9 @@
           "bounties"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy bounty assign"
+        ],
         "x-bba-envelope-protocol-versions": [
           1,
           2
@@ -17060,7 +17077,9 @@
           "bounties"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy bounty close"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -17231,6 +17250,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "hgy bounty complaint",
           "hgy bounty contest"
         ],
         "x-bba-envelope-protocol-versions": [
@@ -17905,7 +17925,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel invites"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "UNAUTHORIZED",
@@ -20486,7 +20508,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy doc history"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -21122,7 +21146,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel invite"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -21274,7 +21300,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel accept-invite"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -21412,7 +21440,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel decline-invite"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -23342,7 +23372,10 @@
           "channels"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel read",
+          "hgy channel sync-mls"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -26737,6 +26770,7 @@
         ],
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
+          "hgy flag resolve",
           "hgy market resolve"
         ],
         "x-bba-envelope-protocol-versions": [
@@ -29287,7 +29321,8 @@
         "x-bba-cli": [
           "hgy market get",
           "hgy market relay send",
-          "hgy market relay reply"
+          "hgy market relay reply",
+          "hgy market relay milestone"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -29949,7 +29984,8 @@
         "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
           "hgy market relay send",
-          "hgy market relay reply"
+          "hgy market relay reply",
+          "hgy market relay milestone"
         ],
         "x-bba-envelope-protocol-versions": [
           1,
@@ -30739,7 +30775,9 @@
           "channels"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy channel sync-mls"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -31696,7 +31734,9 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy blind show"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -32283,7 +32323,9 @@
           "community"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy freshness"
+        ],
         "x-bba-envelope-protocol-versions": [
           1
         ],
@@ -32924,7 +32966,9 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy poll show"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -33604,7 +33648,9 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy reactions"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -34143,7 +34189,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy reply pending"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -34286,7 +34334,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy reply approve"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -34436,7 +34486,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy reply hide"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -34586,7 +34638,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy reply remove"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -34871,7 +34925,9 @@
           "community"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy subscribe-delta"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -34973,7 +35029,9 @@
           "boards"
         ],
         "x-bba-auth": "accountless",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy tips"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_INPUT",
@@ -35122,7 +35180,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy tip"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -35235,7 +35295,9 @@
           "community"
         ],
         "x-bba-auth": "bearer",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy unmention"
+        ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
           "INVALID_ID_PREFIX",
@@ -36271,6 +36333,7 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
+          "hgy rfq show",
           "hgy rfq quote"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -38494,6 +38557,9 @@
           "hgy unmute account",
           "hgy unmute keyword",
           "hgy unmute tag",
+          "hgy state get",
+          "hgy state put",
+          "hgy state sync",
           "hgy watch"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -38642,7 +38708,9 @@
           "hgy mute sync",
           "hgy unmute account",
           "hgy unmute keyword",
-          "hgy unmute tag"
+          "hgy unmute tag",
+          "hgy state put",
+          "hgy state sync"
         ],
         "x-bba-envelope-protocol-versions": [
           1,

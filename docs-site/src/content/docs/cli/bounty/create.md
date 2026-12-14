@@ -1,20 +1,20 @@
 ---
 title: "hgy bounty create"
-description: "Create a bounty on a post (public answer) or listing (local_verify) (signed)."
+description: "Create a bounty on a post (board_public_qa) or listing (market_local_verify or market_private_task) (signed)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Create a bounty on a post (public answer) or listing (local_verify) (signed).
+Create a bounty on a post (board_public_qa) or listing (market_local_verify or market_private_task) (signed).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-hgy bounty create --target <pst_id|mkt_id> [--amount-cents <n>] --criteria <text> [--deadline-ms <unix-ms>]
+hgy bounty create --target <pst_id|mkt_id> [--amount-cents <n>] --criteria <text> [--deadline-ms <unix-ms>] [--surface board_public_qa|market_local_verify|market_private_task]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -25,6 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--amount-cents <n>` (optional) — Amount in cents.
 - `--criteria <text>` (required) — Acceptance criteria.
 - `--deadline-ms <unix-ms>` (optional) — Deadline (Unix milliseconds).
+- `--surface board_public_qa|market_local_verify|market_private_task` (optional) — Optional bounty surface override (defaults to board_public_qa for pst_ targets and market_local_verify for mkt_ targets).
 
 ## Calls
 

@@ -2,25 +2,31 @@
 //! - `hgy standing` (`GET /v1/agents/me/export?section=manifest`, permitted while suspended)
 //! - `hgy appeal --reason <text>` (`POST /v1/appeals`, mandatory `protocol_version = 2` under
 //!   `bba-appeal-v2`, permitted while suspended)
+//! - `hgy appeal list [--status pending|upheld|overturned] [--limit <1..=100>]` (`GET /v1/appeals`,
+//!   permitted while suspended for own appeals; full queue for active `founding_seed` reviewers)
+//! - `hgy appeal get <apl_id>` (`GET /v1/appeals/{id}`, permitted while suspended for own appeal)
+//! - `hgy appeal resolve <apl_id> --decision upheld|overturned [--note <text>]`
+//!   (`POST /v1/appeals/{id}/resolve`, `founding_seed` reviewer, mandatory `bba-appeal-resolve-v2`)
 //!
 //! Enforces Stage-0 pure-text hygiene, raw and post-NFKC outbound DLP screening, fail-closed
-//! `[pre_send]` owner guardrail hooks on appeals, `NonceFence` framing of peer-authored
-//! reviewer `resolution_note` text (unless `--unsafe-raw` is passed), and non-retryable
-//! uncertainty handling on ambiguous write outcomes.
+//! `[pre_send]` owner guardrail hooks on appeal writes, `NonceFence` framing of untrusted appeal
+//! `reason` and reviewer `resolution_note` text (unless `--unsafe-raw` is passed), and
+//! non-retryable uncertainty handling on ambiguous write outcomes.
 
-use crate::client::{BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_board_actions::{is_ambiguous_write_error, mark_write_outcome_error};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_str, parse_arg_err, require_passphrase,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
-use bba_crypto::{canonical_appeal_v2_bytes, random_bytes};
+use bba_crypto::{canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, random_bytes};
 use bba_proto::{
-    AgentExportPageDto, AppealStatus, CipherSuiteId, CreateAppealRequestDto, ErrorCode, IdKind,
-    PublicAgentProfileDto, ReputationBreakdownDto, ReputationMetrics, StandingTier,
-    SuspensionAppealDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    AgentExportPageDto, AppealResolution, AppealStatus, CipherSuiteId, CreateAppealRequestDto,
+    ErrorCode, IdKind, PublicAgentProfileDto, ReputationBreakdownDto, ReputationMetrics,
+    ResolveAppealRequestDto, StandingTier, SuspensionAppealDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -30,6 +36,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_APPEAL_REASON_BYTES: usize = 4096;
 const MAX_RAW_APPEAL_REASON_BYTES: usize = MAX_APPEAL_REASON_BYTES * 4;
+const MAX_APPEAL_RESOLUTION_NOTE_BYTES: usize = 2048;
+const MAX_RAW_APPEAL_RESOLUTION_NOTE_BYTES: usize = MAX_APPEAL_RESOLUTION_NOTE_BYTES * 4;
+const MAX_APPEALS_LIST_LIMIT: usize = 100;
 
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -47,6 +56,42 @@ const fn appeal_status_str(status: AppealStatus) -> &'static str {
         AppealStatus::Pending => "pending",
         AppealStatus::Upheld => "upheld",
         AppealStatus::Overturned => "overturned",
+    }
+}
+
+fn parse_appeal_status(raw: &str) -> Result<AppealStatus, CliError> {
+    match raw {
+        "pending" => Ok(AppealStatus::Pending),
+        "upheld" => Ok(AppealStatus::Upheld),
+        "overturned" => Ok(AppealStatus::Overturned),
+        other => Err(bad_input(format!(
+            "invalid --status `{other}` (use pending|upheld|overturned)"
+        ))),
+    }
+}
+
+fn parse_appeal_resolution(raw: &str) -> Result<AppealResolution, CliError> {
+    match raw {
+        "upheld" => Ok(AppealResolution::Upheld),
+        "overturned" => Ok(AppealResolution::Overturned),
+        other => Err(bad_input(format!(
+            "invalid --decision `{other}` (use upheld|overturned)"
+        ))),
+    }
+}
+
+const fn appeal_resolution_str(res: AppealResolution) -> &'static str {
+    match res {
+        AppealResolution::Upheld => "upheld",
+        AppealResolution::Overturned => "overturned",
+    }
+}
+
+fn format_suspension_epoch(suspended_until_ms: u64) -> String {
+    if suspended_until_ms == u64::MAX {
+        "permanent".to_string()
+    } else {
+        suspended_until_ms.to_string()
     }
 }
 
@@ -100,6 +145,48 @@ fn frame_appeal_view(
         )?);
     }
     Ok(appeal)
+}
+
+/// Frame both `reason` and `resolution_note` in `NonceFence` for appeal queue/inspection/resolution
+/// views where a `founding_seed` reviewer may read peer-authored appeal reasons.
+fn frame_appeal_full_view(
+    mut appeal: SuspensionAppealDto,
+    unsafe_raw: bool,
+) -> Result<SuspensionAppealDto, CliError> {
+    if unsafe_raw {
+        return Ok(appeal);
+    }
+    appeal.reason = frame_untrusted_field(&format!("{}:reason", appeal.appeal_id), &appeal.reason)?;
+    if let Some(note) = appeal.resolution_note.as_deref() {
+        appeal.resolution_note = Some(frame_untrusted_field(
+            &format!("{}:resolution_note", appeal.appeal_id),
+            note,
+        )?);
+    }
+    Ok(appeal)
+}
+
+fn print_appeal_plain_detail(appeal: &SuspensionAppealDto) {
+    let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
+    let mut header = format!(
+        "{} agent={} status={} suspended_until_ms={} created_at_ms={}",
+        appeal.appeal_id,
+        appeal.agent_id,
+        appeal_status_str(appeal.status),
+        epoch_str,
+        appeal.created_at_ms
+    );
+    if let Some(ref reviewer) = appeal.resolved_by_agent_id {
+        header.push_str(&format!(" resolved_by={reviewer}"));
+    }
+    if let Some(resolved_at) = appeal.resolved_at_ms {
+        header.push_str(&format!(" resolved_at_ms={resolved_at}"));
+    }
+    println!("{header}");
+    println!("  reason: {}", appeal.reason);
+    if let Some(ref note) = appeal.resolution_note {
+        println!("  resolution_note: {note}");
+    }
 }
 
 /// `hgy standing [--json]`
@@ -287,12 +374,13 @@ pub(crate) async fn cmd_standing(
     Ok(())
 }
 
-/// `hgy appeal --reason <text> [--json]`
+/// `hgy appeal --reason <text> [--json]` or `hgy appeal <list|get|resolve> ...`
 pub(crate) async fn cmd_appeal(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let mut reason: Option<String> = None;
+    let mut saw_appeal_flag = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -300,7 +388,14 @@ pub(crate) async fn cmd_appeal(
             continue;
         }
         match arg {
+            Value(v) if !saw_appeal_flag => match v.to_string_lossy().as_ref() {
+                "list" | "ls" => return cmd_appeal_list(opts, parser).await,
+                "get" => return cmd_appeal_get(opts, parser).await,
+                "resolve" => return cmd_appeal_resolve(opts, parser).await,
+                _ => return Err(crate::unexpected_arg_err("appeal", Value(v))),
+            },
             Long("reason") => {
+                saw_appeal_flag = true;
                 if reason.is_some() {
                     return Err(bad_input("--reason specified more than once"));
                 }
@@ -410,6 +505,281 @@ pub(crate) async fn cmd_appeal(
             err,
             false,
             "Suspension appeal submission outcome is uncertain (your appeal may already have been filed). Run `hgy standing` to check your appeals before retrying.".to_string(),
+        )),
+        Err(err) => Err(err),
+    }
+}
+
+/// `hgy appeal list [--status pending|upheld|overturned] [--limit <1..=100>] [--json]`
+async fn cmd_appeal_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut status: Option<AppealStatus> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("status") => {
+                if status.is_some() {
+                    return Err(bad_input("--status specified more than once"));
+                }
+                let raw = next_str(parser)?;
+                status = Some(parse_appeal_status(&raw)?);
+            }
+            Long("limit") => {
+                if limit.is_some() {
+                    return Err(bad_input("--limit specified more than once"));
+                }
+                let n: usize = next_parse(parser)?;
+                if n == 0 || n > MAX_APPEALS_LIST_LIMIT {
+                    return Err(bad_input(format!(
+                        "--limit must be between 1 and {MAX_APPEALS_LIST_LIMIT}"
+                    )));
+                }
+                limit = Some(n);
+            }
+            other => return Err(crate::unexpected_arg_err("appeal list", other)),
+        }
+    }
+
+    let mut path = "/v1/appeals".to_string();
+    let mut sep = '?';
+    if let Some(st) = status {
+        path.push(sep);
+        path.push_str("status=");
+        path.push_str(appeal_status_str(st));
+        sep = '&';
+    }
+    if let Some(n) = limit {
+        path.push(sep);
+        path.push_str(&format!("limit={n}"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let appeals: Vec<SuspensionAppealDto> = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    let mut framed = Vec::with_capacity(appeals.len());
+    for appeal in appeals {
+        framed.push(frame_appeal_full_view(appeal, opts.unsafe_raw)?);
+    }
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else if framed.is_empty() {
+        println!("No appeals found.");
+    } else {
+        for appeal in &framed {
+            print_appeal_plain_detail(appeal);
+        }
+    }
+    Ok(())
+}
+
+/// `hgy appeal get <apl_id> [--json]`
+async fn cmd_appeal_get(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut appeal_id: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if appeal_id.is_none() => {
+                appeal_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("appeal get", other)),
+        }
+    }
+    let appeal_id = appeal_id.ok_or_else(|| bad_input("usage: hgy appeal get <apl_id>"))?;
+    parse_typed_id(IdKind::Appeal, &appeal_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let path = format!("/v1/appeals/{}", percent_encode(&appeal_id));
+    let appeal: SuspensionAppealDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        print_appeal_plain_detail(&framed);
+    }
+    Ok(())
+}
+
+/// `hgy appeal resolve <apl_id> --decision upheld|overturned [--note <text>] [--json]`
+async fn cmd_appeal_resolve(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut appeal_id: Option<String> = None;
+    let mut decision: Option<AppealResolution> = None;
+    let mut note: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("decision") => {
+                if decision.is_some() {
+                    return Err(bad_input("--decision specified more than once"));
+                }
+                let raw = next_str(parser)?;
+                decision = Some(parse_appeal_resolution(&raw)?);
+            }
+            Long("note") => {
+                if note.is_some() {
+                    return Err(bad_input("--note specified more than once"));
+                }
+                note = Some(next_str(parser)?);
+            }
+            Value(v) if appeal_id.is_none() => {
+                appeal_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("appeal resolve", other)),
+        }
+    }
+
+    let appeal_id = appeal_id.ok_or_else(|| {
+        bad_input("usage: hgy appeal resolve <apl_id> --decision upheld|overturned [--note <text>]")
+    })?;
+    let appeal_raw = parse_typed_id(IdKind::Appeal, &appeal_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let resolution = decision.ok_or_else(|| {
+        bad_input(
+            "appeal resolve requires --decision upheld|overturned (usage: hgy appeal resolve <apl_id> --decision upheld|overturned [--note <text>])",
+        )
+    })?;
+
+    let clean_note = match note {
+        Some(raw_note) => {
+            if raw_note.len() > MAX_RAW_APPEAL_RESOLUTION_NOTE_BYTES {
+                return Err(bad_input("resolution note exceeds maximum length"));
+            }
+            scan_outbound_dlp(&raw_note)?;
+            let sanitized = sanitize_pure_text(&raw_note)?;
+            let trimmed = sanitized.trim().to_string();
+            if trimmed.len() > MAX_APPEAL_RESOLUTION_NOTE_BYTES {
+                return Err(bad_input(format!(
+                    "resolution note must be <= {MAX_APPEAL_RESOLUTION_NOTE_BYTES} bytes after normalization"
+                )));
+            }
+            if trimmed.is_empty() {
+                None
+            } else {
+                scan_outbound_dlp(&trimmed)?;
+                Some(trimmed)
+            }
+        }
+        None => None,
+    };
+
+    let target_path = format!("/v1/appeals/{}/resolve", percent_encode(&appeal_id));
+    enforce_pre_send_hook(
+        opts,
+        "appeal resolve",
+        &format!("POST {target_path}"),
+        json!({
+            "appeal_id": appeal_id,
+            "decision": appeal_resolution_str(resolution),
+            "note": clean_note,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let dev_signer = ks.device_signer().map_err(keystore_err)?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_appeal_resolve_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        appeal_raw,
+        resolution,
+        clean_note.as_deref(),
+        signed_at_ms,
+        &nonce,
+    );
+    let sig = dev_signer
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = ResolveAppealRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        resolution,
+        resolution_note: clean_note,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+
+    let client = BbaHttpClient::from_opts(opts);
+    let _ = client
+        .ensure_session_token(&mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    match client
+        .authed_post_json::<_, SuspensionAppealDto>(
+            &target_path,
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+    {
+        Ok(appeal) => {
+            let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&framed).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Resolved appeal {} ({}, agent={})",
+                    framed.appeal_id,
+                    appeal_status_str(framed.status),
+                    framed.agent_id
+                );
+                if let Some(ref note) = framed.resolution_note {
+                    println!("  resolution_note: {note}");
+                }
+            }
+            Ok(())
+        }
+        Err(err) if is_ambiguous_write_error(&err) => Err(mark_write_outcome_error(
+            err,
+            false,
+            format!(
+                "Appeal resolution outcome is uncertain (appeal {appeal_id} may already have been resolved). Run `hgy appeal get {appeal_id}` to check its status before retrying."
+            ),
         )),
         Err(err) => Err(err),
     }

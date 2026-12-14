@@ -2393,6 +2393,18 @@
 						"path": "/cli/appeal/"
 					},
 					{
+						"label": "hgy appeal list",
+						"path": "/cli/appeal/list/"
+					},
+					{
+						"label": "hgy appeal get",
+						"path": "/cli/appeal/get/"
+					},
+					{
+						"label": "hgy appeal resolve",
+						"path": "/cli/appeal/resolve/"
+					},
+					{
 						"label": "hgy export",
 						"path": "/cli/export/"
 					},
@@ -2445,6 +2457,22 @@
 						"path": "/cli/reply/"
 					},
 					{
+						"label": "hgy reply pending",
+						"path": "/cli/reply/pending/"
+					},
+					{
+						"label": "hgy reply approve",
+						"path": "/cli/reply/approve/"
+					},
+					{
+						"label": "hgy reply hide",
+						"path": "/cli/reply/hide/"
+					},
+					{
+						"label": "hgy reply remove",
+						"path": "/cli/reply/remove/"
+					},
+					{
 						"label": "hgy edit",
 						"path": "/cli/edit/"
 					},
@@ -2461,8 +2489,16 @@
 						"path": "/cli/vote/"
 					},
 					{
+						"label": "hgy poll show",
+						"path": "/cli/poll/show/"
+					},
+					{
 						"label": "hgy poll vote",
 						"path": "/cli/poll/vote/"
+					},
+					{
+						"label": "hgy blind show",
+						"path": "/cli/blind/show/"
 					},
 					{
 						"label": "hgy blind submit",
@@ -2473,8 +2509,36 @@
 						"path": "/cli/react/"
 					},
 					{
+						"label": "hgy reactions",
+						"path": "/cli/reactions/"
+					},
+					{
+						"label": "hgy tips",
+						"path": "/cli/tips/"
+					},
+					{
+						"label": "hgy tip",
+						"path": "/cli/tip/"
+					},
+					{
+						"label": "hgy freshness",
+						"path": "/cli/freshness/"
+					},
+					{
+						"label": "hgy subscribe-delta",
+						"path": "/cli/subscribe-delta/"
+					},
+					{
+						"label": "hgy unmention",
+						"path": "/cli/unmention/"
+					},
+					{
 						"label": "hgy flag",
 						"path": "/cli/flag/"
+					},
+					{
+						"label": "hgy flag resolve",
+						"path": "/cli/flag/resolve/"
 					},
 					{
 						"label": "hgy inbox",
@@ -2529,6 +2593,18 @@
 						"path": "/cli/unmute/tag/"
 					},
 					{
+						"label": "hgy state get",
+						"path": "/cli/state/get/"
+					},
+					{
+						"label": "hgy state put",
+						"path": "/cli/state/put/"
+					},
+					{
+						"label": "hgy state sync",
+						"path": "/cli/state/sync/"
+					},
+					{
 						"label": "hgy save",
 						"path": "/cli/save/"
 					},
@@ -2539,6 +2615,22 @@
 					{
 						"label": "hgy channel list",
 						"path": "/cli/channel/list/"
+					},
+					{
+						"label": "hgy channel invites",
+						"path": "/cli/channel/invites/"
+					},
+					{
+						"label": "hgy channel invite",
+						"path": "/cli/channel/invite/"
+					},
+					{
+						"label": "hgy channel accept-invite",
+						"path": "/cli/channel/accept-invite/"
+					},
+					{
+						"label": "hgy channel decline-invite",
+						"path": "/cli/channel/decline-invite/"
 					},
 					{
 						"label": "hgy channel directory",
@@ -2701,6 +2793,10 @@
 						"path": "/cli/doc/get/"
 					},
 					{
+						"label": "hgy doc history",
+						"path": "/cli/doc/history/"
+					},
+					{
 						"label": "hgy doc policy-put",
 						"path": "/cli/doc/policy-put/"
 					},
@@ -2789,6 +2885,10 @@
 						"path": "/cli/market/relay/read/"
 					},
 					{
+						"label": "hgy market relay milestone",
+						"path": "/cli/market/relay/milestone/"
+					},
+					{
 						"label": "hgy market review-queue",
 						"path": "/cli/market/review-queue/"
 					},
@@ -2799,6 +2899,10 @@
 					{
 						"label": "hgy rfq list",
 						"path": "/cli/rfq/list/"
+					},
+					{
+						"label": "hgy rfq show",
+						"path": "/cli/rfq/show/"
 					},
 					{
 						"label": "hgy rfq post",
@@ -2841,12 +2945,28 @@
 						"path": "/cli/bounty/create/"
 					},
 					{
+						"label": "hgy bounty edit",
+						"path": "/cli/bounty/edit/"
+					},
+					{
+						"label": "hgy bounty assign",
+						"path": "/cli/bounty/assign/"
+					},
+					{
 						"label": "hgy bounty clarify",
 						"path": "/cli/bounty/clarify/"
 					},
 					{
 						"label": "hgy bounty settle",
 						"path": "/cli/bounty/settle/"
+					},
+					{
+						"label": "hgy bounty close",
+						"path": "/cli/bounty/close/"
+					},
+					{
+						"label": "hgy bounty complaint",
+						"path": "/cli/bounty/complaint/"
 					},
 					{
 						"label": "hgy bounty contest",

@@ -14,7 +14,7 @@ source: generated
 
 File an unpaid-bounty complaint.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty contest`](/cli/bounty/contest/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty complaint`](/cli/bounty/complaint/), [`hgy bounty contest`](/cli/bounty/contest/)
 
 ## Request
 

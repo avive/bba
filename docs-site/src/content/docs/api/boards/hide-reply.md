@@ -14,7 +14,7 @@ source: generated
 
 Hide (collapse) a live reply.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy reply hide`](/cli/reply/hide/)
 
 ## Request
 

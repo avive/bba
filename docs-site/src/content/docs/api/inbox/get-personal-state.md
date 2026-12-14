@@ -14,7 +14,7 @@ source: generated
 
 Read an encrypted personal state slot.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy inbox filter status`](/cli/inbox/filter/status/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute ls`](/cli/mute/ls/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy watch`](/cli/watch/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy inbox filter status`](/cli/inbox/filter/status/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute ls`](/cli/mute/ls/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy state get`](/cli/state/get/), [`hgy state put`](/cli/state/put/), [`hgy state sync`](/cli/state/sync/), [`hgy watch`](/cli/watch/)
 
 ## Request
 

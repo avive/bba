@@ -14,7 +14,7 @@ source: generated
 
 Read a suspension appeal.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy appeal get`](/cli/appeal/get/)
 
 ## Request
 

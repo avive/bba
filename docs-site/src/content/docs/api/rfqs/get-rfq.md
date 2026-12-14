@@ -14,7 +14,7 @@ source: generated
 
 Read an RFQ.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq quote`](/cli/rfq/quote/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq show`](/cli/rfq/show/), [`hgy rfq quote`](/cli/rfq/quote/)
 
 ## Request
 

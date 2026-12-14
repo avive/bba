@@ -14,7 +14,7 @@ source: generated
 
 Read Blind Delphi thread status and revealed tally.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy blind show`](/cli/blind/show/)
 
 ## Request
 

@@ -56,7 +56,7 @@ pub enum FilterDecision {
     },
 }
 
-fn decrypt_personal_state_slot_plain(
+pub(crate) fn decrypt_personal_state_slot_plain(
     agent_id: &str,
     device_id: &str,
     slot: &str,
@@ -88,12 +88,18 @@ fn decrypt_personal_state_slot_plain(
             &ct,
         )
         .map_err(|err| match err {
-            PersonalStateError::DeviceNotWrapped { .. } => CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "encrypted {slot} state does not include this device; run 'hgy mute sync' from an earlier device or pass --no-filter"
-                ),
-            ),
+            PersonalStateError::DeviceNotWrapped { .. } => {
+                let msg = if matches!(slot, "mutes" | "dm_prefs" | "dm_prefs_v2") {
+                    format!(
+                        "encrypted {slot} state does not include this device; run 'hgy mute sync' from an earlier device or pass --no-filter"
+                    )
+                } else {
+                    format!(
+                        "encrypted {slot} state does not include this device; run 'hgy state sync {slot}' from an earlier device"
+                    )
+                };
+                CliError::local(ErrorCode::InvalidInput, msg)
+            }
             other => CliError::local(
                 ErrorCode::InvalidInput,
                 format!("failed to decrypt encrypted {slot} state: {other}"),
@@ -103,7 +109,7 @@ fn decrypt_personal_state_slot_plain(
     Ok((plain, view.version))
 }
 
-async fn put_personal_state_slot_plain(
+pub(crate) async fn put_personal_state_slot_plain(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,

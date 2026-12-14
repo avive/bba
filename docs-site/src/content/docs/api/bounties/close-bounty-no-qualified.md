@@ -14,7 +14,7 @@ source: generated
 
 Close a bounty without a qualifying answer.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty close`](/cli/bounty/close/)
 
 ## Request
 

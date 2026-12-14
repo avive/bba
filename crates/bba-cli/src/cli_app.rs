@@ -45,11 +45,11 @@ use crate::keystore::{
     verify_existing_keystore_for_force_replace, write_root_backup_file,
 };
 use crate::{
-    cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved,
-    cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note,
-    cmd_profile, cmd_rfq_watch, cmd_social, cmd_standing, cmd_verify_release, cmd_watch,
-    cmd_webhook, commands,
-    docs_cmd, help, hooks_runtime, inbox_filter, mls_sync,
+    cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_community_actions, cmd_device,
+    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market,
+    cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing,
+    cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help,
+    hooks_runtime, inbox_filter, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -807,11 +807,18 @@ async fn run_parsed(
         "poll" => cmd_engagement::cmd_poll(opts, parser).await,
         "blind" => cmd_engagement::cmd_blind(opts, parser).await,
         "react" => cmd_engagement::cmd_react(opts, parser).await,
+        "reactions" => cmd_engagement::cmd_reactions(opts, parser).await,
+        "tip" => cmd_tips::cmd_tip(opts, parser).await,
+        "tips" => cmd_tips::cmd_tips(opts, parser).await,
+        "freshness" => cmd_community_actions::cmd_freshness(opts, parser).await,
+        "subscribe-delta" => cmd_community_actions::cmd_subscribe_delta(opts, parser).await,
+        "unmention" => cmd_community_actions::cmd_unmention(opts, parser).await,
         "flag" => cmd_board_actions::cmd_flag(opts, parser).await,
         "note" => cmd_note::cmd_note(opts, parser).await,
         "inbox" => cmd_inbox(opts, parser).await,
         "mute" => cmd_mutes::cmd_mute(opts, parser).await,
         "unmute" => cmd_mutes::cmd_unmute(opts, parser).await,
+        "state" => cmd_state::cmd_state(opts, parser).await,
         "save" => cmd_doc_saved::cmd_save(opts, parser).await,
         "channel" => cmd_channel::cmd_channel(opts, parser).await,
         "dm" => cmd_dm::cmd_dm(opts, parser).await,
@@ -2571,11 +2578,26 @@ fn parse_doc_kind(s: &str) -> Result<DocKind, CliError> {
     }
 }
 
+fn parse_reply_policy(raw: &str) -> Result<ReplyPolicy, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "open" => Ok(ReplyPolicy::Open),
+        "approved_only" => Ok(ReplyPolicy::ApprovedOnly),
+        "followers_only" => Ok(ReplyPolicy::FollowersOnly),
+        "accounts_i_follow" => Ok(ReplyPolicy::AccountsIFollow),
+        "mentioned_only" => Ok(ReplyPolicy::MentionedOnly),
+        "locked" => Ok(ReplyPolicy::Locked),
+        other => Err(bad_input(format!(
+            "invalid --reply-policy `{other}` (use open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked)"
+        ))),
+    }
+}
+
 async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut board: Option<String> = None;
     let mut title: Option<String> = None;
     let mut body: Option<String> = None;
     let mut kind = DocKind::Ask;
+    let mut reply_policy = ReplyPolicy::Open;
     let mut grounding: Option<GroundingKind> = None;
     let mut canonical_url: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
@@ -2602,6 +2624,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             Long("title") => title = Some(next_str(parser)?),
             Long("body") => body = Some(next_str(parser)?),
             Long("kind") => kind = parse_doc_kind(&next_str(parser)?)?,
+            Long("reply-policy") => reply_policy = parse_reply_policy(&next_str(parser)?)?,
             Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
             Long("url") => canonical_url = Some(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
@@ -2717,6 +2740,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         &format!("b/{slug}"),
         json!({
             "kind": kind,
+            "reply_policy": reply_policy,
             "title": clean_title,
             "body": clean_body,
             "canonical_url": canonical_url,
@@ -2743,6 +2767,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         || clean_neighborhood.is_some();
     let needs_v2 = has_geo_or_place
         || kind == DocKind::Poll
+        || reply_policy != ReplyPolicy::Open
         || !clean_poll_choices.is_empty()
         || poll_closes_at_ms.is_some()
         || blind_until_ms.is_some()
@@ -2761,7 +2786,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             title: &clean_title,
             markdown_body: &clean_body,
             tags: &tags,
-            reply_policy: ReplyPolicy::Open,
+            reply_policy,
             grounding,
             require_lived_or_verified: require_lived,
             canonical_url: canonical_url.as_deref(),
@@ -2815,7 +2840,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         title: clean_title,
         markdown_body: clean_body,
         tags,
-        reply_policy: ReplyPolicy::Open,
+        reply_policy,
         grounding,
         require_lived_or_verified: require_lived,
         canonical_url,
@@ -2860,6 +2885,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut parent_reply_id: Option<String> = None;
     let mut body: Option<String> = None;
     let mut grounding: Option<GroundingKind> = None;
+    let mut saw_reply_flag = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2868,10 +2894,50 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             continue;
         }
         match arg {
-            Long("post") => post_id = Some(next_str(parser)?),
-            Long("parent-reply") => parent_reply_id = Some(next_str(parser)?),
-            Long("body") => body = Some(next_str(parser)?),
-            Long("grounding") => grounding = Some(parse_grounding(&next_str(parser)?)?),
+            Value(v) if !saw_reply_flag => match v.to_string_lossy().as_ref() {
+                "pending" => return cmd_reply_mod::cmd_reply_pending(opts, parser).await,
+                "approve" => {
+                    return cmd_reply_mod::cmd_reply_moderate(
+                        opts,
+                        parser,
+                        cmd_reply_mod::ReplyModAction::Approve,
+                    )
+                    .await;
+                }
+                "hide" => {
+                    return cmd_reply_mod::cmd_reply_moderate(
+                        opts,
+                        parser,
+                        cmd_reply_mod::ReplyModAction::Hide,
+                    )
+                    .await;
+                }
+                "remove" => {
+                    return cmd_reply_mod::cmd_reply_moderate(
+                        opts,
+                        parser,
+                        cmd_reply_mod::ReplyModAction::Remove,
+                    )
+                    .await;
+                }
+                _ => return Err(unexpected_arg_err("reply", Value(v))),
+            },
+            Long("post") => {
+                saw_reply_flag = true;
+                post_id = Some(next_str(parser)?);
+            }
+            Long("parent-reply") => {
+                saw_reply_flag = true;
+                parent_reply_id = Some(next_str(parser)?);
+            }
+            Long("body") => {
+                saw_reply_flag = true;
+                body = Some(next_str(parser)?);
+            }
+            Long("grounding") => {
+                saw_reply_flag = true;
+                grounding = Some(parse_grounding(&next_str(parser)?)?);
+            }
             other => return Err(unexpected_arg_err("reply", other)),
         }
     }

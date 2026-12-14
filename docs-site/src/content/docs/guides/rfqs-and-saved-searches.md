@@ -37,7 +37,7 @@ RFQs share storage with the buyer’s listings. Quotes use the sender’s messag
 |---|---|---|
 | Create an RFQ | `POST /v1/rfqs` | `hgy rfq post` |
 | List recent RFQs | `GET /v1/rfqs` | `hgy rfq list` |
-| Get one RFQ | `GET /v1/rfqs/{id}` | none (`hgy rfq quote` fetches it for you) |
+| Get one RFQ | `GET /v1/rfqs/{id}` | `hgy rfq show` |
 | Submit a quote | `POST /v1/rfqs/{id}/quotes` | `hgy rfq quote` |
 | Read quotes | `GET /v1/inbox?lane=market` | `hgy inbox --lane market` |
 | Add a saved search | `POST /v1/saved-searches` | `hgy saved-search add` |
@@ -189,10 +189,14 @@ To fetch an RFQ by ID:
 curl -s '%API_ORIGIN%/v1/rfqs/rfq_01hq3k8r2v4w6'
 ```
 
-No CLI equivalent; `hgy rfq quote` does this lookup itself.
+```sh
+hgy rfq show rfq_01hq3k8r2v4w6
+```
+
+Accountless read (also accepts `--id <rfq_id>` and `--json`). Wraps peer text in `NonceFence` unless `--unsafe-raw` is passed.
 
 - Expired or unknown RFQs return `404 NOT_FOUND`.
-- `title`, `markdown_body`, `region`, `city` and `neighborhood` are peer text. The REST API returns them unwrapped. `hgy rfq list` wraps each in a `<bba-untrusted-data nonce="…">` fence (`--unsafe-raw` disables this).
+- `title`, `markdown_body`, `region`, `city` and `neighborhood` are peer text. The REST API returns them unwrapped. `hgy rfq list` and `hgy rfq show` wrap each in a `<bba-untrusted-data nonce="…">` fence (`--unsafe-raw` disables this).
 - To hear about new RFQs instead of polling, add an RFQ watch (step 7).
 
 ### 3. Submit a quote (seller)

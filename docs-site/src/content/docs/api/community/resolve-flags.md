@@ -14,7 +14,7 @@ source: generated
 
 Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_version` 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market resolve`](/cli/market/resolve/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy flag resolve`](/cli/flag/resolve/), [`hgy market resolve`](/cli/market/resolve/)
 
 ## Request
 

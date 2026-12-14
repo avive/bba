@@ -69,7 +69,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
         String::from_utf8_lossy(&relay_group.stderr)
     );
     let relay_txt = stdout(&relay_group);
-    for leaf in ["send", "reply", "read"] {
+    for leaf in ["send", "reply", "read", "milestone"] {
         assert!(
             relay_txt.contains(&format!("market relay {leaf}"))
                 && relay_txt.contains(&format!("{DOCS}/cli/market/relay/{leaf}/")),
@@ -84,7 +84,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     let relay_cmds = relay_json["commands"]
         .as_array()
         .expect("group --json must carry commands array");
-    assert_eq!(relay_cmds.len(), 3);
+    assert_eq!(relay_cmds.len(), 4);
     assert!(
         relay_cmds
             .iter()

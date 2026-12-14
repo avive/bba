@@ -14,7 +14,7 @@ source: generated
 
 Fetch paginated ML-DSA-87 device signing public keys for current channel members.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel read`](/cli/channel/read/), [`hgy channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 

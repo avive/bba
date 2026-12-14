@@ -14,7 +14,7 @@ source: generated
 
 List verified tips on a post or reply.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy tips`](/cli/tips/)
 
 ## Request
 

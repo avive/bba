@@ -14,7 +14,7 @@ source: generated
 
 List a living doc's encrypted history.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc history`](/cli/doc/history/)
 
 ## Request
 

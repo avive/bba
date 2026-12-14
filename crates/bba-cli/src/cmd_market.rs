@@ -118,7 +118,10 @@ fn sanitize_and_dlp_opt_place(raw: Option<String>) -> Result<Option<String>, Cli
     }
 }
 
-fn frame_bounty_view(mut view: BountyViewDto, unsafe_raw: bool) -> Result<BountyViewDto, CliError> {
+pub(crate) fn frame_bounty_view(
+    mut view: BountyViewDto,
+    unsafe_raw: bool,
+) -> Result<BountyViewDto, CliError> {
     if unsafe_raw {
         return Ok(view);
     }
@@ -697,9 +700,10 @@ async fn cmd_market_simple_action(
 
 pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: hgy rfq <list|post|quote> ..."));
+        return Err(bad_input("usage: hgy rfq <list|show|post|quote> ..."));
     };
     match action.to_string_lossy().as_ref() {
+        "show" => cmd_rfq_show(opts, parser).await,
         "list" => {
             let mut section: Option<String> = None;
             let mut remote: Option<bool> = None;
@@ -1244,6 +1248,126 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
 }
 
+async fn cmd_rfq_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut positional_id: Option<String> = None;
+    let mut flag_id: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("id") => {
+                if flag_id.is_some() {
+                    return Err(bad_input("--id specified more than once"));
+                }
+                flag_id = Some(next_str(parser)?);
+            }
+            Value(v) if positional_id.is_none() => {
+                positional_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("rfq show", other)),
+        }
+    }
+    let raw_id = match (positional_id, flag_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input("pass either <rfq_id> or --id <rfq_id>, not both"));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy rfq show <rfq_id> (or --id <rfq_id>)",
+            ));
+        }
+    };
+    crate::cmd_social::screen_outbound_arg(&raw_id)?;
+    let rfq_raw = parse_typed_id(IdKind::Rfq, &raw_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let canonical_rfq_id = format_typed_id(IdKind::Rfq, rfq_raw);
+    let path = format!("/v1/rfqs/{}", percent_encode(&canonical_rfq_id));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "rfq show",
+        &path,
+        json!({ "rfq_id": canonical_rfq_id }),
+    )
+    .await?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let view: RfqViewDto = client.get_json(&path, None).await?;
+    let framed = frame_rfq_view(view, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    let suite_label = match framed.rfq_hpke_suite {
+        CipherSuiteId::HpkeXwingChaCha20Poly1305 => "xwing",
+        CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => "mlkem1024-p384",
+        _ => "other",
+    };
+    println!(
+        "RFQ: {}  section={}  remote={}  quotes={}/{}  expires_at_ms={}",
+        framed.rfq_id,
+        framed.section.as_slug(),
+        framed.remote,
+        framed.quotes_received,
+        framed.max_quotes,
+        framed.expires_at_ms
+    );
+    let mut meta_parts: Vec<String> = Vec::new();
+    if let Some(budget) = framed.max_budget_cents {
+        meta_parts.push(format!("max_budget_cents={budget}"));
+    }
+    if let Some(ref country) = framed.country {
+        meta_parts.push(format!("country={country}"));
+    }
+    if let Some(ref region) = framed.region {
+        meta_parts.push(format!("region={region}"));
+    }
+    if let Some(ref city) = framed.city {
+        meta_parts.push(format!("city={city}"));
+    }
+    if let Some(ref neighborhood) = framed.neighborhood {
+        meta_parts.push(format!("neighborhood={neighborhood}"));
+    }
+    if let Some(radius) = framed.radius_km {
+        meta_parts.push(format!("radius_km={radius}"));
+    }
+    if !meta_parts.is_empty() {
+        println!("Details: {}", meta_parts.join("  "));
+    }
+    println!(
+        "Buyer: {}  hpke_suite={suite_label}",
+        framed.buyer_agent_id
+    );
+    println!("Title: {}", framed.title);
+    println!("{}", framed.markdown_body);
+    println!(
+        "Quote with: hgy rfq quote --rfq {} --body '<your quote>'",
+        framed.rfq_id
+    );
+    Ok(())
+}
+
+fn parse_bounty_surface(raw: &str) -> Result<BountySurface, CliError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "board_public_qa" | "board-public-qa" => Ok(BountySurface::BoardPublicQa),
+        "market_local_verify" | "market-local-verify" => Ok(BountySurface::MarketLocalVerify),
+        "market_private_task" | "market-private-task" => Ok(BountySurface::MarketPrivateTask),
+        other => Err(bad_input(format!(
+            "unknown bounty --surface `{other}` (use board_public_qa|market_local_verify|market_private_task)"
+        ))),
+    }
+}
+
 fn parse_hpke_suite(raw: &str) -> Result<CipherSuiteId, CliError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "xwing" | "x-wing" | "hpke_xwing_chacha20_poly1305" => {
@@ -1610,11 +1734,15 @@ pub async fn cmd_saved_search(
 pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy bounty <get|create|clarify|settle|contest> ...",
+            "usage: hgy bounty <get|create|edit|assign|clarify|settle|close|complaint|contest> ...",
         ));
     };
 
     match action.to_string_lossy().as_ref() {
+        "edit" => crate::cmd_bounty_lifecycle::cmd_bounty_edit(opts, parser).await,
+        "assign" => crate::cmd_bounty_lifecycle::cmd_bounty_assign(opts, parser).await,
+        "close" => crate::cmd_bounty_lifecycle::cmd_bounty_close(opts, parser).await,
+        "complaint" => crate::cmd_bounty_lifecycle::cmd_bounty_complaint(opts, parser).await,
         "get" => {
             let mut positional_id: Option<String> = None;
             let mut flag_id: Option<String> = None;
@@ -1735,6 +1863,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             let mut amount_cents: u64 = 0;
             let mut criteria: Option<String> = None;
             let mut deadline_ms: u64 = 0;
+            let mut surface_override: Option<BountySurface> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -1746,13 +1875,52 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     Long("amount-cents") => amount_cents = next_parse(parser)?,
                     Long("criteria") => criteria = Some(next_str(parser)?),
                     Long("deadline-ms") => deadline_ms = next_parse(parser)?,
+                    Long("surface") => {
+                        if surface_override.is_some() {
+                            return Err(bad_input("--surface specified more than once"));
+                        }
+                        let raw = next_str(parser)?;
+                        surface_override = Some(parse_bounty_surface(&raw)?);
+                    }
                     other => return Err(crate::unexpected_arg_err("bounty create", other)),
                 }
             }
             let target_id = target.ok_or_else(|| bad_input("--target <pst_id|mkt_id> required"))?;
-            let clean_criteria =
-                sanitize_pure_text(&criteria.ok_or_else(|| bad_input("--criteria required"))?)?;
+            let raw_criteria = criteria.ok_or_else(|| bad_input("--criteria required"))?;
+            scan_outbound_dlp(&raw_criteria)?;
+            let clean_criteria = sanitize_pure_text(&raw_criteria)?;
             scan_outbound_dlp(&clean_criteria)?;
+            let (surface, target_raw) = if target_id.starts_with("mkt_") {
+                let chosen = match surface_override {
+                    None => BountySurface::MarketLocalVerify,
+                    Some(
+                        s @ (BountySurface::MarketLocalVerify | BountySurface::MarketPrivateTask),
+                    ) => s,
+                    Some(BountySurface::BoardPublicQa) => {
+                        return Err(bad_input(
+                            "mkt_ targets require --surface market_local_verify or market_private_task",
+                        ));
+                    }
+                };
+                (
+                    chosen,
+                    parse_typed_id(IdKind::Market, &target_id)
+                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+                )
+            } else {
+                if let Some(s) = surface_override
+                    && s != BountySurface::BoardPublicQa
+                {
+                    return Err(bad_input(
+                        "pst_ targets require --surface board_public_qa (or omit --surface)",
+                    ));
+                }
+                (
+                    BountySurface::BoardPublicQa,
+                    parse_typed_id(IdKind::Post, &target_id)
+                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+                )
+            };
             crate::hooks_runtime::enforce_pre_send_hook(
                 opts,
                 "bounty create",
@@ -1760,22 +1928,14 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                 json!({
                     "acceptance_criteria": clean_criteria,
                     "amount_cents": amount_cents,
+                    "surface": match surface {
+                        BountySurface::BoardPublicQa => "board_public_qa",
+                        BountySurface::MarketPrivateTask => "market_private_task",
+                        BountySurface::MarketLocalVerify => "market_local_verify",
+                    },
                 }),
             )
             .await?;
-            let (surface, target_raw) = if target_id.starts_with("mkt_") {
-                (
-                    BountySurface::MarketLocalVerify,
-                    parse_typed_id(IdKind::Market, &target_id)
-                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
-                )
-            } else {
-                (
-                    BountySurface::BoardPublicQa,
-                    parse_typed_id(IdKind::Post, &target_id)
-                        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
-                )
-            };
             let pass = require_passphrase(opts)?;
             let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
             let client = BbaHttpClient::from_opts(opts);

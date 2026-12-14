@@ -14,7 +14,7 @@ source: generated
 
 Edit a bounty while it is still open and unlocked.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty edit`](/cli/bounty/edit/)
 
 ## Request
 

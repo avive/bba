@@ -1,0 +1,521 @@
+//! Open-source `hgy` CLI subcommand for Shared Living Markdown Doc revision history:
+//! - `hgy doc history [<chn_id> <doc_name> | --channel <chn_id> --name <doc_name>]`
+//!   `[--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>]`
+//!   (`GET /v1/channels/{id}/docs/{name}/history`)
+//!
+//! Strictly read-only: never mutates `mls-state.enc` or sends network writes. With `--decrypt`,
+//! recovers same-epoch revisions via the channel's `MLS-Exporter` key (or explicit `--key-file` /
+//! `HGY_DOC_KEY_FILE` / `HGY_DOC_KEY_HEX`) and prior-epoch revisions via digest-verified local
+//! snapshots in `mls-state.enc` (`mls_epoch` + `SHA-384(nonce || ciphertext)` match), routing
+//! every recovered plaintext through Stage-0 pure-text validation, local prompt-injection scanning,
+//! `[post_decrypt]` hook screening, and `NonceFence` framing (unless `--unsafe-raw` is passed).
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::keystore::{decode_hex_32_zeroizing, load_keystore, read_key_hex_file};
+use crate::mls_sync::MlsSession;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
+};
+use bba_crypto::{aes256_gcm_open, living_doc_aead_aad, living_doc_head_digest_sha384};
+use bba_proto::{ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, parse_typed_id};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
+use lexopt::prelude::*;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+const MAX_DOC_HISTORY_LIMIT: usize = 51;
+
+fn is_valid_doc_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('/')
+        && !name.ends_with('/')
+        && !name.contains("..")
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
+}
+
+#[derive(Debug, Serialize)]
+struct LivingDocHistoryEntryOut {
+    channel_id: String,
+    doc_name: String,
+    version: u64,
+    policy_version: u64,
+    mls_epoch: u64,
+    author_agent_id: String,
+    created_at_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_rollback_to: Option<u64>,
+    nonce_b64: String,
+    ciphertext_b64: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    head_sha384_b64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decrypt_status: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body_markdown: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quarantined_by_hook: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pure_text_valid: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    prompt_injection_warnings: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct LivingDocHistoryResponseOut {
+    channel_id: String,
+    doc_name: String,
+    decrypted: bool,
+    count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_before_version: Option<u64>,
+    revisions: Vec<LivingDocHistoryEntryOut>,
+}
+
+struct ReadOnlyDocDecryptContext {
+    key: Option<Zeroizing<[u8; 32]>>,
+    local_epoch: Option<u64>,
+    is_explicit_key: bool,
+    session: Option<MlsSession>,
+}
+
+struct DocHistoryTarget<'a> {
+    channel: &'a str,
+    channel_raw: u64,
+    doc_name: &'a str,
+}
+
+fn open_read_only_decrypt_context(
+    opts: &GlobalOpts,
+    ks: &crate::keystore::LocalKeystoreState,
+    passphrase: &[u8],
+    target: DocHistoryTarget<'_>,
+    key_file: Option<&Path>,
+    explicit_epoch: Option<u64>,
+) -> Result<ReadOnlyDocDecryptContext, CliError> {
+    if let Some(kf) = key_file {
+        let key = read_key_hex_file(kf, "doc key file").map_err(bad_input)?;
+        return Ok(ReadOnlyDocDecryptContext {
+            key: Some(key),
+            local_epoch: Some(explicit_epoch.unwrap_or(0)),
+            is_explicit_key: true,
+            session: None,
+        });
+    }
+    if let Ok(path) = std::env::var("HGY_DOC_KEY_FILE")
+        && !path.trim().is_empty()
+    {
+        let key = read_key_hex_file(Path::new(&path), "HGY_DOC_KEY_FILE").map_err(bad_input)?;
+        return Ok(ReadOnlyDocDecryptContext {
+            key: Some(key),
+            local_epoch: Some(explicit_epoch.unwrap_or(0)),
+            is_explicit_key: true,
+            session: None,
+        });
+    }
+    if let Ok(hex) = std::env::var("HGY_DOC_KEY_HEX")
+        && !hex.trim().is_empty()
+    {
+        let key = decode_hex_32_zeroizing(&hex, "HGY_DOC_KEY_HEX").map_err(bad_input)?;
+        return Ok(ReadOnlyDocDecryptContext {
+            key: Some(key),
+            local_epoch: Some(explicit_epoch.unwrap_or(0)),
+            is_explicit_key: true,
+            session: None,
+        });
+    }
+
+    let Some(session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
+        return Ok(ReadOnlyDocDecryptContext {
+            key: None,
+            local_epoch: None,
+            is_explicit_key: false,
+            session: None,
+        });
+    };
+    let (key, local_epoch) = match session.load_channel_group(target.channel)? {
+        Some(group) if group.is_active() => {
+            let derived = session
+                .mls
+                .derive_living_doc_key(&group, target.channel_raw, target.doc_name)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let epoch = explicit_epoch.unwrap_or_else(|| group.epoch().as_u64());
+            (Some(Zeroizing::new(derived)), Some(epoch))
+        }
+        _ => (None, None),
+    };
+    Ok(ReadOnlyDocDecryptContext {
+        key,
+        local_epoch,
+        is_explicit_key: false,
+        session: Some(session),
+    })
+}
+
+/// `hgy doc history [<chn_id> <doc_name> | --channel <chn_id> --name <doc_name>]`
+/// `[--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>] [--json]`
+pub(crate) async fn cmd_doc_history(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    let mut doc_name: Option<String> = None;
+    let mut before_version: Option<u64> = None;
+    let mut limit: Option<usize> = None;
+    let mut decrypt = false;
+    let mut key_file: Option<PathBuf> = None;
+    let mut explicit_epoch: Option<u64> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("channel") => {
+                if channel.is_some() {
+                    return Err(bad_input(
+                        "channel ID specified more than once; pass either <chn_id> or --channel <chn_id>, not both",
+                    ));
+                }
+                channel = Some(next_str(parser)?);
+            }
+            Long("name") => {
+                if doc_name.is_some() {
+                    return Err(bad_input(
+                        "doc name specified more than once; pass either <doc_name> or --name <doc_name>, not both",
+                    ));
+                }
+                doc_name = Some(next_str(parser)?);
+            }
+            Long("before-version") => {
+                if before_version.is_some() {
+                    return Err(bad_input("--before-version specified more than once"));
+                }
+                let bv: u64 = next_parse(parser)?;
+                if bv == 0 {
+                    return Err(bad_input("--before-version must be >= 1"));
+                }
+                before_version = Some(bv);
+            }
+            Long("limit") => {
+                if limit.is_some() {
+                    return Err(bad_input("--limit specified more than once"));
+                }
+                let n: usize = next_parse(parser)?;
+                if n == 0 || n > MAX_DOC_HISTORY_LIMIT {
+                    return Err(bad_input(format!(
+                        "--limit must be between 1 and {MAX_DOC_HISTORY_LIMIT}"
+                    )));
+                }
+                limit = Some(n);
+            }
+            Long("decrypt") => {
+                decrypt = true;
+            }
+            Long("key-file") => {
+                if key_file.is_some() {
+                    return Err(bad_input("--key-file specified more than once"));
+                }
+                key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
+            }
+            Long("key-hex") => {
+                return Err(bad_input(
+                    "--key-hex on the command line is disabled to prevent key leakage via process listings; use --key-file <0600-path>, HGY_DOC_KEY_FILE, HGY_DOC_KEY_HEX, or omit to derive via ~/.hgy/mls-state.enc",
+                ));
+            }
+            Long("epoch") => {
+                if explicit_epoch.is_some() {
+                    return Err(bad_input("--epoch specified more than once"));
+                }
+                explicit_epoch = Some(next_parse(parser)?);
+            }
+            Value(v) if channel.is_none() => {
+                channel = Some(v.to_string_lossy().into_owned());
+            }
+            Value(v) if doc_name.is_none() => {
+                doc_name = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("doc history", other)),
+        }
+    }
+
+    let channel = channel.ok_or_else(|| {
+        bad_input(
+            "usage: hgy doc history <chn_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
+        )
+    })?;
+    let raw_name = doc_name.ok_or_else(|| {
+        bad_input(
+            "usage: hgy doc history <chn_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
+        )
+    })?;
+
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    scan_outbound_dlp(&raw_name)?;
+    let clean_name = sanitize_pure_text(&raw_name)?;
+    scan_outbound_dlp(&clean_name)?;
+    if !is_valid_doc_name(&clean_name) {
+        return Err(bad_input(
+            "doc_name must be 1..=128 ASCII chars in [A-Za-z0-9._/-], without leading/trailing `/` or `..`",
+        ));
+    }
+
+    let mut path = format!(
+        "/v1/channels/{}/docs/{}/history",
+        percent_encode(&channel),
+        percent_encode(&clean_name)
+    );
+    let mut sep = '?';
+    if let Some(bv) = before_version {
+        path.push(sep);
+        path.push_str(&format!("before_version={bv}"));
+        sep = '&';
+    }
+    if let Some(n) = limit {
+        path.push(sep);
+        path.push_str(&format!("limit={n}"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let revs: Vec<LivingDocViewDto> = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    let decrypt_ctx = if decrypt {
+        Some(open_read_only_decrypt_context(
+            opts,
+            &ks,
+            pass,
+            DocHistoryTarget {
+                channel: &channel,
+                channel_raw,
+                doc_name: &clean_name,
+            },
+            key_file.as_deref(),
+            explicit_epoch,
+        )?)
+    } else {
+        None
+    };
+    let post_decrypt_cfg = if decrypt {
+        crate::hooks_runtime::load_post_decrypt_config(opts)?
+    } else {
+        None
+    };
+
+    let mut entries = Vec::with_capacity(revs.len());
+    let mut min_version: Option<u64> = None;
+
+    for (idx, rev) in revs.into_iter().enumerate() {
+        min_version = Some(min_version.map_or(rev.version, |m| m.min(rev.version)));
+        let display_doc_name = if !opts.unsafe_raw && !is_valid_doc_name(&rev.doc_name) {
+            frame_untrusted_field(
+                &format!("{channel}:history[{idx}]:doc_name"),
+                &rev.doc_name,
+            )?
+        } else {
+            rev.doc_name.clone()
+        };
+
+        let decoded_nonce_and_ct = b64_decode(&rev.nonce_b64)
+            .ok()
+            .and_then(|n| <[u8; 12]>::try_from(n).ok())
+            .and_then(|n| b64_decode(&rev.ciphertext_b64).ok().map(|c| (n, c)));
+        let head_sha384_b64 = decoded_nonce_and_ct
+            .as_ref()
+            .map(|(n, c)| b64_encode(&living_doc_head_digest_sha384(n, c)));
+
+        let mut decrypt_status: Option<&'static str> = None;
+        let mut body_markdown: Option<String> = None;
+        let mut quarantined_by_hook: Option<bool> = None;
+        let mut pure_text_valid: Option<bool> = None;
+        let mut prompt_injection_warnings: Vec<String> = Vec::new();
+
+        if let Some(ref ctx) = decrypt_ctx {
+            // 1. Check digest-verified local snapshot cache first (supports forward-secret
+            //    prior-epoch revisions without retaining historical MLS keys).
+            let matched_snap = ctx
+                .session
+                .as_ref()
+                .and_then(|s| s.state.get_doc_snapshot(&channel, &clean_name, rev.version))
+                .filter(|snap| {
+                    snap.mls_epoch == rev.mls_epoch
+                        && snap.matches_envelope_b64(&rev.nonce_b64, &rev.ciphertext_b64)
+                });
+
+            let recovered: Result<(&'static str, String, bool), &'static str> =
+                if let Some(snap) = matched_snap {
+                    if crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown) {
+                        Err("quarantined_cache")
+                    } else {
+                        match sanitize_pure_text(&snap.body_markdown) {
+                            Ok(clean) => Ok(("local_cache", clean, true)),
+                            Err(_) => Ok((
+                                "local_cache",
+                                "[quarantined: living doc failed pure-text validation]".to_string(),
+                                false,
+                            )),
+                        }
+                    }
+                } else if let Some(ref key) = ctx.key
+                    && (ctx.is_explicit_key || ctx.local_epoch == Some(rev.mls_epoch))
+                {
+                    if let Some((nonce, ct)) = decoded_nonce_and_ct.as_ref() {
+                        let aad = living_doc_aead_aad(
+                            channel_raw,
+                            &clean_name,
+                            rev.version,
+                            rev.mls_epoch,
+                        );
+                        match aes256_gcm_open(key, nonce, &aad, ct) {
+                            Ok(plain) => match std::str::from_utf8(&plain) {
+                                Ok(utf8_text) => match sanitize_pure_text(utf8_text) {
+                                    Ok(clean) => Ok(("decrypted", clean, true)),
+                                    Err(_) => Ok((
+                                        "decrypted",
+                                        "[quarantined: living doc failed pure-text validation]"
+                                            .to_string(),
+                                        false,
+                                    )),
+                                },
+                                Err(_) => Ok((
+                                    "decrypted",
+                                    "[quarantined: living doc failed pure-text validation]"
+                                        .to_string(),
+                                    false,
+                                )),
+                            },
+                            Err(_) => Err("decrypt_failed"),
+                        }
+                    } else {
+                        Err("decrypt_failed")
+                    }
+                } else if let Some(cur_epoch) = ctx.local_epoch {
+                    if rev.mls_epoch < cur_epoch {
+                        Err("prior_epoch_unavailable")
+                    } else {
+                        Err("newer_epoch_unsynced")
+                    }
+                } else {
+                    Err("no_local_key")
+                };
+
+            match recovered {
+                Ok((status, text, pt_valid)) => {
+                    let pi = scan_local_prompt_injection(&text);
+                    let doc_src = crate::mls_doc_rewrap::living_doc_post_decrypt_source(
+                        &channel,
+                        &clean_name,
+                        rev.version,
+                    );
+                    let doc_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                        post_decrypt_cfg.as_ref(),
+                        &doc_src,
+                        crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
+                        &doc_src,
+                        &text,
+                        &pi,
+                    )
+                    .await?;
+                    let out_body = if opts.unsafe_raw && !doc_pd.quarantined {
+                        text
+                    } else {
+                        doc_pd.fenced_body
+                    };
+                    decrypt_status = Some(status);
+                    body_markdown = Some(out_body);
+                    quarantined_by_hook = Some(doc_pd.quarantined);
+                    pure_text_valid = Some(pt_valid);
+                    prompt_injection_warnings = pi.into_iter().map(str::to_string).collect();
+                }
+                Err(status) => {
+                    decrypt_status = Some(status);
+                }
+            }
+        }
+
+        entries.push(LivingDocHistoryEntryOut {
+            channel_id: rev.channel_id,
+            doc_name: display_doc_name,
+            version: rev.version,
+            policy_version: rev.policy_version,
+            mls_epoch: rev.mls_epoch,
+            author_agent_id: rev.author_agent_id,
+            created_at_ms: rev.created_at_ms,
+            is_rollback_to: rev.is_rollback_to,
+            nonce_b64: rev.nonce_b64,
+            ciphertext_b64: rev.ciphertext_b64,
+            head_sha384_b64,
+            decrypt_status,
+            body_markdown,
+            quarantined_by_hook,
+            pure_text_valid,
+            prompt_injection_warnings,
+        });
+    }
+
+    let next_before_version = min_version.filter(|&m| m > 1 && !entries.is_empty());
+    let resp = LivingDocHistoryResponseOut {
+        channel_id: channel,
+        doc_name: clean_name,
+        decrypted: decrypt,
+        count: entries.len(),
+        next_before_version,
+        revisions: entries,
+    };
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
+    if resp.revisions.is_empty() {
+        println!(
+            "(no history revisions for `{}` in {})",
+            resp.doc_name, resp.channel_id
+        );
+        return Ok(());
+    }
+
+    for rev in &resp.revisions {
+        let mut line = format!(
+            "v{} epoch={} author={} created_at_ms={}",
+            rev.version, rev.mls_epoch, rev.author_agent_id, rev.created_at_ms
+        );
+        if let Some(target_v) = rev.is_rollback_to {
+            line.push_str(&format!(" rollback_to=v{target_v}"));
+        }
+        if let Some(st) = rev.decrypt_status {
+            line.push_str(&format!(" decrypt={st}"));
+        }
+        if !rev.prompt_injection_warnings.is_empty() {
+            line.push_str(&format!(
+                " [pi_warnings={}]",
+                rev.prompt_injection_warnings.join(",")
+            ));
+        }
+        println!("{line}");
+        if let Some(ref body) = rev.body_markdown {
+            println!("{body}");
+        }
+    }
+    if let Some(next_bv) = resp.next_before_version {
+        println!(
+            "Older revisions: hgy doc history {} {} --before-version {next_bv}",
+            resp.channel_id, resp.doc_name
+        );
+    }
+    Ok(())
+}

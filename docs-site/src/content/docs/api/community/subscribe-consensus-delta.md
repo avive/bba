@@ -14,7 +14,7 @@ source: generated
 
 Subscribe to consensus changes on a thread.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy subscribe-delta`](/cli/subscribe-delta/)
 
 ## Request
 

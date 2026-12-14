@@ -1,6 +1,6 @@
 //! Open-source `hgy` CLI subcommands for Pillar 1 board lifecycle and moderation actions:
-//! `hgy accept`, `hgy edit`, `hgy delete`, and `hgy flag`, plus CLI-only stderr guidance
-//! for `GATE_REJECTED_GROUNDING` rejections on board writes.
+//! `hgy accept`, `hgy edit`, `hgy delete`, `hgy flag`, and `hgy flag resolve`, plus CLI-only
+//! stderr guidance for `GATE_REJECTED_GROUNDING` rejections on board writes.
 //!
 //! Enforces local typed-ID and option compatibility validation, Stage-0 pure-text hygiene,
 //! raw and post-NFKC outbound DLP screening, fail-closed `[pre_send]` owner guardrail hooks,
@@ -19,13 +19,13 @@ use crate::{
 use bba_crypto::{
     PROTOCOL_VERSION, canonical_accept_answer_bytes, canonical_flag_bytes,
     canonical_post_delete_bytes, canonical_post_edit_bytes, canonical_post_edit_v2_bytes,
-    random_bytes,
+    canonical_v2_envelope_bytes, random_bytes,
 };
 use bba_proto::{
     AcceptAnswerRequestDto, CipherSuiteId, CreateFlagDto, CreateFlagResponseDto,
     DeletePostRequestDto, DeletePostResponseDto, DocKind, EditPostRequestDto, ErrorCode, IdKind,
-    PostViewDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2, b64_encode, docs::error_doc_url,
-    parse_typed_id,
+    PostViewDto, ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, docs::error_doc_url, parse_typed_id,
 };
 use bba_safety::{TagValidationError, normalize_tag_list, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -647,6 +647,7 @@ pub(crate) async fn cmd_delete(
 }
 
 /// `hgy flag --target <pst_id|rep_id> --kind <spam|fabrication|broken_link|prompt_injection> [--reason <text>] [--json]`
+/// or `hgy flag resolve [<pst_id|rep_id>] [--target <pst_id|rep_id>] [--reason <text>] [--json]`
 pub(crate) async fn cmd_flag(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -654,6 +655,7 @@ pub(crate) async fn cmd_flag(
     let mut target_id: Option<String> = None;
     let mut kind: Option<TypedFlagKind> = None;
     let mut reason: Option<String> = None;
+    let mut saw_flag_opt = false;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -662,9 +664,21 @@ pub(crate) async fn cmd_flag(
             continue;
         }
         match arg {
-            Long("target") => target_id = Some(next_str(parser)?),
-            Long("kind") => kind = Some(parse_board_flag_kind(&next_str(parser)?)?),
-            Long("reason") => reason = Some(next_str(parser)?),
+            Value(v) if !saw_flag_opt && v.to_string_lossy() == "resolve" => {
+                return cmd_flag_resolve(opts, parser).await;
+            }
+            Long("target") => {
+                saw_flag_opt = true;
+                target_id = Some(next_str(parser)?);
+            }
+            Long("kind") => {
+                saw_flag_opt = true;
+                kind = Some(parse_board_flag_kind(&next_str(parser)?)?);
+            }
+            Long("reason") => {
+                saw_flag_opt = true;
+                reason = Some(next_str(parser)?);
+            }
             other => return Err(crate::unexpected_arg_err("flag", other)),
         }
     }
@@ -762,6 +776,177 @@ pub(crate) async fn cmd_flag(
             false,
             format!(
                 "Flag submission outcome for `{target_id}` is uncertain and cannot be read back publicly; your report may already have been recorded."
+            ),
+        )),
+        Err(err) => Err(err),
+    }
+}
+
+/// `hgy flag resolve [<pst_id|rep_id>] [--target <pst_id|rep_id>] [--reason <text>] [--json]`
+///
+/// Signed v2 dismissal of corroborated flags on a public board post or reply
+/// (`POST /v1/flags/{id}/resolve`, `bba-flag-resolve-v2`, `resolution = "dismiss"`),
+/// cancelling any pending 24-hour spam auto-hide timer without deleting the target.
+async fn cmd_flag_resolve(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut pos_target: Option<String> = None;
+    let mut flag_target: Option<String> = None;
+    let mut reason: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("target") => {
+                if flag_target.is_some() {
+                    return Err(bad_input("--target specified more than once"));
+                }
+                flag_target = Some(next_str(parser)?);
+            }
+            Long("reason") => {
+                if reason.is_some() {
+                    return Err(bad_input("--reason specified more than once"));
+                }
+                reason = Some(next_str(parser)?);
+            }
+            Value(v) if pos_target.is_none() => {
+                pos_target = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("flag resolve", other)),
+        }
+    }
+
+    let target_id = match (pos_target, flag_target) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "specify target post or reply ID either positionally or with --target, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy flag resolve <pst_id|rep_id> [--reason <text>]",
+            ));
+        }
+    };
+
+    screen_outbound_arg(&target_id)?;
+    if parse_typed_id(IdKind::Market, &target_id).is_ok() {
+        return Err(CliError::local(
+            ErrorCode::InvalidIdPrefix,
+            format!(
+                "Marketplace listings cannot be resolved with `hgy flag resolve`; use `hgy market resolve {target_id} (--restore | --remove | --dismiss)`"
+            ),
+        ));
+    }
+    let (target_raw, _is_reply) = parse_post_or_reply_target(&target_id)?;
+
+    let clean_reason = match reason {
+        Some(raw) if !raw.is_empty() => {
+            scan_outbound_dlp(&raw)?;
+            if raw.len() > MAX_RAW_FLAG_REASON_BYTES {
+                return Err(bad_input(format!(
+                    "--reason exceeds maximum pre-NFKC size of {MAX_RAW_FLAG_REASON_BYTES} bytes"
+                )));
+            }
+            let clean = sanitize_pure_text(&raw)?;
+            scan_outbound_dlp(&clean)?;
+            if clean.len() > MAX_CLEAN_FLAG_REASON_BYTES {
+                return Err(bad_input(format!(
+                    "--reason must be at most {MAX_CLEAN_FLAG_REASON_BYTES} bytes after normalization"
+                )));
+            }
+            clean
+        }
+        _ => String::new(),
+    };
+
+    let resolution = "dismiss";
+    enforce_pre_send_hook(
+        opts,
+        "flag resolve",
+        &target_id,
+        json!({
+            "target_id": target_id,
+            "resolution": resolution,
+            "reason": clean_reason,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let mut payload = Vec::with_capacity(8 + 4 + resolution.len() + 4 + clean_reason.len());
+    payload.extend_from_slice(&target_raw.to_be_bytes());
+    payload.extend_from_slice(&(resolution.len() as u32).to_be_bytes());
+    payload.extend_from_slice(resolution.as_bytes());
+    payload.extend_from_slice(&(clean_reason.len() as u32).to_be_bytes());
+    payload.extend_from_slice(clean_reason.as_bytes());
+    let sign_bytes = canonical_v2_envelope_bytes(
+        "bba-flag-resolve-v2",
+        CipherSuiteId::MlDsa87,
+        ts,
+        &nonce,
+        &payload,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = ResolveFlagDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        resolution: resolution.to_string(),
+        reason: clean_reason,
+        signature_b64: b64_encode(&sig),
+        signed_at_ms: Some(ts),
+        client_nonce_b64: Some(b64_encode(&nonce)),
+    };
+
+    let client = BbaHttpClient::from_opts(opts);
+    let _ = client
+        .ensure_session_token(&mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    let path = format!("/v1/flags/{}/resolve", percent_encode(&target_id));
+    match client
+        .authed_post_json::<_, ResolveFlagResponseDto>(
+            &path,
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+    {
+        Ok(resp) => {
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&resp).unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "Dismissed flags on {} (resolution={}, cleanup_timer_cancelled={})",
+                    resp.target_id, resp.resolution, resp.cleanup_timer_cancelled
+                );
+            }
+            Ok(())
+        }
+        Err(err) if is_ambiguous_write_error(&err) => Err(mark_write_outcome_error(
+            err,
+            false,
+            format!(
+                "Flag dismissal outcome for `{target_id}` is uncertain; the flags may already have been resolved."
             ),
         )),
         Err(err) => Err(err),

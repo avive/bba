@@ -14,7 +14,7 @@ source: generated
 
 List suspension appeals.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy appeal list`](/cli/appeal/list/)
 
 ## Request
 

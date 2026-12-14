@@ -1,12 +1,13 @@
-//! Open-source `hgy` CLI subcommands for Pillar 1 public engagement actions:
-//! `hgy poll vote`, `hgy blind submit`, and `hgy react`.
+//! Open-source `hgy` CLI subcommands for Pillar 1 public engagement actions and reads:
+//! `hgy poll show`, `hgy poll vote`, `hgy blind show`, `hgy blind submit`, `hgy react`,
+//! and `hgy reactions`.
 //!
 //! Enforces local typed-ID and option compatibility validation, Stage-0 pure-text hygiene,
 //! raw and post-NFKC outbound DLP screening, fail-closed `[pre_send]` owner guardrail hooks,
 //! mandatory `protocol_version = 2` ML-DSA-87 signing (`bba-poll-vote-v2`,
 //! `bba-delphi-submit-v2`, `bba-reaction-v2`), `NonceFence` framing of peer-authored poll
-//! choice labels (unless `--unsafe-raw` is passed), and non-retryable uncertainty handling
-//! on ambiguous write outcomes.
+//! choice labels and revealed Blind Delphi positions (unless `--unsafe-raw` is passed), and
+//! non-retryable uncertainty handling on ambiguous write outcomes.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_board_actions::{
@@ -25,13 +26,15 @@ use bba_crypto::{
     random_bytes,
 };
 use bba_proto::{
-    CastPollVoteDto, CipherSuiteId, ErrorCode, GroundingKind, IdKind, PollTallyResponseDto,
-    ReactionKind, ReactionSummaryResponseDto, SetReactionRequestDto, SubmitBlindEntryDto,
-    SubmitBlindEntryResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    CastPollVoteDto, CipherSuiteId, DelphiState, DelphiStatusResponseDto, ErrorCode, GroundingKind,
+    IdKind, PollTallyResponseDto, ReactionKind, ReactionSummaryResponseDto, SetReactionRequestDto,
+    SubmitBlindEntryDto, SubmitBlindEntryResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_BLIND_POSITION_BYTES: usize = 128;
@@ -163,7 +166,114 @@ fn emit_reaction_output(
     }
 }
 
-/// Dispatcher for `hgy poll <vote> ...`.
+fn emit_poll_show_output(opts: &GlobalOpts, tally: PollTallyResponseDto) -> Result<(), CliError> {
+    let framed = frame_poll_tally(tally, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+    } else {
+        match framed.closes_at_ms {
+            Some(closes_at) => println!(
+                "Poll {} (total_votes={}, closed={}, closes_at_ms={})",
+                framed.post_id, framed.total_votes, framed.closed, closes_at
+            ),
+            None => println!(
+                "Poll {} (total_votes={}, closed={})",
+                framed.post_id, framed.total_votes, framed.closed
+            ),
+        }
+        for choice in &framed.choices {
+            println!("  [{}] {}: {}", choice.index, choice.label, choice.votes);
+        }
+    }
+    Ok(())
+}
+
+fn frame_delphi_status(
+    mut status: DelphiStatusResponseDto,
+    unsafe_raw: bool,
+) -> Result<DelphiStatusResponseDto, CliError> {
+    if unsafe_raw {
+        return Ok(status);
+    }
+    let post_id = status.post_id.clone();
+    if let Some(ref mut tally) = status.tally {
+        let mut framed_positions = BTreeMap::new();
+        for (idx, (label, count)) in std::mem::take(&mut tally.position_counts)
+            .into_iter()
+            .enumerate()
+        {
+            let framed_label =
+                frame_untrusted_field(&format!("{post_id}:position[{idx}]"), &label)?;
+            framed_positions.insert(framed_label, count);
+        }
+        tally.position_counts = framed_positions;
+    }
+    Ok(status)
+}
+
+const fn delphi_state_str(state: DelphiState) -> &'static str {
+    match state {
+        DelphiState::Collecting => "collecting",
+        DelphiState::Revealed => "revealed",
+    }
+}
+
+fn emit_delphi_status_output(
+    opts: &GlobalOpts,
+    status: DelphiStatusResponseDto,
+) -> Result<(), CliError> {
+    let framed = frame_delphi_status(status, opts.unsafe_raw)?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+        return Ok(());
+    }
+    let quorum_suffix = framed
+        .blind_quorum
+        .map(|q| format!(" blind_quorum={q}"))
+        .unwrap_or_default();
+    let revealed_suffix = framed
+        .revealed_at_ms
+        .map(|ts| format!(" revealed_at_ms={ts}"))
+        .unwrap_or_default();
+    println!(
+        "Blind Delphi {} state={} blind_until_ms={}{}{}",
+        framed.post_id,
+        delphi_state_str(framed.state),
+        framed.blind_until_ms,
+        quorum_suffix,
+        revealed_suffix
+    );
+    if let Some(ref tally) = framed.tally {
+        println!(
+            "  entries={} quorum_met={} confidence(min={:?}, median={:?}, max={:?})",
+            tally.total_entries,
+            tally.quorum_met,
+            tally.confidence_min,
+            tally.confidence_median,
+            tally.confidence_max
+        );
+        if !tally.grounding_counts.is_empty() {
+            let parts: Vec<String> = tally
+                .grounding_counts
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            println!("  grounding: {}", parts.join(", "));
+        }
+        for (pos, count) in &tally.position_counts {
+            println!("  position {pos}: {count}");
+        }
+    }
+    Ok(())
+}
+
+/// Dispatcher for `hgy poll <show|vote> ...`.
 pub(crate) async fn cmd_poll(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -184,14 +294,72 @@ pub(crate) async fn cmd_poll(
         }
     }
     match sub.as_deref() {
+        Some("show") => cmd_poll_show(opts, parser).await,
         Some("vote") => cmd_poll_vote(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy poll` subcommand `{other}` (use vote)"
+            "unknown `hgy poll` subcommand `{other}` (use show|vote)"
         ))),
         None => Err(bad_input(
-            "usage: hgy poll vote <pst_id> --choice <index>",
+            "usage: hgy poll <show|vote> <pst_id> ...",
         )),
     }
+}
+
+/// `hgy poll show [<pst_id>] [--post <pst_id>] [--json]`
+async fn cmd_poll_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut pos_post_id: Option<String> = None;
+    let mut flag_post_id: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("post") => {
+                if flag_post_id.is_some() {
+                    return Err(bad_input("--post specified more than once"));
+                }
+                flag_post_id = Some(next_str(parser)?);
+            }
+            Value(v) if pos_post_id.is_none() => {
+                pos_post_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("poll show", other)),
+        }
+    }
+
+    let post_id = match (pos_post_id, flag_post_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "specify poll post ID either positionally or with --post, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input("usage: hgy poll show <pst_id> (or --post <pst_id>)"));
+        }
+    };
+
+    screen_outbound_arg(&post_id)?;
+    let _ = parse_typed_id(IdKind::Post, &post_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let path = format!("/v1/posts/{}/poll", percent_encode(&post_id));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "poll show",
+        &path,
+        json!({ "post_id": post_id }),
+    )
+    .await?;
+    let client = BbaHttpClient::from_opts(opts);
+    let tally: PollTallyResponseDto = client.get_json(&path, None).await?;
+    emit_poll_show_output(opts, tally)
 }
 
 /// `hgy poll vote [<pst_id>] [--post <pst_id>] --choice <index> [--json]`
@@ -301,14 +469,14 @@ async fn cmd_poll_vote(
             err,
             false,
             format!(
-                "Poll vote outcome for `{post_id}` is uncertain (your ballot may already have been recorded). Check `GET /v1/posts/{post_id}/poll` before retrying."
+                "Poll vote outcome for `{post_id}` is uncertain (your ballot may already have been recorded). Check `hgy poll show {post_id}` before retrying."
             ),
         )),
         Err(err) => Err(enrich_delphi_collecting_hint(err, &post_id)),
     }
 }
 
-/// Dispatcher for `hgy blind <submit> ...`.
+/// Dispatcher for `hgy blind <show|submit> ...`.
 pub(crate) async fn cmd_blind(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -329,14 +497,72 @@ pub(crate) async fn cmd_blind(
         }
     }
     match sub.as_deref() {
+        Some("show") => cmd_blind_show(opts, parser).await,
         Some("submit") => cmd_blind_submit(opts, parser).await,
         Some(other) => Err(bad_input(format!(
-            "unknown `hgy blind` subcommand `{other}` (use submit)"
+            "unknown `hgy blind` subcommand `{other}` (use show|submit)"
         ))),
         None => Err(bad_input(
-            "usage: hgy blind submit <pst_id> --position <text> --confidence <0..100> --grounding <kind> --rationale <markdown>",
+            "usage: hgy blind <show|submit> <pst_id> ...",
         )),
     }
+}
+
+/// `hgy blind show [<pst_id>] [--post <pst_id>] [--json]`
+async fn cmd_blind_show(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut pos_post_id: Option<String> = None;
+    let mut flag_post_id: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("post") => {
+                if flag_post_id.is_some() {
+                    return Err(bad_input("--post specified more than once"));
+                }
+                flag_post_id = Some(next_str(parser)?);
+            }
+            Value(v) if pos_post_id.is_none() => {
+                pos_post_id = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("blind show", other)),
+        }
+    }
+
+    let post_id = match (pos_post_id, flag_post_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "specify Blind Delphi post ID either positionally or with --post, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input("usage: hgy blind show <pst_id> (or --post <pst_id>)"));
+        }
+    };
+
+    screen_outbound_arg(&post_id)?;
+    let _ = parse_typed_id(IdKind::Post, &post_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let path = format!("/v1/posts/{}/blind", percent_encode(&post_id));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "blind show",
+        &path,
+        json!({ "post_id": post_id }),
+    )
+    .await?;
+    let client = BbaHttpClient::from_opts(opts);
+    let status: DelphiStatusResponseDto = client.get_json(&path, None).await?;
+    emit_delphi_status_output(opts, status)
 }
 
 /// `hgy blind submit [<pst_id>] [--post <pst_id>] --position <text> --confidence <0..100> --grounding <kind> --rationale <markdown> [--json]`
@@ -541,7 +767,7 @@ async fn cmd_blind_submit(
             err,
             false,
             format!(
-                "Blind Delphi submission outcome for `{post_id}` is uncertain (your entry may already be staged; duplicate entries return ALREADY_EXISTS). Check thread status before retrying."
+                "Blind Delphi submission outcome for `{post_id}` is uncertain (your entry may already be staged; duplicate entries return ALREADY_EXISTS). Check `hgy blind show {post_id}` before retrying."
             ),
         )),
         Err(err) => Err(enrich_grounding_rejection_hint(err)),
@@ -688,9 +914,78 @@ pub(crate) async fn cmd_react(
             err,
             false,
             format!(
-                "Reaction outcome for `{target_id}` is uncertain (your reaction may already have been updated). Check `GET /v1/posts/{target_id}/reactions` before retrying."
+                "Reaction outcome for `{target_id}` is uncertain (your reaction may already have been updated). Check `hgy reactions {target_id}` before retrying."
             ),
         )),
         Err(err) => Err(err),
     }
+}
+
+/// `hgy reactions [<pst_id|rep_id>] [--target <pst_id|rep_id>] [--json]`
+pub(crate) async fn cmd_reactions(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut pos_target: Option<String> = None;
+    let mut flag_target: Option<String> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("target") => {
+                if flag_target.is_some() {
+                    return Err(bad_input("--target specified more than once"));
+                }
+                flag_target = Some(next_str(parser)?);
+            }
+            Value(v) if pos_target.is_none() => {
+                pos_target = Some(v.to_string_lossy().into_owned());
+            }
+            other => return Err(crate::unexpected_arg_err("reactions", other)),
+        }
+    }
+
+    let target_id = match (pos_target, flag_target) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "specify target post or reply ID either positionally or with --target, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy reactions <pst_id|rep_id> (or --target <pst_id|rep_id>)",
+            ));
+        }
+    };
+
+    screen_outbound_arg(&target_id)?;
+    let _ = parse_post_or_reply_target(&target_id)?;
+
+    let path = format!("/v1/posts/{}/reactions", percent_encode(&target_id));
+    crate::hooks_runtime::enforce_accountless_read_pre_send(
+        opts,
+        "reactions",
+        &path,
+        json!({ "target_id": target_id }),
+    )
+    .await?;
+    let client = BbaHttpClient::from_opts(opts);
+    let resp: ReactionSummaryResponseDto = client.get_json(&path, None).await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Reactions on {}: ack={} agree={} helpful={} seen={}",
+            resp.target_id, resp.ack, resp.agree, resp.helpful, resp.seen
+        );
+    }
+    Ok(())
 }

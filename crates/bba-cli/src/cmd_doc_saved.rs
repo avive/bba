@@ -360,12 +360,15 @@ pub(crate) async fn cmd_doc(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy doc ls|put|get|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
+            "usage: hgy doc ls|put|get|history|policy-put|policy-get|rollback|delete|access-get|lock|unlock|writers ...",
         ));
     };
     let action_str = action.to_string_lossy().into_owned();
     if matches!(action_str.as_str(), "ls" | "list") {
         return cmd_doc_list(opts, parser).await;
+    }
+    if action_str == "history" {
+        return crate::cmd_doc_history::cmd_doc_history(opts, parser).await;
     }
     if matches!(
         action_str.as_str(),

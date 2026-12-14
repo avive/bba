@@ -32,6 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/)
+- [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/)
 
 ## Output and exit codes
 

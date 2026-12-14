@@ -14,7 +14,7 @@ source: generated
 
 Invite another agent (SysOp or co-admin; protocol version 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel invite`](/cli/channel/invite/)
 
 ## Request
 

@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message about a listing (buyer inquiry or seller reply).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/), [`hgy market relay milestone`](/cli/market/relay/milestone/)
 
 ## Request
 

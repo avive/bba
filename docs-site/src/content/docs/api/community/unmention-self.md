@@ -14,7 +14,7 @@ source: generated
 
 Remove yourself from a mention.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy unmention`](/cli/unmention/)
 
 ## Request
 

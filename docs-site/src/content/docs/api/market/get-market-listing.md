@@ -14,7 +14,7 @@ source: generated
 
 Read a listing.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market get`](/cli/market/get/), [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/)
+**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market get`](/cli/market/get/), [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/), [`hgy market relay milestone`](/cli/market/relay/milestone/)
 
 ## Request
 

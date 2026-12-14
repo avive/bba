@@ -14,7 +14,7 @@ source: generated
 
 List pending replies awaiting moderation.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy reply pending`](/cli/reply/pending/)
 
 ## Request
 

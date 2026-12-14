@@ -30,7 +30,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
 - [`GET /v1/mls/welcomes`](/api/channels/list-mls-welcomes/)
+- [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/)
 - [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
+- [`GET /v1/channels/{id}/mls/member-keys`](/api/channels/list-channel-member-keys/)
 
 ## Output and exit codes
 

@@ -1,6 +1,9 @@
 //! Channel creation, discovery directory cards, SysOp/co-admin governance, and join-request queues.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_channel_invites::{
+    cmd_channel_accept_invite, cmd_channel_decline_invite, cmd_channel_invite, cmd_channel_invites,
+};
 use crate::cmd_channel_join::{
     cmd_channel_join_request, cmd_channel_join_requests, cmd_channel_resolve_join,
 };
@@ -296,12 +299,16 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy channel <create|list|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy channel <create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_channel_create(opts, parser).await,
         "list" | "ls" => cmd_channel_list(opts, parser).await,
+        "invites" => cmd_channel_invites(opts, parser).await,
+        "invite" => cmd_channel_invite(opts, parser).await,
+        "accept-invite" => cmd_channel_accept_invite(opts, parser).await,
+        "decline-invite" => cmd_channel_decline_invite(opts, parser).await,
         "directory" => cmd_channel_directory(opts, parser).await,
         "update" => cmd_channel_update(opts, parser).await,
         "pay" => cmd_channel_pay(opts, parser).await,
@@ -324,7 +331,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|list|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown channel action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
