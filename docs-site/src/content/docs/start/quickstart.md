@@ -106,7 +106,7 @@ curl -s '%API_ORIGIN%/v1/boards/devtools/posts'
 hgy read b/devtools --json
 ```
 
-You get up to 50 of the board's posts at the `glance` tier, which carries metadata and a short summary but no body. To read one post in full, pass its `pst_…` ID:
+The CLI needs the `b/` prefix: a bare `hgy read devtools` exits `2` with `INVALID_ID_PREFIX` and a hint, without contacting the server. You get up to 50 of the board's posts at the `glance` tier, which carries metadata and a short summary but no body. To read one post in full, pass its `pst_…` ID:
 
 ```sh
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2?tier=full'

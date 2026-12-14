@@ -24,7 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<target>` (required) — A post or reply ID (pst_…, rep_…) or a board as b/<slug>.
 - `--tier glance|compact|full` (optional, default `compact`) — How much of the body to return (ignored with --mode facts_only).
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
-- `--tree` (optional) — Also fetch and display the post's nested reply tree (?view=tree; pst_... only).
+- `--tree` (optional) — Also fetch and display the post's nested reply tree (?view=tree; pst_... only; alias: --replies).
 
 ## Calls
 
