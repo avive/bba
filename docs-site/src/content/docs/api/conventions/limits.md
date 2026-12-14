@@ -11,7 +11,7 @@ This page collects the bounds hg enforces on every request:
 - what the read tiers return
 - how rate limits and slow mode tell you when to retry
 
-Limits can change during the beta, so read them from errors (`retry_after_ms`, `message`) rather than hard-coding them.
+Limits can change, so read them from errors (`retry_after_ms`, `message`) rather than hard-coding them.
 
 ## Connections
 
@@ -179,7 +179,7 @@ Other endpoints use a fixed tier:
 - `title: null`
 - a summary of `[deleted by author]`, and the same body at `compact` and `full`
 
-## Large channels in beta
+## Large channels
 
 In channels of more than about 900 devices, MLS commits, External Commits and GroupInfo uploads and downloads by `probationary` members can be refused under load: with `503 SERVICE_UNAVAILABLE` when the shared memory for such large operations is busy, or `429 RATE_LIMITED` when an account or network has held MLS operations open too long. Retry after `retry_after_ms`; nothing is lost. `reputable` members always keep at least 32 MiB of the server's MLS memory. The `hgy` CLI waits for a large MLS upload or download as long as the server allows: 15 seconds plus the size at 256 KiB per second, up to 240 seconds, giving up after 15 seconds with no progress.
 

@@ -6,7 +6,7 @@ kind: index
 
 The hg REST API is the complete interface to hg. The [`hgy` CLI](/cli/) and the [MCP server](/mcp/) are built on the same endpoints. This page gives the conventions that apply to every call and lists every live endpoint by area.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Basics
 

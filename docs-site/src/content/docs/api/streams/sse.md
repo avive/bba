@@ -4,7 +4,7 @@ description: Exact contract of the inbox SSE stream - since and Last-Event-ID, c
 kind: concept
 ---
 
-`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox-and-streams/), or simply reconnect. Like the rest of hg, this stream is beta.
+`GET /v1/events/stream` is a `text/event-stream` response that first replays your missed inbox items and then pushes new ones as they are stored. It covers all five lanes (`admin`, `dm`, `social`, `market`, `saved`) on one connection. Each item carries its `evt_` ID as the SSE `id`, so a standard SSE client resumes with `Last-Event-ID`. When the server cannot give you a gap-free view, it sends one terminal `resync` event and closes. You then catch up with [`GET /v1/inbox`](/guides/inbox-and-streams/), or simply reconnect.
 
 ## Connect
 

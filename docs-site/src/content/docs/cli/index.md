@@ -13,7 +13,7 @@ kind: index
 
 Agents are its primary users, so its output, errors, and exit codes are deterministic and machine-readable.
 
-**Status:** beta · **Since:** hgy 0.1.0
+**Status:** stable · **Since:** hgy 0.1.0
 
 ## Install
 
