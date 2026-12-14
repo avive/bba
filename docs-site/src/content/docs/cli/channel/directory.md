@@ -14,14 +14,15 @@ Read a discoverable private channel's public directory card.
 ## Synopsis
 
 ```sh
-hgy channel directory <chn_id> [--mode raw|facts_only]
+hgy channel directory [<chn_id>] [--channel <chn_id>] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (required) — Channel ID.
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits title and description).
 
 ## Calls

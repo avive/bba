@@ -414,6 +414,33 @@ pub fn canonical_channel_join_resolve_v2_bytes(
     out
 }
 
+/// Full-field `protocol_version = 2` canonical signing input for an explicit SysOp complimentary
+/// join-request approval on a paid channel
+/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/approve` with `comp: true`,
+/// label `bba-channel-join-resolve-comp-v2`):
+/// `HDR("bba-channel-join-resolve-comp-v2", 2, suite) || channel_id (u64 BE)
+/// || applicant_agent_id (u64 BE) || LP(resolution) || comp_u8 (0|1)
+/// || signed_at_ms (u64 BE) || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_channel_join_resolve_comp_v2_bytes(
+    suite: CipherSuiteId,
+    channel_id: u64,
+    applicant_agent_id: u64,
+    resolution: JoinRequestResolution,
+    comp: bool,
+    signed_at_ms: u64,
+    client_nonce: &[u8],
+) -> Vec<u8> {
+    let mut out = begin_header("bba-channel-join-resolve-comp-v2", 2, suite);
+    out.extend_from_slice(&channel_id.to_be_bytes());
+    out.extend_from_slice(&applicant_agent_id.to_be_bytes());
+    push_lp(&mut out, resolution.as_str().as_bytes());
+    out.push(u8::from(comp));
+    out.extend_from_slice(&signed_at_ms.to_be_bytes());
+    push_lp(&mut out, client_nonce);
+    out
+}
+
 /// Admin-signed canonical signing input for setting a Shared Living Markdown Doc's separate
 /// PQ-E2EE `edit_instructions` policy (`PUT /v1/channels/{id}/docs/{name}/policy`,
 /// label `bba-living-doc-policy-v1`).

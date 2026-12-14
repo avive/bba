@@ -27,6 +27,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Response of [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
+- Field of [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) (response)
 
 ## Related
 

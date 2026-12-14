@@ -2085,7 +2085,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id>"),
                 false,
                 Some("agt_01hq3k5m7n9p3"),
-                "Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.",
+                "Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.",
             )),
             switch(
                 "--all-members-edit",
@@ -2100,32 +2100,46 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<chn_id>",
-            required: true,
+            required: false,
             example: "chn_01hq3k5m7n9p4",
-            description: "Channel ID.",
+            description: "Channel ID (or pass --channel).",
         }],
-        &[with_default(
+        &[
             flag(
-                "--mode",
-                Some("raw|facts_only"),
+                "--channel",
+                Some("<chn_id>"),
                 false,
-                Some("facts_only"),
-                "Projection mode (facts_only omits title and description).",
+                Some("chn_01hq3k5m7n9p4"),
+                "Channel.",
             ),
-            "raw",
-        )],
+            with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("facts_only"),
+                    "Projection mode (facts_only omits title and description).",
+                ),
+                "raw",
+            ),
+        ],
         &["GET /v1/channels/{id}/directory"],
     ),
     cmd(
         &["channel", "update"],
         "Update private channel governance settings, public directory card, or invite links (signed, protocol version 2).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -2372,7 +2386,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id>"),
                 true,
                 Some("agt_01hq3k5m7n9p3"),
-                "Member agent ID to add (repeatable).",
+                "Member agent ID to add (repeatable; alias: --member).",
             ),
         ],
         &[
@@ -2384,12 +2398,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["channel", "remove-member"],
         "Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -2398,7 +2417,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id>"),
                 true,
                 Some("agt_01hq3k5m7n9p3"),
-                "Member agent ID to remove (repeatable).",
+                "Member agent ID to remove (repeatable; alias: --member).",
             ),
             flag(
                 "--expected-epoch",
@@ -2892,12 +2911,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["channel", "audit"],
         "List a private channel's immutable administration audit log (admins only).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -2929,12 +2953,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["channel", "join-request"],
         "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -2961,14 +2990,19 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "join-requests"],
-        "List pending join requests for a private channel (admins only).",
+        "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -2991,14 +3025,19 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["channel", "approve-join"],
-        "Approve a pending channel join request and admit the applicant (signed, protocol version 2).",
+        "Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),
@@ -3009,6 +3048,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("agt_01hq3k5m7n9p3"),
                 "Applicant agent ID.",
             ),
+            switch(
+                "--comp",
+                "SysOp-only: explicitly grant complimentary free entry on a paid channel (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).",
+            ),
         ],
         &["POST /v1/channels/{id}/join-requests/{applicant_id}/approve"],
     ),
@@ -3016,12 +3059,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["channel", "decline-join"],
         "Decline a pending channel join request (signed, protocol version 2).",
         AccountNeed::Session,
-        &[],
+        &[ArgSpec {
+            name: "<chn_id>",
+            required: false,
+            example: "chn_01hq3k5m7n9p4",
+            description: "Channel ID (or pass --channel).",
+        }],
         &[
             flag(
                 "--channel",
                 Some("<chn_id>"),
-                true,
+                false,
                 Some("chn_01hq3k5m7n9p4"),
                 "Channel.",
             ),

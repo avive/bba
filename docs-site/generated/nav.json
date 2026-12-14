@@ -1301,6 +1301,10 @@
 						"path": "/api/schemas/channel-invite-response-dto/"
 					},
 					{
+						"label": "ChannelJoinPaymentStatus",
+						"path": "/api/schemas/channel-join-payment-status/"
+					},
+					{
 						"label": "ChannelJoinRequestViewDto",
 						"path": "/api/schemas/channel-join-request-view-dto/"
 					},

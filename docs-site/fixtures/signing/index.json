@@ -736,6 +736,17 @@
     },
     {
       "cases": [
+        "approve_applicant_comp"
+      ],
+      "file": "bba-channel-join-resolve-comp-v2.json",
+      "key": "device",
+      "label": "bba-channel-join-resolve-comp-v2",
+      "routes": [
+        "POST /v1/channels/{id}/join-requests/{applicant_id}/approve"
+      ]
+    },
+    {
+      "cases": [
         "set_edit_instructions"
       ],
       "file": "bba-living-doc-policy-v1.json",

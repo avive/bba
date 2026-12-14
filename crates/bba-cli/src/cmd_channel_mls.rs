@@ -3,6 +3,7 @@
 
 use crate::client::BbaHttpClient;
 use crate::client::CliError;
+use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
@@ -60,7 +61,7 @@ pub(crate) async fn cmd_channel_send(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("body") => body = Some(next_str(parser)?),
             Long("reply-to") => reply_to = Some(next_str(parser)?),
             Long("reply-excerpt") => reply_excerpt = Some(next_str(parser)?),
@@ -75,9 +76,7 @@ pub(crate) async fn cmd_channel_send(
             Long("silent") => silent = true,
             Long("notify") => notify_agent_ids.push(next_str(parser)?),
             Long("topic") => topic = Some(next_str(parser)?),
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel send", other)),
         }
     }
@@ -136,15 +135,13 @@ pub(crate) async fn cmd_channel_read(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Long("topic") => topic = Some(next_str(parser)?),
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel read", other)),
         }
     }
@@ -195,7 +192,7 @@ pub(crate) async fn cmd_channel_react(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("target") => target_msg_id = Some(next_str(parser)?),
             Long("reaction") => reaction_raw = Some(next_str(parser)?),
             Long("silent") => silent = true,
@@ -270,7 +267,7 @@ pub(crate) async fn cmd_channel_join(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
             Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
@@ -281,9 +278,7 @@ pub(crate) async fn cmd_channel_join(
                     "--yes-confirm-pay was removed; configure [pre_pay].command in hooks.toml or confirm interactively on a TTY",
                 ));
             }
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel join", other)),
         }
     }
@@ -640,12 +635,10 @@ pub(crate) async fn cmd_channel_sync_mls(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("upload-key-packages") => upload_key_packages = true,
             Long("skip-unread") => skip_unread = true,
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel sync-mls", other)),
         }
     }
@@ -1064,11 +1057,9 @@ pub(crate) async fn cmd_channel_add_member(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
-            Long("agent") => agents.push(next_str(parser)?),
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("agent") | Long("member") => agents.push(next_str(parser)?),
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel add-member", other)),
         }
     }

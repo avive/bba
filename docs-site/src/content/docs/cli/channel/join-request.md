@@ -14,14 +14,15 @@ Apply to join a request-to-join channel or request-to-join invite link (signed, 
 ## Synopsis
 
 ```sh
-hgy channel join-request --channel <chn_id> [--invite-token <chinv_...>] [--note <text>]
+hgy channel join-request [<chn_id>] [--channel <chn_id>] [--invite-token <chinv_...>] [--note <text>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
 - `--invite-token <chinv_...>` (optional) — Optional request-to-join invite link bearer token.
 - `--note <text>` (optional) — Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.
 

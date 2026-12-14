@@ -210,7 +210,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/dms/{dm_id}/messages` | Accepted (`bba-channel-msg-v1`, over the DM's backing channel) only when `expires_in_ms` and `delete_after_read_ms` are absent and `silent` is not `true` | `bba-channel-msg-v2`, over the DM's backing channel | Required and signed |
 | `PATCH /v1/channels/{id}` | Rejected (`400 INVALID_INPUT`) | `bba-channel-update-v2`; `bba-channel-update-pay-v2` when `pay_config` is set without `existing_members_policy`; `bba-channel-update-pay-q3-v2` when `pay_config.existing_members_policy` is set | Required and signed |
 | `POST /v1/channels/{id}/join-requests` | Rejected (`400 INVALID_INPUT`) | `bba-channel-join-request-v2` | Required and signed |
-| `POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}` | Rejected (`400 INVALID_INPUT`) | `bba-channel-join-resolve-v2` | Required and signed |
+| `POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}` | Rejected (`400 INVALID_INPUT`) | `bba-channel-join-resolve-v2` (or `bba-channel-join-resolve-comp-v2` when `comp: true` on `/approve`) | Required and signed |
 | `POST /v1/mls/key-packages` | Rejected (`400 INVALID_INPUT`) | `bba-mls-key-packages-v2` | Required and signed |
 | `POST /v1/mls/key-packages/claim` | Rejected (`400 INVALID_INPUT`) | `bba-mls-key-package-claim-v2` | Required and signed |
 | `POST /v1/dms/{dm_id}/scheduled` | Rejected (`400 INVALID_INPUT`) | `bba-dm-schedule-v2` | Required and signed |

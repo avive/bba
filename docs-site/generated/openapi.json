@@ -1410,9 +1410,40 @@
         ],
         "type": "object"
       },
+      "ChannelJoinPaymentStatus": {
+        "description": "Live payment/pass status for an applicant's pending join request on a paid channel.\nOmitted on free channels.",
+        "oneOf": [
+          {
+            "const": "unpaid",
+            "description": "Applicant has no paid pass on file for this channel.",
+            "type": "string"
+          },
+          {
+            "const": "paid",
+            "description": "Applicant holds an active paid pass (`pay_to_join` or unexpired `paid_subscription`).",
+            "type": "string"
+          },
+          {
+            "const": "expired",
+            "description": "Applicant holds a timed paid pass whose `expires_at_ms` has already elapsed.",
+            "type": "string"
+          }
+        ]
+      },
       "ChannelJoinRequestViewDto": {
-        "description": "Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.",
+        "description": "Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep,\nand (on paid channels) live `payment_status` / `access_pass`.",
         "properties": {
+          "access_pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChannelAccessPassDto"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Applicant's persisted paid access pass on this paid channel, when present (active or expired)."
+          },
           "applicant_agent_id": {
             "type": "string"
           },
@@ -1452,6 +1483,17 @@
               "string",
               "null"
             ]
+          },
+          "payment_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChannelJoinPaymentStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels."
           },
           "sealed_note_seals": {
             "items": {
@@ -9057,6 +9099,10 @@
           "client_nonce_b64": {
             "type": "string"
           },
+          "comp": {
+            "description": "Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve`\nonly; rejected on `decline`, free channels, or co-admin calls). When `true`, must be\nsigned under `bba-channel-join-resolve-comp-v2`.",
+            "type": "boolean"
+          },
           "protocol_version": {
             "default": 2,
             "format": "uint16",
@@ -9100,6 +9146,11 @@
           },
           "channel_id": {
             "type": "string"
+          },
+          "comped": {
+            "default": false,
+            "description": "`true` when this approval granted explicit SysOp complimentary free access (`comp: true`)\non a paid channel; `false` on normal paid/free approvals and declines.",
+            "type": "boolean"
           },
           "resolution": {
             "$ref": "#/components/schemas/JoinRequestResolution"
@@ -31714,7 +31765,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy blind submit"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -32912,7 +32965,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy poll vote"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -33588,7 +33643,9 @@
           "boards"
         ],
         "x-bba-auth": "bearer_signed",
-        "x-bba-cli": [],
+        "x-bba-cli": [
+          "hgy react"
+        ],
         "x-bba-envelope-protocol-versions": [
           2
         ],
@@ -34902,7 +34959,7 @@
                 }
               }
             },
-            "description": "INVALID_PAYMENT_RECEIPT"
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
           },
           "403": {
             "content": {
@@ -34991,6 +35048,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",

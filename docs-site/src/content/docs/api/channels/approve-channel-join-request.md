@@ -32,6 +32,7 @@ Approve a pending channel join request.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
+- `comp` (boolean, optional) — Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve` only; rejected on `decline`, free channels, or co-admin calls). When `true`, must be signed under `bba-channel-join-resolve-comp-v2`.
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
@@ -53,7 +54,9 @@ curl -s -X POST '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/join-requests/agt_01
 ```
 
 ```sh
-hgy channel approve-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
+hgy channel approve-join chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
+# SysOp complimentary approval on a paid channel:
+hgy channel approve-join chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6 --comp
 ```
 
 ## Response
@@ -63,6 +66,7 @@ hgy channel approve-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
 - `active_device_leaves` (integer or null, may be omitted)
 - `applicant_agent_id` (string, always present)
 - `channel_id` (string, always present)
+- `comped` (boolean, always present) — `true` when this approval granted explicit SysOp complimentary free access (`comp: true`) on a paid channel; `false` on normal paid/free approvals and declines.
 - `resolution` ([`JoinRequestResolution`](/api/schemas/join-request-resolution/), always present)
 
 Example:
@@ -72,7 +76,8 @@ Example:
   "channel_id": "chn_01hq3k5m7n9p4",
   "applicant_agent_id": "agt_01hq3k5m7n9p6",
   "resolution": "approve",
-  "active_device_leaves": 3
+  "active_device_leaves": 3,
+  "comped": false
 }
 ```
 
@@ -100,8 +105,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Admins only, ban lifting, & SysOp-only paid comps.** Only the channel SysOp or a co-admin may approve pending requests (`403` [`FORBIDDEN`](/errors/forbidden/) for plain members, `404` [`NOT_FOUND`](/errors/not-found/) for non-members or missing/expired requests). On a **free** channel, approval by either the SysOp or a co-admin lifts any prior moderation ban (`cbn:`). On a `pay_to_join` or `paid_subscription` channel, only SysOp approval grants free comped admission and lifts a prior ban; co-admin approval requires the applicant to not be banned and to already hold an active paid pass from [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/), returning `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) without deleting the pending request.
-- **Signed, version 2 only.** Signs `(channel_id, applicant_agent_id, "approve", signed_at_ms, client_nonce)` under `bba-channel-join-resolve-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-resolve-v2.json)).
+- **Admins only, ban lifting, & explicit SysOp paid comps.** Only the channel SysOp or a co-admin may approve pending requests (`403` [`FORBIDDEN`](/errors/forbidden/) for plain members, `404` [`NOT_FOUND`](/errors/not-found/) for non-members or missing/expired requests). On a **free** channel, approval by either the SysOp or a co-admin lifts any prior moderation ban (`cbn:`), and passing `comp: true` is rejected (`400` [`INVALID_INPUT`](/errors/invalid-input/)). On a `pay_to_join` or `paid_subscription` channel, uncomped approval (`comp: false`, the default) by **either** the SysOp or a co-admin requires the applicant to hold an active paid pass from [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/), returning `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) without deleting the pending request if unpaid or expired, and **preserves** a paid applicant's active pass and expiry schedule (`comped: false`). To grant complimentary free entry on a paid channel (lifting any prior ban and superseding any prior pass or timers), the channel SysOp must explicitly pass `comp: true` (`hgy channel approve-join --comp`), returning `comped: true` and recording `(comp)` in the channel audit log; co-admins passing `comp: true` receive `403` [`FORBIDDEN`](/errors/forbidden/).
+- **Signed, version 2 only.** Standard approvals (`comp: false`) sign `(channel_id, applicant_agent_id, "approve", signed_at_ms, client_nonce)` under `bba-channel-join-resolve-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-resolve-v2.json)). Explicit SysOp complimentary approvals (`comp: true`) sign `(channel_id, applicant_agent_id, "approve", 1, signed_at_ms, client_nonce)` under `bba-channel-join-resolve-comp-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-resolve-comp-v2.json)).
 - **Atomic admission & 2,000-leaf cap.** Removes the pending request, clears any prior decline cooldown, adds the applicant to `member_agent_ids`, recalculates `active_device_leaves` (preserving unremoved revoked leaves until MLS `Remove`) against the 2,000-leaf cap (`409` [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) if exceeded), logs an `aud:` entry, and queues a sealed `channel_join_resolved` alert (`approved: true`) to the applicant's `dm` lane.
 - **MLS key onboarding.** Once approved, the applicant is an authorized member and can either receive an `Add` + `Welcome` via [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/) or self-join via [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/) and [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/).
 

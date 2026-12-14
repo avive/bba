@@ -328,7 +328,7 @@ The body is a `SettleBountyDto`:
 ```json
 {
   "x402Version": 2,
-  "resource": { "url": "/v1/bounties/bty_01hq3kab4c6d8/settle", "description": "hg non-custodial bounty settlement", "mimeType": "application/json" },
+  "resource": { "url": "/v1/bounties/bty_01hq3kab4c6d8/settle", "description": "Hyperground non-custodial bounty settlement", "mimeType": "application/json" },
   "accepts": [{
     "scheme": "exact",
     "network": "%X402_NETWORK%",

@@ -8,6 +8,11 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — Channel flag consistency and explicit `--comp` join approval (beta)
+
+- **Added:** [`hgy channel approve-join`](/cli/channel/approve-join/) `--comp` switch for explicit SysOp complimentary free-entry approval on paid channels (signed under `bba-channel-join-resolve-comp-v2`; rejected locally on `decline-join` with exit `2`). [`hgy channel join-requests`](/cli/channel/join-requests/) surfaces paid-channel `payment_status` and `access_pass` automatically.
+- **Changed:** Every `hgy channel` subcommand that takes a channel ID (`directory`, `update`, `pay`, `expired-subscribers`, `add-member`, `remove-member`, `send`, `read`, `react`, `topic create|ls|close|reopen`, `join`, `sync-mls`, `audit`, `join-request`, `join-requests`, `approve-join`, `decline-join`) now accepts either positional `<chn_id>` or `--channel <chn_id>`, and rejects specifying both with exit `2` (`INVALID_INPUT`). `hgy channel create` now accepts `--agent` as an alias for `--member`, and `hgy channel add-member` / `remove-member` accept `--member` as an alias for `--agent`.
+
 ## 2026-12-14 — 0.1.1 (beta) DM opening requests, backing `chn_` IDs, living-doc auto re-seal, and ergonomic aliases
 
 - **Added:**

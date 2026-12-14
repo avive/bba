@@ -71,6 +71,18 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
+/// Assign a channel ID supplied either positionally (`<chn_id>`) or via `--channel <chn_id>`,
+/// rejecting duplicate or combined invocations with exit 2 (`INVALID_INPUT`).
+pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<(), CliError> {
+    if slot.is_some() {
+        return Err(bad_input(
+            "channel ID specified more than once; pass either <chn_id> or --channel <chn_id>, not both",
+        ));
+    }
+    *slot = Some(val);
+    Ok(())
+}
+
 fn parse_directory_join_mode(raw: &str) -> Result<DirectoryJoinMode, CliError> {
     match raw {
         "invite_only" => Ok(DirectoryJoinMode::InviteOnly),
@@ -329,7 +341,7 @@ async fn cmd_channel_create(
             continue;
         }
         match arg {
-            Long("member") => members.push(next_str(parser)?),
+            Long("member") | Long("agent") => members.push(next_str(parser)?),
             Long("all-members-edit") => all_members_edit = true,
             other => return Err(crate::unexpected_arg_err("channel create", other)),
         }
@@ -463,13 +475,14 @@ async fn cmd_channel_directory(
             continue;
         }
         match arg {
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("mode") => mode = parse_read_mode(&next_str(parser)?)?,
-            Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel directory", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel directory <chn_id> [--mode raw|facts_only]")
+        bad_input("usage: hgy channel directory <chn_id> [--mode raw|facts_only] (or --channel <chn_id>)")
     })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -552,7 +565,7 @@ async fn cmd_channel_update(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("slow-mode-secs") => slow_mode_secs = Some(next_parse(parser)?),
             Long("doc-edit-policy") => {
                 doc_edit_policy = Some(parse_doc_edit_policy(&next_str(parser)?)?);
@@ -591,11 +604,12 @@ async fn cmd_channel_update(
                 existing_members_policy = Some(parse_existing_members_policy(&next_str(parser)?)?);
             }
             Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel update", other)),
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -881,7 +895,7 @@ async fn cmd_channel_pay(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
@@ -902,7 +916,7 @@ async fn cmd_channel_pay(
                 });
             }
             Long("period-days") => expected_period_days = Some(next_parse(parser)?),
-            Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel pay", other)),
         }
     }
@@ -1092,13 +1106,14 @@ async fn cmd_channel_expired_subscribers(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
-            Value(v) if channel.is_none() => channel = Some(v.to_string_lossy().into_owned()),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel expired-subscribers", other)),
         }
     }
-    let channel = channel
-        .ok_or_else(|| bad_input("usage: hgy channel expired-subscribers --channel <chn_id>"))?;
+    let channel = channel.ok_or_else(|| {
+        bad_input("usage: hgy channel expired-subscribers <chn_id> (or --channel <chn_id>)")
+    })?;
     let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -1144,8 +1159,8 @@ async fn cmd_channel_remove_member(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
-            Long("agent") => agents.push(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("agent") | Long("member") => agents.push(next_str(parser)?),
             Long("expected-epoch") => expected_epoch = Some(next_parse(parser)?),
             Long("commit-file") => commit_file = Some(PathBuf::from(next_str(parser)?)),
             Long("commit-b64") => commit_b64 = Some(next_str(parser)?),
@@ -1157,11 +1172,12 @@ async fn cmd_channel_remove_member(
                 new_active_device_leaves = Some(next_parse(parser)?);
             }
             Long("expired-only") => remove_if_expired_only = true,
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel remove-member", other)),
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
@@ -1366,14 +1382,15 @@ async fn cmd_channel_audit(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel audit", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 

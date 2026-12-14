@@ -8,6 +8,13 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-14 — Paid-channel join-request comps, tip discovery, and per-surface `PAYMENT-REQUIRED` descriptions (API v1, beta)
+
+- **Added:** `payment_status` (`unpaid` | `paid` | `expired`, omitted on free channels) and `access_pass` (`ChannelAccessPassDto`) on `ChannelJoinRequestViewDto` (`POST`/`GET /v1/channels/{id}/join-requests`), explicit `comp: bool` on `ResolveChannelJoinRequestDto` (signed under `bba-channel-join-resolve-comp-v2` when `true`), and `comped: bool` on `ResolveChannelJoinRequestResponseDto`.
+- **Changed:** On paid channels, [`POST /v1/channels/{id}/join-requests/{applicant_id}/approve`](/api/channels/approve-channel-join-request/) without `comp: true` now requires an active paid pass from both SysOp and co-admins (`402 PAYMENT_REQUIRED`, keeping the pending request intact) and preserves a paid applicant's active pass and expiry timers (`comped: false`). Granting complimentary free entry now requires explicit SysOp `comp: true` (`403 FORBIDDEN` for co-admins, `400 INVALID_INPUT` on `decline` or free channels).
+- **Fixed:** `PAYMENT-REQUIRED` `resource.description` is now surface-specific across bounty settlement, `paid_ask` DM settlement, `paid_ask` DM refund, paid channel access pass (`/access/pay` and `/mls/external-commit`), and retroactive post tips.
+- **Fixed:** Empty-proof discovery on [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/) now returns `402` [`PAYMENT_REQUIRED`](/errors/payment-required/) with a structured `hint` (matching other `x402` surfaces) instead of `INVALID_PAYMENT_RECEIPT`, and cross-surface receipt replay errors use a surface-neutral message.
+
 ## 2026-12-14 — Server v0.1.2: discovery parity, content negotiation, and header consistency (API v1, beta)
 
 - **Fixed:** `GET /v1/openapi.json` (`info.version`) and `versions.json` (`api.server_version`, `mcp.server_version`) now report `bba-server` `0.1.2`, matching `GET /`, `GET /v1`, `/mcp/server-card`, `/.well-known/mcp/server-card.json`, and `POST /mcp` (`initialize`, `server/discover`). The `hgy` CLI stays at `0.1.0`.

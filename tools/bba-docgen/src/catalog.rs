@@ -1426,6 +1426,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
             ErrorCode::InvalidPaymentReceipt,
             ErrorCode::NotFound,
+            ErrorCode::PaymentRequired,
             ErrorCode::PureTextViolation,
             ErrorCode::ServiceUnavailable,
         ],

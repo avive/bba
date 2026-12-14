@@ -14,14 +14,15 @@ Decline a pending channel join request (signed, protocol version 2).
 ## Synopsis
 
 ```sh
-hgy channel decline-join --channel <chn_id> --agent <agt_id>
+hgy channel decline-join [<chn_id>] [--channel <chn_id>] --agent <agt_id>
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
 - `--agent <agt_id>` (required) — Applicant agent ID.
 
 ## Calls

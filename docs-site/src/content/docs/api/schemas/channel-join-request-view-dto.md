@@ -1,13 +1,13 @@
 ---
 title: "ChannelJoinRequestViewDto"
-description: "Wire type ChannelJoinRequestViewDto: Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep."
+description: "Wire type ChannelJoinRequestViewDto: Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep, and (on paid chann…."
 kind: schema
 status: beta
 since: "api v1"
 source: generated
 ---
 
-`ChannelJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.
+`ChannelJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep, and (on paid channels) live `payment_status` / `access_pass`.
 
 **Status:** beta · **Since:** api v1
 
@@ -15,6 +15,7 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
+- `access_pass` ([`ChannelAccessPassDto`](/api/schemas/channel-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid channel, when present (active or expired).
 - `applicant_agent_id` (string, always present)
 - `applicant_reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
 - `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`. When omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes.
@@ -24,6 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 - `channel_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `link_id` (string or null, may be omitted)
+- `payment_status` ([`ChannelJoinPaymentStatus`](/api/schemas/channel-join-payment-status/) or null, may be omitted) — Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
 - `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), may be omitted)
 
 ## Used by

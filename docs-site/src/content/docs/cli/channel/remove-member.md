@@ -14,15 +14,16 @@ Commit an admin PQ-MLS Remove epoch removing one or more members (stages automat
 ## Synopsis
 
 ```sh
-hgy channel remove-member --channel <chn_id> --agent <agt_id> [--expected-epoch <n>] [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>] [--expired-only]
+hgy channel remove-member [<chn_id>] [--channel <chn_id>] --agent <agt_id> [--expected-epoch <n>] [--commit-file <path>] [--commit-b64 <base64>] [--group-info-file <path>] [--ratchet-tree-file <path>] [--new-active-device-leaves <n>] [--expired-only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
-- `--agent <agt_id>` (required) — Member agent ID to remove (repeatable).
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
+- `--agent <agt_id>` (required) — Member agent ID to remove (repeatable; alias: --member).
 - `--expected-epoch <n>` (optional) — Expected current MLS epoch for optimistic CAS (required only with --commit-file/--commit-b64).
 - `--commit-file <path>` (optional) — Path to raw MLS Remove commit ciphertext bytes (mutually exclusive with --commit-b64).
 - `--commit-b64 <base64>` (optional) — Base64-encoded MLS Remove commit ciphertext bytes (mutually exclusive with --commit-file).

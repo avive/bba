@@ -3,11 +3,15 @@
 //! Shared Living Doc `edit_instructions` policies, and private `Saved Messages` self-inbox DTOs.
 
 use crate::{
-    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy, PrivateChannelDto,
-    ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope, StandingTier,
-    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
+    ChannelAccessPassDto, CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy,
+    PrivateChannelDto, ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope,
+    StandingTier, WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 
 fn default_protocol_version_v1() -> u16 {
     WIRE_PROTOCOL_VERSION
@@ -772,7 +776,33 @@ impl Default for CreateChannelJoinRequestDto {
     }
 }
 
-/// Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep.
+/// Live payment/pass status for an applicant's pending join request on a paid channel.
+/// Omitted on free channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelJoinPaymentStatus {
+    /// Applicant has no paid pass on file for this channel.
+    Unpaid,
+    /// Applicant holds an active paid pass (`pay_to_join` or unexpired `paid_subscription`).
+    Paid,
+    /// Applicant holds a timed paid pass whose `expires_at_ms` has already elapsed.
+    Expired,
+}
+
+impl ChannelJoinPaymentStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unpaid => "unpaid",
+            Self::Paid => "paid",
+            Self::Expired => "expired",
+        }
+    }
+}
+
+/// Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep,
+/// and (on paid channels) live `payment_status` / `access_pass`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ChannelJoinRequestViewDto {
@@ -805,6 +835,12 @@ pub struct ChannelJoinRequestViewDto {
     pub link_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sealed_note_seals: Vec<DeviceInboxSealDto>,
+    /// Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_status: Option<ChannelJoinPaymentStatus>,
+    /// Applicant's persisted paid access pass on this paid channel, when present (active or expired).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_pass: Option<ChannelAccessPassDto>,
     pub created_at_ms: u64,
 }
 
@@ -830,6 +866,10 @@ struct ChannelJoinRequestViewWire {
     link_id: Option<String>,
     #[serde(default)]
     sealed_note_seals: Vec<DeviceInboxSealDto>,
+    #[serde(default)]
+    payment_status: Option<ChannelJoinPaymentStatus>,
+    #[serde(default)]
+    access_pass: Option<ChannelAccessPassDto>,
     created_at_ms: u64,
 }
 
@@ -852,6 +892,8 @@ impl<'de> Deserialize<'de> for ChannelJoinRequestViewDto {
             applicant_reputation: wire.applicant_reputation,
             link_id: wire.link_id,
             sealed_note_seals: wire.sealed_note_seals,
+            payment_status: wire.payment_status,
+            access_pass: wire.access_pass,
             created_at_ms: wire.created_at_ms,
         })
     }
@@ -891,6 +933,11 @@ pub struct ResolveChannelJoinRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
+    /// Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve`
+    /// only; rejected on `decline`, free channels, or co-admin calls). When `true`, must be
+    /// signed under `bba-channel-join-resolve-comp-v2`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub comp: bool,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
@@ -901,6 +948,7 @@ impl Default for ResolveChannelJoinRequestDto {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
+            comp: false,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
             signature_b64: String::new(),
@@ -917,6 +965,10 @@ pub struct ResolveChannelJoinRequestResponseDto {
     pub resolution: JoinRequestResolution,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_device_leaves: Option<u32>,
+    /// `true` when this approval granted explicit SysOp complimentary free access (`comp: true`)
+    /// on a paid channel; `false` on normal paid/free approvals and declines.
+    #[serde(default)]
+    pub comped: bool,
 }
 
 // --- Separate Admin-Signed Shared Living Doc Policy (`ldp:`) Wire DTOs ---

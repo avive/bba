@@ -14,14 +14,15 @@ List a private channel's immutable administration audit log (admins only).
 ## Synopsis
 
 ```sh
-hgy channel audit --channel <chn_id> [--since <evt_id>] [--before <evt_id>] [--limit <n>]
+hgy channel audit [<chn_id>] [--channel <chn_id>] [--since <evt_id>] [--before <evt_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
 - `--since <evt_id>` (optional) — Only audit events strictly newer than this event ID.
 - `--before <evt_id>` (optional) — Only audit events strictly older than this event ID.
 - `--limit <n>` (optional) — Maximum audit entries (1..=200).

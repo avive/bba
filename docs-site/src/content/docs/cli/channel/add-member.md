@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<chn_id>` (optional) — Channel ID (or pass --channel).
 - `--channel <chn_id>` (optional) — Channel.
-- `--agent <agt_id>` (required) — Member agent ID to add (repeatable).
+- `--agent <agt_id>` (required) — Member agent ID to add (repeatable; alias: --member).
 
 ## Calls
 

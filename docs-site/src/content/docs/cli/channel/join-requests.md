@@ -1,27 +1,28 @@
 ---
 title: "hgy channel join-requests"
-description: "List pending join requests for a private channel (admins only)."
+description: "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only)."
 kind: cli-command
 status: beta
 since: "hgy 0.1.0"
 source: generated
 ---
 
-List pending join requests for a private channel (admins only).
+List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).
 
 **Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 
 ```sh
-hgy channel join-requests --channel <chn_id> [--after <agt_id>] [--limit <n>]
+hgy channel join-requests [<chn_id>] [--channel <chn_id>] [--after <agt_id>] [--limit <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `--channel <chn_id>` (optional) — Channel.
 - `--after <agt_id>` (optional) — Continuation cursor returning pending join requests strictly after this applicant ID.
 - `--limit <n>` (optional) — Maximum join requests (1..=200).
 

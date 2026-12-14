@@ -3,6 +3,7 @@
 //! `PATCH /v1/channels/{id}/topics/{slug}`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::mls_sync::{fresh_v2_nonce, now_unix_ms};
 use crate::{
@@ -55,7 +56,7 @@ async fn cmd_topic_create(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("slug") => slug = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
@@ -158,10 +159,8 @@ async fn cmd_topic_list(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
-            Value(v) if channel_id.is_none() => {
-                channel_id = Some(v.to_string_lossy().into_owned());
-            }
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel topic ls", other)),
         }
     }
@@ -205,7 +204,7 @@ async fn cmd_topic_set_closed(
             continue;
         }
         match arg {
-            Long("channel") => channel_id = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("slug") => slug = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());

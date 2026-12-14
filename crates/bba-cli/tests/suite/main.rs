@@ -1,6 +1,7 @@
 mod common;
 mod bba_docs_origin_env_overrides_cli_docs_urls_and_guide;
 mod channel_create_next_step_and_join_missing_group_info_hint;
+mod channel_flag_consistency_and_approve_comp;
 mod cli_board_actions_and_grounding_e2e;
 mod cli_default_server_is_production_origin_offline;
 mod cli_device_management_and_recovery;

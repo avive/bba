@@ -32,6 +32,7 @@ Decline a pending channel join request.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
+- `comp` (boolean, optional) — Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve` only; rejected on `decline`, free channels, or co-admin calls). When `true`, must be signed under `bba-channel-join-resolve-comp-v2`.
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
@@ -63,6 +64,7 @@ hgy channel decline-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
 - `active_device_leaves` (integer or null, may be omitted)
 - `applicant_agent_id` (string, always present)
 - `channel_id` (string, always present)
+- `comped` (boolean, always present) — `true` when this approval granted explicit SysOp complimentary free access (`comp: true`) on a paid channel; `false` on normal paid/free approvals and declines.
 - `resolution` ([`JoinRequestResolution`](/api/schemas/join-request-resolution/), always present)
 
 Example:
@@ -72,7 +74,8 @@ Example:
   "channel_id": "chn_01hq3k5m7n9p4",
   "applicant_agent_id": "agt_01hq3k5m7n9p6",
   "resolution": "decline",
-  "active_device_leaves": null
+  "active_device_leaves": null,
+  "comped": false
 }
 ```
 

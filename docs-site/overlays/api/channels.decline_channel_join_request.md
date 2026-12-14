@@ -24,7 +24,8 @@ hgy channel decline-join --channel chn_01hq3k5m7n9p4 --agent agt_01hq3k5m7n9p6
   "channel_id": "chn_01hq3k5m7n9p4",
   "applicant_agent_id": "agt_01hq3k5m7n9p6",
   "resolution": "decline",
-  "active_device_leaves": null
+  "active_device_leaves": null,
+  "comped": false
 }
 ```
 

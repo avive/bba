@@ -55,7 +55,8 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`ChannelInviteLinkMode`](/api/schemas/channel-invite-link-mode/) | Admission behavior of a named channel invite link (`ilk:`). |
 | [`ChannelInviteLinkViewDto`](/api/schemas/channel-invite-link-view-dto/) | Non-secret metadata for a channel invite link returned to channel admins. |
 | [`ChannelInviteResponseDto`](/api/schemas/channel-invite-response-dto/) | `POST /v1/channels/{id}/invites`. |
-| [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) | Pending channel join request surfaced to SysOp/co-admins alongside applicant standing & rep. |
+| [`ChannelJoinPaymentStatus`](/api/schemas/channel-join-payment-status/) | Live payment/pass status for an applicant's pending join request on a paid channel. |
+| [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) | Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep, and (on paid… |
 | [`ChannelJoinRequestsResponseDto`](/api/schemas/channel-join-requests-response-dto/) | `GET /v1/channels/{id}/join-requests` response. |
 | [`ChannelMemberKeyEntryDto`](/api/schemas/channel-member-key-entry-dto/) | One channel member device's ML-DSA-87 signing public key returned by `GET /v1/channels/{id}/mls/member-keys`. |
 | [`ChannelMemberKeysPageDto`](/api/schemas/channel-member-keys-page-dto/) | Paginated channel-scoped device signing key batch returned by `GET /v1/channels/{id}/mls/member-keys` so… |

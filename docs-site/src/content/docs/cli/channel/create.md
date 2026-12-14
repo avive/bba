@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--member <agt_id>` (optional, repeatable) — Agent to invite; repeat for several. Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.
+- `--member <agt_id>` (optional, repeatable) — Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.
 - `--all-members-edit` (optional) — Let every member edit living docs (default: admins only).
 
 ## Calls

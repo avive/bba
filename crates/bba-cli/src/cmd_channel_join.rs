@@ -2,15 +2,17 @@
 //! enforcing PQ-HPKE multi-device admin sealing on join notes and `NonceFence` + prompt-injection scanning on review.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::{
     apply_global_flag, bad_input, detect_global_flag, keystore_err,
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    channel_join_note_aead_aad, random_bytes, HpkePrivateKey, HpkePublicKey, PqHpkeBox,
-    SavedDeviceSealSignItem, CHANNEL_JOIN_NOTE_HPKE_INFO,
+    canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_comp_v2_bytes,
+    canonical_channel_join_resolve_v2_bytes, channel_join_note_aead_aad, random_bytes,
+    HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem,
+    CHANNEL_JOIN_NOTE_HPKE_INFO,
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
@@ -69,13 +71,14 @@ pub(crate) async fn cmd_channel_join_request(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("note") => note = Some(next_str(parser)?),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel join-request", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
@@ -319,13 +322,14 @@ pub(crate) async fn cmd_channel_join_requests(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err("channel join-requests", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
@@ -435,6 +439,7 @@ pub(crate) async fn cmd_channel_resolve_join(
     };
     let mut channel: Option<String> = None;
     let mut agent: Option<String> = None;
+    let mut comp = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -442,12 +447,21 @@ pub(crate) async fn cmd_channel_resolve_join(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("agent") => agent = Some(next_str(parser)?),
+            Long("comp") => {
+                if resolution != JoinRequestResolution::Approve {
+                    return Err(bad_input(
+                        "--comp is only supported on `channel approve-join`",
+                    ));
+                }
+                comp = true;
+            }
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
             other => return Err(crate::unexpected_arg_err(&format!("channel {verb}"), other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
     let agent = agent.ok_or_else(|| bad_input("--agent <agt_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -457,14 +471,26 @@ pub(crate) async fn cmd_channel_resolve_join(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_channel_join_resolve_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        channel_raw,
-        applicant_raw,
-        resolution,
-        signed_at_ms,
-        &client_nonce,
-    );
+    let sign_bytes = if comp {
+        canonical_channel_join_resolve_comp_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            channel_raw,
+            applicant_raw,
+            resolution,
+            true,
+            signed_at_ms,
+            &client_nonce,
+        )
+    } else {
+        canonical_channel_join_resolve_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            channel_raw,
+            applicant_raw,
+            resolution,
+            signed_at_ms,
+            &client_nonce,
+        )
+    };
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -473,6 +499,7 @@ pub(crate) async fn cmd_channel_resolve_join(
     let req = ResolveChannelJoinRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
+        comp,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
@@ -494,6 +521,13 @@ pub(crate) async fn cmd_channel_resolve_join(
         .await?;
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    } else if resp.comped {
+        println!(
+            "Resolved join request for {} in {} (resolution={}, comp=true)",
+            resp.applicant_agent_id,
+            resp.channel_id,
+            resp.resolution.as_str()
+        );
     } else {
         println!(
             "Resolved join request for {} in {} (resolution={})",
