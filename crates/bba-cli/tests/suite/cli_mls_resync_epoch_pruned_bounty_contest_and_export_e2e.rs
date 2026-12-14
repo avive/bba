@@ -1988,6 +1988,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         settlement_receipt_hashes: Vec::new(),
         created_at_ms: 1_770_000_000_000,
         assigned_workers: Vec::new(),
+        settlement_pending: false,
+        pending_total_cents: 0,
+        pending_tx_hashes: Vec::new(),
     };
     let mut bounties = HashMap::new();
     bounties.insert(

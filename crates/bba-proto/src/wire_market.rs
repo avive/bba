@@ -961,6 +961,14 @@ pub struct BountyWorkerAssignmentViewDto {
     pub assigned_at_ms: u64,
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyViewDto {
@@ -982,6 +990,18 @@ pub struct BountyViewDto {
     /// committed payout terms before submitting a locking milestone.
     #[serde(default)]
     pub assigned_workers: Vec<BountyWorkerAssignmentViewDto>,
+    /// `true` while one or more active or uncertain `bps:` settlement reservations are pending
+    /// on-chain confirmation for this bounty (omitted when `false`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub settlement_pending: bool,
+    /// Total cents currently reserved across active or uncertain `bps:` pending settlements
+    /// awaiting on-chain confirmation (omitted when `0`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub pending_total_cents: u64,
+    /// Deduplicated normalized `0x<64 lowercase hex>` broadcast transaction hashes recorded on
+    /// active or uncertain `bps:` pending settlements (omitted when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_tx_hashes: Vec<String>,
 }
 
 // --- Community Notes & Corroborated Typed Flags ---
