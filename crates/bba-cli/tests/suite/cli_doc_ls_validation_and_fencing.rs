@@ -295,6 +295,41 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     let chn_hostile = format_typed_id(IdKind::Channel, 420_003);
     let bad_post_id = format_typed_id(IdKind::Post, 420_099);
 
+    // 0. `hgy doc list --help` and `hgy help doc list` normalize `list` -> `ls`.
+    let ls_help = run_hgy(
+        dir.path(),
+        "http://127.0.0.1:9",
+        &ks_path,
+        &pass_file,
+        &["doc", "ls", "--help"],
+    )
+    .await?;
+    assert_eq!(ls_help.status.code(), Some(0));
+    for alias_help_args in [
+        &["doc", "list", "--help"][..],
+        &["help", "doc", "list"][..],
+        &["help", "doc list"][..],
+    ] {
+        let out = run_hgy(
+            dir.path(),
+            "http://127.0.0.1:9",
+            &ks_path,
+            &pass_file,
+            alias_help_args,
+        )
+        .await?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for {alias_help_args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, ls_help.stdout,
+            "help output for {alias_help_args:?} should match `doc ls --help`"
+        );
+    }
+
     // 1. Local exit-2 validation before any keystore load or HTTP call.
     let bad_cases: &[(&[&str], &str)] = &[
         (&["doc", "ls"], "INVALID_INPUT"),
@@ -424,7 +459,7 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     assert!(plain.contains("notes/plan.md  head=v1@e0  updated_at_ms=1770000002000"), "{plain}");
     assert!(plain.contains("policy-only.md  head=none  policy=v3@e2  updated_at_ms=1770000003000"), "{plain}");
     assert!(
-        plain.contains(&format!("Read a doc: hgy doc get --channel {chn_populated} --name <doc>")),
+        plain.contains(&format!("Read a doc: hgy doc get --channel {chn_populated} --name=<doc>")),
         "{plain}"
     );
     assert!(!plain.contains("<bba-untrusted-data"), "valid doc names must stay directly usable:\n{plain}");

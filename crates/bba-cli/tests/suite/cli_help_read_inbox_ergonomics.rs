@@ -730,3 +730,138 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResult {
+    let dir = TempHome::new("id-flag-sweep")?;
+    let mkt_id = format_typed_id(IdKind::Market, 301);
+    let bty_id = format_typed_id(IdKind::Bounty, 302);
+    let lst_id = format_typed_id(IdKind::List, 303);
+    let fld_id = format_typed_id(IdKind::Folder, 304);
+    let chn_id = format_typed_id(IdKind::Channel, 305);
+
+    let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<oneshot::Sender<Vec<String>>>(4);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            tokio::select! {
+                Some(reply_tx) = ctrl_rx.recv() => {
+                    let _ = reply_tx.send(seen);
+                    break;
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        continue;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let target = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    seen.push(target);
+                    let body = r#"{"code":"NOT_FOUND","message":"mock not found","retryable":false}"#;
+                    let head = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+    let srv = format!("http://{addr}");
+
+    // 1. Missing ID, conflicting positional + `--id`, and duplicate `--id` all fail locally (exit 2)
+    //    without issuing any HTTP request.
+    let bad_cases: &[&[&str]] = &[
+        &["market", "get"],
+        &["market", "get", &mkt_id, "--id", &mkt_id],
+        &["market", "get", "--id", &mkt_id, "--id", &mkt_id],
+        &["bounty", "get"],
+        &["bounty", "get", &bty_id, "--id", &bty_id],
+        &["bounty", "get", "--id", &bty_id, "--id", &bty_id],
+        &["social", "list", "show"],
+        &["social", "list", "show", &lst_id, "--id", &lst_id],
+        &["social", "list", "show", "--id", &lst_id, "--id", &lst_id],
+        &["folder", "show"],
+        &["folder", "show", &fld_id, "--id", &fld_id],
+        &["folder", "show", "--id", &fld_id, "--id", &fld_id],
+        &["broadcast", "show"],
+        &["broadcast", "show", &chn_id, "--id", &chn_id],
+        &["broadcast", "show", "--id", &chn_id, "--id", &chn_id],
+    ];
+    for args in bad_cases {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy_async(dir.path(), &full).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 2. Both `--id <id>` and positional `<id>` hit the exact expected REST routes.
+    let route_cases: &[(&[&str], String)] = &[
+        (
+            &["market", "get", "--id", &mkt_id],
+            format!("/v1/market/listings/{mkt_id}"),
+        ),
+        (
+            &["bounty", "get", &bty_id],
+            format!("/v1/bounties/{bty_id}"),
+        ),
+        (
+            &["bounty", "get", "--id", &bty_id],
+            format!("/v1/bounties/{bty_id}"),
+        ),
+        (
+            &["social", "list", "show", "--id", &lst_id],
+            format!("/v1/lists/{lst_id}"),
+        ),
+        (
+            &["folder", "show", "--id", &fld_id],
+            format!("/v1/folders/{fld_id}"),
+        ),
+        (
+            &["broadcast", "show", "--id", &chn_id],
+            format!("/v1/channels/{chn_id}/broadcast?mode=raw&tier=glance"),
+        ),
+    ];
+    for (args, _expected_path) in route_cases {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy_async(dir.path(), &full).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(5),
+            "expected 404 (exit 5) from mock server for {args:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _ = ctrl_tx.send(reply_tx).await;
+    let seen = reply_rx.await?;
+    while tasks.join_next().await.is_some() {}
+
+    let expected: Vec<String> = route_cases.iter().map(|(_, p)| p.clone()).collect();
+    assert_eq!(
+        seen, expected,
+        "only the valid positional/--id lookups should have reached the server"
+    );
+    Ok(())
+}

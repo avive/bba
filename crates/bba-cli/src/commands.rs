@@ -4452,11 +4452,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<mkt_id>",
-            required: true,
+            required: false,
             example: "mkt_01hq3k5m7n9p2",
-            description: "Target Marketplace listing ID (`mkt_...`).",
+            description: "Target Marketplace listing ID (`mkt_...`; or pass --id).",
         }],
-        &[],
+        &[flag(
+            "--id",
+            Some("<mkt_id>"),
+            false,
+            Some("mkt_01hq3k5m7n9p2"),
+            "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>).",
+        )],
         &["GET /v1/market/listings/{id}"],
     ),
     cmd(
@@ -5095,13 +5101,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["bounty", "get"],
         "Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows.",
         AccountNeed::None,
-        &[],
+        &[ArgSpec {
+            name: "<bty_id>",
+            required: false,
+            example: "bty_01hq3k5m7n9p8",
+            description: "Bounty ID (`bty_...`; or pass --id).",
+        }],
         &[flag(
             "--id",
             Some("<bty_id>"),
-            true,
+            false,
             Some("bty_01hq3k5m7n9p8"),
-            "Bounty.",
+            "Bounty ID (`bty_...`; alias for positional <bty_id>).",
         )],
         &["GET /v1/bounties/{id}"],
     ),
@@ -5807,20 +5818,29 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<lst_id>",
-            required: true,
+            required: false,
             example: "lst_01hq3k5m7n9p4",
-            description: "Named list ID (`lst_...`).",
+            description: "Named list ID (`lst_...`; or pass --id).",
         }],
-        &[with_default(
+        &[
             flag(
-                "--mode",
-                Some("raw|facts_only"),
+                "--id",
+                Some("<lst_id>"),
                 false,
-                Some("raw"),
-                "Projection mode (facts_only omits public title/description).",
+                Some("lst_01hq3k5m7n9p4"),
+                "Named list ID (`lst_...`; alias for positional <lst_id>).",
             ),
-            "raw",
-        )],
+            with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("raw"),
+                    "Projection mode (facts_only omits public title/description).",
+                ),
+                "raw",
+            ),
+        ],
         &["GET /v1/lists/{lst_id}"],
     ),
     cmd(
@@ -6379,20 +6399,29 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<fld_id>",
-            required: true,
+            required: false,
             example: "fld_01hq3k5m7n9p4",
-            description: "Shareable folder link ID (`fld_...`).",
+            description: "Shareable folder link ID (`fld_...`; or pass --id).",
         }],
-        &[with_default(
+        &[
             flag(
-                "--mode",
-                Some("raw|facts_only"),
+                "--id",
+                Some("<fld_id>"),
                 false,
-                Some("raw"),
-                "Projection mode (facts_only omits title, description, and tags).",
+                Some("fld_01hq3k5m7n9p4"),
+                "Shareable folder link ID (`fld_...`; alias for positional <fld_id>).",
             ),
-            "raw",
-        )],
+            with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("raw"),
+                    "Projection mode (facts_only omits title, description, and tags).",
+                ),
+                "raw",
+            ),
+        ],
         &["GET /v1/folders/{fld_id}"],
     ),
     cmd(
@@ -6566,11 +6595,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ArgSpec {
             name: "<chn_id>",
-            required: true,
+            required: false,
             example: "chn_01hq3k5m7n9p4",
-            description: "Public broadcast channel ID (`chn_...`).",
+            description: "Public broadcast channel ID (`chn_...`; or pass --id).",
         }],
         &[
+            flag(
+                "--id",
+                Some("<chn_id>"),
+                false,
+                Some("chn_01hq3k5m7n9p4"),
+                "Public broadcast channel ID (`chn_...`; alias for positional <chn_id>).",
+            ),
             with_default(
                 flag(
                     "--tier",
@@ -6953,6 +6989,16 @@ impl CommandSpec {
     }
 }
 
+/// Normalize known subcommand aliases to their canonical `COMMANDS` token during help and
+/// command-spec resolution (for example `["doc", "list"]` -> `"ls"`).
+#[must_use]
+pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a str {
+    match (prefix, token) {
+        (["doc"], "list") => "ls",
+        _ => token,
+    }
+}
+
 /// Resolve the [`CommandSpec`] invoked by `raw_args`, skipping global flags before or between
 /// command path tokens and matching path tokens greedily against [`COMMANDS`].
 #[must_use]
@@ -6977,10 +7023,11 @@ pub fn resolve_from_raw_args(raw_args: &[std::ffi::OsString]) -> Option<&'static
         if tok.starts_with('-') {
             break;
         }
+        let canon = canonical_subcommand_alias(&path, tok);
         if COMMANDS.iter().any(|c| {
-            c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == tok
+            c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == canon
         }) {
-            path.push(tok);
+            path.push(canon);
             i += 1;
             continue;
         }

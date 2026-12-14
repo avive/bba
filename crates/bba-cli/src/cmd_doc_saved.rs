@@ -350,7 +350,7 @@ async fn cmd_doc_list(
         parts.push(format!("updated_at_ms={}", doc.updated_at_ms));
         println!("{}  {}", doc.doc_name, parts.join("  "));
     }
-    println!("Read a doc: hgy doc get --channel {channel_id} --name <doc>");
+    println!("Read a doc: hgy doc get --channel {channel_id} --name=<doc>");
     Ok(())
 }
 

@@ -302,7 +302,8 @@ async fn cmd_folder_show(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut target: Option<String> = None;
+    let mut positional_id: Option<String> = None;
+    let mut flag_id: Option<String> = None;
     let mut mode: Option<&'static str> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -311,14 +312,32 @@ async fn cmd_folder_show(
             continue;
         }
         match arg {
+            Long("id") => {
+                if flag_id.is_some() {
+                    return Err(bad_input("--id specified more than once"));
+                }
+                flag_id = Some(next_str(parser)?);
+            }
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
-            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            Value(v) if positional_id.is_none() => {
+                positional_id = Some(v.to_string_lossy().into_owned());
+            }
             other => return Err(crate::unexpected_arg_err("folder show", other)),
         }
     }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: hgy folder show <fld_id> [--mode raw|facts_only]")
-    })?;
+    let target = match (positional_id, flag_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "pass either <fld_id> or --id <fld_id>, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy folder show <fld_id> (or --id <fld_id>) [--mode raw|facts_only]",
+            ));
+        }
+    };
     let (_, canonical) = parse_strict_typed_id(IdKind::Folder, &target)?;
     let mut path = format!("/v1/folders/{}", percent_encode(&canonical));
     if let Some(m) = mode {

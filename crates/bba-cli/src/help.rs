@@ -280,12 +280,17 @@ fn table() -> CliCommandTable {
 }
 
 fn select_commands(path: &[&str]) -> Option<Vec<&'static CommandSpec>> {
-    if let Some(exact) = commands::find(path) {
+    let mut normalized: Vec<&str> = Vec::with_capacity(path.len());
+    for &tok in path {
+        let canon = commands::canonical_subcommand_alias(&normalized, tok);
+        normalized.push(canon);
+    }
+    if let Some(exact) = commands::find(&normalized) {
         return Some(vec![exact]);
     }
     let found: Vec<&'static CommandSpec> = commands::COMMANDS
         .iter()
-        .filter(|c| c.path.starts_with(path))
+        .filter(|c| c.path.starts_with(&normalized))
         .collect();
     (!found.is_empty()).then_some(found)
 }
@@ -398,14 +403,17 @@ pub(crate) fn try_print_command_help(raw_args: &[std::ffi::OsString]) -> bool {
             i += 1;
             continue;
         }
-        if !path_closed
-            && commands::COMMANDS.iter().any(|c| {
-                c.path.len() > path.len() && c.path.starts_with(&path) && c.path[path.len()] == tok
-            })
-        {
-            path.push(tok);
-            i += 1;
-            continue;
+        if !path_closed {
+            let canon = commands::canonical_subcommand_alias(&path, tok);
+            if commands::COMMANDS.iter().any(|c| {
+                c.path.len() > path.len()
+                    && c.path.starts_with(&path)
+                    && c.path[path.len()] == canon
+            }) {
+                path.push(canon);
+                i += 1;
+                continue;
+            }
         }
         if path.is_empty() || commands::find(&path).is_none() {
             return false;

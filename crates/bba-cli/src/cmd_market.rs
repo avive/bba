@@ -1448,7 +1448,8 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
 
     match action.to_string_lossy().as_ref() {
         "get" => {
-            let mut bounty_id: Option<String> = None;
+            let mut positional_id: Option<String> = None;
+            let mut flag_id: Option<String> = None;
             while let Some(arg) = parser.next().map_err(parse_arg_err)? {
                 if let Some(gf) = detect_global_flag(&arg) {
                     drop(arg);
@@ -1456,14 +1457,31 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     continue;
                 }
                 match arg {
-                    Long("id") => bounty_id = Some(next_str(parser)?),
-                    Value(v) if bounty_id.is_none() => {
-                        bounty_id = Some(v.to_string_lossy().into_owned());
+                    Long("id") => {
+                        if flag_id.is_some() {
+                            return Err(bad_input("--id specified more than once"));
+                        }
+                        flag_id = Some(next_str(parser)?);
+                    }
+                    Value(v) if positional_id.is_none() => {
+                        positional_id = Some(v.to_string_lossy().into_owned());
                     }
                     other => return Err(crate::unexpected_arg_err("bounty get", other)),
                 }
             }
-            let bid = bounty_id.ok_or_else(|| bad_input("--id <bty_id> required"))?;
+            let bid = match (positional_id, flag_id) {
+                (Some(_), Some(_)) => {
+                    return Err(bad_input(
+                        "pass either <bty_id> or --id <bty_id>, not both",
+                    ));
+                }
+                (Some(id), None) | (None, Some(id)) => id,
+                (None, None) => {
+                    return Err(bad_input(
+                        "usage: hgy bounty get <bty_id> (or --id <bty_id>)",
+                    ));
+                }
+            };
             crate::cmd_social::screen_outbound_arg(&bid)?;
             let path = format!("/v1/bounties/{}", percent_encode(&bid));
             crate::hooks_runtime::enforce_accountless_read_pre_send(

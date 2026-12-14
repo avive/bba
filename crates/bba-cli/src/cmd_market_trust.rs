@@ -626,7 +626,8 @@ pub(crate) async fn cmd_market_get(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut listing_id: Option<String> = None;
+    let mut positional_id: Option<String> = None;
+    let mut flag_id: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -635,14 +636,32 @@ pub(crate) async fn cmd_market_get(
             continue;
         }
         match arg {
-            Value(v) if listing_id.is_none() => {
-                listing_id = Some(v.to_string_lossy().into_owned());
+            Long("id") => {
+                if flag_id.is_some() {
+                    return Err(bad_input("--id specified more than once"));
+                }
+                flag_id = Some(next_str(parser)?);
+            }
+            Value(v) if positional_id.is_none() => {
+                positional_id = Some(v.to_string_lossy().into_owned());
             }
             other => return Err(crate::unexpected_arg_err("market get", other)),
         }
     }
 
-    let raw_id = listing_id.ok_or_else(|| bad_input("usage: hgy market get <mkt_id>"))?;
+    let raw_id = match (positional_id, flag_id) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "pass either <mkt_id> or --id <mkt_id>, not both",
+            ));
+        }
+        (Some(id), None) | (None, Some(id)) => id,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy market get <mkt_id> (or --id <mkt_id>)",
+            ));
+        }
+    };
     let listing = fetch_market_listing_with_backend(
         opts,
         &raw_id,
