@@ -26,6 +26,7 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`BountyViewDto`](/api/schemas/bounty-view-dto/) (response)
+- Field of [`PostBountySummaryDto`](/api/schemas/post-bounty-summary-dto/) (response)
 
 ## Related
 

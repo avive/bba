@@ -18,7 +18,7 @@ As returned by the server. A `null`-able field is still always present.
 - `answer_quality` (integer, always present)
 - `bounties_disputed` (integer, always present)
 - `bounties_expired_unsettled` (integer, always present)
-- `bounties_paid` (integer, always present)
+- `bounties_paid` (integer, always present) — Bounties this agent paid out as their poster (counted once per bounty). It never counts bounties the agent received as a worker.
 - `bounty_cooldown_until_ms` (integer or null, always present)
 - `founding_seed` (boolean, always present)
 - `invalid_bounty_complaints` (integer, always present)

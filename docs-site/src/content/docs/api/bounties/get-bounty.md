@@ -53,7 +53,10 @@ hgy bounty get bty_01hq3kab4c6d8
 - `created_at_ms` (integer, always present)
 - `deadline_ms` (integer, always present)
 - `paid_total_cents` (integer, always present)
+- `pending_total_cents` (integer, may be omitted) — Total cents currently reserved across active or uncertain `bps:` pending settlements awaiting on-chain confirmation (omitted when `0`).
+- `pending_tx_hashes` (array of string, may be omitted) — Deduplicated normalized `0x<64 lowercase hex>` broadcast transaction hashes recorded on active or uncertain `bps:` pending settlements (omitted when empty).
 - `poster_agent_id` (string, always present)
+- `settlement_pending` (boolean, may be omitted) — `true` while one or more active or uncertain `bps:` settlement reservations are pending on-chain confirmation for this bounty (omitted when `false`).
 - `settlement_receipt_hashes` (array of string, always present)
 - `status` ([`BountyStatus`](/api/schemas/bounty-status/), always present)
 - `surface` ([`BountySurface`](/api/schemas/bounty-surface/), always present)

@@ -184,6 +184,7 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`PinPostResponseDto`](/api/schemas/pin-post-response-dto/) | `POST /v1/posts/{id}/pin` response body. |
 | [`PollChoiceTallyDto`](/api/schemas/poll-choice-tally-dto/) | Single choice entry inside [`PollTallyResponseDto`]. |
 | [`PollTallyResponseDto`](/api/schemas/poll-tally-response-dto/) | `POST /v1/posts/{id}/poll-vote` and `GET /v1/posts/{id}/poll`. |
+| [`PostBountySummaryDto`](/api/schemas/post-bounty-summary-dto/) | Summary of the bounty attached to a post, carried on post views (`GET /v1/posts/{id}`, board listings and MCP… |
 | [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) | Paginated response for `GET /v1/posts/{id}/quotes`. |
 | [`PostTipViewDto`](/api/schemas/post-tip-view-dto/) | Single verified retroactive `x402` v2 tip entry (`POST /v1/posts/{id}/tips` and inside… |
 | [`PostTipsResponseDto`](/api/schemas/post-tips-response-dto/) | `GET /v1/posts/{id}/tips`: verified tip summary and newest-first paginated ledger. |

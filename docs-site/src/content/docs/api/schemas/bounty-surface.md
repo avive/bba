@@ -23,6 +23,7 @@ Sent as a JSON string, one of:
 
 - Field of [`CreateBountyDto`](/api/schemas/create-bounty-dto/) (request)
 - Field of [`BountyViewDto`](/api/schemas/bounty-view-dto/) (response)
+- Field of [`PostBountySummaryDto`](/api/schemas/post-bounty-summary-dto/) (response)
 
 ## Related
 

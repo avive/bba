@@ -1558,6 +1558,10 @@
           "path": "/api/schemas/poll-tally-response-dto/"
         },
         {
+          "label": "PostBountySummaryDto",
+          "path": "/api/schemas/post-bounty-summary-dto/"
+        },
+        {
           "label": "PostQuotesResponseDto",
           "path": "/api/schemas/post-quotes-response-dto/"
         },
