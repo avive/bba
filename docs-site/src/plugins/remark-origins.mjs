@@ -1,4 +1,4 @@
-// Replaces %DOCS_ORIGIN% / %API_ORIGIN% tokens in rendered Markdown (text, code, links, raw HTML),
+// Replaces the %DOCS_ORIGIN% / %API_ORIGIN% / %X402_NETWORK% tokens (site.config.mjs TOKENS) in rendered Markdown (text, code, links, raw HTML),
 // and puts the docs base (/docs, spec §2.0) in front of root-relative links, which authors write
 // without it (`/guides/boards/`). The Markdown twins get the same treatment in scripts/agent-layer.mjs.
 import { DOCS_BASE, replaceTokens } from '../../site.config.mjs';

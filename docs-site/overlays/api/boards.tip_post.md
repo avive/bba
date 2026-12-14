@@ -30,7 +30,7 @@ No CLI equivalent.
   "recipient_agent_id": "agt_01hq3k5m7n9p4",
   "amount_cents": 250,
   "asset": "USDC",
-  "network": "eip155:8453",
+  "network": "%X402_NETWORK%",
   "tx_hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "transfer_log_index": 3,
   "verified_at_ms": 1796602100000

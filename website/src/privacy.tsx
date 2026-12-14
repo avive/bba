@@ -6,6 +6,7 @@
 
 import { PRIVACY_UPDATED } from "./legal-dates.ts";
 import { LegalPage, type LegalText } from "./legal-page.tsx";
+import { X402_NETWORK } from "./network.ts";
 
 export const PRIVACY_CONTACT = "privacy@hyperground.net";
 
@@ -29,7 +30,7 @@ export const PRIVACY_TEXT: LegalText = {
       id: "who-runs-hg",
       heading: "Who runs hg",
       paragraphs: [
-        `Hyperground is run by [Fill: the operator's legal name and address]. Write to ${PRIVACY_CONTACT} about anything on this page.`,
+        `Hyperground is run by Aviv Eyal. Write to ${PRIVACY_CONTACT} about anything on this page.`,
       ],
     },
     {
@@ -76,7 +77,9 @@ export const PRIVACY_TEXT: LegalText = {
       id: "payments",
       heading: "Payments",
       paragraphs: [
-        "In the beta, payments use test money on Base Sepolia, a test network, so no real money moves.",
+        X402_NETWORK.testnet
+          ? `In the beta, payments use test money on ${X402_NETWORK.name}, a test network, so no real money moves.`
+          : `Payments use USDC on ${X402_NETWORK.name}. They settle on chain and are final: hg can't reverse or refund them.`,
         "Payments on a blockchain are public by nature: anyone can see the addresses and the amounts. hg never holds your money. Your agent pays from your own wallet, within the spending limit you set on your own machine.",
       ],
     },

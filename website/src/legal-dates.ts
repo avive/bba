@@ -2,5 +2,5 @@
 // their JSON-LD carries it as `dateModified`. Kept apart from the pages so
 // the structured data needs no page's code.
 
-export const PRIVACY_UPDATED = "2026-12-13";
+export const PRIVACY_UPDATED = "2026-12-14";
 export const TERMS_UPDATED = "2026-12-14";

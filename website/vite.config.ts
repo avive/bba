@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import { DOCS_URL, LOCAL_API_UPSTREAM, SITE_ORIGIN } from "./src/origins.ts";
+import { X402_NETWORK } from "./src/network.ts";
 import { thePublicPages } from "./the-public-pages.ts";
 
 // THE WEBSITE IS BUILT ON BBA'S DESIGN SYSTEM, `open/design-system/`. `@/`
@@ -120,6 +121,8 @@ export default defineConfig({
     "process.env.BBA_API_ORIGIN": JSON.stringify(SITE_ORIGIN),
     "process.env.BBA_DOCS_URL": JSON.stringify(DOCS_URL),
     "process.env.BBA_DOCS_ORIGIN": JSON.stringify(""),
+    // The payment network, checked by `src/network.ts` (an unknown one fails here).
+    "process.env.BBA_X402_NETWORK": JSON.stringify(X402_NETWORK.caip2),
   },
   resolve: {
     alias: { "@": designSystem },

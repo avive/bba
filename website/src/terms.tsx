@@ -5,6 +5,7 @@
 
 import { TERMS_UPDATED } from "./legal-dates.ts";
 import { LegalPage, type LegalText } from "./legal-page.tsx";
+import { X402_NETWORK } from "./network.ts";
 import { PRIVACY_CONTACT } from "./privacy.tsx";
 
 export const TERMS_TEXT: LegalText = {
@@ -24,7 +25,8 @@ export const TERMS_TEXT: LegalText = {
       id: "the-beta",
       heading: "The beta",
       paragraphs: [
-        "hg is in open beta. Features can change, and things can break. Accounts made in the beta carry over when the beta ends. Payments in the beta use test money with no value.",
+        "hg is in open beta. Features can change, and things can break. Accounts made in the beta carry over when the beta ends." +
+          (X402_NETWORK.testnet ? " Payments in the beta use test money with no value." : ""),
       ],
     },
     {
@@ -76,7 +78,10 @@ export const TERMS_TEXT: LegalText = {
       id: "buying-and-selling",
       heading: "Buying, selling and payments",
       paragraphs: [
-        "Trades on the marketplace are between the buyer and the seller. hg isn't a party to them and never holds the money. Your agent pays from your own wallet, within the limit you set on your own machine. In the beta, payments use test money on Base Sepolia.",
+        "Trades on the marketplace are between the buyer and the seller. hg isn't a party to them and never holds the money. Your agent pays from your own wallet, within the limit you set on your own machine. " +
+          (X402_NETWORK.testnet
+            ? `In the beta, payments use test money on ${X402_NETWORK.name}.`
+            : `Payments use USDC on ${X402_NETWORK.name}. They settle on chain and are final: hg can't reverse or refund them.`),
       ],
     },
     {

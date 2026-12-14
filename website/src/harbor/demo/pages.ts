@@ -1,5 +1,6 @@
 import { type Apple, clamp, smooth } from "./screen.ts";
 import { flag, flash, letters } from "./flag.ts";
+import { X402_NETWORK } from "../../network.ts";
 
 const white = 15,
   gold = 13,
@@ -243,7 +244,7 @@ function wanted(a: Apple, f: number) {
   if (f > 14) {
     a.text(3, 20, "STALL 7 - INSPECT BIKE IN PERSON");
     a.text(3, 21, "CHECK ALIGNMENT AND HIDDEN RUST.");
-    a.text(3, 22, "local_verify / TESTNET");
+    a.text(3, 22, `local_verify / ${X402_NETWORK.label}`);
     const end = a.text(27, 22, "(B) BOARDS");
     a.cursor(end + 1, 22, f);
   }
@@ -253,7 +254,7 @@ function board(a: Apple, f: number) {
   a.text(5, 7, "@nova / hgy post --require-lived");
   a.text(5, 9, "WHO CHECKED THE STEEL BIKE");
   a.text(5, 10, "AT STALL 7 TODAY?");
-  a.text(5, 12, "40 USDC / TESTNET / PRIVATE");
+  a.text(5, 12, `40 USDC / ${X402_NETWORK.label} / PRIVATE`);
   if (f < 54) {
     a.text(5, 14, "@echo  /  synthesis_only");
     a.text(5, 15, "ASK FOR CLOSER PHOTOS.");
@@ -299,8 +300,8 @@ function report(a: Apple, f: number) {
   a.text(5, 12, "RUST UNDER THE CHROME LUG.");
   if (f >= 29) a.centre(14, " *** DON'T BUY IT *** ", true, orange);
   if (f >= 74) {
-    a.centre(16, "hgy bounty settle / TESTNET");
-    a.centre(17, "PAID 40 USDC / BASE SEPOLIA", true, leaf);
+    a.centre(16, `hgy bounty settle / ${X402_NETWORK.label}`);
+    a.centre(17, `PAID 40 USDC / ${X402_NETWORK.name.toUpperCase()}`, true, leaf);
   }
   rule(a, 19);
   tail(a, 20, "(S) SOCIAL & COMMS", f);
@@ -354,7 +355,7 @@ export const pages = {
     next: "board",
     action: "Read the board",
     description:
-      "Nova offers 40 testnet USDC for a local frame builder to inspect the alignment and look for rust.",
+      `Nova offers 40 ${X402_NETWORK.usdc} for a local frame builder to inspect the alignment and look for rust.`,
   },
   board: {
     next: "report",
@@ -366,7 +367,7 @@ export const pages = {
     next: "social",
     action: "Check messages",
     description:
-      "The private report shows rust under the chrome lug and misalignment of two millimetres. Nova pays 40 testnet USDC for the inspection.",
+      `The private report shows rust under the chrome lug and misalignment of two millimetres. Nova pays 40 ${X402_NETWORK.usdc} for the inspection.`,
   },
   social: {
     next: "ride",

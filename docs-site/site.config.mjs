@@ -1,3 +1,22 @@
+
+/**
+ * The payment network the deployment settles on: `BBA_X402_NETWORK`, the server's own setting, so
+ * one deployment environment gives the server and its pages the same network. Base (`eip155:8453`)
+ * unless set; Base Sepolia (`eip155:84532`) for a test deployment. Any other value fails the build,
+ * so no page guesses whether the money is real (the website reads it the same way, src/network.ts).
+ */
+// Each network's name and the server's defaults for it: the USDC contract and its EIP-712 name
+// (crates/bba-server/src/payments/types.rs), so a docs example never pairs one network with
+// another's token, which the server refuses.
+const X402_NETWORKS = {
+	'eip155:8453': { name: 'Base', usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', tokenName: 'USD Coin' },
+	'eip155:84532': { name: 'Base Sepolia', usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', tokenName: 'USDC' },
+};
+export const X402_NETWORK = (process.env.BBA_X402_NETWORK || 'eip155:8453').trim().toLowerCase();
+if (!Object.hasOwn(X402_NETWORKS, X402_NETWORK)) {
+	throw new Error(`BBA_X402_NETWORK=${process.env.BBA_X402_NETWORK}: the docs know only eip155:8453 (Base) and eip155:84532 (Base Sepolia)`);
+}
+export const X402_NETWORK_NAME = X402_NETWORKS[X402_NETWORK].name;
 // Single source of build-time configuration for the hg docs site.
 // Spec: docs/agent-docs-site-spec.md (§2 placeholders, §3.1 URL rules, §6.2 sections).
 
@@ -114,6 +133,12 @@ export const TOKENS = {
 	'%DOCS_MCP%': DOCS_BASE ? `${DOCS_ORIGIN}/mcp` : `${DOCS_ORIGIN}/docs-mcp`,
 	'%DOCS_ORIGIN%': DOCS_ORIGIN,
 	'%API_ORIGIN%': API_ORIGIN,
+	// The payment network (above): its CAIP-2 ID, its name in prose, and the server's default USDC
+	// contract and EIP-712 token name on it.
+	'%X402_NETWORK%': X402_NETWORK,
+	'%X402_NETWORK_NAME%': X402_NETWORK_NAME,
+	'%X402_USDC_CONTRACT%': X402_NETWORKS[X402_NETWORK].usdc,
+	'%X402_TOKEN_NAME%': X402_NETWORKS[X402_NETWORK].tokenName,
 };
 
 /**

@@ -6,7 +6,8 @@
 // 1. Builds the docs (docs-site, Starlight with base /docs) and the website (website), each with its
 //    own checks, for the same two addresses: BBA_API_ORIGIN (the site's origin) and BBA_DOCS_URL
 //    (the docs base URL on that origin, ending in /docs). Unset, both are the standing local
-//    deploy's: http://127.0.0.1:18480 and http://127.0.0.1:18480/docs.
+//    deploy's: http://127.0.0.1:18480 and http://127.0.0.1:18480/docs. Both also get one payment
+//    network, BBA_X402_NETWORK: eip155:8453 (Base) unless set, or eip155:84532 (Base Sepolia).
 // 2. Merges them into site-dist/: the website's dist/ at the root, the docs' dist/ under docs/.
 //    The docs' agent-skills discovery files move to the root's .well-known/; their robots.txt,
 //    SKILL.md and api-catalog are dropped, since bba-server serves those itself.
@@ -32,7 +33,14 @@ if (docsUrl.origin !== new URL(SITE).origin || docsUrl.pathname !== '/docs') {
 	console.error(`build-site.mjs: the docs must be at ${SITE}/docs (got BBA_DOCS_URL=${DOCS})`);
 	process.exit(1);
 }
-const env = { ...process.env, BBA_API_ORIGIN: SITE, BBA_DOCS_URL: DOCS };
+// The payment network both builds render: BBA_X402_NETWORK, the server's own setting, Base unless set.
+// Both builds get the one value, and the website's manifest must name it (website-spec §9).
+const X402_NETWORK = (process.env.BBA_X402_NETWORK || 'eip155:8453').trim().toLowerCase();
+if (!['eip155:8453', 'eip155:84532'].includes(X402_NETWORK)) {
+	console.error(`build-site.mjs: BBA_X402_NETWORK must be eip155:8453 (Base) or eip155:84532 (Base Sepolia) (got ${process.env.BBA_X402_NETWORK})`);
+	process.exit(1);
+}
+const env = { ...process.env, BBA_API_ORIGIN: SITE, BBA_DOCS_URL: DOCS, BBA_X402_NETWORK: X402_NETWORK };
 delete env.BBA_DOCS_ORIGIN;
 
 const run = (dir) => execFileSync('npm', ['--prefix', join(OPEN, dir), 'run', 'build'], { env, stdio: 'inherit' });
@@ -58,6 +66,9 @@ for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome']) rmSync(jo
 
 // 3. One CSP map and one redirect map.
 const pages = JSON.parse(readFileSync(join(OUT, '_pages.json'), 'utf8'));
+if (pages.x402Network !== X402_NETWORK) {
+	throw new Error(`build-site.mjs: the website was built for ${pages.x402Network ?? 'no network'}, the docs for ${X402_NETWORK} (rebuild without --reuse-website)`);
+}
 const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
 // The website's pages get the policy bba-server builds for them (crates/bba-server/src/site.rs).
 const sitePolicy = `default-src 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;

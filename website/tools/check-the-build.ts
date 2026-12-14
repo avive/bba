@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { movie } from "../src/dial-in-assets.ts";
 import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_URL } from "../src/public-pages.ts";
+import { X402_NETWORK } from "../src/network.ts";
 import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
 
 const DIST = fileURLToPath(new URL("../dist", import.meta.url));
@@ -190,8 +191,24 @@ for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   if (notFound.includes('rel="ard"')) fail("404.html: carries <link rel=\"ard\">");
 }
 
+// THE PAYMENT NETWORK (website-spec §9): the manifest names the network the
+// pages were built for, and the pages say only what is true of it. A Base
+// build names no test money; a Base Sepolia build names no real USDC.
+{
+  const manifest = JSON.parse(read("_pages.json")) as { x402Network?: string };
+  if (manifest.x402Network !== X402_NETWORK.caip2) {
+    fail(`_pages.json: x402Network is ${manifest.x402Network ?? "missing"}, expected ${X402_NETWORK.caip2}`);
+  }
+  const WRONG = X402_NETWORK.testnet ? /real USDC|are final/ : /test money|testnet|Base Sepolia|no real money/i;
+  for (const path of walk(DIST)) {
+    if (!/\.(html|md|txt)$/.test(path) || path.includes("/.vite/")) continue;
+    const said = readFileSync(path, "utf8").match(WRONG);
+    if (said) fail(`${path.slice(DIST.length)}: says "${said[0]}" on a ${X402_NETWORK.name} build`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(`check-the-build: ${problems.length} problem(s)\n- ${problems.join("\n- ")}`);
   process.exit(1);
 }
-console.log(`check-the-build: ${PUBLIC_PAGES.length} public pages, 404, sitemap, llms.txt and manifests OK`);
+console.log(`check-the-build: ${PUBLIC_PAGES.length} public pages, 404, sitemap, llms.txt and manifests OK (${X402_NETWORK.name}, ${X402_NETWORK.caip2})`);

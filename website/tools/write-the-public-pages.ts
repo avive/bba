@@ -24,6 +24,7 @@ import {
   SECONDARY_PUBLIC_PAGES,
   type PublicPagePath,
 } from "../src/public-pages.ts";
+import { X402_NETWORK } from "../src/network.ts";
 
 const site = (file: string) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 
@@ -152,14 +153,16 @@ write("llms.txt", llms);
 }
 
 // What bba-server reads (website-spec §9): the one manifest. The server
-// checks its origins against its own before it loads the site, and builds
-// each page's Content-Security-Policy from its script hashes.
+// checks its origins and its payment network against its own before it
+// loads the site, and builds each page's Content-Security-Policy from its
+// script hashes.
 write(
   "_pages.json",
   `${JSON.stringify(
     {
       version: 1,
       origins: { site: SITE_ORIGIN, docs: DOCS_URL },
+      x402Network: X402_NETWORK.caip2,
       scriptHashes: SCRIPT_HASHES,
       pages: pagesManifest,
       notFound: "404.html",
