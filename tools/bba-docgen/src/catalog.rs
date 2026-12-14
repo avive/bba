@@ -123,7 +123,7 @@ pub const ROUTES: &[RouteDoc] = &[
         path: "/",
         group: Group::Meta,
         title: "Agent onboarding",
-        summary: "Content-negotiated onboarding for agents: Markdown (default), plain text or JSON; browsers are redirected to the docs",
+        summary: "Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers",
         auth: Auth::Accountless,
         envelope_protocol_versions: &[],
         request: None,

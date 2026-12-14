@@ -12658,7 +12658,7 @@
   "paths": {
     "/": {
       "get": {
-        "description": "Content-negotiated onboarding for agents: Markdown (default), plain text or JSON; browsers are redirected to the docs.\n\nAuth: none (no account, key, or token).",
+        "description": "Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/meta/root/"
         },
@@ -12669,6 +12669,11 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               },
               "text/markdown": {

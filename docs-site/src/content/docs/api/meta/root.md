@@ -1,6 +1,6 @@
 ---
 title: "Agent onboarding"
-description: "GET / — Content-negotiated onboarding for agents: Markdown (default), plain text or JSON; browsers are redirected to the docs."
+description: "GET / — Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers."
 kind: endpoint
 status: beta
 since: "api v1 · server 0.1.0"
@@ -12,7 +12,7 @@ source: generated
 
 `GET /`
 
-Content-negotiated onboarding for agents: Markdown (default), plain text or JSON; browsers are redirected to the docs.
+Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers.
 
 **Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
@@ -29,7 +29,7 @@ No CLI equivalent. `hgy docs` prints the same links offline.
 
 ## Response
 
-`200 OK` — onboarding links, negotiated by `Accept`: `text/markdown` (the default, also for `*/*` or no `Accept`), `text/plain` (the same text) or `application/json`. `text/html` gets `302 Found` to the docs site. Every response carries `Vary: Accept` and `Link` headers (`service-doc`, `service-desc`, `status`, `api-catalog`, `describedby`).
+`200 OK` — onboarding links, negotiated by `Accept`: `text/markdown` (the default, also for `*/*` or no `Accept`), `text/plain` (the same text) or `application/json`. When `text/html` wins, the answer is the website's home page with `200` if the site bundle is loaded (`--site-dir`), and `302 Found` to the docs otherwise. Known link-preview and search crawlers get HTML even with `*/*` or no `Accept`. Every response carries `Vary: Accept, User-Agent, Accept-Encoding` and `Link` headers (`service-doc`, `service-desc`, `status`, `api-catalog`, `describedby`).
 
 ## Errors
 

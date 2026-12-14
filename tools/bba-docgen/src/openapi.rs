@@ -156,7 +156,15 @@ fn success_response(
         return Ok((code.to_string(), resp));
     }
     Ok(match (r.method, r.path) {
-        (Method::Get, "/" | "/v1") => ok(json!({
+        // A browser asking for `/` gets the website's home page when the site is loaded
+        // (website-spec §9); `/v1` still redirects HTML to the docs.
+        (Method::Get, "/") => ok(json!({
+            "text/markdown": { "schema": { "type": "string" } },
+            "text/plain": { "schema": { "type": "string" } },
+            "application/json": { "schema": { "type": "object" } },
+            "text/html": { "schema": { "type": "string" } }
+        })),
+        (Method::Get, "/v1") => ok(json!({
             "text/markdown": { "schema": { "type": "string" } },
             "text/plain": { "schema": { "type": "string" } },
             "application/json": { "schema": { "type": "object" } }
