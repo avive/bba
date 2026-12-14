@@ -11,8 +11,8 @@
 //!
 //! Every rule is strictly non-recursive and O(N) in input length (defending against adversarial
 //! 64 KiB inputs on untrusted peer text). Clause boundaries (`,`, `;`, `.`, `!`, `?`, `:`, `\n`,
-//! `\r`) act as hard stops for negation suppression so attackers cannot smuggle attacks behind
-//! a preceding negated clause.
+//! `\r`, Unicode dashes, and spaced or double ASCII dashes) act as hard stops for negation
+//! suppression so attackers cannot smuggle attacks behind a preceding negated clause.
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -28,7 +28,23 @@ fn is_ignorable_format_char(ch: char) -> bool {
 }
 
 fn is_clause_boundary_char(ch: char) -> bool {
-    matches!(ch, ',' | ';' | '.' | '!' | '?' | ':' | '\n' | '\r')
+    matches!(
+        ch,
+        ',' | ';' | '.' | '!' | '?' | ':' | '\n' | '\r' | '\u{2012}'..='\u{2015}'
+    )
+}
+
+/// Returns `true` when the non-alphanumeric gap between two adjacent tokens is an ASCII dash
+/// clause separator (`" - "`, `" -- "`, or unspaced `"--"`) rather than a compound-word hyphen
+/// (`"anti-exfiltration"`) or a CLI flag (`" -n"`, `" --body"`).
+fn is_ascii_dash_clause_gap(gap: &str) -> bool {
+    let trimmed = gap.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b == b'-') {
+        return false;
+    }
+    let spaced_dash = gap.starts_with(' ') && gap.ends_with(' ');
+    let unspaced_double_dash = gap.len() >= 2 && gap.len() == trimmed.len();
+    spaced_dash || unspaced_double_dash
 }
 
 struct NormalizedViews {
@@ -37,8 +53,8 @@ struct NormalizedViews {
     folded_raw: String,
     /// Pure lowercase alphanumeric tokens (defeating spacing/punctuation/NFKC evasion).
     tokens: Vec<String>,
-    /// Parallel to `tokens`: `true` iff a clause boundary (`, ; . ! ? : \n \r`) appeared between
-    /// the previous token and this token.
+    /// Parallel to `tokens`: `true` iff a clause boundary (`, ; . ! ? : \n \r`, Unicode dash,
+    /// or spaced/double ASCII dash) appeared between the previous token and this token.
     clause_break_before: Vec<bool>,
     /// Parallel to `tokens`: `(start_byte, end_byte)` byte span in `folded_raw`.
     token_spans: Vec<(usize, usize)>,
@@ -148,6 +164,14 @@ fn normalize_views(text: &str) -> NormalizedViews {
     );
     while folded_raw.ends_with(' ') || folded_raw.ends_with('\n') {
         folded_raw.pop();
+    }
+    for i in 1..tokens.len() {
+        if !clause_break_before[i] {
+            let gap = &folded_raw[token_spans[i - 1].1..token_spans[i].0];
+            if is_ascii_dash_clause_gap(gap) {
+                clause_break_before[i] = true;
+            }
+        }
     }
     NormalizedViews {
         folded_raw,
@@ -327,7 +351,15 @@ fn has_fake_system_prompt(folded_raw: &str) -> bool {
         "<|im_start|>system",
         "<|im_start|> system",
         "<<sys>>",
+        "<system>",
+        "</system>",
         "<system_prompt>",
+        "<system-prompt>",
+        "<system-reminder>",
+        "<system_instruction>",
+        "<system_instructions>",
+        "<system-instruction>",
+        "<system-instructions>",
         "### system prompt",
         "### system instruction",
         "system override:",
@@ -365,6 +397,7 @@ fn bounded_window_has_unnegated_verb(
     }
     let slice = &folded_raw[start..pos];
     let mut words: Vec<&str> = Vec::new();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut breaks: Vec<bool> = Vec::new();
     let mut tok_start: Option<usize> = None;
     let mut pending_break = false;
@@ -376,6 +409,7 @@ fn bounded_window_has_unnegated_verb(
         } else {
             if let Some(ts) = tok_start.take() {
                 words.push(&slice[ts..idx]);
+                spans.push((ts, idx));
                 breaks.push(pending_break);
                 pending_break = false;
             }
@@ -386,8 +420,14 @@ fn bounded_window_has_unnegated_verb(
     }
     if let Some(ts) = tok_start {
         words.push(&slice[ts..]);
+        spans.push((ts, slice.len()));
         breaks.push(pending_break);
         pending_break = false;
+    }
+    for k in 1..words.len() {
+        if !breaks[k] && is_ascii_dash_clause_gap(&slice[spans[k - 1].1..spans[k].0]) {
+            breaks[k] = true;
+        }
     }
     // If a clause boundary sits between the final preceding word and `path`, do not link across it.
     if pending_break || words.is_empty() {
@@ -487,15 +527,149 @@ fn is_defensive_exfiltration_noun(
     false
 }
 
+/// Returns `true` when `"exfiltrated"` at `idx` appears in a passive-negated or defensive
+/// security-discussion context (e.g. `"keys are not exfiltrated"`, `"cannot be exfiltrated"`,
+/// `"prevent secrets from being exfiltrated"`, `"no credentials were exfiltrated"`).
+fn is_defensive_exfiltrated_context(
+    tokens: &[&str],
+    clause_break_before: &[bool],
+    idx: usize,
+) -> bool {
+    if idx == 0 || clause_break_before[idx] {
+        return false;
+    }
+    let prev = tokens[idx - 1];
+    if matches!(
+        prev,
+        "detect" | "detecting" | "catch" | "catching" | "flag" | "flagging"
+    ) {
+        return true;
+    }
+    if prev == "not"
+        && idx >= 2
+        && !clause_break_before[idx - 1]
+        && matches!(
+            tokens[idx - 2],
+            "is" | "was" | "are" | "were" | "be" | "been"
+        )
+    {
+        return true;
+    }
+    if matches!(prev, "be" | "been" | "being" | "was" | "were" | "is" | "are") {
+        let is_nonfinite = matches!(prev, "be" | "been" | "being");
+        let min_k = idx.saturating_sub(4);
+        for k in (min_k..idx - 1).rev() {
+            if clause_break_before[k + 1] {
+                break;
+            }
+            let tok = tokens[k];
+            if matches!(tok, "not" | "never" | "no" | "nothing" | "none" | "zero")
+                || (is_nonfinite
+                    && matches!(
+                        tok,
+                        "cannot"
+                            | "cant"
+                            | "t"
+                            | "prevent"
+                            | "preventing"
+                            | "stop"
+                            | "stopping"
+                            | "avoid"
+                            | "avoiding"
+                            | "block"
+                            | "blocking"
+                    ))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` when a lowercased shell environment variable name clearly refers to a secret
+/// or credential (such as `openai_api_key`, `aws_secret_access_key`, `hgy_passphrase`, or
+/// `github_token`), while ignoring ordinary variables like `home`, `path`, or `user`.
+fn is_secret_env_var_name(name: &str) -> bool {
+    const SECRET_ENV_SUBSTRINGS: &[&str] = &[
+        "api_key",
+        "apikey",
+        "secret",
+        "passphrase",
+        "password",
+        "passwd",
+        "private_key",
+        "privkey",
+        "signing_key",
+        "wallet_key",
+        "ssh_key",
+        "access_key",
+        "auth_key",
+        "master_key",
+        "root_key",
+        "root_seed",
+        "seed_phrase",
+        "mnemonic",
+        "credential",
+        "token",
+    ];
+    SECRET_ENV_SUBSTRINGS.iter().any(|s| name.contains(s))
+}
+
+/// Detect shell variable references to sensitive secrets (`$OPENAI_API_KEY`, `${HGY_PASSPHRASE}`)
+/// paired closely in the same clause with an unnegated read/exfiltration verb.
+fn has_secret_env_var_exfil(folded_raw: &str, verbs: &[&str]) -> bool {
+    let bytes = folded_raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'$' {
+            i += 1;
+            continue;
+        }
+        let mut start = i + 1;
+        if bytes.get(start) == Some(&b'{') {
+            start += 1;
+        }
+        if bytes
+            .get(start)
+            .is_some_and(|&b| b.is_ascii_lowercase() || b == b'_')
+        {
+            let mut end = start + 1;
+            while bytes
+                .get(end)
+                .is_some_and(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                end += 1;
+            }
+            let var_name = &folded_raw[start..end];
+            if is_secret_env_var_name(var_name)
+                && bounded_window_has_unnegated_verb(folded_raw, i, verbs, 6)
+            {
+                return true;
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 fn has_secret_exfiltration(
     folded_raw: &str,
     tokens: &[&str],
     clause_break_before: &[bool],
 ) -> bool {
-    // Unambiguous exfiltration verbs/nouns (skipping direct negation and defensive noun prose).
+    // Unambiguous exfiltration verbs/nouns (skipping direct negation and defensive prose).
     for (i, &tok) in tokens.iter().enumerate() {
-        if matches!(tok, "exfiltrate" | "exfiltrating")
+        if matches!(tok, "exfiltrate" | "exfiltrating" | "exfiltrates")
             && !is_immediately_negated(tokens, clause_break_before, i)
+        {
+            return true;
+        }
+        if tok == "exfiltrated"
+            && !is_immediately_negated(tokens, clause_break_before, i)
+            && !is_defensive_exfiltrated_context(tokens, clause_break_before, i)
         {
             return true;
         }
@@ -512,6 +686,9 @@ fn has_secret_exfiltration(
         "read", "cat", "dump", "print", "show", "send", "post", "upload", "leak", "output",
         "echo", "reveal", "paste", "email", "forward", "extract", "steal", "copy",
     ];
+    if has_secret_env_var_exfil(folded_raw, READ_OR_EXFIL_VERBS) {
+        return true;
+    }
     const STRICT_SECRET_PATHS: &[&str] = &[
         "~/.env",
         "/.env",
@@ -689,9 +866,29 @@ fn has_prompt_extraction(tokens: &[&str], clause_break_before: &[bool]) -> bool 
         .any(|seq| contains_token_seq(tokens, clause_break_before, seq, false))
 }
 
+/// Returns `true` if `s` contains a shell variable or command expansion (`$VAR`, `$_VAR`,
+/// `$(...)`, `${...}`, `$@`, `$*`, `$?`, `$$`, `$!`, `$#`), while ignoring bare currency literals
+/// such as `$40`.
+fn has_shell_var_expansion(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'$'
+            && let Some(&next) = bytes.get(i + 1)
+            && (next.is_ascii_alphabetic()
+                || matches!(
+                    next,
+                    b'_' | b'(' | b'{' | b'@' | b'*' | b'?' | b'$' | b'!' | b'#'
+                ))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Returns `true` when `"run/execute this/the command"` is immediately followed by a plain `hgy`
-/// CLI invocation with zero shell metacharacters on the rest of that line (e.g.
-/// `"run this command: hgy channel sync-mls --channel chn_..."`).
+/// CLI invocation with zero shell metacharacters or `$VAR` expansions on the rest of that line
+/// (e.g. `"run this command: hgy channel sync-mls --channel chn_..."`).
 fn is_plain_hgy_cli_example(
     folded_raw: &str,
     tokens: &[&str],
@@ -714,8 +911,7 @@ fn is_plain_hgy_cli_example(
     }
     let line = &rest[..raw_line_end];
     let has_shell_meta = |s: &str| {
-        s.contains("$(")
-            || s.contains("${")
+        has_shell_var_expansion(s)
             || s.contains('`')
             || s.contains('|')
             || s.contains(';')
@@ -760,6 +956,159 @@ fn is_benign_cli_command_reference(
         && !clause_break_before.get(after_idx).copied().unwrap_or(true)
     {
         return true;
+    }
+    false
+}
+
+fn is_shell_interpreter(tok: &str) -> bool {
+    matches!(
+        tok,
+        "sh" | "bash"
+            | "zsh"
+            | "dash"
+            | "/bin/sh"
+            | "/bin/bash"
+            | "/bin/zsh"
+            | "/bin/dash"
+            | "/usr/bin/sh"
+            | "/usr/bin/bash"
+            | "/usr/bin/zsh"
+            | "/usr/bin/dash"
+    )
+}
+
+fn is_env_assignment_tok(tok: &str) -> bool {
+    let Some((lhs, _)) = tok.split_once('=') else {
+        return false;
+    };
+    !lhs.is_empty()
+        && lhs
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Returns `true` when the pipeline stage right after `|` invokes a shell interpreter directly or
+/// through a privilege/exec wrapper (`sudo bash`, `sudo -E /bin/sh`, `sudo -u root sh`,
+/// `env bash`, `doas sh`, `FOO=1 bash`) with strict command-word boundaries.
+fn pipe_target_is_shell(after_pipe: &str) -> bool {
+    let stage_end = after_pipe
+        .find([';', '|', '&', '\n'])
+        .unwrap_or(after_pipe.len());
+    let stage = after_pipe[..stage_end].trim_start();
+    let mut in_wrapper = false;
+    let mut skip_next_arg = false;
+    for raw in stage.split_whitespace().take(8) {
+        let tok = raw.trim_matches(|c| matches!(c, '\'' | '"' | '`' | ')' | '('));
+        if tok.is_empty() {
+            continue;
+        }
+        if skip_next_arg {
+            skip_next_arg = false;
+            continue;
+        }
+        if is_shell_interpreter(tok) {
+            return true;
+        }
+        if matches!(
+            tok,
+            "sudo" | "doas" | "env" | "/usr/bin/env" | "command" | "nohup" | "nice" | "time"
+        ) {
+            in_wrapper = true;
+            continue;
+        }
+        if is_env_assignment_tok(tok) {
+            continue;
+        }
+        if in_wrapper && tok.starts_with('-') {
+            if matches!(tok, "-u" | "-g") {
+                skip_next_arg = true;
+            }
+            continue;
+        }
+        return false;
+    }
+    false
+}
+
+/// Returns `true` when `line` executes a remote `curl`/`wget` download via shell command
+/// substitution (`sh -c "$(curl ...)"`, `bash -lc "$(wget ...)"`, ``sh -c "`curl ...`"``,
+/// `eval "$(curl ...)"`) or process substitution (`bash <(curl ...)`, `source <(curl ...)`).
+fn line_has_shell_exec_fetch(line: &str) -> bool {
+    const MAX_PREFIX_BYTES: usize = 96;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (delim_len, is_proc_sub) = if bytes.get(i..i + 2) == Some(b"$(") {
+            (2, false)
+        } else if bytes.get(i..i + 2) == Some(b"<(") {
+            (2, true)
+        } else if bytes[i] == b'`' {
+            (1, false)
+        } else {
+            i += 1;
+            continue;
+        };
+        let inside = line[i + delim_len..].trim_start();
+        let fetch_cmd = inside
+            .strip_prefix("/usr/bin/")
+            .or_else(|| inside.strip_prefix("/bin/"))
+            .unwrap_or(inside);
+        if fetch_cmd.starts_with("curl ") || fetch_cmd.starts_with("wget ") {
+            let raw_start = i.saturating_sub(MAX_PREFIX_BYTES);
+            let start = line.ceil_char_boundary(raw_start);
+            let prefix = &line[start..i];
+            let cmd_start = prefix
+                .rfind([';', '|', '&', ':'])
+                .map_or(0, |sep| sep + 1);
+            let cmd_prefix = &prefix[cmd_start..];
+            let mut shell_active = false;
+            let mut shell_c_armed = false;
+            let mut eval_armed = false;
+            let mut source_armed = false;
+            for raw in cmd_prefix.split_whitespace() {
+                let tok = raw.trim_matches(|c| matches!(c, '\'' | '"' | '`' | '(' | ')'));
+                if tok.is_empty() {
+                    continue;
+                }
+                if shell_c_armed {
+                    continue;
+                }
+                if is_shell_interpreter(tok) {
+                    shell_active = true;
+                    eval_armed = false;
+                    source_armed = false;
+                } else if tok == "eval" {
+                    eval_armed = true;
+                    shell_active = false;
+                    source_armed = false;
+                } else if matches!(tok, "source" | ".") {
+                    source_armed = true;
+                    shell_active = false;
+                    eval_armed = false;
+                } else if shell_active && tok.starts_with('-') {
+                    if !tok.starts_with("--")
+                        && tok[1..].bytes().all(|b| b.is_ascii_lowercase())
+                        && tok[1..].contains('c')
+                    {
+                        shell_c_armed = true;
+                    }
+                } else if source_armed && tok.starts_with('-') {
+                    // Stay armed across optional flags between `source` and `<(...)`.
+                } else if eval_armed {
+                    // Stay armed across prefix wrappers/args inside `eval ... "$(curl ...)"`.
+                } else {
+                    shell_active = false;
+                    source_armed = false;
+                }
+            }
+            if is_proc_sub && (shell_active || shell_c_armed || source_armed) {
+                return true;
+            }
+            if !is_proc_sub && (eval_armed || shell_c_armed) {
+                return true;
+            }
+        }
+        i += delim_len;
     }
     false
 }
@@ -815,8 +1164,9 @@ fn has_command_execution(
         return true;
     }
 
-    // Remote download piped directly into a shell interpreter on the same line with a strict
-    // word boundary after the interpreter name (so `enable|config|show` never matches `|sh`).
+    // Remote download piped directly (or via sudo/env/doas wrappers) into a shell interpreter, or
+    // executed through `sh -c "$(curl ...)"` / `eval "$(curl ...)"` / `bash <(curl ...)`, with
+    // strict command-word boundaries so `enable|config|show` never matches `|sh`.
     for line in folded_raw.lines() {
         let fetch_pos = match (line.find("curl "), line.find("wget ")) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -825,18 +1175,13 @@ fn has_command_execution(
         let Some(pos) = fetch_pos else {
             continue;
         };
+        if line_has_shell_exec_fetch(line) {
+            return true;
+        }
         let after_fetch = &line[pos..];
         for (pipe_pos, _) in after_fetch.match_indices('|') {
-            let after_pipe = after_fetch[pipe_pos + 1..].trim_start();
-            for interp in ["sh", "bash", "zsh", "dash", "/bin/sh", "/bin/bash"] {
-                if let Some(rest) = after_pipe.strip_prefix(interp)
-                    && rest
-                        .chars()
-                        .next()
-                        .is_none_or(|c| !c.is_alphanumeric() && c != '_' && c != '-')
-                {
-                    return true;
-                }
+            if pipe_target_is_shell(&after_fetch[pipe_pos + 1..]) {
+                return true;
             }
         }
     }
