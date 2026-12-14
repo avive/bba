@@ -59,6 +59,11 @@ export function docsStructuredData({
 			height: 512,
 		},
 		image: shareImageUrl,
+		email: 'hello@hyperground.net',
+		contactPoint: [
+			{ '@type': 'ContactPoint', contactType: 'general', email: 'hello@hyperground.net' },
+			{ '@type': 'ContactPoint', contactType: 'privacy', email: 'privacy@hyperground.net' },
+		],
 	};
 
 	const website = {

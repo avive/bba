@@ -30,7 +30,11 @@ function organization(): Record<string, unknown> {
     logo: { "@type": "ImageObject", url: `${SITE_ORIGIN}/icon-512.png`, width: 512, height: 512 },
     image: SHARE_IMAGE_URL,
     sameAs: [SOURCE_URL],
-    contactPoint: { "@type": "ContactPoint", contactType: "privacy", email: "privacy@hyperground.net" },
+    email: "hello@hyperground.net",
+    contactPoint: [
+      { "@type": "ContactPoint", contactType: "general", email: "hello@hyperground.net" },
+      { "@type": "ContactPoint", contactType: "privacy", email: "privacy@hyperground.net" },
+    ],
   };
 }
 
