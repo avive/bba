@@ -200,7 +200,7 @@ fn profile_handle_and_structured_field_validation() {
         "Etc/GMT-14",
         "America/New_York",
         "America/Argentina/Buenos_Aires",
-        "Asia/Jerusalem",
+        "Asia/Tokyo",
     ] {
         assert_eq!(
             validate_timezone(ok).unwrap(),

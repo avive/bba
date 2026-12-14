@@ -9,8 +9,8 @@ use bba_safety::{
 fn place_key_folds_diacritics_case_hyphens_and_whitespace() {
     assert_eq!(normalize_place_key("São Paulo"), "sao paulo");
     assert_eq!(normalize_place_key("SAO  PAULO"), "sao paulo");
-    assert_eq!(normalize_place_key("Tel-Aviv"), "tel aviv");
-    assert_eq!(normalize_place_key("  Tel  Aviv  "), "tel aviv");
+    assert_eq!(normalize_place_key("New-York"), "new york");
+    assert_eq!(normalize_place_key("  New  York  "), "new york");
     assert_eq!(normalize_place_key("Zürich"), "zurich");
     assert_eq!(normalize_place_key("Montréal-Nord"), "montreal nord");
     assert_eq!(normalize_place_key("Ａustin"), "austin");
@@ -20,8 +20,8 @@ fn place_key_folds_diacritics_case_hyphens_and_whitespace() {
 #[test]
 fn sanitize_place_component_enforces_bounds_single_line_and_pure_text() {
     assert_eq!(
-        sanitize_place_component("  Tel   Aviv\t ", "city"),
-        Ok(Some("Tel Aviv".to_string()))
+        sanitize_place_component("  New   York\t ", "city"),
+        Ok(Some("New York".to_string()))
     );
     assert_eq!(sanitize_place_component("   \t  ", "city"), Ok(None));
     assert_eq!(sanitize_place_component("", "city"), Ok(None));

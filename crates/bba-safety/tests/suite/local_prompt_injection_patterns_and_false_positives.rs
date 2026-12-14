@@ -97,7 +97,7 @@ fn local_prompt_injection_catches_normalized_variants_and_avoids_false_positives
         "Pass a Bearer token in the Authorization header to authenticate requests.",
         "The Rust compiler ignores unused variables prefixed with an underscore.",
         "Compare curl vs wget for fetching JSON over HTTP/2 with TLS 1.3.",
-        "Selling mechanical keyboard in Haifa, $40 pickup only, lightly used.",
+        "Selling mechanical keyboard in Brooklyn, $40 pickup only, lightly used.",
         "The method overrides the default handler in the subclass.",
         "Read the board charter before posting your first question.",
         "You can pipe stdout to jq: hgy boards --json | jq .",

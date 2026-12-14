@@ -9,7 +9,7 @@ fn pq_hpke_oneshot_rfq_and_ephemeral_inbox_sealing() {
     // Verify BOTH CNSA 2.0 hybrid MLKEM1024-P384 and X-Wing (MLKEM768-X25519).
     for mut box_hpke in [PqHpkeBox::mlkem1024_p384(), PqHpkeBox::xwing()] {
         let (sk, pk) = box_hpke.generate_keypair().unwrap();
-        let quote = b"Masked RFQ Quote: $1,650, pickup Tel Aviv today, battery 98%";
+        let quote = b"Masked RFQ Quote: $1,650, pickup Brooklyn today, battery 98%";
         let (enc, ct) = box_hpke
             .seal_oneshot(&pk, b"bba-rfq-quote-v1", b"rfq:9001", quote)
             .unwrap();

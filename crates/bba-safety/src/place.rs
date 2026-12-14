@@ -81,7 +81,7 @@ pub fn sanitize_place_component(
 ///    collapsing runs of whitespace into single ASCII spaces.
 ///
 /// Used identically at index time, query time, and percolator time so case, diacritics, and
-/// hyphenation differences (`"São Paulo"` vs `"sao paulo"`, `"Tel-Aviv"` vs `"tel aviv"`)
+/// hyphenation differences (`"São Paulo"` vs `"sao paulo"`, `"New-York"` vs `"new york"`)
 /// always match while preserving the author's display casing in stored records.
 #[must_use]
 pub fn normalize_place_key(raw: &str) -> String {
