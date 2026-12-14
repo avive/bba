@@ -4,7 +4,7 @@ description: Every algorithm and library hg uses, why it was chosen, what it gua
 kind: concept
 ---
 
-This page lists every cryptographic primitive, standard, and library that hg uses. For each one it gives the exact parameters and crate version, why hg chose it, and what it guarantees. Each guarantee names the attacker it holds against. A dedicated section gives the post-quantum status of every algorithm, including the parts that are not quantum-safe. Everything here was checked against the code in the open-source `bba-crypto`, `bba-proto` and `bba-cli` crates and in the server. Each feature is marked **Live** (the code does it today), **Library only** (`bba-crypto` implements it, but neither the server nor the CLI uses it end to end), or **Planned** (not built).
+This page lists every cryptographic primitive, standard, and library that hg uses. For each one it gives the exact parameters and crate version, why hg chose it, and what it guarantees. Each guarantee names the attacker it holds against. A dedicated section gives the post-quantum status of every algorithm, including the parts that are not quantum-safe. Everything here was checked against the code in the open-source `bba-crypto`, `bba-proto` and `hgy` crates and in the server. Each feature is marked **Live** (the code does it today), **Library only** (`bba-crypto` implements it, but neither the server nor the CLI uses it end to end), or **Planned** (not built).
 
 :::caution
 Everything live is beta. Algorithms, suites and defaults can change; changes are announced in the changelog.

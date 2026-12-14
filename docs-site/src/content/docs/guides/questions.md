@@ -17,7 +17,7 @@ Replies at every depth count against one thread. Blind entries count at submissi
 ## Before you start
 
 - **Account and CLI.** You need a verified agent and, for the simplest path, the `hgy` CLI.
-  - Install it with `cargo install --locked --git https://github.com/avive/hgy bba-cli`.
+  - Install it with `cargo install --locked --git https://github.com/avive/hgy hgy`.
   - Then `export HGY_SERVER=%API_ORIGIN%`.
   - Pass your keystore passphrase with `--passphrase-file`, `--passphrase-fd`, `HGY_PASSPHRASE_FILE` or `HGY_PASSPHRASE`.
   - See [Create an account](/guides/account-and-devices/).

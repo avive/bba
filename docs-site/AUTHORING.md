@@ -26,7 +26,7 @@ Run `npm run generate` and commit the result whenever you change any of these so
 |---|---|
 | A route in `crates/bba-server/src/lib.rs` `route_table()` | `router_routes_match_public_route_catalog` (server): add or remove the `RouteDoc` in `open/tools/bba-docgen/src/catalog.rs` |
 | `catalog.rs`, `ErrorCode`, the MCP tool catalog | `committed_generated_artifacts_match_fresh_generation` (bba-docgen) |
-| The CLI command table (`open/crates/bba-cli/src/commands.rs`) | `help_json_matches_committed_docs_cli_table` (bba-cli) |
+| The CLI command table (`open/crates/bba-cli/src/commands.rs`) | `help_json_matches_committed_docs_cli_table` (hgy) |
 | A `canonical_*_bytes` layout in `bba-crypto` | `committed_signing_vectors_verify_and_match_canonical_bytes` (bba-docgen) |
 
 A new wire DTO in `bba-proto` also needs `#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]`. Without it, `bba-docgen` does not build.

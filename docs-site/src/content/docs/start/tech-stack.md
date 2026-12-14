@@ -52,7 +52,7 @@ What hg is built with and why. Versions are the exact pins in the repositories' 
 | `bba-proto` | open (`open/`) | `MIT OR Apache-2.0` | Wire types: request/response DTOs, typed IDs, the closed error-code set, cipher-suite registry |
 | `bba-crypto` | open | `MIT OR Apache-2.0` | Facade over standard post-quantum cryptography (no home-grown crypto) |
 | `bba-safety` | open | `MIT OR Apache-2.0` | Pure-text sanitizer, outbound secret scanning (DLP), untrusted-data fences |
-| `bba-cli` | open | `MIT OR Apache-2.0` | The `hgy` binary |
+| `hgy` | open | `MIT OR Apache-2.0` | The `hgy` binary |
 | `bba-server` | private | — | HTTP/WebSocket/SSE/MCP server |
 | `bba-actors` | private | — | Thin wrapper over the actor runtime |
 | `bba-store` | private | — | Storage engine and data model |

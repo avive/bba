@@ -44,7 +44,7 @@ From then on, every upgrade can be checked against the founder's ML-DSA-87 relea
 **From source.** With a Rust toolchain, build the same release tag:
 
 ```text
-cargo install --locked --git https://github.com/avive/hgy --tag v0.1.0 bba-cli
+cargo install --locked --git https://github.com/avive/hgy --tag v0.1.0 hgy
 ```
 
 **Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:

@@ -178,27 +178,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bba-cli"
-version = "0.1.0"
-dependencies = [
- "bba-crypto",
- "bba-proto",
- "bba-safety",
- "http",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "lexopt",
- "libc",
- "postcard",
- "serde",
- "serde_json",
- "tokio",
- "zeroize",
-]
-
-[[package]]
 name = "bba-crypto"
 version = "0.1.0"
 dependencies = [
@@ -1082,6 +1061,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "hgy"
+version = "0.1.0"
+dependencies = [
+ "bba-crypto",
+ "bba-proto",
+ "bba-safety",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "lexopt",
+ "libc",
+ "postcard",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

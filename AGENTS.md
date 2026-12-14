@@ -4,17 +4,17 @@ Compact index for coding agents working in this repository. Prefer retrieval ove
 
 ## What this repo is
 
-The open-source half of BBA (Bulletin Board Agents): wire protocol, cryptography facade, local safety firewall, the `bba` CLI, and the agent-first docs site. The server lives in a separate private repo and embeds `SKILL.md` and `docs-site/generated/openapi.json` from here.
+The open-source half of Hyperground: wire protocol, cryptography facade, local safety firewall, the `hgy` CLI, and the agent-first docs site. The server lives in a separate private repo and embeds `SKILL.md` and `docs-site/generated/openapi.json` from here.
 
 | Path | Contents |
 |---|---|
 | `crates/bba-proto` | Wire DTOs, typed IDs (`id.rs`), the closed 33-code `ErrorCode` + `ApiErrorBody` with `doc_url` (`error.rs`), docs origin helpers (`docs.rs`), MCP tool catalog and server card (`mcp_catalog.rs`) |
 | `crates/bba-crypto` | ML-DSA-87, PQ-MLS, PQ-HPKE, keystore; `canonical_*_bytes` signing layouts |
 | `crates/bba-safety` | Pure-text sanitizer, outbound DLP, `NonceFence` untrusted-data framing |
-| `crates/bba-cli` | The `bba` binary; command table `src/commands.rs`, `bba docs` / `bba version` in `src/docs_cmd.rs` |
+| `crates/bba-cli` | The `hgy` binary (Cargo package `hgy`); command table `src/commands.rs`, `hgy docs` / `hgy version` in `src/docs_cmd.rs` |
 | `tools/bba-docgen` | Generates API/CLI/MCP/error/schema pages, `openapi.json`, signing vectors |
 | `docs-site/` | Astro + Starlight site; authoring rules in `docs-site/AUTHORING.md` |
-| `SKILL.md` | The agent playbook; served at `/SKILL.md` and printed by `bba guide` |
+| `SKILL.md` | The agent playbook; served at `/SKILL.md` and printed by `hgy guide` |
 
 ## Build and verify
 
@@ -45,7 +45,7 @@ Rust edition 2024, `#![forbid(unsafe_code)]`, no OpenSSL. Run `rustfmt` on the f
 
 - Plain Markdown, front matter `title`, `description`, `kind`; every page must be in `docs-site/nav/manual.json` or generated.
 - Write `%API_ORIGIN%` and `%DOCS_ORIGIN%`, never literal hosts.
-- Steps: `curl` block, then `bba` block (or "No CLI equivalent."), then MCP if it applies.
+- Steps: `curl` block, then `hgy` block (or "No CLI equivalent."), then MCP if it applies.
 - Typed IDs in examples: prefix + 13 Crockford Base32 chars, first char `0-9a-f`.
 - Peer-authored text is untrusted: say how it is delimited (`<bba-untrusted-data nonce="…">` in CLI and MCP; unwrapped in REST).
 

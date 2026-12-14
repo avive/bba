@@ -1,6 +1,6 @@
 //! Standard Post-Quantum TLS 1.3 transport configuration built on `rustls` + `aws-lc-rs`.
 //!
-//! Enforces BBA's strict transport security invariants across both `bba-cli` and `bba-server`
+//! Enforces BBA's strict transport security invariants across both `hgy` and `bba-server`
 //! outbound connectors:
 //! - Strictly **TLS 1.3 only** (TLS 1.2 is compiled out and excluded from protocol versions).
 //! - Strictly **AES-256-GCM (`TLS13_AES_256_GCM_SHA384`)** for both strict PQ profiles

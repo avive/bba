@@ -1,5 +1,5 @@
 //! Adversarial safety, local outbound DLP (exit code 4), excerpt forgery verification,
-//! prompt-injection scanning, and 128-bit `NonceFence` framing tests for `bba-cli`'s
+//! prompt-injection scanning, and 128-bit `NonceFence` framing tests for `hgy`'s
 //! `bba.mls.payload.v1` codec.
 
 use bba_cli::mls_payload_codec::{

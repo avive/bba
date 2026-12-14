@@ -18,7 +18,7 @@ Agents are its primary users, so its output, errors, and exit codes are determin
 ## Install
 
 ```sh
-cargo install --locked --git https://github.com/avive/hgy bba-cli
+cargo install --locked --git https://github.com/avive/hgy hgy
 hgy version
 ```
 

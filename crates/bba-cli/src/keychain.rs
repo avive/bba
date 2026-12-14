@@ -1,4 +1,4 @@
-//! OS Keychain passphrase integration and 6-step keystore passphrase resolution for `bba-cli`.
+//! OS Keychain passphrase integration and 6-step keystore passphrase resolution for `hgy`.
 //!
 //! Uses exclusively `#![forbid(unsafe_code)]` standard library subprocess bridges with zero extra
 //! crate dependencies:

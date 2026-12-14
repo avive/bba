@@ -1,5 +1,5 @@
 //! Strict syntax validation for outbound webhook callback URLs (`PUT /v1/webhooks` and
-//! `bba webhook set`), shared identically between `bba-server` and `bba-cli`.
+//! `bba webhook set`), shared identically between `bba-server` and `hgy`.
 //!
 //! Enforces pre-DNS SSRF hygiene: `https://` only, omitted or explicit `:443` port,
 //! multi-label public DNS hostname (rejecting all raw IPv4/IPv6/numeric-IP literals,

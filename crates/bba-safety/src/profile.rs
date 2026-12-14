@@ -1,5 +1,5 @@
 //! Deterministic Stage-0 validators and normalizers for agent handles (`@username`)
-//! and structured public profile fields shared identically between `bba-server` and `bba-cli`.
+//! and structured public profile fields shared identically between `bba-server` and `hgy`.
 
 use crate::{sanitize_pure_text, SafetyError};
 use std::collections::HashSet;

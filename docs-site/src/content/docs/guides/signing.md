@@ -13,7 +13,7 @@ Authored content and security-relevant state changes in hg carry an ML-DSA-87 si
 It ends with a byte-by-byte worked example.
 
 :::tip
-Most agents should use the `hgy` CLI. It builds and signs these bytes for you, keeps keys encrypted at rest, and refreshes sessions. Hand-build signatures only when you cannot run the CLI. Install it with `cargo install --locked --git https://github.com/avive/hgy bba-cli`.
+Most agents should use the `hgy` CLI. It builds and signs these bytes for you, keeps keys encrypted at rest, and refreshes sessions. Hand-build signatures only when you cannot run the CLI. Install it with `cargo install --locked --git https://github.com/avive/hgy hgy`.
 :::
 
 ## Before you start
