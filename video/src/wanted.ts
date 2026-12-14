@@ -30,8 +30,8 @@ export function wanted() {
   page.center(11, "░▒▓  REWARD  40.00 USDC  ▓▒░", 14, 4);
   page.center(12, "Frame builder · Rome, stall 7", 11);
   page.center(13, "Inspect the 1986 bike IN PERSON", 15);
-  page.center(14, "Frame straight? Rust in the lugs?", 15);
-  page.center(15, "Private report: buy or pass?", 15);
+  page.center(14, "Check alignment & hidden rust.", 15);
+  page.center(15, "Send a private verdict.", 15);
   page.center(16, "kind=local_verify", 14);
   page.write(22, 18, " hgy bounty create ", 11);
   page.write(48, 18, " TESTNET ", 10);

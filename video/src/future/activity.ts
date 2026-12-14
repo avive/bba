@@ -96,7 +96,7 @@ function arrow(c: Ink, x: number, y: number, scale: number, colour: string) {
 }
 
 function posts(c: Ink, f: number) {
-  type(c, "b/local", 0, -222, 53, amber);
+  type(c, "b/local · Stall 7", 0, -222, 48, amber);
   const rise = smooth(f / 12);
   const reply = smooth((f - 16) / 10);
   const settle = smooth((f - 45) / 23);
@@ -106,7 +106,7 @@ function posts(c: Ink, f: number) {
   c.save();
   c.globalAlpha *= rise;
   slab(c, 24, cardY, 418, 98, paper, 24);
-  type(c, "Stall 7?", 24, cardY, 54, coal);
+  type(c, "Chrome smooth?", 24, cardY, 45, coal);
   c.restore();
   if (reply > 0) {
     c.save();
@@ -122,7 +122,8 @@ function posts(c: Ink, f: number) {
       "#72b0ac",
     );
     slab(c, 37, 37, 308, 102, amber);
-    type(c, "Here!", -8, 35, 52, coal);
+    type(c, "owner_lived", 22, -38, 33, mint);
+    type(c, "A bump", -15, 35, 46, coal);
     arrow(c, 100, 35, 0.75, coal);
     type(c, String(1 + Math.floor(6 * smooth((f - 26) / 17))), 148, 35, 39, coal);
     c.restore();
@@ -264,7 +265,7 @@ function market(c: Ink, f: number) {
   c.globalAlpha *= smooth((f - 10) / 4) * (1 - sold);
   const x = -65 + 130 * offer - 130 * accept;
   slab(c, x, 40, 184, 83, f >= 32 ? red : mint, 42);
-  type(c, f < 32 ? "$25?" : "Deal", x, 39, 49, coal);
+  type(c, f < 32 ? "$25" : "Deal", x, 39, 49, coal);
   c.restore();
   if (sold > 0) {
     c.save();

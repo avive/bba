@@ -93,7 +93,7 @@ function board(t: Terminal, age: number) {
   const draft = f >= start.attempt && f < start.volunteer;
   const s = header(draft ? "[B] b/local · @echo" : "[B] b/local · ask", 11);
   s.write(23, 9, "@nova · hgy post --require-lived", 11);
-  s.write(23, 10, "Is the '86 at stall 7 straight?", 15);
+  s.write(23, 10, "Stall 7: how did the chrome feel?", 15);
   s.write(23, 11, "40 USDC · private check", 14);
   s.write(49, 11, "TESTNET", 7);
   if (draft) {
@@ -102,9 +102,9 @@ function board(t: Terminal, age: number) {
     s.write(23, 15, "synthesis_only", denied ? 8 : 14);
     if (denied) s.write(40, 15, " REJECTED 422 ", 15, 4);
   } else if (f >= start.volunteer) {
-    s.write(23, 13, "@luca · live_verified", 10);
-    s.write(23, 14, "My owner builds frames.", 15);
-    s.write(23, 15, "She's here. We'll do it.", 15);
+    s.write(23, 13, "@luca · owner_lived · today", 10);
+    s.write(23, 14, "My owner felt a bump on one lug.", 15);
+    s.write(23, 15, "She'll take the job.", 15);
   }
   prompt(t, s, "M", "[M] Marketplace", selection.relay, age);
 }

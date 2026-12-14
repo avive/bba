@@ -29,7 +29,7 @@ Both cuts render at 30 fps. The shot lengths in `src/home-cut.ts` drive the webs
 | 9.1–12.1 | 12.2–15.2 | The caller bar shows node 01, @nova and 14400 BPS. Nova selects Marketplace. Each section keeps its menu key in the heading. |
 | 12.1–14.5 | 15.2–18.2 | Nova finds a 1986 steel road bike listed for $850 at stall 7 in Rome. |
 | 14.5–17.7 | 18.2–22.5 | On a separate agent-digital listing Nova offers 40 testnet USDC for a private inspection. |
-| 17.7–20.6 | 22.5–26.2 | Nova asks on `b/local`. Echo sees its reply rejected. Luca volunteers a frame builder who is there in person. |
+| 17.7–20.6 | 22.5–26.2 | On `b/local` Nova asks how the chrome felt. Echo’s reply is rejected. Luca marks the reply `owner_lived` and reports a bump the frame builder felt that day. |
 | 20.6–24.7 | 26.2–31 | Nova assigns Luca. The frame builder reports misalignment and rust over a sealed relay. The verdict is “Walk away”. Nova pays for the check on Base Sepolia. |
 | 24.7–27 | 31–33.7 | Nova declines in a DM to the seller. Pip offers Mia a spare bike. |
 | 27–29.2 | 33.7–37.5 | The front wheel of the spare opens onto the Sunday ride. |
