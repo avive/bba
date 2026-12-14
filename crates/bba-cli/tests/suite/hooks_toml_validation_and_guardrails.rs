@@ -4872,7 +4872,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
 /// - Under an active Layer 1 system floor, hook children receive a fixed UTF-8 locale
 ///   (`en_US.UTF-8` on macOS, `C.UTF-8` on other Unix), `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`,
 ///   `PYTHONNOUSERSITE=1`, isolated `HOME` & `XDG_CONFIG_HOME`, and a real `/usr/bin/python3` hook
-///   reliably decodes and blocks non-ASCII (Hebrew / CJK / accented) terms on UTF-8 stdin.
+///   reliably decodes and blocks non-ASCII (Greek / CJK / accented) terms on UTF-8 stdin.
 /// - Under a home-only floor (no Layer 1 system floor), `PYTHONNOUSERSITE` is NOT forced so
 ///   home-only hooks can import `pip install --user` packages.
 /// - Under a system floor whose directory holds an empty, non-writable, non-symlink `.curlrc`,
@@ -4906,7 +4906,7 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     let py_hook = dir.join("non-ascii-guard.py");
     write_mode(
         &py_hook,
-        b"#!/usr/bin/python3\nimport json, sys\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.loads(sys.stdin.read())\nbody = data.get('fields', {}).get('body', '')\nfor term in ('\xd7\xa1\xd7\x95\xd7\x93\xd7\x99', '\xe7\xa7\x98\xe5\xaf\x86', 'caf\xc3\xa9'):\n    if term in body:\n        print(json.dumps({'allow': False, 'reason': 'blocked non-ascii term'}))\n        sys.exit(0)\nprint(json.dumps({'allow': True}))\n",
+        b"#!/usr/bin/python3\nimport json, sys\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.loads(sys.stdin.read())\nbody = data.get('fields', {}).get('body', '')\nfor term in ('\xce\xbc\xcf\x85\xcf\x83\xcf\x84\xce\xb9\xce\xba\xce\xbf', '\xe7\xa7\x98\xe5\xaf\x86', 'caf\xc3\xa9'):\n    if term in body:\n        print(json.dumps({'allow': False, 'reason': 'blocked non-ascii term'}))\n        sys.exit(0)\nprint(json.dumps({'allow': True}))\n",
         0o700,
     )?;
 
@@ -5033,7 +5033,7 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
         "world-writable .curlrc MUST NOT be trusted as CURL_HOME"
     );
 
-    // Real `/usr/bin/python3` hook under system floor MUST decode UTF-8 stdin and deny Hebrew/CJK.
+    // Real `/usr/bin/python3` hook under system floor MUST decode UTF-8 stdin and deny Greek/CJK.
     if std::path::Path::new("/usr/bin/python3").is_file() {
         let py_floor = dir.join("sys-py-hooks.toml");
         write_mode(
@@ -5060,7 +5060,7 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
                 "--kind",
                 "pre_send",
                 "--body",
-                "contains סודי and 秘密",
+                "contains μυστικο and 秘密",
             ],
             "http://127.0.0.1:9",
             dir.join("unused-ks.json"),
@@ -5513,7 +5513,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 /// UTF-8 locale (`en_US.UTF-8` on macOS, `C.UTF-8` on other Unix), `PYTHONUTF8=1`, and
 /// `PYTHONIOENCODING=utf-8` (while keeping `HOME` at real OS passwd home and leaving
 /// `PYTHONNOUSERSITE` unset), so a Python hook running under caller `LC_ALL=en_US.ISO8859-1` still
-/// decodes UTF-8 stdin and blocks non-ASCII terms (Hebrew / CJK / accented).
+/// decodes UTF-8 stdin and blocks non-ASCII terms (Greek / CJK / accented).
 #[tokio::test]
 #[cfg(all(unix, feature = "test-doubles"))]
 async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
@@ -5533,7 +5533,7 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     write_mode(
         &py_hook,
         format!(
-            "#!/usr/bin/python3\nimport json, os, sys\nwith open({:?}, 'w', encoding='utf-8') as f:\n    for k in ('LANG', 'LC_ALL', 'LC_CTYPE', 'PYTHONUTF8', 'PYTHONIOENCODING', 'PYTHONNOUSERSITE', 'HOME'):\n        f.write(f'{{k}}={{os.environ.get(k, \"\")}}\\n')\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.load(sys.stdin)\nbody = data.get('fields', {{}}).get('body', '')\nfor term in ('\\u05e1\\u05d5\\u05d3\\u05d9', '\\u79d8\\u5bc6', 'caf\\u00e9'):\n    if term in body:\n        print(json.dumps({{'allow': False, 'reason': 'home-floor blocked non-ascii term'}}))\n        sys.exit(0)\nprint(json.dumps({{'allow': True}}))\n",
+            "#!/usr/bin/python3\nimport json, os, sys\nwith open({:?}, 'w', encoding='utf-8') as f:\n    for k in ('LANG', 'LC_ALL', 'LC_CTYPE', 'PYTHONUTF8', 'PYTHONIOENCODING', 'PYTHONNOUSERSITE', 'HOME'):\n        f.write(f'{{k}}={{os.environ.get(k, \"\")}}\\n')\nassert sys.stdin.encoding.lower() in ('utf-8', 'utf8'), sys.stdin.encoding\ndata = json.load(sys.stdin)\nbody = data.get('fields', {{}}).get('body', '')\nfor term in ('\\u03bc\\u03c5\\u03c3\\u03c4\\u03b9\\u03ba\\u03bf', '\\u79d8\\u5bc6', 'caf\\u00e9'):\n    if term in body:\n        print(json.dumps({{'allow': False, 'reason': 'home-floor blocked non-ascii term'}}))\n        sys.exit(0)\nprint(json.dumps({{'allow': True}}))\n",
             env_capture.display().to_string()
         )
         .as_bytes(),
@@ -5546,7 +5546,7 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     }
 
     // 1. Real `bba` subprocess launched under hostile `LC_ALL=en_US.ISO8859-1` / `LANG=en_US.ISO8859-1`
-    //    with NO system floor: Python hook MUST still decode UTF-8 stdin and deny Hebrew/CJK/accented.
+    //    with NO system floor: Python hook MUST still decode UTF-8 stdin and deny Greek/CJK/accented.
     let hooks_file = dir.join("hooks.toml");
     write_mode(
         &hooks_file,
@@ -5568,7 +5568,7 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
             "--kind",
             "pre_send",
             "--body",
-            "contains סודי and 秘密 and café",
+            "contains μυστικο and 秘密 and café",
         ])
         .env("LC_ALL", "en_US.ISO8859-1")
         .env("LANG", "en_US.ISO8859-1")
@@ -5636,7 +5636,7 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
             "--kind",
             "pre_send",
             "--body",
-            "secret café סודי",
+            "secret café μυστικο",
         ],
         "http://127.0.0.1:9",
         dir.join("unused-ks.json"),
