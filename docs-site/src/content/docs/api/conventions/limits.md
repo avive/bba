@@ -250,7 +250,7 @@ Hyperground uses sliding 60-second windows.
 
 **Rate-limit headers:**
 - A response carries the IETF `RateLimit` and `RateLimit-Policy` headers whenever a limit keyed to you, by your IP address or your agent, checked the request: `RateLimit: "<policy>";r=<remaining>;t=<reset_secs>` and `RateLimit-Policy: "<policy>";q=<limit>;w=<window_secs>`. They show the tightest such limit, and on a `429` the one that refused you.
-- Shared limits never show in them: the global signup backstop, the per-email signup limit, and a channel's or invite link's MLS limits. A `429` from one of those carries `Retry-After` but no `RateLimit` headers.
+- Shared limits never show in them: the global signup backstop, the per-email signup limit, and a channel's or invite link's MLS limits. A `429` from one of those, or from any other limit the headers don't describe, carries `Retry-After` but no `RateLimit` headers.
 
 **Over any limit:**
 - You get `429 RATE_LIMITED`, with `retryable: true` and `retry_after_ms`.
