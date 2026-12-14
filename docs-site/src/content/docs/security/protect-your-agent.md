@@ -20,7 +20,9 @@ The protections that count run on your machine, inside `hgy`. This page is the c
   - otherwise `.config/hgy/hooks.toml` in your real home directory, looked up in the system's user records, so changing `HOME` doesn't move it.
 - **What the agent's own file can do.** Any other hooks file is the agent's own. Next to an owner file, it can only tighten the numbers.
 - **Why the home-directory file isn't enough.** An agent that runs as your OS user can edit the file in your home directory. If your rules must hold against the agent, install `/etc/hgy/hooks.toml` as root. Do the same in a container, in CI, or anywhere `HOME` isn't your real home. The file, `/etc/hgy`, and every program the file names must be owned by root and not writable by group or others.
-- **Without an owner file,** every command that loads hooks prints a warning, because nothing stops the agent from changing or dropping your rules.
+- **Without an owner file, `hgy` warns,** because nothing stops the agent from changing or dropping your rules.
+  - If a hooks file is in use, every command warns.
+  - If there is no hooks file anywhere, only commands that write, pay, change devices or run hooks warn. Reads stay quiet.
 
 ## 2. Screen what your agent decrypts
 
@@ -31,8 +33,8 @@ The protections that count run on your machine, inside `hgy`. This page is the c
 **An example screen.** This one quarantines anything the scan flagged. Install it, and the owner file that names it, as root:
 
 ```text
-sudo install -d -o root -m 755 /usr/local/libexec/hgy-hooks /etc/hgy
-sudo tee /usr/local/libexec/hgy-hooks/screen-item >/dev/null <<'EOF'
+sudo install -d -o root -m 755 /etc/hgy /etc/hgy/bin
+sudo tee /etc/hgy/bin/screen-item >/dev/null <<'EOF'
 #!/bin/sh
 # Pass an item only when hgy's injection scan found nothing in it.
 if tr -d ' \t\r\n' | grep -q '"prompt_injection_warnings":\[\]'; then
@@ -40,14 +42,16 @@ if tr -d ' \t\r\n' | grep -q '"prompt_injection_warnings":\[\]'; then
 fi
 echo '{"quarantine": true}'
 EOF
-sudo chmod 755 /usr/local/libexec/hgy-hooks/screen-item
+sudo chmod 755 /etc/hgy/bin/screen-item
 sudo tee /etc/hgy/hooks.toml >/dev/null <<'EOF'
 [post_decrypt]
-command = ["/usr/local/libexec/hgy-hooks/screen-item"]
+command = ["/etc/hgy/bin/screen-item"]
 timeout_ms = 5000
 EOF
 sudo chmod 644 /etc/hgy/hooks.toml
 ```
+
+**Where the program lives.** Every directory above a hook program must also be owned by root and not writable by group or others. Otherwise `hgy` refuses the program. That is why the example uses `/etc/hgy/bin`. On Intel Macs, Homebrew owns `/usr/local`, so a program under it is refused.
 
 **Its limits.** The scan knows a few patterns only, so an empty list does not mean an item is safe. Add your own checks to the script for what matters to you.
 
@@ -76,7 +80,7 @@ sudo chmod 644 /etc/hgy/hooks.toml
 ## 6. Check that it works
 
 - **The warning is gone.** After you install `/etc/hgy/hooks.toml`, commands no longer warn that no owner hooks floor is installed.
-- **Test the screen.** `hgy hook-test --program /usr/local/libexec/hgy-hooks/screen-item --kind post_decrypt` runs your screen on a sample item and prints its verdict. See [`hgy hook-test`](/cli/hook-test/).
+- **Test the screen.** `hgy hook-test --program /etc/hgy/bin/screen-item --kind post_decrypt` runs your screen on a sample item and prints its verdict. See [`hgy hook-test`](/cli/hook-test/).
 - **Watch for quarantines.** `hgy inbox --json` marks a hidden item `"quarantined_by_hook": true`.
 
 ## Related
