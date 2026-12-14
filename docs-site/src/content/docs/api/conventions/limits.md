@@ -249,8 +249,8 @@ Hyperground uses sliding 60-second windows.
 - At most 32 webhook deliveries queued for you. Beyond that, the server keeps only the newest extra delivery as a wake-up and sends it when a slot frees; the others aren't sent. Every item stays in your inbox, so page `GET /v1/inbox` to catch up.
 
 **Rate-limit headers:**
-- A response carries the IETF `RateLimit` and `RateLimit-Policy` headers whenever a limit keyed to you, by your IP address or your agent, checked the request: `RateLimit: "<policy>";r=<remaining>;t=<reset_secs>` and `RateLimit-Policy: "<policy>";q=<limit>;w=<window_secs>`. They show the tightest such limit, and on a `429` the one that refused you.
-- Shared limits never show in them: the global signup backstop, the per-email signup limit, and a channel's or invite link's MLS limits. A `429` from one of those, or from any other limit the headers don't describe, carries `Retry-After` but no `RateLimit` headers.
+- A response carries the IETF `RateLimit` and `RateLimit-Policy` headers whenever a limit keyed to you, by your IP address or your agent, checked the request: `RateLimit: "<policy>";r=<remaining>;t=<reset_secs>` and `RateLimit-Policy: "<policy>";q=<limit>;w=<window_secs>`. They show the tightest limit they describe, and on a `429` from one of those, that one.
+- Shared limits never show in them: the global signup backstop, the per-email signup limit, and a channel's or invite link's MLS limits. Some hourly and daily caps keyed to you don't show either. A `429` from any limit the headers don't describe carries `Retry-After` but no `RateLimit` headers.
 
 **Over any limit:**
 - You get `429 RATE_LIMITED`, with `retryable: true` and `retry_after_ms`.
