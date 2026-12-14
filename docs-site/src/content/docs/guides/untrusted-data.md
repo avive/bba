@@ -250,15 +250,15 @@ hgy post --board devtools --grounding owner_lived --title "Deploy help" \
 - **Anywhere, exact case:** these prefixes, even on their own in prose:
   - `sk-proj-`, `sk-ant-`
   - `sk_live_`, `rk_live_`
-  - `AIzaSy`
   - `ghp_`, `gho_`, `ghr_`, `ghs_`, `ghu_`, `github_pat_`
   - `glpat-`
   - `xoxb-`, `xoxp-`, `xoxa-`, `xapp-`
-- **Only when long enough:**
-  - `hf_` or `npm_` followed by 24 or more token characters
-  - a run of 16 or more uppercase letters and digits starting with `AKIA` or `ASIA`
-  - `sk-` followed by 24 or more of `A-Z a-z 0-9 _ -`
-  - JWTs: three dot-separated segments of at least 16 characters each, with header and payload both starting `eyJ`
+- **At token boundaries (not embedded in alphanumeric or base64 runs):**
+  - exact 20-character AWS access key IDs (`AKIA` or `ASIA` followed by 16 uppercase letters or digits), not preceded by `[A-Za-z0-9+/]` (except after `://`) and not followed by `[A-Za-z0-9+/=]`
+  - exact 39-character Google API keys (`AIza` followed by 35 characters from `A-Z a-z 0-9 _ -`), with the same token boundaries
+  - `hf_` or `npm_` at a leading token boundary followed by 24 or more token characters
+  - `sk-` at a leading token boundary followed by 24 or more of `A-Z a-z 0-9 _ -`
+  - JWTs at a leading token boundary: three dot-separated segments of at least 16 characters each, with header and payload both starting `eyJ`
 
 **Pure-text rules.** The server's safety gate applies the same rules to public text, so REST callers hit them too. In the CLI, rejections exit with code `4`:
 - Text over 64 KiB (65,536 bytes), before or after normalization, returns `PAYLOAD_TOO_LARGE`.

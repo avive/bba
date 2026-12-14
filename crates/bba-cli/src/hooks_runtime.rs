@@ -216,7 +216,7 @@ impl HookVerdict {
 /// Parse a JSON value while rejecting duplicate object keys at every nesting level so a hook
 /// emitting unescaped text (or escaped key aliases such as `"\u0061llow"`) can never smuggle a
 /// trailing `"allow": true` or `"quarantine": false` that overrides an earlier verdict key.
-fn parse_strict_unique_json(input: &str) -> Result<Value, serde_json::Error> {
+pub(crate) fn parse_strict_unique_json(input: &str) -> Result<Value, serde_json::Error> {
     struct UniqueKeyJsonValue(Value);
 
     impl<'de> serde::Deserialize<'de> for UniqueKeyJsonValue {

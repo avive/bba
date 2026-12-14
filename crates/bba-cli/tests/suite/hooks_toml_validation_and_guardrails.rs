@@ -5277,7 +5277,7 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
     for dlp_host in [
         "https://sk-proj-abcdefghijklmnopqrstuvwxyz1234567890.evil.example",
         "https://AKIAIOSFODNN7EXAMPLE.evil.example",
-        "https://AIzaSyFakeKey12345678901234567890.evil.example",
+        "https://AIzaSyFakeKey12345678901234567890123456.evil.example",
     ] {
         let out_dlp = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "--server", dlp_host, "boards"])

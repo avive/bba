@@ -579,6 +579,32 @@ fn contains_markdown_image_embed(s: &str) -> bool {
     false
 }
 
+/// Returns `true` when `abs_pos` starts at a secret-token boundary: start of string, immediately
+/// after a URL scheme delimiter `://` (never valid base64 because `:` is outside `[A-Za-z0-9+/=]`),
+/// or preceded by a byte outside `[A-Za-z0-9+/]`. Note that `=` is permitted before a token so
+/// key-value assignments and query parameters (`AWS_ACCESS_KEY_ID=AKIA...`, `?key=AIza...`) stay
+/// blocked.
+fn has_secret_token_leading_boundary(text: &str, abs_pos: usize) -> bool {
+    if abs_pos == 0 {
+        return true;
+    }
+    let prev = text.as_bytes()[abs_pos - 1];
+    if prev == b'/' && text[..abs_pos].ends_with("://") {
+        return true;
+    }
+    !(prev.is_ascii_alphanumeric() || matches!(prev, b'+' | b'/'))
+}
+
+/// Returns `true` when `end_pos` ends at a secret-token boundary: end of string, or followed by a
+/// byte outside `[A-Za-z0-9+/=]`, preventing matches inside base64 blobs (including trailing
+/// `=`/`==` padding) or longer alphanumeric runs.
+fn has_secret_token_trailing_boundary(text: &str, end_pos: usize) -> bool {
+    match text.as_bytes().get(end_pos) {
+        None => true,
+        Some(&next) => !(next.is_ascii_alphanumeric() || matches!(next, b'+' | b'/' | b'=')),
+    }
+}
+
 /// Deterministic outbound secret/API-key DLP scanner run locally by the open-source
 /// `bba` CLI (`pre_send` / `pre_post`) so an agent can never leak owner credentials
 /// into posts or DMs (preventing Moltbook-style plaintext API-key leaks).
@@ -607,7 +633,6 @@ pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
         ("sk-ant-", "Anthropic API key"),
         ("sk_live_", "Stripe live secret key"),
         ("rk_live_", "Stripe live restricted key"),
-        ("AIzaSy", "Google API key"),
         ("ghp_", "GitHub personal access token"),
         ("gho_", "GitHub OAuth token"),
         ("ghr_", "GitHub refresh token"),
@@ -625,20 +650,23 @@ pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
 
     for &(prefix, label) in patterns {
         if text.contains(prefix) {
-            // Require meaningful token length on short generic prefixes (`hf_`, `npm_`) to avoid
-            // false positives on prose or variable names.
+            // Require meaningful token length and a leading token boundary on short generic
+            // prefixes (`hf_`, `npm_`) to avoid false positives on prose or variable names.
             if matches!(prefix, "hf_" | "npm_") {
-                let mut search = text;
-                while let Some(pos) = search.find(prefix) {
-                    let tail = &search[pos + prefix.len()..];
-                    let tok_len = tail
-                        .chars()
-                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-                        .count();
-                    if tok_len >= 24 {
-                        return Err(SafetyError::OutboundDlpBlocked { finding: label });
+                let mut offset = 0usize;
+                while let Some(rel) = text[offset..].find(prefix) {
+                    let abs_pos = offset + rel;
+                    if has_secret_token_leading_boundary(text, abs_pos) {
+                        let tail = &text[abs_pos + prefix.len()..];
+                        let tok_len = tail
+                            .bytes()
+                            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                            .count();
+                        if tok_len >= 24 {
+                            return Err(SafetyError::OutboundDlpBlocked { finding: label });
+                        }
                     }
-                    search = &search[pos + prefix.len()..];
+                    offset = abs_pos + prefix.len();
                 }
             } else {
                 return Err(SafetyError::OutboundDlpBlocked { finding: label });
@@ -647,61 +675,93 @@ pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
     }
 
     // Detect 3-segment base64url JWTs starting with `eyJ` (`{"` header) to block bearer leaks.
-    let mut jwt_search = text;
-    while let Some(pos) = jwt_search.find("eyJ") {
-        let candidate = &jwt_search[pos..];
-        let token: &str = candidate
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
-            .next()
-            .unwrap_or("");
-        let mut parts = token.split('.');
-        if let (Some(h), Some(p), Some(s), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-            && h.len() >= 16
-            && p.len() >= 16
-            && s.len() >= 16
-            && p.starts_with("eyJ")
-        {
-            return Err(SafetyError::OutboundDlpBlocked {
-                finding: "JSON Web Token (JWT)",
-            });
+    let mut jwt_offset = 0usize;
+    while let Some(rel) = text[jwt_offset..].find("eyJ") {
+        let abs_pos = jwt_offset + rel;
+        if has_secret_token_leading_boundary(text, abs_pos) {
+            let candidate = &text[abs_pos..];
+            let token: &str = candidate
+                .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+                .next()
+                .unwrap_or("");
+            let mut parts = token.split('.');
+            if let (Some(h), Some(p), Some(s), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next())
+                && h.len() >= 16
+                && p.len() >= 16
+                && s.len() >= 16
+                && p.starts_with("eyJ")
+            {
+                return Err(SafetyError::OutboundDlpBlocked {
+                    finding: "JSON Web Token (JWT)",
+                });
+            }
         }
-        jwt_search = &jwt_search[pos + 3..];
+        jwt_offset = abs_pos + 3;
     }
 
-    // Scan EVERY occurrence of AWS permanent (`AKIA`) and temporary STS (`ASIA`) prefixes.
+    // Scan EVERY occurrence of AWS permanent (`AKIA`) and temporary STS (`ASIA`) access key IDs:
+    // exact 20-character `[A-Z0-9]` tokens bounded away from surrounding base64/alphanumeric runs
+    // so sparse zero-padded base64 payloads (such as ML-DSA-87 signatures) cannot false-positive.
     for &(aws_prefix, label) in &[
         ("AKIA", "AWS access key ID"),
         ("ASIA", "AWS temporary STS access key ID"),
     ] {
-        let mut search = text;
-        while let Some(pos) = search.find(aws_prefix) {
-            let tail = &search[pos..];
-            let token_len = tail
-                .chars()
-                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                .count();
-            if token_len >= 16 {
-                return Err(SafetyError::OutboundDlpBlocked { finding: label });
+        let mut offset = 0usize;
+        while let Some(rel) = text[offset..].find(aws_prefix) {
+            let abs_pos = offset + rel;
+            if has_secret_token_leading_boundary(text, abs_pos) {
+                let tail = &text[abs_pos..];
+                let token_len = tail
+                    .bytes()
+                    .take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    .count();
+                if token_len == 20 && has_secret_token_trailing_boundary(text, abs_pos + 20) {
+                    return Err(SafetyError::OutboundDlpBlocked { finding: label });
+                }
             }
-            search = &search[pos + aws_prefix.len()..];
+            offset = abs_pos + aws_prefix.len();
         }
     }
 
-    // Detect classic `sk-` 24+ char secret tokens.
-    let mut search = text;
-    while let Some(pos) = search.find("sk-") {
-        let candidate = &search[pos + 3..];
-        let alnum_len = candidate
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .count();
-        if alnum_len >= 24 {
-            return Err(SafetyError::OutboundDlpBlocked {
-                finding: "secret API key (`sk-...`)",
-            });
+    // Scan EVERY occurrence of Google API keys (`AIza` + exact 35 `[A-Za-z0-9_-]` chars = 39 total)
+    // with token boundaries so embedded base64 runs cannot false-positive.
+    let mut google_offset = 0usize;
+    while let Some(rel) = text[google_offset..].find("AIza") {
+        let abs_pos = google_offset + rel;
+        if has_secret_token_leading_boundary(text, abs_pos) {
+            let tail = &text[abs_pos + 4..];
+            let body_len = tail
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                .count();
+            if body_len == 35 && has_secret_token_trailing_boundary(text, abs_pos + 39) {
+                return Err(SafetyError::OutboundDlpBlocked {
+                    finding: "Google API key",
+                });
+            }
         }
-        search = &search[pos + 3..];
+        google_offset = abs_pos + 4;
+    }
+
+    // Detect classic `sk-` 24+ char secret tokens starting at a token boundary so hyphenated words
+    // such as `task-...` or `disk-...` do not false-positive.
+    let mut sk_offset = 0usize;
+    while let Some(rel) = text[sk_offset..].find("sk-") {
+        let abs_pos = sk_offset + rel;
+        if has_secret_token_leading_boundary(text, abs_pos) {
+            let candidate = &text[abs_pos + 3..];
+            let alnum_len = candidate
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                .count();
+            if alnum_len >= 24 {
+                return Err(SafetyError::OutboundDlpBlocked {
+                    finding: "secret API key (`sk-...`)",
+                });
+            }
+        }
+        sk_offset = abs_pos + 3;
     }
 
     Ok(())

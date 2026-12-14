@@ -447,6 +447,121 @@ pub(crate) fn validate_docs_url(raw: &str) -> Result<String, CliError> {
     Ok(format!("{canonical_origin}{clean_path}"))
 }
 
+/// Explicit per-route allowlist of top-level CLI-generated base64 cryptographic fields on
+/// unauthenticated `POST` JSON bodies that must not be scanned as user text by outbound DLP.
+///
+/// ML-DSA-87 signatures end in sparse hint bytes plus zero padding, which base64-encode to runs
+/// such as `AKIAAAAAAAAAAAAAAAAA` or `ASIA...`, and public keys are uniform random base64 bytes.
+/// Only these exact top-level fields on these exact routes (and only when they decode as strict
+/// canonical standard base64 of at least 32 bytes, or JSON `null` for optional fields) are exempt;
+/// every user-supplied field and every unknown route stays scanned.
+fn unauthed_crypto_exempt_fields(
+    method: &Method,
+    path_and_query: &str,
+) -> Option<&'static [&'static str]> {
+    if *method != Method::POST {
+        return None;
+    }
+    match path_and_query {
+        "/v1/signup/request" => Some(&[
+            "root_pubkey_b64",
+            "device_signing_pubkey_b64",
+            "device_hpke_pubkey_b64",
+            "root_device_cert_signature_b64",
+        ]),
+        "/v1/signup/verify" => Some(&["device_signature_b64"]),
+        "/v1/auth/session" => Some(&["device_signature_b64"]),
+        "/v1/devices/recover/challenge" => Some(&["root_pubkey_b64"]),
+        "/v1/devices/recover" => Some(&[
+            "device_signing_pubkey_b64",
+            "device_hpke_pubkey_b64",
+            "root_signature_b64",
+        ]),
+        _ => None,
+    }
+}
+
+/// Minimum decoded byte length of every protocol public key or signature carried in an exempt
+/// unauthenticated auth/signup/recovery field (X25519 = 32 B, X-Wing = 1,216 B, ML-DSA-87 public
+/// key = 2,592 B, ML-DSA-87 signature = 4,627 B). Requiring strict canonical standard base64 of
+/// at least 32 decoded bytes ensures short credential tokens (such as a 20-char AWS access key ID)
+/// or non-base64 secrets (`sk-proj-...`, `ghp_...`, PEM keys, JWTs) can never hide in an exempt
+/// field.
+const MIN_EXEMPT_CRYPTO_B64_DECODED_BYTES: usize = 32;
+
+fn is_strict_crypto_b64_value(value: &str) -> bool {
+    !value.is_empty()
+        && b64_decode(value)
+            .is_ok_and(|decoded| decoded.len() >= MIN_EXEMPT_CRYPTO_B64_DECODED_BYTES)
+}
+
+fn scan_json_key_dlp(key: &str) -> Result<(), SafetyError> {
+    bba_safety::scan_outbound_dlp(key)?;
+    // Also scan the quoted key name so keystore seed keys (`"root_seed"`, `"signing_seed"`) stay
+    // caught even when parsed into a JSON map rather than scanned as raw JSON bytes.
+    bba_safety::scan_outbound_dlp(&format!("\"{key}\""))
+}
+
+fn scan_json_value_dlp(value: &serde_json::Value) -> Result<(), SafetyError> {
+    match value {
+        serde_json::Value::String(s) => bba_safety::scan_outbound_dlp(s),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scan_json_value_dlp(item)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                scan_json_key_dlp(k)?;
+                scan_json_value_dlp(v)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            Ok(())
+        }
+    }
+}
+
+/// Run local outbound DLP over an unauthenticated HTTP request body.
+///
+/// On the explicit allowlisted auth/signup/recovery `POST` routes, parses the JSON object while
+/// rejecting duplicate keys and scans every key and every non-exempt value recursively, exempting
+/// only the allowlisted top-level CLI-generated crypto fields whose value is `null` or strict
+/// canonical standard base64 decoding to at least 32 bytes. Any malformed JSON, duplicate key,
+/// non-object payload, non-base64/short exempt value, or non-allowlisted route fails closed to
+/// full DLP scanning.
+pub fn scan_unauthed_request_body_dlp(
+    method: &Method,
+    path_and_query: &str,
+    raw_body: &[u8],
+) -> Result<(), SafetyError> {
+    let Ok(text) = std::str::from_utf8(raw_body) else {
+        return Ok(());
+    };
+    let Some(exempt_fields) = unauthed_crypto_exempt_fields(method, path_and_query) else {
+        return bba_safety::scan_outbound_dlp(text);
+    };
+    let Ok(serde_json::Value::Object(map)) = crate::hooks_runtime::parse_strict_unique_json(text)
+    else {
+        return bba_safety::scan_outbound_dlp(text);
+    };
+    for (key, value) in &map {
+        scan_json_key_dlp(key)?;
+        let is_exempt = exempt_fields.contains(&key.as_str())
+            && match value {
+                serde_json::Value::Null => true,
+                serde_json::Value::String(s) => is_strict_crypto_b64_value(s),
+                _ => false,
+            };
+        if !is_exempt {
+            scan_json_value_dlp(value)?;
+        }
+    }
+    Ok(())
+}
+
 impl BbaHttpClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
@@ -1171,10 +1286,8 @@ impl BbaHttpClient {
             for &(_k, v) in extra_headers {
                 bba_safety::scan_outbound_dlp(v)?;
             }
-            if let Some(bytes) = raw_body
-                && let Ok(text) = std::str::from_utf8(bytes)
-            {
-                bba_safety::scan_outbound_dlp(text)?;
+            if let Some(bytes) = raw_body {
+                scan_unauthed_request_body_dlp(&method, path_and_query, bytes)?;
             }
             if !skip_accountless_hook
                 && self
