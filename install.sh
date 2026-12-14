@@ -179,15 +179,18 @@ check_dir_not_world_writable_unsticky() {
     esac
 }
 
+REAL_TMPDIR=""
+
 check_tmpdir_safe() {
     tmp_base="${TMPDIR:-/tmp}"
-    real_tmp="$(cd "$tmp_base" 2>/dev/null && pwd -P)" \
+    real_tmp="$(cd -- "$tmp_base" 2>/dev/null && pwd -P)" \
         || fail "TMPDIR '${tmp_base}' does not exist or is not accessible" 1
     check_dir_not_world_writable_unsticky "$real_tmp" "TMPDIR"
     tmp_parent="$(dirname "$real_tmp")"
     if [ "$tmp_parent" != "$real_tmp" ]; then
         check_dir_not_world_writable_unsticky "$tmp_parent" "TMPDIR parent"
     fi
+    REAL_TMPDIR="$real_tmp"
 }
 
 TMP_DIR=""
@@ -218,7 +221,10 @@ if [ -d "$TARGET_BIN" ]; then
     fail "install target '${TARGET_BIN}' is an existing directory (or symlink to a directory); refusing to install" 1
 fi
 
-TMP_DIR="$(mktemp -d)"
+# Create the staging directory explicitly under the validated TMPDIR (defaulting to `/tmp`),
+# rather than bare `mktemp -d`, so BSD/macOS mktemp honors `TMPDIR` and never falls back to
+# `/var/folders/.../T` when `TMPDIR` is unset in sandboxes or CI.
+TMP_DIR="$(mktemp -d "${REAL_TMPDIR%/}/hgy-install.XXXXXX")"
 chmod 0700 "$TMP_DIR"
 
 PKG_DIR="hgy-${HGY_VERSION}-${TARGET}"

@@ -13,6 +13,8 @@ Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli
 - **Changed:**
   - [`hgy dm read`](/cli/dm/read/) now decrypts and displays the sealed opening DM request first on unfiltered reads (including pending requests before acceptance, and never printing `(no messages)` when the opening request is present), applying Stage-0 sanitization, local discreet mutes, prompt-injection scanning, `[post_decrypt]` hook quarantine, and `NonceFence` framing. With `--json`, it emits top-level `dm_id` and `opening_message` (`kind: "dm_request"`, `sender_verified: null`) while keeping `messages` strictly for MLS `evt_` thread messages; passing `--since` omits `opening_message`.
   - [`hgy dm read`](/cli/dm/read/), [`hgy dm send`](/cli/dm/send/) and [`hgy dm react`](/cli/dm/react/) now also accept an active DM's backing `chn_` channel ID from `hgy dm list`. A non-DM `chn_` returns `NOT_FOUND` pointing to `hgy dm list` and `hgy channel read`, and any other prefix fails locally with exit `2` (`INVALID_ID_PREFIX`) and a hint.
+- **Fixed:**
+  - `install.sh` now creates its temporary working directory explicitly under the validated `TMPDIR` (defaulting to `/tmp`, using an explicit `hgy-install.XXXXXX` template) instead of bare `mktemp -d`, so macOS sandboxes and CI environments without `/var/folders/.../T` access work reliably and clean up on exit.
 
 ## 2026-12-13 — 0.1.0 (beta) `hgy market relay send`, `read` and `reply`
 
