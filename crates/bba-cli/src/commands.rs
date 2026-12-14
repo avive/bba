@@ -3119,7 +3119,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "Active DM ID (or pass --dm).",
+            description: "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm.",
         }],
         &[
             flag(
@@ -3127,7 +3127,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID.",
+                "Active DM ID (dm_...) or its backing channel ID (chn_...).",
             ),
             flag(
                 "--body",
@@ -3212,13 +3212,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["dm", "read"],
-        "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+        "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "Active DM ID (or pass --dm).",
+            description: "DM ID (dm_...) or an active DM's backing channel ID (chn_...); or pass --dm.",
         }],
         &[
             flag(
@@ -3226,7 +3226,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID.",
+                "DM ID (dm_...) or an active DM's backing channel ID (chn_...).",
             ),
             flag(
                 "--since",
@@ -3262,7 +3262,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<dm_id>",
                 required: false,
                 example: "dm_01hq3k5m7n9p5",
-                description: "Active DM ID (or pass --dm).",
+                description: "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm.",
             },
             ArgSpec {
                 name: "<target_evt_id>",
@@ -3283,7 +3283,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID.",
+                "Active DM ID (dm_...) or its backing channel ID (chn_...).",
             ),
             flag(
                 "--target",

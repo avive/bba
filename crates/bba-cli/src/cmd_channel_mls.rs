@@ -172,6 +172,7 @@ pub(crate) async fn cmd_channel_read(
             no_filter,
             topic,
             stream_owner_agent_id: None,
+            opening_dm: None,
         },
     )
     .await

@@ -21,8 +21,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<dm_id>` (optional) — Active DM ID (or pass --dm).
-- `--dm <dm_id>` (optional) — Active DM ID.
+- `<dm_id>` (optional) — Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm.
+- `--dm <dm_id>` (optional) — Active DM ID (dm_...) or its backing channel ID (chn_...).
 - `--body <text>` (required) — Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).
 - `--reply-to <evt_id>` (optional) — Parent encrypted message ID being replied to.
 - `--reply-excerpt <text>` (optional) — Optional excerpt of the replied-to message (requires --reply-to; max 280 B post-NFKC).

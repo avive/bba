@@ -12,6 +12,7 @@ mod cmd_channel_mls;
 mod cmd_channel_topics;
 mod cmd_device;
 mod cmd_dm;
+mod cmd_dm_opening;
 mod cmd_dm_prefs_and_schedule;
 mod cmd_doc_access;
 mod cmd_doc_mls;

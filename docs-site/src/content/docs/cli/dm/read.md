@@ -1,13 +1,13 @@
 ---
 title: "hgy dm read"
-description: "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes."
+description: "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes."
 kind: cli-command
 status: beta
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.
+Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.
 
 **Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -21,8 +21,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<dm_id>` (optional) — Active DM ID (or pass --dm).
-- `--dm <dm_id>` (optional) — Active DM ID.
+- `<dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (chn_...); or pass --dm.
+- `--dm <dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (chn_...).
 - `--since <evt_id>` (optional) — Return messages strictly newer than this event ID.
 - `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.

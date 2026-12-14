@@ -700,6 +700,7 @@ async fn cmd_stream_read(
             no_filter,
             topic: None,
             stream_owner_agent_id: Some(view.owner_agent_id),
+            opening_dm: None,
         },
     )
     .await

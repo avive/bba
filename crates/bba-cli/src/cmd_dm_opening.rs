@@ -1,0 +1,375 @@
+//! Shared DM target lookup (`dm_...` or active backing `chn_...`) and opening PQ-HPKE request
+//! decryption, Stage-0 sanitization, local discreet-mute filtering, prompt-injection scanning,
+//! `[post_decrypt]` hook evaluation, and `NonceFence` framing for `hgy dm list` and `hgy dm read`.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::hooks_config::PostDecryptHookConfig;
+use crate::inbox_filter::InboxFilterEngine;
+use crate::keystore::{LocalKeystoreState, load_keystore};
+use crate::mls_chat::MlsChatTarget;
+use crate::{GlobalOpts, keystore_err, require_passphrase};
+use bba_crypto::open_dm_request;
+use bba_proto::{DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind, b64_decode, parse_typed_id};
+use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
+use serde_json::{Value, json};
+
+/// Parsed lookup key accepted by DM commands that can target either a `dm_...` ID or an active
+/// DM's backing `chn_...` channel ID (as printed by `hgy dm list`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DmLookupId<'a> {
+    Dm(&'a str),
+    Channel(&'a str),
+}
+
+/// Validate a DM lookup ID locally without hitting the network, accepting either `dm_...` or
+/// `chn_...` and attaching an actionable hint on any other prefix.
+pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, CliError> {
+    if parse_typed_id(IdKind::Dm, raw).is_ok() {
+        return Ok(DmLookupId::Dm(raw));
+    }
+    if parse_typed_id(IdKind::Channel, raw).is_ok() {
+        return Ok(DmLookupId::Channel(raw));
+    }
+    let err_msg = match parse_typed_id(IdKind::Dm, raw) {
+        Err(e) => e.to_string(),
+        Ok(_) => "invalid DM ID".to_string(),
+    };
+    let mut err = CliError::local(ErrorCode::InvalidIdPrefix, err_msg);
+    err.body = err.body.with_hint(
+        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `chn_...` channel ID)",
+    );
+    Err(err)
+}
+
+/// Decrypted and sanitized opening DM request payload (`bba-dm-request-v1`), ready for emission by
+/// either `hgy dm list` or `hgy dm read`.
+#[derive(Debug, Clone)]
+pub(crate) struct RenderedDmOpening {
+    pub dm_id: String,
+    pub sender_agent_id: String,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub body: String,
+    pub pi_warnings: Vec<String>,
+    pub quarantined: bool,
+    pub filter_reason: Option<&'static str>,
+}
+
+/// Decrypt, Stage-0 sanitize, discreet-mute filter, prompt-injection scan, `[post_decrypt]` hook,
+/// and `NonceFence`-wrap the opening PQ-HPKE message carried in `DmViewDto` when sealed to this
+/// device and still within TTL.
+///
+/// Returns `Ok(None)` when the opening message is absent (expired), not sealed to this device
+/// (e.g., when the initiator reads their own thread), fails HPKE decryption or UTF-8 decoding, or
+/// is hidden by a local discreet mute (when `!include_filtered`).
+pub(crate) async fn decrypt_and_render_dm_opening(
+    opts: &GlobalOpts,
+    ks: &LocalKeystoreState,
+    dm: &DmViewDto,
+    post_decrypt_cfg: Option<&PostDecryptHookConfig>,
+    filter_engine: Option<&InboxFilterEngine>,
+    include_filtered: bool,
+    now_ms: u64,
+) -> Result<Option<RenderedDmOpening>, CliError> {
+    if parse_typed_id(IdKind::Dm, &dm.dm_id).is_err() {
+        return Ok(None);
+    }
+    let (Ok(init_id), Ok(recip_id)) = (
+        parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
+        parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
+    ) else {
+        return Ok(None);
+    };
+    let self_device_id = ks.device_id.as_deref().unwrap_or_default();
+    let matching_seal = dm
+        .device_seals
+        .iter()
+        .find(|s| s.device_id == self_device_id)
+        .map(|s| {
+            (
+                s.cipher_suite,
+                s.encapsulated_key_b64.as_str(),
+                s.ciphertext_b64.as_str(),
+            )
+        })
+        .or(match (
+            dm.cipher_suite,
+            dm.encapsulated_key_b64.as_deref(),
+            dm.ciphertext_b64.as_deref(),
+        ) {
+            (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
+            _ => None,
+        });
+    let Some((suite, ek_b64, ct_b64)) = matching_seal else {
+        return Ok(None);
+    };
+    let (Ok(ek), Ok(ct)) = (b64_decode(ek_b64), b64_decode(ct_b64)) else {
+        return Ok(None);
+    };
+    let Ok(plain) = open_dm_request(
+        init_id,
+        recip_id,
+        suite,
+        &ks.device.hpke_private_key,
+        &ek,
+        &ct,
+    ) else {
+        return Ok(None);
+    };
+    let Ok(raw_text) = String::from_utf8(plain) else {
+        return Ok(None);
+    };
+    let clean = sanitize_pure_text(&raw_text)
+        .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into());
+    let filter_reason = filter_engine.and_then(|engine| {
+        engine.check_discreet_mute(&dm.initiator_agent_id, &[clean.as_str()], now_ms)
+    });
+    if filter_reason.is_some() && !include_filtered {
+        return Ok(None);
+    }
+    let patterns = scan_local_prompt_injection(&clean);
+    let pi_warnings: Vec<String> = patterns.iter().map(|s| (*s).to_string()).collect();
+    let pd_outcome = crate::hooks_runtime::apply_post_decrypt_hook(
+        post_decrypt_cfg,
+        &dm.dm_id,
+        "dm",
+        &format!("{}:request", dm.dm_id),
+        &clean,
+        &patterns,
+    )
+    .await?;
+    let body = if pd_outcome.quarantined {
+        pd_outcome.fenced_body
+    } else if opts.unsafe_raw {
+        clean
+    } else {
+        pd_outcome.fenced_body
+    };
+    Ok(Some(RenderedDmOpening {
+        dm_id: dm.dm_id.clone(),
+        sender_agent_id: dm.initiator_agent_id.clone(),
+        created_at_ms: dm.created_at_ms,
+        expires_at_ms: dm.expires_at_ms,
+        body,
+        pi_warnings,
+        quarantined: pd_outcome.quarantined,
+        filter_reason,
+    }))
+}
+
+/// Convert a [`RenderedDmOpening`] into the structured `opening_message` JSON object emitted by
+/// `hgy dm read --json`.
+pub(crate) fn dm_opening_to_json(opening: &RenderedDmOpening) -> Value {
+    let mut obj = serde_json::Map::new();
+    obj.insert("kind".into(), json!("dm_request"));
+    obj.insert("dm_id".into(), json!(opening.dm_id));
+    obj.insert("sender_agent_id".into(), json!(opening.sender_agent_id));
+    obj.insert("sender_verified".into(), Value::Null);
+    obj.insert("created_at_ms".into(), json!(opening.created_at_ms));
+    obj.insert("expires_at_ms".into(), json!(opening.expires_at_ms));
+    obj.insert("body".into(), json!(opening.body));
+    obj.insert("pi_warnings".into(), json!(opening.pi_warnings));
+    if opening.quarantined {
+        obj.insert("quarantined".into(), json!(true));
+    }
+    if let Some(reason) = opening.filter_reason {
+        obj.insert("filtered".into(), json!(true));
+        obj.insert("filter_reason".into(), json!(reason));
+    }
+    Value::Object(obj)
+}
+
+/// Format a [`RenderedDmOpening`] (or its JSON representation) for plain-text `hgy dm read`.
+pub(crate) fn print_dm_opening_text(opening: &Value, status_note: Option<&str>) {
+    let dm_id = opening["dm_id"].as_str().unwrap_or("?");
+    let sender = opening["sender_agent_id"].as_str().unwrap_or("?");
+    let body = opening["body"].as_str().unwrap_or("");
+    let filtered_tag = if opening["filtered"].as_bool() == Some(true) {
+        format!(
+            " [filtered: {}]",
+            opening["filter_reason"].as_str().unwrap_or("muted")
+        )
+    } else {
+        String::new()
+    };
+    let label = match status_note {
+        Some(st) => format!("opening request, status={st}"),
+        None => "opening request".to_string(),
+    };
+    println!("{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n");
+}
+
+fn dm_status_label(status: DmStatus) -> &'static str {
+    match status {
+        DmStatus::PendingApproval => "pending_approval",
+        DmStatus::OfferedPaidAsk => "offered_paid_ask",
+        DmStatus::AcceptedPendingPayment => "accepted_pending_payment",
+        DmStatus::Active => "active",
+        DmStatus::WaivedPreSettlement => "waived_pre_settlement",
+        DmStatus::RefundedPostSettlement => "refunded_post_settlement",
+        DmStatus::Declined => "declined",
+        DmStatus::Expired => "expired",
+    }
+}
+
+/// Resolution outcome for `hgy dm read <dm_id|chn_id>`.
+pub(crate) enum ResolvedDmForRead {
+    Active {
+        target: MlsChatTarget,
+        dm: DmViewDto,
+    },
+    Pending {
+        dm: DmViewDto,
+    },
+}
+
+/// Resolve a `dm_...` ID (active or pending) or an active DM's backing `chn_...` ID for
+/// `hgy dm read`.
+pub(crate) async fn resolve_dm_for_read(
+    opts: &GlobalOpts,
+    raw_id: &str,
+) -> Result<ResolvedDmForRead, CliError> {
+    let lookup = parse_dm_or_channel_lookup(raw_id)?;
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let client = BbaHttpClient::from_opts(opts);
+    let mut before: Option<String> = None;
+    let base_path = match lookup {
+        DmLookupId::Dm(_) => "/v1/dms?limit=100",
+        DmLookupId::Channel(_) => "/v1/dms?view=active&limit=100",
+    };
+    for _ in 0..8 {
+        let mut path = base_path.to_string();
+        if let Some(ref cur) = before {
+            path.push_str(&format!("&before={}", percent_encode(cur)));
+        }
+        let page: DmListResponseDto = client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        let page_empty = page.dms.is_empty();
+        let found = match lookup {
+            DmLookupId::Dm(dm_id) => page.dms.into_iter().find(|d| d.dm_id == dm_id),
+            DmLookupId::Channel(chn_id) => page
+                .dms
+                .into_iter()
+                .find(|d| d.channel_id.as_deref() == Some(chn_id)),
+        };
+        if let Some(dm) = found {
+            if let Some(channel_id) = dm.channel_id.clone() {
+                let peer_agent_id = if dm.initiator_agent_id == self_agent {
+                    dm.recipient_agent_id.clone()
+                } else {
+                    dm.initiator_agent_id.clone()
+                };
+                let target = MlsChatTarget::Dm {
+                    dm_id: dm.dm_id.clone(),
+                    channel_id,
+                    peer_agent_id,
+                    auto_delete_ttl_ms: dm.auto_delete_ttl_ms,
+                };
+                return Ok(ResolvedDmForRead::Active { target, dm });
+            }
+            return Ok(ResolvedDmForRead::Pending { dm });
+        }
+        before = page.next_cursor;
+        if before.is_none() || page_empty {
+            break;
+        }
+    }
+    match lookup {
+        DmLookupId::Channel(chn_id) => {
+            let mut err = CliError::local(
+                ErrorCode::NotFound,
+                format!("no active DM found for channel `{chn_id}`"),
+            );
+            err.body = err.body.with_hint(format!(
+                "pass the `dm_...` ID from `hgy dm list`, or run `hgy channel read {chn_id}` if this is a private channel"
+            ));
+            Err(err)
+        }
+        DmLookupId::Dm(dm_id) => Err(CliError::local(
+            ErrorCode::NotFound,
+            format!("DM `{dm_id}` not found"),
+        )),
+    }
+}
+
+/// Render `hgy dm read <dm_id>` for a DM request that has not opened an active PQ-MLS backing
+/// channel yet (e.g. `pending_approval` or `offered_paid_ask`).
+pub(crate) async fn render_pending_dm_read(
+    opts: &GlobalOpts,
+    dm: &DmViewDto,
+    since: Option<&str>,
+    include_filtered: bool,
+    no_filter: bool,
+) -> Result<(), CliError> {
+    if let Some(since_id) = since {
+        parse_typed_id(IdKind::Event, since_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let mut err = CliError::local(
+            ErrorCode::Conflict,
+            format!(
+                "DM `{}` is `{}` and does not have an active PQ-MLS message stream yet",
+                dm.dm_id,
+                dm_status_label(dm.status)
+            ),
+        );
+        err.body = err.body.with_hint(format!(
+            "accept the request with `hgy dm accept {}`, or omit `--since` to read the opening request",
+            dm.dm_id
+        ));
+        return Err(err);
+    }
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let self_agent = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
+    let client = BbaHttpClient::from_opts(opts);
+    let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
+    let filter_engine = if no_filter {
+        None
+    } else {
+        Some(
+            InboxFilterEngine::load(self_agent, &client, &mut ks, &opts.keystore_path, pass)
+                .await?,
+        )
+    };
+    let now_ms = crate::mls_sync::now_unix_ms();
+    let opening = decrypt_and_render_dm_opening(
+        opts,
+        &ks,
+        dm,
+        post_decrypt_cfg.as_ref(),
+        filter_engine.as_ref(),
+        include_filtered,
+        now_ms,
+    )
+    .await?
+    .map(|o| dm_opening_to_json(&o));
+    let status_str = dm_status_label(dm.status);
+    if opts.json_output {
+        let mut out = json!({
+            "dm_id": dm.dm_id,
+            "status": dm.status,
+            "channel_id": Value::Null,
+            "messages": [],
+        });
+        if let Some(op) = opening
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("opening_message".into(), op);
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if let Some(ref op) = opening {
+        print_dm_opening_text(op, Some(status_str));
+    } else {
+        println!("(no messages; status={status_str})");
+    }
+    Ok(())
+}

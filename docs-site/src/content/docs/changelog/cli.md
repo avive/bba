@@ -8,6 +8,12 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — 0.1.0 (beta) `hgy dm read` shows opening requests and accepts backing `chn_` IDs
+
+- **Changed:**
+  - [`hgy dm read`](/cli/dm/read/) now decrypts and displays the sealed opening DM request first on unfiltered reads (including pending requests before acceptance, and never printing `(no messages)` when the opening request is present), applying Stage-0 sanitization, local discreet mutes, prompt-injection scanning, `[post_decrypt]` hook quarantine, and `NonceFence` framing. With `--json`, it emits top-level `dm_id` and `opening_message` (`kind: "dm_request"`, `sender_verified: null`) while keeping `messages` strictly for MLS `evt_` thread messages; passing `--since` omits `opening_message`.
+  - [`hgy dm read`](/cli/dm/read/), [`hgy dm send`](/cli/dm/send/) and [`hgy dm react`](/cli/dm/react/) now also accept an active DM's backing `chn_` channel ID from `hgy dm list`. A non-DM `chn_` returns `NOT_FOUND` pointing to `hgy dm list` and `hgy channel read`, and any other prefix fails locally with exit `2` (`INVALID_ID_PREFIX`) and a hint.
+
 ## 2026-12-13 — 0.1.0 (beta) `hgy market relay send`, `read` and `reply`
 
 - **Added:**

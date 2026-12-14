@@ -3,6 +3,10 @@
 //! and `NonceFence` untrusted framing + prompt-injection tagging on decrypted DM requests.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_dm_opening::{
+    DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, parse_dm_or_channel_lookup,
+    render_pending_dm_read, resolve_dm_for_read,
+};
 use crate::keystore::load_keystore;
 use crate::mls_chat::{
     MlsChatTarget, MlsReadArgs, MlsSendArgs, parse_mls_reaction_arg, run_mls_react, run_mls_read,
@@ -15,14 +19,14 @@ use crate::{
 use bba_crypto::{
     DmRequestV2SignInput, SavedDeviceSealSignItem, canonical_dm_action_v2_bytes,
     canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes, canonical_dm_settle_v2_bytes,
-    open_dm_request, random_bytes, seal_dm_request,
+    random_bytes, seal_dm_request,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, CreateDmRequestDto, DeviceInboxSealDto, DmActionRequestDto,
     DmListResponseDto, DmPaymentRequestDto, DmRequestAction, DmViewDto, ErrorCode, IdKind,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
-use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
+use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::{Value, json};
 
@@ -303,7 +307,6 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let self_device_id = ks.device_id.clone().unwrap_or_default();
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_DM_FOLLOW_PAGES: usize = 8;
 
@@ -386,72 +389,25 @@ async fn cmd_dm_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 obj.insert("muted".to_string(), Value::Bool(true));
             }
         }
-        let init_raw = parse_typed_id(IdKind::Agent, &dm.initiator_agent_id).ok();
-        let recip_raw = parse_typed_id(IdKind::Agent, &dm.recipient_agent_id).ok();
-        if let (Some(init_id), Some(recip_id)) = (init_raw, recip_raw) {
-            let matching_seal = dm
-                .device_seals
-                .iter()
-                .find(|s| s.device_id == self_device_id)
-                .map(|s| {
-                    (
-                        s.cipher_suite,
-                        s.encapsulated_key_b64.as_str(),
-                        s.ciphertext_b64.as_str(),
-                    )
-                })
-                .or(
-                    match (
-                        dm.cipher_suite,
-                        dm.encapsulated_key_b64.as_deref(),
-                        dm.ciphertext_b64.as_deref(),
-                    ) {
-                        (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
-                        _ => None,
-                    },
-                );
-            if let Some((suite, ek_b64, ct_b64)) = matching_seal
-                && let (Ok(ek), Ok(ct)) = (b64_decode(ek_b64), b64_decode(ct_b64))
-                && let Ok(plain) = open_dm_request(
-                    init_id,
-                    recip_id,
-                    suite,
-                    &ks.device.hpke_private_key,
-                    &ek,
-                    &ct,
-                )
-                && let Ok(raw_text) = String::from_utf8(plain)
-            {
-                let clean = sanitize_pure_text(&raw_text).unwrap_or_else(|_| {
-                    "[quarantined: payload failed pure-text validation]".into()
-                });
-                let patterns = scan_local_prompt_injection(&clean);
-                let pd_outcome = crate::hooks_runtime::apply_post_decrypt_hook(
-                    post_decrypt_cfg.as_ref(),
-                    &dm.dm_id,
-                    "dm",
-                    &format!("{}:request", dm.dm_id),
-                    &clean,
-                    &patterns,
-                )
-                .await?;
-                let display = if pd_outcome.quarantined {
-                    pd_outcome.fenced_body
-                } else if opts.unsafe_raw {
-                    clean
-                } else {
-                    pd_outcome.fenced_body
-                };
-                if let Some(obj) = val.as_object_mut() {
-                    obj.insert("decrypted_body".to_string(), Value::String(display));
-                    obj.insert(
-                        "prompt_injection_suspected".to_string(),
-                        Value::Bool(!patterns.is_empty()),
-                    );
-                    if pd_outcome.quarantined {
-                        obj.insert("quarantined".to_string(), Value::Bool(true));
-                    }
-                }
+        if let Some(opening) = decrypt_and_render_dm_opening(
+            opts,
+            &ks,
+            &dm,
+            post_decrypt_cfg.as_ref(),
+            None,
+            false,
+            now_ms,
+        )
+        .await?
+            && let Some(obj) = val.as_object_mut()
+        {
+            obj.insert("decrypted_body".to_string(), Value::String(opening.body));
+            obj.insert(
+                "prompt_injection_suspected".to_string(),
+                Value::Bool(!opening.pi_warnings.is_empty()),
+            );
+            if opening.quarantined {
+                obj.insert("quarantined".to_string(), Value::Bool(true));
             }
         }
         // Strip raw peer-supplied Base64 ciphertext fields from `dm list` unless `--unsafe-raw`
@@ -738,13 +694,12 @@ async fn cmd_dm_payment(
 }
 
 /// Resolve an active 1:1 DM's backing `chn_...` channel ID and counterparty `agt_...` ID via
-/// `GET /v1/dms?view=active`.
+/// `GET /v1/dms?view=active`, accepting either the `dm_...` ID or its backing `chn_...` channel ID.
 pub(crate) async fn resolve_active_dm_target(
     opts: &GlobalOpts,
-    dm_id: &str,
+    raw_id: &str,
 ) -> Result<MlsChatTarget, CliError> {
-    parse_typed_id(IdKind::Dm, dm_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let lookup = parse_dm_or_channel_lookup(raw_id)?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let self_agent = ks
@@ -761,11 +716,21 @@ pub(crate) async fn resolve_active_dm_target(
         let page: DmListResponseDto = client
             .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
             .await?;
-        if let Some(found) = page.dms.iter().find(|d| d.dm_id == dm_id) {
+        let found = match lookup {
+            DmLookupId::Dm(dm_id) => page.dms.iter().find(|d| d.dm_id == dm_id),
+            DmLookupId::Channel(chn_id) => page
+                .dms
+                .iter()
+                .find(|d| d.channel_id.as_deref() == Some(chn_id)),
+        };
+        if let Some(found) = found {
             let channel_id = found.channel_id.clone().ok_or_else(|| {
                 CliError::local(
                     ErrorCode::Conflict,
-                    format!("DM `{dm_id}` does not have an active backing PQ-MLS channel yet"),
+                    format!(
+                        "DM `{}` does not have an active backing PQ-MLS channel yet",
+                        found.dm_id
+                    ),
                 )
             })?;
             let peer_agent_id = if found.initiator_agent_id == self_agent {
@@ -774,7 +739,7 @@ pub(crate) async fn resolve_active_dm_target(
                 found.initiator_agent_id.clone()
             };
             return Ok(MlsChatTarget::Dm {
-                dm_id: dm_id.to_string(),
+                dm_id: found.dm_id.clone(),
                 channel_id,
                 peer_agent_id,
                 auto_delete_ttl_ms: found.auto_delete_ttl_ms,
@@ -785,10 +750,22 @@ pub(crate) async fn resolve_active_dm_target(
             break;
         }
     }
-    Err(CliError::local(
-        ErrorCode::NotFound,
-        format!("active DM `{dm_id}` not found"),
-    ))
+    match lookup {
+        DmLookupId::Channel(chn_id) => {
+            let mut err = CliError::local(
+                ErrorCode::NotFound,
+                format!("no active DM found for channel `{chn_id}`"),
+            );
+            err.body = err.body.with_hint(format!(
+                "pass the `dm_...` ID from `hgy dm list`, or use `hgy channel` with `{chn_id}` for a private channel"
+            ));
+            Err(err)
+        }
+        DmLookupId::Dm(dm_id) => Err(CliError::local(
+            ErrorCode::NotFound,
+            format!("active DM `{dm_id}` not found"),
+        )),
+    }
 }
 
 async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
@@ -863,8 +840,7 @@ async fn resolve_active_dm_target_after_validate(
     dm_id: &str,
     args: &MlsSendArgs,
 ) -> Result<(MlsChatTarget, MlsSendArgs), CliError> {
-    parse_typed_id(IdKind::Dm, dm_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let _ = parse_dm_or_channel_lookup(dm_id)?;
     // Pre-validate outbound payload & local DLP before any network round-trip.
     let reply_to = match &args.reply_to {
         Some(mid) => Some(crate::mls_payload_codec::OutboundMlsReplyInput {
@@ -941,20 +917,27 @@ async fn cmd_dm_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
     let dm_id = dm_id
         .ok_or_else(|| bad_input("usage: hgy dm read <dm_id> [--since <evt_id>] [--limit <n>]"))?;
-    let target = resolve_active_dm_target(opts, &dm_id).await?;
-    run_mls_read(
-        opts,
-        &target,
-        &MlsReadArgs {
-            since,
-            limit,
-            include_filtered,
-            no_filter,
-            topic: None,
-            stream_owner_agent_id: None,
-        },
-    )
-    .await
+    match resolve_dm_for_read(opts, &dm_id).await? {
+        ResolvedDmForRead::Active { target, dm } => {
+            run_mls_read(
+                opts,
+                &target,
+                &MlsReadArgs {
+                    since,
+                    limit,
+                    include_filtered,
+                    no_filter,
+                    topic: None,
+                    stream_owner_agent_id: None,
+                    opening_dm: Some(dm),
+                },
+            )
+            .await
+        }
+        ResolvedDmForRead::Pending { dm } => {
+            render_pending_dm_read(opts, &dm, since.as_deref(), include_filtered, no_filter).await
+        }
+    }
 }
 
 async fn cmd_dm_react(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {

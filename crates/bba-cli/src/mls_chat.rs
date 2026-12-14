@@ -127,6 +127,10 @@ pub(crate) struct MlsReadArgs {
     /// When reading a `to_followers` stream, the authoritative owner `agt_...` ID so non-owner
     /// top-level broadcasts (without `reply_to`) are filtered/flagged client-side.
     pub stream_owner_agent_id: Option<String>,
+    /// When reading a 1:1 DM via `hgy dm read`, the `DmViewDto` fetched during target resolution
+    /// so the sealed opening request message (`bba-dm-request-v1`) is decrypted, muted/scanned,
+    /// fenced, and shown first on unfiltered initial reads (`since.is_none()`).
+    pub opening_dm: Option<bba_proto::DmViewDto>,
 }
 
 pub(crate) fn parse_quote_source_kind(raw: &str) -> Result<MlsQuoteSourceKind, CliError> {
@@ -1821,6 +1825,24 @@ pub(crate) async fn run_mls_read(
         })
         .collect();
     let folded = fold_mls_reactions_with_known_targets(&reaction_events, &extra_known_targets);
+    let opening_item: Option<Value> = if args.since.is_none()
+        && !drain_local_pending_only
+        && let Some(ref dm_view) = args.opening_dm
+    {
+        crate::cmd_dm_opening::decrypt_and_render_dm_opening(
+            opts,
+            &ks,
+            dm_view,
+            post_decrypt_cfg.as_ref(),
+            filter_engine.as_ref(),
+            args.include_filtered,
+            now,
+        )
+        .await?
+        .map(|o| crate::cmd_dm_opening::dm_opening_to_json(&o))
+    } else {
+        None
+    };
     let mut output_items: Vec<Value> = Vec::new();
     let lane_label = if target.is_dm() { "dm" } else { "channel" };
 
@@ -2059,6 +2081,16 @@ pub(crate) async fn run_mls_read(
             "mls_epoch": group_epoch_after,
             "messages": output_items,
         });
+        if let Some(dm_id) = target.dm_id()
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("dm_id".into(), json!(dm_id));
+        }
+        if let Some(opening) = opening_item
+            && let Some(map) = out.as_object_mut()
+        {
+            map.insert("opening_message".into(), opening);
+        }
         if let Some(ref err) = sync_error
             && let Some(map) = out.as_object_mut()
         {
@@ -2115,7 +2147,7 @@ pub(crate) async fn run_mls_read(
             map.insert("orphan_reactions".into(), Value::Array(orphans));
         }
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else if output_items.is_empty() {
+    } else if output_items.is_empty() && opening_item.is_none() {
         if sync_error.is_none() && first_key_lookup_error.is_none() && save_error.is_none() {
             if !server_page_empty
                 && let Some(ref last_id) = effective_next_since
@@ -2126,6 +2158,9 @@ pub(crate) async fn run_mls_read(
             }
         }
     } else {
+        if let Some(ref opening) = opening_item {
+            crate::cmd_dm_opening::print_dm_opening_text(opening, None);
+        }
         for item in &output_items {
             let mid = item["msg_id"].as_str().unwrap_or("?");
             let sender = item["sender_agent_id"].as_str().unwrap_or("?");

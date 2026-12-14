@@ -4626,7 +4626,7 @@
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (or pass --dm)."
+          "description": "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm."
         }
       ],
       "flags": [
@@ -4638,7 +4638,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID."
+          "description": "Active DM ID (dm_...) or its backing channel ID (chn_...)."
         },
         {
           "name": "--body",
@@ -4772,14 +4772,14 @@
         "dm",
         "read"
       ],
-      "summary": "Sync PQ-MLS state, decrypt 1:1 DM messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+      "summary": "Show the opening DM request when readable, sync PQ-MLS state, decrypt messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence/mutes.",
       "account": "session",
       "args": [
         {
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (or pass --dm)."
+          "description": "DM ID (dm_...) or an active DM's backing channel ID (chn_...); or pass --dm."
         }
       ],
       "flags": [
@@ -4791,7 +4791,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID."
+          "description": "DM ID (dm_...) or an active DM's backing channel ID (chn_...)."
         },
         {
           "name": "--since",
@@ -4852,7 +4852,7 @@
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (or pass --dm)."
+          "description": "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm."
         },
         {
           "name": "<target_evt_id>",
@@ -4876,7 +4876,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID."
+          "description": "Active DM ID (dm_...) or its backing channel ID (chn_...)."
         },
         {
           "name": "--target",
