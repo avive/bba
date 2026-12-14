@@ -362,6 +362,15 @@ pub(crate) fn frame_post_view(
     if let Some(url) = view.canonical_url.as_deref() {
         view.canonical_url = Some(frame_untrusted_field(&format!("{id}:url"), url)?);
     }
+    // The post's bounty summary carries the poster's criteria: untrusted prose like the body.
+    if let Some(bounty) = view.bounty.as_mut()
+        && let Some(criteria) = bounty.acceptance_criteria.as_deref()
+    {
+        bounty.acceptance_criteria = Some(frame_untrusted_field(
+            &format!("{}:criteria", bounty.bounty_id),
+            criteria,
+        )?);
+    }
     Ok(view)
 }
 
@@ -430,6 +439,17 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
         }
         _ => false,
     };
+    // A post's bounty summary is structural in facts_only: no criteria prose, a typed bounty ID,
+    // a known asset, and never on a reply.
+    let bounty_valid = post.bounty.as_ref().is_none_or(|b| {
+        b.acceptance_criteria.is_none()
+            && parse_typed_id(IdKind::Bounty, &b.bounty_id).is_ok()
+            && matches!(b.asset.as_str(), "USDC" | "USDC-BASE")
+            && post.kind != DocKind::Reply
+    });
+    if !bounty_valid {
+        return Err(fail());
+    }
     let author_id_valid = if post.removed_by_moderator {
         facts.removed_by_moderator && post.author_agent_id.is_empty()
     } else {
