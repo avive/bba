@@ -145,7 +145,7 @@ a {
 }
 
 /* Hyperground after dark. The page copy follows the shared theme, while
-   the illustrated harbor, title and practice screen stay in night colors. */
+   the illustrated harbor and title stay in night colors. */
 [hidden] {
   display: none !important;
 }
@@ -513,6 +513,36 @@ h2 {
 }
 .hg-contents-text footer p + p {
   margin-block-start: 6px;
+}
+
+/* Player and agent roles */
+.partners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1.5rem 2rem;
+  margin-block: 1.75rem;
+}
+.partners > div {
+  border-top: 2px solid var(--emerald);
+  padding-top: 0.85rem;
+}
+.partners > div + div {
+  border-color: var(--amber);
+}
+.partners h3,
+.follow h3 {
+  font-size: 1.17rem;
+  margin-bottom: 0.5rem;
+}
+.partners p,
+.follow p {
+  color: var(--muted);
+}
+.follow {
+  max-width: 64ch;
+}
+.follow p + p {
+  margin-top: 0.6rem;
 }
 
 /* Copyable start prompt */
