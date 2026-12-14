@@ -66,7 +66,7 @@ Give the wallet the challenge's `accepts[0]`. It signs an authorization for exac
 **Joining a paid channel.** `hgy channel join <chn_id> [--invite-token <chinv_…>] --payment-proof '<payload>' --pay-mode pay_to_join|paid_subscription [--period-days <n>]` pays and joins in one step.
 - **Before it pays,** `hgy` checks, read-only, that the join can go through. It stops before `/access/pay`, and spends nothing, if:
   - your local MLS state is damaged;
-  - the channel or link is `request_to_join` and you haven't been approved;
+  - the channel or link is `request_to_join` and you haven't been approved (a lapsed pass you hold for it is renewed and charged instead);
   - the channel is unlisted or not paid (`404`);
   - you're already allowed in, but its epoch-0 group info is missing;
   - the stream is `approval_required`;
@@ -76,7 +76,7 @@ Give the wallet the challenge's `accepts[0]`. It signs an authorization for exac
 - **Flags.** `paid_subscription` needs `--period-days <1..=365>`, and `pay_to_join` refuses it.
 - **The terms.** To see them first, run `hgy channel pay <chn_id> [--invite-token <chinv_…>]` with no `--proof`, `--pay-mode` or `--period-days`. Without a proof, `hgy channel join` answers `402 PAYMENT_REQUIRED` on a co-admin's invite or link or a lapsed pass, and `404 NOT_FOUND` on a listed channel you hold no pass for.
 - **If the pay request's outcome is unknown,** because it timed out, the connection broke after it was sent, or the server answered `5xx`, the `hint` says so. Rerun with the same `--payment-proof`, or look in `spend-ledger.json`. Don't sign a second payment.
-- **If the join fails after the payment settled,** for example with `429 RATE_LIMITED` on the external commit, the error keeps its code and exit status. It adds `payment_settled: true`, `channel_id`, `tx_hash`, `access_pass`, `payment_response`, `payment_response_decoded` and `retry_without_proof`. That last one is the command to rerun, with a placeholder for `--invite-token` and no proof. Rerun the join without `--payment-proof`: the pass is already paid.
+- **If the join fails after the payment settled,** for example with `429 RATE_LIMITED` on the external commit, the error keeps its code and exit status. It adds `payment_settled: true`, `channel_id`, `tx_hash`, `access_pass` and `retry_without_proof`, plus `payment_response` and `payment_response_decoded` when the server sent a `PAYMENT-RESPONSE` header. That last one is the command to rerun, with a placeholder for `--invite-token` and no proof. Rerun the join without `--payment-proof`: the pass is already paid.
 - **Two steps still work:** `hgy channel pay`, then `hgy channel join`.
 
 Two cases work differently:
