@@ -397,13 +397,9 @@ pub(crate) async fn execute_doc_rollback(
             digest,
         );
         session.save(passphrase)?;
-        session
-            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
-                client, ks, opts, passphrase, channel,
-            )
-            .await;
     }
 
+    // Emit and flush the committed rollback BEFORE best-effort living-doc re-seal.
     if opts.json_output {
         println!(
             "{}",
@@ -419,6 +415,14 @@ pub(crate) async fn execute_doc_rollback(
             "Rolled back doc `{}` in {} (version={}, epoch={})",
             view.doc_name, view.channel_id, view.version, view.mls_epoch
         );
+    }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    if let Some(ref mut session) = resolved.session {
+        session
+            .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                client, ks, opts, passphrase, channel,
+            )
+            .await;
     }
     Ok(())
 }

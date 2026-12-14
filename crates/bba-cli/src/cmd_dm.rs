@@ -723,47 +723,74 @@ pub(crate) async fn resolve_active_dm_target(
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
     let client = BbaHttpClient::from_opts(opts);
-    let mut before: Option<String> = None;
-    for _ in 0..8 {
-        let mut path = "/v1/dms?view=active&limit=100".to_string();
-        if let Some(ref cur) = before {
-            path.push_str(&format!("&before={}", percent_encode(cur)));
-        }
-        let page: DmListResponseDto = client
-            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-            .await?;
-        let found = match lookup {
-            DmLookupId::Dm(dm_id) => page.dms.iter().find(|d| d.dm_id == dm_id),
-            DmLookupId::Channel(chn_id) => page
-                .dms
-                .iter()
-                .find(|d| d.channel_id.as_deref() == Some(chn_id)),
+    let to_target = |found: DmViewDto| -> Result<MlsChatTarget, CliError> {
+        let channel_id = found.channel_id.clone().ok_or_else(|| {
+            CliError::local(
+                ErrorCode::Conflict,
+                format!(
+                    "DM `{}` does not have an active backing PQ-MLS channel yet",
+                    found.dm_id
+                ),
+            )
+        })?;
+        let peer_agent_id = if found.initiator_agent_id == self_agent {
+            found.recipient_agent_id.clone()
+        } else {
+            found.initiator_agent_id.clone()
         };
-        if let Some(found) = found {
-            let channel_id = found.channel_id.clone().ok_or_else(|| {
-                CliError::local(
-                    ErrorCode::Conflict,
-                    format!(
-                        "DM `{}` does not have an active backing PQ-MLS channel yet",
-                        found.dm_id
-                    ),
-                )
-            })?;
-            let peer_agent_id = if found.initiator_agent_id == self_agent {
-                found.recipient_agent_id.clone()
-            } else {
-                found.initiator_agent_id.clone()
+        Ok(MlsChatTarget::Dm {
+            dm_id: found.dm_id,
+            channel_id,
+            peer_agent_id,
+            auto_delete_ttl_ms: found.auto_delete_ttl_ms,
+        })
+    };
+    match lookup {
+        DmLookupId::Dm(dm_id) => {
+            // `GET /v1/dms?view=active` scans newest-first strictly below `before`
+            // (`max_dm_id = before - 1`), so `before = dm_id + 1` with `limit = 1` resolves any
+            // active `dm_...` ID in O(1) regardless of how many newer DMs exist.
+            let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let path = match dm_raw.checked_add(1) {
+                Some(next) => format!(
+                    "/v1/dms?view=active&limit=1&before={}",
+                    percent_encode(&bba_proto::format_typed_id(IdKind::Dm, next))
+                ),
+                None => "/v1/dms?view=active&limit=1".to_string(),
             };
-            return Ok(MlsChatTarget::Dm {
-                dm_id: found.dm_id.clone(),
-                channel_id,
-                peer_agent_id,
-                auto_delete_ttl_ms: found.auto_delete_ttl_ms,
-            });
+            let page: DmListResponseDto = client
+                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                .await?;
+            if let Some(found) = page.dms.into_iter().find(|d| d.dm_id == dm_id) {
+                return to_target(found);
+            }
         }
-        before = page.next_cursor;
-        if before.is_none() || page.dms.is_empty() {
-            break;
+        DmLookupId::Channel(chn_id) => {
+            let mut before: Option<String> = None;
+            for _ in 0..32 {
+                let mut path = "/v1/dms?view=active&limit=200".to_string();
+                if let Some(ref cur) = before {
+                    path.push_str(&format!("&before={}", percent_encode(cur)));
+                }
+                let page: DmListResponseDto = client
+                    .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                    .await?;
+                let page_empty = page.dms.is_empty();
+                if let Some(found) = page
+                    .dms
+                    .into_iter()
+                    .find(|d| d.channel_id.as_deref() == Some(chn_id))
+                {
+                    return to_target(found);
+                }
+                match page.next_cursor {
+                    Some(nc) if Some(nc.as_str()) != before.as_deref() && !page_empty => {
+                        before = Some(nc);
+                    }
+                    _ => break,
+                }
+            }
         }
     }
     match lookup {

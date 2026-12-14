@@ -67,6 +67,7 @@ fn dlq_entry_for_item(
 ) -> WatchDlqEntry {
     WatchDlqEntry {
         entry_id: generate_dlq_entry_id(),
+        entry_kind: crate::hooks_state::WatchDlqEntryKind::CallbackFailure,
         server_url: normalize_origin_key(server_url),
         agent_id: agent_id.to_string(),
         device_id: device_id.to_string(),
@@ -75,8 +76,55 @@ fn dlq_entry_for_item(
         lane: dec.lane.clone(),
         prompt_injection_warnings: dec.pi_warnings.iter().map(|s| (*s).to_string()).collect(),
         fenced_body: dec.fenced_body.clone(),
+        filter_reason: None,
+        retain_until_ms: None,
         error: err,
         failed_at_ms: now_unix_ms(),
+    }
+}
+
+/// Build a typed non-dispatchable `SuppressedRecoveryOnly` fallback record carrying ONLY the
+/// wire-level `SealedInboxItemDto` JSON framed in `NonceFence` (zero plaintext) and its exact
+/// clamped `retain_until_ms` deadline so `hgy watch --replay-dlq` never dispatches suppressed
+/// items to any callback route and eagerly prunes them once expired.
+fn dlq_entry_for_suppressed_recovery_fallback(
+    item: &SealedInboxItemDto,
+    reason: &str,
+    save_now_ms: u64,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    err: String,
+) -> WatchDlqEntry {
+    let rec_view = crate::inbox_recovery::RecoveredSuppressedInboxItem {
+        saved_at_ms: save_now_ms,
+        reason: reason.to_string(),
+        irreplaceable: true,
+        source_cursors: Vec::new(),
+        item: item.clone(),
+    };
+    let retain_until_ms = crate::inbox_recovery::inbox_entry_retain_until_ms(&rec_view);
+    let wire_json = serde_json::to_string(item).unwrap_or_default();
+    let fenced_wire = crate::frame_untrusted_field(
+        &format!("watch-recovery:{}:{}", item.lane, item.event_id),
+        &wire_json,
+    )
+    .unwrap_or(wire_json);
+    WatchDlqEntry {
+        entry_id: generate_dlq_entry_id(),
+        entry_kind: crate::hooks_state::WatchDlqEntryKind::SuppressedRecoveryOnly,
+        server_url: normalize_origin_key(server_url),
+        agent_id: agent_id.to_string(),
+        device_id: device_id.to_string(),
+        event_id: item.event_id.clone(),
+        route: "suppressed_recovery_only".to_string(),
+        lane: item.lane.clone(),
+        prompt_injection_warnings: Vec::new(),
+        fenced_body: fenced_wire,
+        filter_reason: Some(reason.to_string()),
+        retain_until_ms: Some(retain_until_ms),
+        error: err,
+        failed_at_ms: save_now_ms,
     }
 }
 
@@ -307,6 +355,13 @@ async fn run_replay_dlq(
 
     let succeeded = succeeded_ids.len();
     let failed = failed_updates.len();
+    if claim.skipped_recovery_only > 0 {
+        eprintln!(
+            "hgy watch --replay-dlq: left {} non-dispatchable suppressed_recovery_only record(s) untouched (never dispatched to callbacks; inspect directly in {} before their retain_until_ms expiry)",
+            claim.skipped_recovery_only,
+            watch_cfg.dead_letter_path.display()
+        );
+    }
     println!(
         "{}",
         json!({
@@ -315,6 +370,8 @@ async fn run_replay_dlq(
             "failed": failed,
             "skipped_foreign": claim.skipped_foreign,
             "skipped_unbound": claim.skipped_unbound,
+            "skipped_recovery_only": claim.skipped_recovery_only,
+            "pruned_expired_recovery_only": claim.pruned_expired_recovery_only,
         })
     );
     if failed > 0 {
@@ -629,6 +686,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
     let mut exit_loop = false;
     let mut signaled_shutdown = false;
+    let mut is_first_connect = true;
     while !exit_loop {
         reap_completed_callbacks(
             &mut join_set,
@@ -641,6 +699,65 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             &canonical_lanes,
             exclude_silent,
         );
+
+        // Re-verify encrypted local recovery health/writability before every SSE reconnect (not
+        // only once at daemon startup) so mid-run permission/corruption/rotation issues fail
+        // closed before re-subscribing to a consuming disappearing-message stream.
+        if !no_filter && !is_first_connect {
+            let ks_path = opts.keystore_path.clone();
+            let pass_z = Zeroizing::new(pass.clone());
+            let agt = agent_id.clone();
+            let dev = device_id.clone();
+            let orig = recovery_origin.clone();
+            let first_lane = canonical_lanes
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "dm".to_string());
+            let pf_res = tokio::task::spawn_blocking(move || {
+                let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                    keystore_path: &ks_path,
+                    passphrase: &pass_z,
+                    agent_id: &agt,
+                    device_id: &dev,
+                    trusted_origin: &orig,
+                    now_ms: now_unix_ms(),
+                };
+                crate::inbox_recovery::preflight_inbox_recovery(
+                    &rec_ctx,
+                    &first_lane,
+                    None,
+                    false,
+                    true,
+                )
+            })
+            .await
+            .map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("inbox recovery reconnect preflight worker failed: {e}"),
+                )
+            })
+            .and_then(|r| r);
+            if let Err(err) = pf_res {
+                let _ = stop_tx.send(true);
+                drain_and_flush(
+                    &mut join_set,
+                    &mut hb_set,
+                    &mut tracker,
+                    &watch_cfg.dead_letter_path,
+                    &watch_cfg.cursor_path,
+                    &opts.server_url,
+                    &agent_id,
+                    &device_id,
+                    &canonical_lanes,
+                    exclude_silent,
+                    true,
+                )
+                .await;
+                return Err(err);
+            }
+        }
+        is_first_connect = false;
 
         let stream_resp = tokio::select! {
             biased;
@@ -1006,33 +1123,52 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         )
                     })
                     .and_then(|r| r);
-                    if let Err(err) = save_res {
-                        eprintln!(
-                            "hgy watch: failed saving suppressed item {} to encrypted local recovery: {}",
-                            item.event_id, err.body.message
-                        );
-                        if irreplaceable {
-                            let entry = dlq_entry_for_item(
-                                &dec,
-                                &opts.server_url,
-                                &agent_id,
-                                &device_id,
-                                format!(
-                                    "suppressed disappearing item recovery save failed: {}",
-                                    err.body.message
-                                ),
-                            );
-                            if let Err(dlq_err) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
-                                    .await
-                            {
+                    match save_res {
+                        Ok(outcome) => {
+                            if !outcome.capacity_dropped_ids.is_empty() {
+                                let source_meta = item
+                                    .dm_initiator_agent_id
+                                    .as_deref()
+                                    .or(item.context_id.as_deref())
+                                    .unwrap_or(&item.lane);
                                 eprintln!(
-                                    "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
+                                    "hgy watch: filtered {} disappearing item(s) ({}, source={source_meta}) not retained because local recovery tier is full; run `hgy inbox --lane {} --include-filtered` to inspect & drain retained items",
+                                    outcome.capacity_dropped_ids.len(),
+                                    item.lane,
+                                    item.lane
                                 );
-                                tracker.dlq_write_failed = true;
-                                tracker.record_failed_blocking(&ev_id);
-                                exit_loop = true;
-                                continue;
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!(
+                                "hgy watch: failed saving suppressed item {} to encrypted local recovery: {}",
+                                item.event_id, err.body.message
+                            );
+                            if irreplaceable {
+                                let entry = dlq_entry_for_suppressed_recovery_fallback(
+                                    &item,
+                                    reason,
+                                    save_now_ms,
+                                    &opts.server_url,
+                                    &agent_id,
+                                    &device_id,
+                                    format!(
+                                        "suppressed disappearing item recovery save failed: {}",
+                                        err.body.message
+                                    ),
+                                );
+                                if let Err(dlq_err) =
+                                    append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                        .await
+                                {
+                                    eprintln!(
+                                        "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
+                                    );
+                                    tracker.dlq_write_failed = true;
+                                    tracker.record_failed_blocking(&ev_id);
+                                    exit_loop = true;
+                                    continue;
+                                }
                             }
                         }
                     }

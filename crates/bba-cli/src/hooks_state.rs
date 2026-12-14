@@ -850,6 +850,16 @@ impl Drop for PrePayDispatchGuard {
     }
 }
 
+/// Distinguishes dispatchable callback failures from non-dispatchable local recovery fallback
+/// records so `hgy watch --replay-dlq` never dispatches a locally suppressed item to a callback.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchDlqEntryKind {
+    #[default]
+    CallbackFailure,
+    SuppressedRecoveryOnly,
+}
+
 /// Strictly fenced dead-letter entry stored one JSON object per line in `watch-dlq.jsonl`,
 /// bound to the originating `(server_url, agent_id, device_id)` and identified by `entry_id`
 /// for concurrent-safe lock-merged replay.
@@ -857,6 +867,8 @@ impl Drop for PrePayDispatchGuard {
 pub struct WatchDlqEntry {
     #[serde(default)]
     pub entry_id: String,
+    #[serde(default)]
+    pub entry_kind: WatchDlqEntryKind,
     #[serde(default)]
     pub server_url: String,
     #[serde(default)]
@@ -868,8 +880,31 @@ pub struct WatchDlqEntry {
     pub lane: String,
     pub prompt_injection_warnings: Vec<String>,
     pub fenced_body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retain_until_ms: Option<u64>,
     pub error: String,
     pub failed_at_ms: u64,
+}
+
+fn dlq_now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn is_expired_recovery_only_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
+    if entry.entry_kind != WatchDlqEntryKind::SuppressedRecoveryOnly {
+        return false;
+    }
+    let deadline = entry.retain_until_ms.unwrap_or_else(|| {
+        entry
+            .failed_at_ms
+            .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+    });
+    now_ms > deadline
 }
 
 fn read_watch_dlq_unlocked(path: &Path) -> Result<Vec<WatchDlqEntry>, String> {
@@ -934,7 +969,11 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
         return Ok(());
     }
     with_private_file_lock(path, || {
-        let mut existing = read_watch_dlq_unlocked(path)?;
+        let now_ms = dlq_now_unix_ms();
+        let mut existing: Vec<WatchDlqEntry> = read_watch_dlq_unlocked(path)?
+            .into_iter()
+            .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
+            .collect();
         for entry in new_entries {
             let mut item = entry.clone();
             if item.entry_id.trim().is_empty() {
@@ -951,29 +990,53 @@ pub struct WatchDlqReplayClaim {
     pub matched: Vec<WatchDlqEntry>,
     pub skipped_foreign: usize,
     pub skipped_unbound: usize,
+    pub skipped_recovery_only: usize,
+    pub pruned_expired_recovery_only: usize,
 }
 
-/// Snapshot and claim DLQ entries belonging strictly to `(server_url, agent_id, device_id)` under
-/// the interprocess lock, leaving foreign-account and legacy unbound records untouched.
+/// Snapshot and claim dispatchable callback-failure DLQ entries belonging strictly to
+/// `(server_url, agent_id, device_id)` under the interprocess lock, leaving foreign-account,
+/// legacy unbound, and non-dispatchable `SuppressedRecoveryOnly` records untouched (while eagerly
+/// pruning any expired `SuppressedRecoveryOnly` records past `retain_until_ms`).
 pub fn claim_watch_dlq_batch(
     path: &Path,
     server_url: &str,
     agent_id: &str,
     device_id: &str,
 ) -> Result<WatchDlqReplayClaim, String> {
+    claim_watch_dlq_batch_at(path, server_url, agent_id, device_id, dlq_now_unix_ms())
+}
+
+/// Deterministic-clock variant of [`claim_watch_dlq_batch`] for unit and replay testing.
+pub fn claim_watch_dlq_batch_at(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    now_ms: u64,
+) -> Result<WatchDlqReplayClaim, String> {
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
-        let mut all = read_watch_dlq_unlocked(path)?;
+        let all_raw = read_watch_dlq_unlocked(path)?;
+        let mut kept = Vec::with_capacity(all_raw.len());
         let mut matched = Vec::new();
         let mut skipped_foreign = 0usize;
         let mut skipped_unbound = 0usize;
-        let mut assigned_missing_id = false;
-        for entry in &mut all {
+        let mut skipped_recovery_only = 0usize;
+        let mut pruned_expired_recovery_only = 0usize;
+        let mut needs_rewrite = false;
+        for mut entry in all_raw {
+            if is_expired_recovery_only_dlq_entry(&entry, now_ms) {
+                pruned_expired_recovery_only += 1;
+                needs_rewrite = true;
+                continue;
+            }
             if entry.server_url.trim().is_empty()
                 || entry.agent_id.trim().is_empty()
                 || entry.device_id.trim().is_empty()
             {
                 skipped_unbound += 1;
+                kept.push(entry);
                 continue;
             }
             if normalize_origin_key(&entry.server_url) == norm_origin
@@ -982,20 +1045,27 @@ pub fn claim_watch_dlq_batch(
             {
                 if entry.entry_id.trim().is_empty() {
                     entry.entry_id = generate_dlq_entry_id();
-                    assigned_missing_id = true;
+                    needs_rewrite = true;
                 }
-                matched.push(entry.clone());
+                if entry.entry_kind == WatchDlqEntryKind::SuppressedRecoveryOnly {
+                    skipped_recovery_only += 1;
+                } else {
+                    matched.push(entry.clone());
+                }
             } else {
                 skipped_foreign += 1;
             }
+            kept.push(entry);
         }
-        if assigned_missing_id {
-            write_watch_dlq_bounded_unlocked(path, all)?;
+        if needs_rewrite {
+            write_watch_dlq_bounded_unlocked(path, kept)?;
         }
         Ok(WatchDlqReplayClaim {
             matched,
             skipped_foreign,
             skipped_unbound,
+            skipped_recovery_only,
+            pruned_expired_recovery_only,
         })
     })
 }

@@ -33,8 +33,6 @@ use lexopt::prelude::*;
 use serde_json::json;
 use std::path::Path;
 
-const MAX_DM_CHANNEL_LOOKUP_PAGES: usize = 200;
-
 async fn lookup_active_dm_channel_id(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -42,24 +40,23 @@ async fn lookup_active_dm_channel_id(
     pass: &[u8],
     dm_id: &str,
 ) -> Result<Option<String>, CliError> {
-    let mut before: Option<String> = None;
-    for _ in 0..MAX_DM_CHANNEL_LOOKUP_PAGES {
-        let mut path = "/v1/dms?view=active&limit=50".to_string();
-        if let Some(ref cur) = before {
-            path.push_str(&format!("&before={}", percent_encode(cur)));
-        }
-        let page: DmListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
-        if let Some(found) = page.dms.iter().find(|d| d.dm_id == dm_id) {
-            return Ok(found.channel_id.clone());
-        }
-        match page.next_cursor {
-            Some(nc) if Some(nc.as_str()) != before.as_deref() && !page.dms.is_empty() => {
-                before = Some(nc);
-            }
-            _ => break,
-        }
-    }
-    Ok(None)
+    // `GET /v1/dms?view=active` scans newest-first strictly below `before` (`max_dm_id = before - 1`),
+    // so `before = dm_id + 1` with `limit = 1` resolves the backing channel ID in O(1).
+    let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let path = match dm_raw.checked_add(1) {
+        Some(next) => format!(
+            "/v1/dms?view=active&limit=1&before={}",
+            percent_encode(&bba_proto::format_typed_id(IdKind::Dm, next))
+        ),
+        None => "/v1/dms?view=active&limit=1".to_string(),
+    };
+    let page: DmListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
+    Ok(page
+        .dms
+        .into_iter()
+        .find(|d| d.dm_id == dm_id)
+        .and_then(|d| d.channel_id))
 }
 
 fn is_mls_epoch_conflict(err: &CliError) -> bool {

@@ -8,6 +8,7 @@ mod cli_boards_tips_reply_mod_and_community_validation;
 mod cli_bounty_lifecycle_milestone_and_rfq_show_validation_and_hooks;
 mod cli_default_server_is_production_origin_offline;
 mod cli_device_management_and_recovery;
+mod cli_dm_direct_cursor_lookup_and_write_flush_before_reseal;
 mod cli_doc_delete_and_rfq_paging;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_help_read_inbox_ergonomics;

@@ -13,38 +13,62 @@
 //!   that rerun would receive `[]` from the server (or hit OpenMLS forward secrecy after ratchet
 //!   advance on `dm read` / `channel read`) and permanently lose the message.
 //!
-//! Two-tier priority, preflight, and lossless-overflow invariants:
+//! Two-tier priority, per-source fairness, preflight, and drain-on-inspect invariants:
 //! - **Tier 1 (Protected Irreplaceable — `irreplaceable == true` + all `mls_entries`):** any
 //!   suppressed envelope already burned by the server or expiring within `INBOX_RECOVERY_TTL_MS`
 //!   (15 minutes). Tier-1 entries are **never** evicted by Tier-0 refetchable traffic (within the
-//!   same lane or across lanes, in one fetch or across repeated fetches). Dedicated budget: up to
-//!   `MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS` (256) items and
-//!   `MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES` (12 MiB).
+//!   same lane or across lanes, in one fetch or across repeated fetches). Dedicated global budget:
+//!   up to `MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS` (256) items and
+//!   `MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES` (12 MiB), partitioned by a **per-source share**
+//!   (`MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE = 32` items and
+//!   `MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE = 2 MiB` per DM/channel/sender source, oldest from
+//!   that flooding source dropped FIFO) plus cross-source round-robin ranking so one muted sender
+//!   cannot crowd out other threads or DoS default reads.
+//! - **No refusal at healthy Tier-1 capacity (anti-harassment):** when a healthy, writable
+//!   recovery store reaches Tier-1 capacity, default filtered reads do **not** refuse with
+//!   `PAYLOAD_TOO_LARGE` — unmuted items still flow normally, any suppressed items dropped due to
+//!   capacity are reported on stderr using counts and sender/context IDs only (zero muted content),
+//!   and explicit `--include-filtered` / `--no-filter` inspection **drains** the recovered entries
+//!   it displays immediately after flushing stdout.
 //! - **Tier 0 (Subordinate Refetchable — `irreplaceable == false`):** suppressed inbox envelopes
 //!   whose `expires_at_ms > saved_at_ms + INBOX_RECOVERY_TTL_MS` (still refetchable from the
 //!   server, retained best-effort for multi-member `dar = 0` cases). Strictly subordinate to
 //!   Tier 1 (`<= 64` items, `<= 2 MiB`, oldest Tier-0 dropped FIFO) and shed first whenever
-//!   Tier 1 needs overflow headroom.
-//! - **Preflight before any consuming fetch:** `preflight_inbox_recovery` / `preflight_mls_recovery`
-//!   validate file permissions (`0o600`), non-symlink/regular-file status, `(dev, ino)` identity,
-//!   AEAD decryption, schema version, and `(agent_id, device_id, trusted_origin)` **before** any
-//!   destructive server fetch (`GET /v1/inbox`, `GET /v1/stream/sse`, `GET /v1/dms/{id}/messages`,
-//!   `GET /v1/channels/{id}/messages`). On default filtered fetches, preflight also verifies that
-//!   at least one Tier-1 slot and `SERVER_MAX_INBOX_PAGE_BYTES` (3.25 MiB) of Tier-1 headroom are
-//!   available, failing closed with `PAYLOAD_TOO_LARGE` before any HTTP call if full.
-//! - **Lossless sealed overflow cushion:** if a concurrent save pushes already-delivered Tier-1
-//!   entries slightly past the 12 MiB soft ceiling, all non-expired Tier-1 entries still persist
-//!   losslessly (shedding Tier-0 first, up to `MAX_INBOX_RECOVERY_FILE_BYTES = 24 MiB` on disk)
-//!   and the next default filtered fetch refuses in preflight until inspected/expired.
+//!   Tier 1 needs headroom.
+//! - **Retention & expiry contract:**
+//!   - **Burned zero-delay (`delete_after_read_ms = 0`) items:** retained up to
+//!     `INBOX_RECOVERY_TTL_MS` (15 minutes) from local suppression (still clamped by any shorter
+//!     explicit `expires_in_ms` on direct MLS reads) so `--include-filtered` / `--no-filter` can
+//!     recover them after immediate server purge.
+//!   - **Timed disappearing / finite-expiry items:** strictly clamped to
+//!     `min(saved_at_ms + INBOX_RECOVERY_TTL_MS, original_server_deadline)` so a timed DM (for
+//!     example a 1-minute timed DM) is **never** displayed locally after its server deadline.
+//!   - **Local availability vs physical cleanup:** local recovery availability stops immediately
+//!     at each entry's deadline; physical on-disk pruning/unlinking of expired entries and expired
+//!     `.pre-recovery-*.bak` aside backups runs eagerly on the next preflight, read, save, drain,
+//!     or device-recovery call, unlinking the recovery file as soon as it empties.
+//! - **Preflight before any consuming fetch (including first use):** `preflight_inbox_recovery` /
+//!   `preflight_mls_recovery` validate file permissions (`0o600`), owner UID, non-symlink/regular
+//!   file status, `(dev, ino)` identity, AEAD decryption, schema version, and `(agent_id,
+//!   device_id, trusted_origin)` **before** any destructive server fetch (`GET /v1/inbox`,
+//!   `GET /v1/stream/sse`, `GET /v1/dms/{id}/messages`, `GET /v1/channels/{id}/messages`). On
+//!   default filtered fetches (`require_write_capacity == true`), preflight ALSO acquires the
+//!   writable `0o600` exclusive lock, creates/`fsync`s/unlinks a sibling `0o600` temp file in the
+//!   parent directory, and verifies lock and file ownership even when `.enc` does not exist yet
+//!   (catching `0o400` unwritable locks, root-owned locks, and `0o500` unwritable parent
+//!   directories before any server burn). Unpreventable late disk/ENOSPC failures after delivery
+//!   still emit visible unmuted items first and exit non-zero (`retryable: false`).
 //! - **Device-recovery rotation:** in-place `hgy device recover` verifies ownership of any
-//!   prior-device recovery file and rotates it aside (or unlinks it if all entries have expired),
-//!   preventing stale prior-device files from blocking the replacement device while preserving
-//!   strict cross-device/cross-origin identity rejection on load.
+//!   prior-device recovery file, unlinks it if all entries have expired, or atomically moves
+//!   live-only owned state aside to `<name>.pre-recovery-<old_dev>-exp<retain_until_ms>-<hex>.bak`
+//!   (`0o600`), which is automatically pruned once its embedded `retain_until_ms` deadline passes.
 //! - **Security at rest:** sealed with Argon2id (64 MiB, t=3, p=1) + AES-256-GCM under
-//!   domain-separated `aad = b"bba-inbox-filtered-recovery-v1"`. Inbox entries store ONLY wire
-//!   `SealedInboxItemDto` ciphertext (zero plaintext); muted irreplaceable `dm read`/`channel read`
-//!   entries store encrypted-at-rest decrypted payload bytes zeroized on `Drop` and pruned at 15 min
-//!   because the OpenMLS receive ratchet has already stepped past that generation.
+//!   domain-separated `aad = b"bba-inbox-filtered-recovery-v1"`. `hgy inbox` and `hgy watch` store
+//!   wire-only `SealedInboxItemDto` ciphertexts (zero plaintext); direct `hgy dm read` and
+//!   `hgy channel read` re-encrypt muted irreplaceable decrypted application payload bytes
+//!   (`mls_entries`, zeroized on `Drop`) inside the same `0o600` AEAD container because OpenMLS
+//!   receive-ratchet advancement prevents re-decrypting wire ciphertext under forward secrecy.
+//!   Unmuted `delete_after_read_ms = 0` messages on direct reads remain strictly uncached.
 
 use crate::client::CliError;
 use bba_crypto::{SealedKeystore, open_inbox_recovery, random_bytes, seal_inbox_recovery};
@@ -75,6 +99,11 @@ pub const SERVER_MAX_INBOX_PAGE_BYTES: usize = 3 * 1024 * 1024 + 256 * 1024;
 pub const MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS: usize = 256;
 /// Protected Tier-1 aggregate serialized byte budget for irreplaceable items (12 MiB).
 pub const MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES: usize = 12 * 1024 * 1024;
+/// Per-source Tier-1 count share (per DM/channel/sender source) so one muted spammer cannot fill
+/// global Tier 1 or crowd out unrelated threads.
+pub const MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE: usize = 32;
+/// Per-source Tier-1 serialized byte share (2 MiB per DM/channel/sender source).
+pub const MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE: usize = 2 * 1024 * 1024;
 /// Subordinate Tier-0 count cap for refetchable suppressed inbox envelopes (oldest dropped FIFO).
 pub const MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS: usize = 64;
 /// Subordinate Tier-0 aggregate serialized byte cap for refetchable inbox envelopes (2 MiB).
@@ -87,6 +116,9 @@ pub const MAX_INBOX_RECOVERY_ITEM_BYTES: usize = SERVER_MAX_INBOX_PAGE_BYTES;
 const MAX_INBOX_RECOVERY_PLAIN_BUDGET: usize = 16 * 1024 * 1024;
 /// Hard file size ceiling for reading/writing the Base64-sealed JSON recovery file (24 MiB).
 pub const MAX_INBOX_RECOVERY_FILE_BYTES: u64 = 24 * 1024 * 1024;
+/// Clock-skew slack (5 seconds) for recognizing already-burned `delete_after_read_ms = 0` inbox
+/// envelopes whose wire `expires_at_ms` was clamped to server `mark_now` immediately before save.
+const BURNED_ON_DELIVERY_SKEW_MS: u64 = 5_000;
 /// Maximum distinct opaque continuation cursors (`cur_...`) tracked per recovered inbox entry.
 const MAX_SOURCE_CURSORS_PER_ENTRY: usize = 8;
 /// Maximum wait acquiring the sibling advisory lock file.
@@ -163,6 +195,17 @@ pub struct MlsRecoveryPreflight {
     pub remaining_irreplaceable_bytes: usize,
 }
 
+/// Result of persisting suppressed items into bounded encrypted local recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveRecoveryOutcome {
+    /// Total entries currently retained in the recovery store after pruning and bounding.
+    pub retained_total: usize,
+    /// Identifiers of incoming Tier-1 items that could not be retained because either the
+    /// per-source Tier-1 share or global Tier-1 cap was full. Callers report only counts and
+    /// non-content metadata (never muted message bodies) on stderr.
+    pub capacity_dropped_ids: Vec<String>,
+}
+
 /// Outcome of rotating a prior device's inbox recovery file during in-place `hgy device recover`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxRecoveryRotationOutcome {
@@ -190,12 +233,57 @@ struct LocalInboxRecoveryV1 {
 
 struct RecoveryLock {
     _file: File,
+    #[cfg(unix)]
+    uid: u32,
 }
 
 struct BoundMetrics {
     changed: bool,
     retained_irreplaceable_items: usize,
     retained_irreplaceable_bytes: usize,
+}
+
+/// Effective local retention deadline for one suppressed inbox envelope:
+/// - Already-burned zero-delay items (`expires_at_ms <= saved_at_ms + 5 s`): `saved_at_ms + 15 min`.
+/// - Positive timed / finite-expiry items: strictly clamped to
+///   `min(saved_at_ms + 15 min, item.expires_at_ms)` so timed DMs never display past their server
+///   deadline.
+#[must_use]
+pub fn inbox_entry_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> u64 {
+    let max_window = entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS);
+    if entry.item.expires_at_ms <= entry.saved_at_ms.saturating_add(BURNED_ON_DELIVERY_SKEW_MS) {
+        max_window
+    } else {
+        max_window.min(entry.item.expires_at_ms)
+    }
+}
+
+/// Effective local retention deadline for one muted irreplaceable direct-read MLS message:
+/// - Zero-delay (`delete_after_read_ms == Some(0)`): `saved_at_ms + 15 min`, still clamped by any
+///   explicit finite `expires_in_ms` (`created_at_ms + expires_in_ms`) if shorter.
+/// - Timed disappearing / finite-expiry items: strictly clamped to
+///   `min(saved_at_ms + 15 min, original_server_deadline)` so a timed DM (e.g. 1 minute) is never
+///   displayed locally past its server deadline.
+#[must_use]
+pub fn mls_entry_retain_until_ms(entry: &RecoveredSuppressedMlsMessage) -> u64 {
+    let max_window = entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS);
+    let hard_exp = entry
+        .wire
+        .expires_in_ms
+        .map(|ttl| entry.wire.created_at_ms.saturating_add(ttl));
+    if entry.wire.delete_after_read_ms == Some(0) {
+        return hard_exp.map_or(max_window, |h| max_window.min(h));
+    }
+    let dar_deadline = entry
+        .wire
+        .delete_after_read_ms
+        .map(|d| entry.saved_at_ms.saturating_add(d));
+    let wire_exp = (entry.wire.expires_at_ms > 0).then_some(entry.wire.expires_at_ms);
+    let mut deadline = max_window;
+    for candidate in [wire_exp, hard_exp, dar_deadline].into_iter().flatten() {
+        deadline = deadline.min(candidate);
+    }
+    deadline
 }
 
 /// Return `true` when `item` cannot safely be refetched from the server during the recovery window
@@ -223,6 +311,47 @@ pub fn estimate_item_recovery_bytes(item: &SealedInboxItemDto) -> usize {
     serde_json::to_vec(item)
         .map(|v| v.len().saturating_add(128))
         .unwrap_or(MAX_INBOX_RECOVERY_ITEM_BYTES)
+}
+
+fn canonical_lane_key(lane: &str) -> String {
+    let trimmed = lane.trim().to_ascii_lowercase();
+    match InboxLane::from_name(&trimmed) {
+        Some(InboxLane::DirectPrivate) => "dm".to_string(),
+        Some(InboxLane::SocialThreads) => "social".to_string(),
+        Some(InboxLane::Marketplace) => "market".to_string(),
+        Some(InboxLane::SavedMessages) => "saved".to_string(),
+        Some(InboxLane::Admin) => "admin".to_string(),
+        None => trimmed,
+    }
+}
+
+fn inbox_source_key(item: &SealedInboxItemDto) -> String {
+    if let Some(init) = item
+        .dm_initiator_agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("dm_req:{init}");
+    }
+    if let Some(ctx_id) = item
+        .context_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("inbox:{}:{ctx_id}", canonical_lane_key(&item.lane));
+    }
+    format!("inbox_lane:{}", canonical_lane_key(&item.lane))
+}
+
+fn mls_source_key(entry: &RecoveredSuppressedMlsMessage) -> String {
+    format!("mls:{}:{}", entry.channel_id, entry.wire.sender_agent_id)
+}
+
+fn with_recovery_hint(mut err: CliError, hint: impl Into<String>) -> CliError {
+    err.body = err.body.with_hint(hint.into());
+    err
 }
 
 /// Compare two lane names canonically so CLI aliases (`direct_private` vs wire `dm`,
@@ -316,7 +445,7 @@ fn sync_parent_dir(parent: &Path) {
 }
 
 /// Verify an existing lock path is a regular `0o600` non-symlink file without creating one when
-/// absent (used by the missing-recovery-file preflight fast-path).
+/// absent (used by read-only preflight when `.enc` is missing).
 fn verify_existing_lock_path(lock_path: &Path) -> Result<(), CliError> {
     let meta = match std::fs::symlink_metadata(lock_path) {
         Ok(m) => m,
@@ -329,10 +458,16 @@ fn verify_existing_lock_path(lock_path: &Path) -> Result<(), CliError> {
         }
     };
     if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing non-regular inbox-recovery lock {}",
+                    lock_path.display()
+                ),
+            ),
             format!(
-                "refusing non-regular inbox-recovery lock {}",
+                "remove the non-regular lock path {} and retry",
                 lock_path.display()
             ),
         ));
@@ -341,18 +476,151 @@ fn verify_existing_lock_path(lock_path: &Path) -> Result<(), CliError> {
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = meta.permissions().mode() & 0o777;
-        if mode & 0o177 != 0 {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
+        if mode != 0o600 {
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing inbox-recovery lock {} with mode {:04o} (expected 0600)",
+                        lock_path.display(),
+                        mode
+                    ),
+                ),
                 format!(
-                    "refusing insecure inbox-recovery lock {} (mode {:04o}; expected 0600)",
-                    lock_path.display(),
-                    mode
+                    "fix permissions (`chmod 0600 {}`) or remove the stale lock file and retry",
+                    lock_path.display()
                 ),
             ));
         }
     }
     Ok(())
+}
+
+/// Probe actual writable sibling temp-file creation in `parent` (mode `0o600`, `create_new`,
+/// `sync_all`, immediately unlinked) so unwritable parent directories (such as `0o500`) fail
+/// closed BEFORE any consuming server fetch even when no `.enc` file exists yet and a pre-existing
+/// `0o600` lock file is already present.
+///
+/// On Unix, returns the current process effective UID observed on the newly created temp file
+/// (100% safe Rust without `unsafe`) so preflight can verify lock and recovery file ownership.
+fn probe_recovery_dir_writable(parent: &Path) -> Result<Option<u32>, CliError> {
+    let rand_suffix = random_bytes::<8>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let mut hex = String::with_capacity(16);
+    for b in rand_suffix {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    let probe_path = parent.join(format!(".bba-inbox-recovery-probe-{hex}.tmp"));
+    let mut open_opts = OpenOptions::new();
+    open_opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.mode(0o600);
+    }
+    let file = open_opts.open(&probe_path).map_err(|e| {
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::InternalError,
+                format!(
+                    "inbox-recovery directory {} is not writable (cannot stage sibling temp file): {e}",
+                    parent.display()
+                ),
+            ),
+            format!(
+                "ensure directory {} is owned by the current user with mode 0700 and writable disk space",
+                parent.display()
+            ),
+        )
+    })?;
+    if let Err(e) = file.sync_all() {
+        drop(file);
+        let _ = std::fs::remove_file(&probe_path);
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InternalError,
+                format!(
+                    "fsync inbox-recovery probe {}: {e}",
+                    probe_path.display()
+                ),
+            ),
+            format!(
+                "check filesystem writability and disk space for {}",
+                parent.display()
+            ),
+        ));
+    }
+    #[cfg(unix)]
+    let probe_uid = {
+        use std::os::unix::fs::MetadataExt as _;
+        file.metadata().ok().map(|m| m.uid())
+    };
+    #[cfg(not(unix))]
+    let probe_uid = None;
+    drop(file);
+    let _ = std::fs::remove_file(&probe_path);
+    Ok(probe_uid)
+}
+
+/// Eagerly prune any expired `<recovery_file>.pre-recovery-<dev>-exp<retain_until_ms>-<hex>.bak`
+/// backups left aside by an earlier in-place `hgy device recover` once their recorded retention
+/// deadline has passed (or any legacy `.bak` whose creation timestamp is older than
+/// `INBOX_RECOVERY_TTL_MS`). Never follows symlinks or touches unrelated files.
+fn prune_expired_recovery_backups(recovery_path: &Path, now_ms: u64) {
+    let Some(parent) = recovery_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    else {
+        return;
+    };
+    let Some(base_name) = recovery_path.file_name().and_then(OsStr::to_str) else {
+        return;
+    };
+    let prefix = format!("{base_name}.pre-recovery-");
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    let mut removed_any = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name_str.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(stem) = rest.strip_suffix(".bak") else {
+            continue;
+        };
+        // Format: `<old_dev>-exp<retain_until_ms>-<hex>` (current) or legacy
+        // `<old_dev>-<created_ms>-<hex>`.
+        let parts: Vec<&str> = stem.rsplitn(3, '-').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let ts_field = parts[1];
+        let expired = if let Some(exp_str) = ts_field.strip_prefix("exp") {
+            exp_str.parse::<u64>().is_ok_and(|exp_ms| now_ms > exp_ms)
+        } else {
+            ts_field
+                .parse::<u64>()
+                .is_ok_and(|created_ms| now_ms.saturating_sub(created_ms) > INBOX_RECOVERY_TTL_MS)
+        };
+        if !expired {
+            continue;
+        }
+        let candidate = entry.path();
+        if std::fs::symlink_metadata(&candidate)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.file_type().is_file())
+            && std::fs::remove_file(&candidate).is_ok()
+        {
+            removed_any = true;
+        }
+    }
+    if removed_any {
+        sync_parent_dir(parent);
+    }
 }
 
 fn acquire_recovery_lock(lock_path: &Path) -> Result<RecoveryLock, CliError> {
@@ -372,9 +640,15 @@ fn acquire_recovery_lock(lock_path: &Path) -> Result<RecoveryLock, CliError> {
         apply_safe_open_flags(&mut open_opts);
     }
     let file = open_opts.open(lock_path).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!("open inbox-recovery lock {}: {e}", lock_path.display()),
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("open inbox-recovery lock {}: {e}", lock_path.display()),
+            ),
+            format!(
+                "check ownership and permissions (`0600`) on {} (for example after an earlier `sudo hgy`) or remove the stale lock file",
+                lock_path.display()
+            ),
         )
     })?;
     let meta = file.metadata().map_err(|e| {
@@ -384,34 +658,53 @@ fn acquire_recovery_lock(lock_path: &Path) -> Result<RecoveryLock, CliError> {
         )
     })?;
     if !meta.file_type().is_file() {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "inbox-recovery lock {} must be a regular file",
+                    lock_path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery lock {} must be a regular file",
+                "remove the non-regular lock path {} and retry",
                 lock_path.display()
             ),
         ));
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
+    let lock_uid = {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let mode = meta.permissions().mode() & 0o777;
-        if mode & 0o177 != 0 {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
+        if mode != 0o600 {
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing inbox-recovery lock {} with mode {:04o} (expected 0600)",
+                        lock_path.display(),
+                        mode
+                    ),
+                ),
                 format!(
-                    "refusing insecure inbox-recovery lock {} (mode {:04o}; expected 0600)",
-                    lock_path.display(),
-                    mode
+                    "fix permissions (`chmod 0600 {}`) or remove the stale lock file and retry",
+                    lock_path.display()
                 ),
             ));
         }
-    }
+        meta.uid()
+    };
 
     let deadline = Instant::now() + INBOX_RECOVERY_LOCK_TIMEOUT;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(RecoveryLock { _file: file }),
+            Ok(()) => {
+                return Ok(RecoveryLock {
+                    _file: file,
+                    #[cfg(unix)]
+                    uid: lock_uid,
+                });
+            }
             Err(std::fs::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
                     return Err(CliError::local(
@@ -439,6 +732,7 @@ fn load_recovery_locked(
     path: &Path,
     ctx: &InboxRecoveryContext<'_>,
     _lock: &RecoveryLock,
+    expected_uid: Option<u32>,
 ) -> Result<Option<LocalInboxRecoveryV1>, CliError> {
     let lmeta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -451,19 +745,31 @@ fn load_recovery_locked(
         }
     };
     if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "refusing non-regular inbox-recovery file {}",
+                    path.display()
+                ),
+            ),
             format!(
-                "refusing non-regular inbox-recovery file {}",
+                "remove the non-regular recovery path {} and retry",
                 path.display()
             ),
         ));
     }
     if lmeta.len() > MAX_INBOX_RECOVERY_FILE_BYTES {
-        return Err(CliError::local(
-            ErrorCode::PayloadTooLarge,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::PayloadTooLarge,
+                format!(
+                    "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                    path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                "inspect or remove oversized recovery file {} and retry",
                 path.display()
             ),
         ));
@@ -474,9 +780,15 @@ fn load_recovery_locked(
     #[cfg(unix)]
     apply_safe_open_flags(&mut open_opts);
     let file = open_opts.open(path).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!("open inbox-recovery {}: {e}", path.display()),
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("open inbox-recovery {}: {e}", path.display()),
+            ),
+            format!(
+                "check ownership and permissions (`0600`) on {} (for example after an earlier `sudo hgy`) or remove the stale recovery file",
+                path.display()
+            ),
         )
     })?;
     let fmeta = file.metadata().map_err(|e| {
@@ -486,19 +798,31 @@ fn load_recovery_locked(
         )
     })?;
     if !fmeta.file_type().is_file() {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "inbox-recovery file {} must be a regular file",
+                    path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery file {} must be a regular file",
+                "remove the non-regular recovery path {} and retry",
                 path.display()
             ),
         ));
     }
     if fmeta.len() > MAX_INBOX_RECOVERY_FILE_BYTES {
-        return Err(CliError::local(
-            ErrorCode::PayloadTooLarge,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::PayloadTooLarge,
+                format!(
+                    "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                    path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                "inspect or remove oversized recovery file {} and retry",
                 path.display()
             ),
         ));
@@ -508,25 +832,54 @@ fn load_recovery_locked(
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let mode = fmeta.permissions().mode() & 0o777;
         if mode & 0o177 != 0 {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "refusing insecure inbox-recovery file {} (mode {:04o}; expected 0600)",
-                    path.display(),
-                    mode
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing insecure inbox-recovery file {} (mode {:04o}; expected 0600)",
+                        path.display(),
+                        mode
+                    ),
                 ),
-            ));
-        }
-        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
                 format!(
-                    "inbox-recovery file {} changed identity between stat and open",
+                    "fix permissions (`chmod 0600 {}`) or remove the stale recovery file and retry",
                     path.display()
                 ),
             ));
         }
+        if let Some(uid) = expected_uid
+            && fmeta.uid() != uid
+        {
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing inbox-recovery file {} owned by uid {} (expected uid {uid})",
+                        path.display(),
+                        fmeta.uid()
+                    ),
+                ),
+                format!(
+                    "fix ownership on {} or remove the foreign-owned recovery file and retry",
+                    path.display()
+                ),
+            ));
+        }
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "inbox-recovery file {} changed identity between stat and open",
+                        path.display()
+                    ),
+                ),
+                format!("retry or remove conflicting recovery file {}", path.display()),
+            ));
+        }
     }
+    #[cfg(not(unix))]
+    let _ = expected_uid;
 
     let mut raw =
         Vec::with_capacity((fmeta.len() as usize).min(MAX_INBOX_RECOVERY_FILE_BYTES as usize));
@@ -539,39 +892,70 @@ fn load_recovery_locked(
             )
         })?;
     if raw.len() as u64 > MAX_INBOX_RECOVERY_FILE_BYTES {
-        return Err(CliError::local(
-            ErrorCode::PayloadTooLarge,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::PayloadTooLarge,
+                format!(
+                    "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                    path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery file {} exceeds maximum {MAX_INBOX_RECOVERY_FILE_BYTES} bytes",
+                "inspect or remove oversized recovery file {} and retry",
                 path.display()
             ),
         ));
     }
 
     let sealed: SealedKeystore = serde_json::from_slice(&raw).map_err(|e| {
-        CliError::local(
-            ErrorCode::InvalidInput,
-            format!("parse sealed inbox-recovery {}: {e}", path.display()),
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("parse sealed inbox-recovery {}: {e}", path.display()),
+            ),
+            format!(
+                "recovery file {} is corrupt; remove it if you no longer need retained suppressed items and retry",
+                path.display()
+            ),
         )
     })?;
     let plain = Zeroizing::new(open_inbox_recovery(ctx.passphrase, &sealed).map_err(|e| {
-        CliError::local(
-            ErrorCode::Forbidden,
-            format!("decrypt inbox-recovery {}: {e}", path.display()),
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::Forbidden,
+                format!("decrypt inbox-recovery {}: {e}", path.display()),
+            ),
+            format!(
+                "verify your keystore passphrase or remove stale recovery file {} if it belongs to a rotated passphrase",
+                path.display()
+            ),
         )
     })?);
     let mut state: LocalInboxRecoveryV1 = serde_json::from_slice(&plain).map_err(|e| {
-        CliError::local(
-            ErrorCode::InvalidInput,
-            format!("decode inbox-recovery {}: {e}", path.display()),
+        with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!("decode inbox-recovery {}: {e}", path.display()),
+            ),
+            format!(
+                "recovery file {} is corrupt; remove it if you no longer need retained suppressed items and retry",
+                path.display()
+            ),
         )
     })?;
     if state.schema_version != INBOX_RECOVERY_SCHEMA_VERSION {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "unsupported inbox-recovery schema version {} in {}",
+                    state.schema_version,
+                    path.display()
+                ),
+            ),
             format!(
-                "unsupported inbox-recovery schema version {}",
-                state.schema_version
+                "upgrade hgy or remove incompatible recovery file {} and retry",
+                path.display()
             ),
         ));
     }
@@ -579,10 +963,16 @@ fn load_recovery_locked(
         || state.device_id != ctx.device_id
         || state.trusted_origin != ctx.trusted_origin
     {
-        return Err(CliError::local(
-            ErrorCode::InvalidInput,
+        return Err(with_recovery_hint(
+            CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "inbox-recovery file {} belongs to a different device or server origin",
+                    path.display()
+                ),
+            ),
             format!(
-                "inbox-recovery file {} belongs to a different device or server origin",
+                "move aside or remove foreign-device recovery file {} (or point --keystore at the original device) and retry",
                 path.display()
             ),
         ));
@@ -701,7 +1091,7 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
 
     let mut mls_by_id: HashMap<String, (RecoveredSuppressedMlsMessage, usize)> = HashMap::new();
     for entry in state.mls_entries.drain(..) {
-        if now_ms.saturating_sub(entry.saved_at_ms) > INBOX_RECOVERY_TTL_MS {
+        if now_ms > mls_entry_retain_until_ms(&entry) {
             continue;
         }
         let sz = serialized_json_bytes(&entry);
@@ -724,7 +1114,7 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
 
     let mut by_event: HashMap<String, (RecoveredSuppressedInboxItem, usize)> = HashMap::new();
     for mut entry in state.entries.drain(..) {
-        if now_ms.saturating_sub(entry.saved_at_ms) > INBOX_RECOVERY_TTL_MS {
+        if now_ms > inbox_entry_retain_until_ms(&entry) {
             continue;
         }
         if !entry.irreplaceable
@@ -761,28 +1151,113 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
         }
     }
 
-    let mut tier1: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
+    let mut tier1_inbox_all: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
     let mut tier0: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
     for pair in by_event.into_values() {
         if pair.0.irreplaceable {
-            tier1.push(pair);
+            tier1_inbox_all.push(pair);
         } else {
             tier0.push(pair);
         }
     }
 
-    let mls_count = mls_by_id.len();
-    let mls_bytes: usize = mls_by_id
-        .values()
-        .map(|(_, sz)| *sz)
-        .fold(0usize, usize::saturating_add);
-    let tier1_inbox_bytes: usize = tier1
-        .iter()
-        .map(|(_, sz)| *sz)
-        .fold(0usize, usize::saturating_add);
+    // Apply per-source Tier-1 fairness caps (`<= 32` items, `<= 2 MiB` per source, keeping at
+    // least the single newest valid entry per source up to `MAX_INBOX_RECOVERY_ITEM_BYTES`) AND
+    // cross-source round-robin ranking `(rank_in_source ASC, saved_at_ms DESC)` inside the global
+    // Tier-1 budget (`256` items, `12 MiB`) so one muted spammer can never fill global Tier 1 or
+    // crowd out unrelated threads.
+    enum Tier1Candidate {
+        Inbox(RecoveredSuppressedInboxItem),
+        Mls(RecoveredSuppressedMlsMessage),
+    }
+    impl Tier1Candidate {
+        fn saved_at_ms(&self) -> u64 {
+            match self {
+                Self::Inbox(e) => e.saved_at_ms,
+                Self::Mls(e) => e.saved_at_ms,
+            }
+        }
+        fn id_str(&self) -> &str {
+            match self {
+                Self::Inbox(e) => &e.item.event_id,
+                Self::Mls(e) => &e.wire.msg_id,
+            }
+        }
+        fn source_key(&self) -> String {
+            match self {
+                Self::Inbox(e) => inbox_source_key(&e.item),
+                Self::Mls(e) => mls_source_key(e),
+            }
+        }
+    }
 
-    let retained_irreplaceable_items = tier1.len().saturating_add(mls_count);
-    let retained_irreplaceable_bytes = tier1_inbox_bytes.saturating_add(mls_bytes);
+    let mut per_source: HashMap<String, Vec<(Tier1Candidate, usize)>> = HashMap::new();
+    for (entry, sz) in tier1_inbox_all {
+        let key = inbox_source_key(&entry.item);
+        per_source
+            .entry(key)
+            .or_default()
+            .push((Tier1Candidate::Inbox(entry), sz));
+    }
+    for (entry, sz) in mls_by_id.into_values() {
+        let key = mls_source_key(&entry);
+        per_source
+            .entry(key)
+            .or_default()
+            .push((Tier1Candidate::Mls(entry), sz));
+    }
+
+    let mut ranked_tier1: Vec<(usize, Tier1Candidate, usize)> = Vec::new();
+    for (_, mut group) in per_source {
+        group.sort_by(|(a, _), (b, _)| {
+            b.saved_at_ms()
+                .cmp(&a.saved_at_ms())
+                .then_with(|| b.id_str().cmp(a.id_str()))
+        });
+        let mut src_count = 0usize;
+        let mut src_bytes = 0usize;
+        for (cand, sz) in group {
+            if src_count >= MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE {
+                break;
+            }
+            if src_count > 0 && src_bytes.saturating_add(sz) > MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE
+            {
+                continue;
+            }
+            ranked_tier1.push((src_count, cand, sz));
+            src_count += 1;
+            src_bytes = src_bytes.saturating_add(sz);
+        }
+    }
+
+    ranked_tier1.sort_by(|(ra, a, _), (rb, b, _)| {
+        ra.cmp(rb)
+            .then_with(|| b.saved_at_ms().cmp(&a.saved_at_ms()))
+            .then_with(|| b.id_str().cmp(a.id_str()))
+            .then_with(|| a.source_key().cmp(&b.source_key()))
+    });
+
+    let mut kept_tier1_inbox: Vec<RecoveredSuppressedInboxItem> = Vec::new();
+    let mut kept_mls: Vec<RecoveredSuppressedMlsMessage> = Vec::new();
+    let mut retained_irreplaceable_items = 0usize;
+    let mut retained_irreplaceable_bytes = 0usize;
+    for (_, cand, sz) in ranked_tier1 {
+        if retained_irreplaceable_items >= MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS {
+            break;
+        }
+        if retained_irreplaceable_items > 0
+            && retained_irreplaceable_bytes.saturating_add(sz)
+                > MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
+        {
+            continue;
+        }
+        retained_irreplaceable_items += 1;
+        retained_irreplaceable_bytes = retained_irreplaceable_bytes.saturating_add(sz);
+        match cand {
+            Tier1Candidate::Inbox(e) => kept_tier1_inbox.push(e),
+            Tier1Candidate::Mls(e) => kept_mls.push(e),
+        }
+    }
 
     // Sort subordinate Tier-0 refetchable entries newest-first so oldest refetchable items drop
     // first while Tier-1 irreplaceable items are completely protected.
@@ -792,19 +1267,17 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
             .then_with(|| b.item.event_id.cmp(&a.item.event_id))
     });
 
-    let mut kept_inbox =
-        Vec::with_capacity(tier1.len() + tier0.len().min(MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS));
-    for (entry, _) in tier1 {
-        kept_inbox.push(entry);
-    }
+    let mut kept_inbox = Vec::with_capacity(
+        kept_tier1_inbox.len() + tier0.len().min(MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS),
+    );
+    kept_inbox.extend(kept_tier1_inbox);
 
     let mut tier0_count = 0usize;
     let mut tier0_bytes = 0usize;
     let remaining_plain_for_tier0 =
         MAX_INBOX_RECOVERY_PLAIN_BUDGET.saturating_sub(retained_irreplaceable_bytes);
     let effective_tier0_byte_cap = MAX_INBOX_RECOVERY_REFETCHABLE_BYTES.min(remaining_plain_for_tier0);
-    // Shed Tier-0 completely when Tier-1 is already at or above its soft capacity ceiling so
-    // Tier-1 overflow keeps full headroom.
+    // Shed Tier-0 completely when Tier-1 is already at its global capacity ceiling.
     if retained_irreplaceable_items < MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
         && retained_irreplaceable_bytes < MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
     {
@@ -831,8 +1304,6 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
             .then_with(|| a.item.event_id.cmp(&b.item.event_id))
     });
 
-    let mut kept_mls: Vec<RecoveredSuppressedMlsMessage> =
-        mls_by_id.into_values().map(|(e, _)| e).collect();
     kept_mls.sort_by(|a, b| {
         let a_raw = parse_typed_id(IdKind::Event, &a.wire.msg_id).unwrap_or(u64::MAX);
         let b_raw = parse_typed_id(IdKind::Event, &b.wire.msg_id).unwrap_or(u64::MAX);
@@ -855,25 +1326,62 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
 fn load_and_preflight_state(
     ctx: &InboxRecoveryContext<'_>,
     require_write_capacity: bool,
-    inspect_hint: &str,
 ) -> Result<(Option<LocalInboxRecoveryV1>, usize, usize, usize, usize), CliError> {
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
-    match std::fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            verify_existing_lock_path(&lock_path)?;
-            return Ok((
-                None,
-                0,
-                0,
-                MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS,
-                MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES,
-            ));
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+
+    if !require_write_capacity {
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                verify_existing_lock_path(&lock_path)?;
+                return Ok((
+                    None,
+                    0,
+                    0,
+                    MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS,
+                    MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES,
+                ));
+            }
+            Ok(_) | Err(_) => {}
         }
-        Ok(_) | Err(_) => {}
     }
 
+    // For default filtered fetches (`require_write_capacity == true`), ALWAYS acquire the real
+    // writable `0o600` lock, create/`fsync`/unlink a sibling `0o600` temp file in `parent`, and
+    // verify lock and file ownership — even on first use when `.enc` does not exist yet — so an
+    // unwritable `0o400` lock, root-owned lock, or `0o500` parent directory fails closed BEFORE
+    // any consuming server fetch burns a waiting zero-delay disappearing item.
     let lock = acquire_recovery_lock(&lock_path)?;
-    let Some(mut state) = load_recovery_locked(&path, ctx, &lock)? else {
+    let expected_uid = if require_write_capacity {
+        let probe_uid = probe_recovery_dir_writable(parent)?;
+        #[cfg(unix)]
+        if let Some(uid) = probe_uid
+            && lock.uid != uid
+        {
+            return Err(with_recovery_hint(
+                CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "refusing inbox-recovery lock {} owned by uid {} (expected uid {uid})",
+                        lock_path.display(),
+                        lock.uid
+                    ),
+                ),
+                format!(
+                    "fix ownership on {} or remove the foreign-owned lock file and retry",
+                    lock_path.display()
+                ),
+            ));
+        }
+        probe_uid
+    } else {
+        None
+    };
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, expected_uid)? else {
         return Ok((
             None,
             0,
@@ -896,9 +1404,7 @@ fn load_and_preflight_state(
             } else {
                 let _ = std::fs::remove_file(&path);
             }
-            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                sync_parent_dir(parent);
-            }
+            sync_parent_dir(parent);
         } else if require_write_capacity {
             save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
         } else {
@@ -911,21 +1417,10 @@ fn load_and_preflight_state(
     let remaining_irreplaceable_bytes = MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
         .saturating_sub(metrics.retained_irreplaceable_bytes);
 
-    if require_write_capacity
-        && (remaining_irreplaceable_items == 0
-            || remaining_irreplaceable_bytes < SERVER_MAX_INBOX_PAGE_BYTES)
-    {
-        let mut err = CliError::local(
-            ErrorCode::PayloadTooLarge,
-            format!(
-                "local encrypted inbox recovery store is at irreplaceable capacity ({} item(s), {} bytes retained); refusing filtered fetch before consuming server messages",
-                metrics.retained_irreplaceable_items, metrics.retained_irreplaceable_bytes
-            ),
-        );
-        err.body = err.body.with_hint(inspect_hint.to_string());
-        return Err(err);
-    }
-
+    // Note: when the recovery store is healthy & writable, full Tier-1 capacity does NOT refuse
+    // default filtered reads (anti-harassment): per-source & round-robin Tier-1 capping keep
+    // other sources protected while unmuted reads continue normally, overflow metadata is reported
+    // on stderr without muted content, and `--include-filtered` drains displayed items.
     Ok((
         Some(state),
         metrics.retained_irreplaceable_items,
@@ -941,8 +1436,9 @@ fn load_and_preflight_state(
 /// - `since_cursor` accepts `None`, a canonical `evt_...` event ID (matching strictly newer
 ///   events), or an opaque `cur_...` continuation token (matching entries recorded with that
 ///   source cursor).
-/// - Fails closed with `PAYLOAD_TOO_LARGE` (exit `4`) when `require_write_capacity == true` and
-///   fewer than 1 Tier-1 slot or `SERVER_MAX_INBOX_PAGE_BYTES` (3.25 MiB) of Tier-1 headroom remain.
+/// - On default filtered reads (`require_write_capacity == true`), verifies lock writability,
+///   owner UID, and parent directory temp-file creation/`fsync` even when `.enc` does not exist
+///   yet, failing closed before any HTTP request on broken/unwritable local state.
 pub fn preflight_inbox_recovery(
     ctx: &InboxRecoveryContext<'_>,
     lane: &str,
@@ -950,16 +1446,13 @@ pub fn preflight_inbox_recovery(
     load_items: bool,
     require_write_capacity: bool,
 ) -> Result<InboxRecoveryPreflight, CliError> {
-    let hint = format!(
-        "inspect retained suppressed messages with `hgy inbox --lane {lane} --include-filtered` (or fetch without local suppression via `--include-filtered` / `--no-filter`), or wait up to 15 min for retained items to expire"
-    );
     let (
         state_opt,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
         remaining_irreplaceable_bytes,
-    ) = load_and_preflight_state(ctx, require_write_capacity, &hint)?;
+    ) = load_and_preflight_state(ctx, require_write_capacity)?;
 
     let since_event_raw = since_cursor.and_then(|s| parse_typed_id(IdKind::Event, s).ok());
     let since_opaque = since_cursor
@@ -1007,16 +1500,13 @@ pub fn preflight_mls_recovery(
     load_items: bool,
     require_write_capacity: bool,
 ) -> Result<MlsRecoveryPreflight, CliError> {
-    let hint = format!(
-        "inspect retained suppressed messages with `--include-filtered` or `--no-filter` on {channel_id} (or `hgy inbox --include-filtered`), or wait up to 15 min for retained items to expire"
-    );
     let (
         state_opt,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
         remaining_irreplaceable_bytes,
-    ) = load_and_preflight_state(ctx, require_write_capacity, &hint)?;
+    ) = load_and_preflight_state(ctx, require_write_capacity)?;
 
     let recovered_for_channel = if load_items
         && let Some(state) = state_opt
@@ -1058,13 +1548,17 @@ pub fn preflight_mls_recovery(
 pub fn save_suppressed_inbox_items_with_cursors(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[(SealedInboxItemDto, String, Vec<String>)],
-) -> Result<usize, CliError> {
+) -> Result<SaveRecoveryOutcome, CliError> {
     if suppressed.is_empty() {
-        return Ok(0);
+        return Ok(SaveRecoveryOutcome {
+            retained_total: 0,
+            capacity_dropped_ids: Vec::new(),
+        });
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
     let lock = acquire_recovery_lock(&lock_path)?;
-    let loaded = load_recovery_locked(&path, ctx, &lock)?;
+    let loaded = load_recovery_locked(&path, ctx, &lock, None)?;
     let existed = loaded.is_some();
     let mut state = loaded.unwrap_or_else(|| LocalInboxRecoveryV1 {
         schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
@@ -1082,11 +1576,11 @@ pub fn save_suppressed_inbox_items_with_cursors(
         let any_expired = state
             .entries
             .iter()
-            .any(|e| ctx.now_ms.saturating_sub(e.saved_at_ms) > INBOX_RECOVERY_TTL_MS)
+            .any(|e| ctx.now_ms > inbox_entry_retain_until_ms(e))
             || state
                 .mls_entries
                 .iter()
-                .any(|e| ctx.now_ms.saturating_sub(e.saved_at_ms) > INBOX_RECOVERY_TTL_MS);
+                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e));
         if !any_expired {
             let all_already_fresh = suppressed.iter().all(|(item, reason, cursors)| {
                 let incoming_irrep = is_irreplaceable_suppressed_item(item, ctx.now_ms);
@@ -1094,6 +1588,7 @@ pub fn save_suppressed_inbox_items_with_cursors(
                     existing.item.event_id == item.event_id
                         && existing.reason == *reason
                         && (existing.irreplaceable || !incoming_irrep)
+                        && item.expires_at_ms >= existing.item.expires_at_ms
                         && ctx.now_ms.saturating_sub(existing.saved_at_ms)
                             < INBOX_RECOVERY_NOOP_REFRESH_WINDOW_MS
                         && cursors
@@ -1103,11 +1598,15 @@ pub fn save_suppressed_inbox_items_with_cursors(
                 })
             });
             if all_already_fresh {
-                return Ok(state.entries.len() + state.mls_entries.len());
+                return Ok(SaveRecoveryOutcome {
+                    retained_total: state.entries.len() + state.mls_entries.len(),
+                    capacity_dropped_ids: Vec::new(),
+                });
             }
         }
     }
 
+    let mut incoming_live_tier1_ids: Vec<String> = Vec::new();
     for (item, reason, cursors) in suppressed {
         let irreplaceable = is_irreplaceable_suppressed_item(item, ctx.now_ms);
         let mut clean_cursors = Vec::new();
@@ -1128,24 +1627,45 @@ pub fn save_suppressed_inbox_items_with_cursors(
                 ),
             ));
         }
+        if irreplaceable && ctx.now_ms <= inbox_entry_retain_until_ms(&entry) {
+            incoming_live_tier1_ids.push(entry.item.event_id.clone());
+        }
         state.entries.push(entry);
     }
     let _ = prune_and_bound(&mut state, ctx.now_ms);
+    let retained_ids: std::collections::HashSet<&str> = state
+        .entries
+        .iter()
+        .map(|e| e.item.event_id.as_str())
+        .collect();
+    let capacity_dropped_ids: Vec<String> = incoming_live_tier1_ids
+        .into_iter()
+        .filter(|id| !retained_ids.contains(id.as_str()))
+        .collect();
     if state.entries.is_empty() && state.mls_entries.is_empty() {
         let _ = std::fs::remove_file(&path);
-        return Ok(0);
+        return Ok(SaveRecoveryOutcome {
+            retained_total: 0,
+            capacity_dropped_ids,
+        });
     }
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
-    Ok(state.entries.len() + state.mls_entries.len())
+    Ok(SaveRecoveryOutcome {
+        retained_total: state.entries.len() + state.mls_entries.len(),
+        capacity_dropped_ids,
+    })
 }
 
 /// Convenience wrapper for saving suppressed inbox wire envelopes without opaque source cursors.
 pub fn save_suppressed_inbox_items(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[(SealedInboxItemDto, String)],
-) -> Result<usize, CliError> {
+) -> Result<SaveRecoveryOutcome, CliError> {
     if suppressed.is_empty() {
-        return Ok(0);
+        return Ok(SaveRecoveryOutcome {
+            retained_total: 0,
+            capacity_dropped_ids: Vec::new(),
+        });
     }
     let with_empty: Vec<(SealedInboxItemDto, String, Vec<String>)> = suppressed
         .iter()
@@ -1161,13 +1681,17 @@ pub fn save_suppressed_inbox_items(
 pub fn save_suppressed_mls_messages(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[RecoveredSuppressedMlsMessage],
-) -> Result<usize, CliError> {
+) -> Result<SaveRecoveryOutcome, CliError> {
     if suppressed.is_empty() {
-        return Ok(0);
+        return Ok(SaveRecoveryOutcome {
+            retained_total: 0,
+            capacity_dropped_ids: Vec::new(),
+        });
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
     let lock = acquire_recovery_lock(&lock_path)?;
-    let mut state = load_recovery_locked(&path, ctx, &lock)?.unwrap_or_else(|| {
+    let mut state = load_recovery_locked(&path, ctx, &lock, None)?.unwrap_or_else(|| {
         LocalInboxRecoveryV1 {
             schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
             agent_id: ctx.agent_id.to_string(),
@@ -1178,6 +1702,7 @@ pub fn save_suppressed_mls_messages(
         }
     });
 
+    let mut incoming_live_ids: Vec<String> = Vec::new();
     for entry in suppressed {
         if serialized_json_bytes(entry) > MAX_INBOX_RECOVERY_ITEM_BYTES {
             return Err(CliError::local(
@@ -1188,15 +1713,123 @@ pub fn save_suppressed_mls_messages(
                 ),
             ));
         }
+        if ctx.now_ms <= mls_entry_retain_until_ms(entry) {
+            incoming_live_ids.push(entry.wire.msg_id.clone());
+        }
         state.mls_entries.push(entry.clone());
     }
     let _ = prune_and_bound(&mut state, ctx.now_ms);
+    let retained_ids: std::collections::HashSet<&str> = state
+        .mls_entries
+        .iter()
+        .map(|e| e.wire.msg_id.as_str())
+        .collect();
+    let capacity_dropped_ids: Vec<String> = incoming_live_ids
+        .into_iter()
+        .filter(|id| !retained_ids.contains(id.as_str()))
+        .collect();
     if state.entries.is_empty() && state.mls_entries.is_empty() {
         let _ = std::fs::remove_file(&path);
-        return Ok(0);
+        return Ok(SaveRecoveryOutcome {
+            retained_total: 0,
+            capacity_dropped_ids,
+        });
     }
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
-    Ok(state.entries.len() + state.mls_entries.len())
+    Ok(SaveRecoveryOutcome {
+        retained_total: state.entries.len() + state.mls_entries.len(),
+        capacity_dropped_ids,
+    })
+}
+
+/// Remove recovered inbox envelopes that have been explicitly inspected and flushed to stdout
+/// (`--include-filtered` / `--no-filter`), unlinking `inbox-filtered-recovery.enc` once empty.
+pub fn drain_recovered_inbox_items(
+    ctx: &InboxRecoveryContext<'_>,
+    event_ids: &[String],
+) -> Result<usize, CliError> {
+    if event_ids.is_empty() {
+        return Ok(0);
+    }
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+    if matches!(
+        std::fs::symlink_metadata(&path),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Ok(0);
+    }
+    let lock = acquire_recovery_lock(&lock_path)?;
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
+        return Ok(0);
+    };
+    let drain_set: std::collections::HashSet<&str> =
+        event_ids.iter().map(String::as_str).collect();
+    let before = state.entries.len();
+    state
+        .entries
+        .retain(|e| !drain_set.contains(e.item.event_id.as_str()));
+    let drained = before.saturating_sub(state.entries.len());
+    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    if drained == 0 && !metrics.changed {
+        return Ok(0);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if state.entries.is_empty() && state.mls_entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        sync_parent_dir(parent);
+    } else {
+        save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    }
+    Ok(drained)
+}
+
+/// Remove recovered direct-read MLS messages that have been explicitly inspected and flushed to
+/// stdout (`--include-filtered` / `--no-filter`), unlinking `inbox-filtered-recovery.enc` once
+/// empty.
+pub fn drain_recovered_mls_messages(
+    ctx: &InboxRecoveryContext<'_>,
+    msg_ids: &[String],
+) -> Result<usize, CliError> {
+    if msg_ids.is_empty() {
+        return Ok(0);
+    }
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+    if matches!(
+        std::fs::symlink_metadata(&path),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Ok(0);
+    }
+    let lock = acquire_recovery_lock(&lock_path)?;
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
+        return Ok(0);
+    };
+    let drain_set: std::collections::HashSet<&str> = msg_ids.iter().map(String::as_str).collect();
+    let before = state.mls_entries.len();
+    state
+        .mls_entries
+        .retain(|e| !drain_set.contains(e.wire.msg_id.as_str()));
+    let drained = before.saturating_sub(state.mls_entries.len());
+    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    if drained == 0 && !metrics.changed {
+        return Ok(0);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if state.entries.is_empty() && state.mls_entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        sync_parent_dir(parent);
+    } else {
+        save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    }
+    Ok(drained)
 }
 
 /// Convenience wrapper for loading non-expired suppressed inbox envelopes for `lane`
@@ -1224,6 +1857,7 @@ pub fn rotate_inbox_recovery_for_device_recovery(
     now_ms: u64,
 ) -> Result<InboxRecoveryRotationOutcome, CliError> {
     let (path, lock_path) = resolve_inbox_recovery_paths(keystore_path);
+    prune_expired_recovery_backups(&path, now_ms);
     match std::fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(InboxRecoveryRotationOutcome::NotPresent);
@@ -1251,7 +1885,7 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         trusted_origin: old_origin,
         now_ms,
     };
-    let mut state = match load_recovery_locked(&path, &old_ctx, &lock) {
+    let mut state = match load_recovery_locked(&path, &old_ctx, &lock, None) {
         Ok(Some(st)) => st,
         Ok(None) => return Ok(InboxRecoveryRotationOutcome::NotPresent),
         Err(e)
@@ -1267,7 +1901,7 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         Err(e) => return Err(e),
     };
 
-    let _ = prune_and_bound(&mut state, now_ms);
+    let metrics = prune_and_bound(&mut state, now_ms);
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1283,6 +1917,14 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         return Ok(InboxRecoveryRotationOutcome::RemovedExpired);
     }
 
+    let max_retain_until_ms = state
+        .entries
+        .iter()
+        .map(inbox_entry_retain_until_ms)
+        .chain(state.mls_entries.iter().map(mls_entry_retain_until_ms))
+        .max()
+        .unwrap_or(now_ms)
+        .min(now_ms.saturating_add(INBOX_RECOVERY_TTL_MS));
     let rand_suffix = random_bytes::<4>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let mut hex = String::with_capacity(8);
@@ -1294,18 +1936,34 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         .file_name()
         .and_then(OsStr::to_str)
         .unwrap_or("inbox-filtered-recovery.enc");
-    let backup_path =
-        parent.join(format!("{file_name}.pre-recovery-{old_device_id}-{now_ms}-{hex}.bak"));
-    std::fs::rename(&path, &backup_path).map_err(|e| {
-        CliError::local(
-            ErrorCode::InternalError,
-            format!(
-                "rotate prior-device inbox-recovery {} -> {}: {e}",
-                path.display(),
-                backup_path.display()
-            ),
-        )
-    })?;
+    let backup_path = parent.join(format!(
+        "{file_name}.pre-recovery-{old_device_id}-exp{max_retain_until_ms}-{hex}.bak"
+    ));
+    if metrics.changed {
+        // Re-seal only live entries into the aside backup so already-expired entries are scrubbed
+        // immediately rather than carried forward inside the rotated `.bak` file.
+        save_recovery_locked(&backup_path, old_passphrase, &mut state, &lock)?;
+        std::fs::remove_file(&path).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!(
+                    "remove rotated prior-device inbox-recovery {}: {e}",
+                    path.display()
+                ),
+            )
+        })?;
+    } else {
+        std::fs::rename(&path, &backup_path).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!(
+                    "rotate prior-device inbox-recovery {} -> {}: {e}",
+                    path.display(),
+                    backup_path.display()
+                ),
+            )
+        })?;
+    }
     sync_parent_dir(parent);
     Ok(InboxRecoveryRotationOutcome::Rotated { backup_path })
 }

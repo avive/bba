@@ -49,7 +49,7 @@ mod help;
 pub mod hooks_config;
 pub mod hooks_path_guard;
 mod hooks_runtime;
-mod hooks_state;
+pub mod hooks_state;
 mod inbox_decrypt;
 mod inbox_filter;
 pub mod inbox_recovery;

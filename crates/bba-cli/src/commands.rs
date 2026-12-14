@@ -2319,7 +2319,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox across bounded pages up to --limit; suppressed items stay in inbox-filtered-recovery.enc for 15 min for --include-filtered.",
+        "Read and decrypt your inbox across bounded pages up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered.",
         AccountNeed::Session,
         &[],
         &[
@@ -2353,7 +2353,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--include-filtered",
-                "Include locally muted or Quality-Filtered items annotated with their filter reason, recovering recently suppressed envelopes (15 min) from inbox-filtered-recovery.enc (mutually exclusive with --no-filter).",
+                "Include locally muted or Quality-Filtered items annotated with their filter reason, recovering recently suppressed envelopes (up to 15 min, clamped to timed expiry) from inbox-filtered-recovery.enc (mutually exclusive with --no-filter).",
             ),
             switch(
                 "--no-filter",

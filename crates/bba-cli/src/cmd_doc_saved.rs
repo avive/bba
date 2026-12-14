@@ -539,12 +539,9 @@ pub(crate) async fn cmd_doc(
                     digest,
                 );
                 session.save(pass)?;
-                session
-                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
-                        &client, &mut ks, opts, pass, &channel,
-                    )
-                    .await;
             }
+            // Emit and flush the committed write confirmation BEFORE best-effort living-doc
+            // re-seal so a slow hook or server during re-seal never hides the committed version.
             if opts.json_output {
                 println!(
                     "{}",
@@ -555,6 +552,14 @@ pub(crate) async fn cmd_doc(
                     "Updated doc `{}` in {} (version={}, epoch={})",
                     view.doc_name, view.channel_id, view.version, view.mls_epoch
                 );
+            }
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            if let Some(ref mut session) = resolved.session {
+                session
+                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                        &client, &mut ks, opts, pass, &channel,
+                    )
+                    .await;
             }
             Ok(())
         }
@@ -1116,12 +1121,8 @@ pub(crate) async fn cmd_doc(
                     digest,
                 );
                 session.save(pass)?;
-                session
-                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
-                        &client, &mut ks, opts, pass, &channel,
-                    )
-                    .await;
             }
+            // Emit and flush the committed policy update BEFORE best-effort living-doc re-seal.
             if opts.json_output {
                 println!(
                     "{}",
@@ -1132,6 +1133,14 @@ pub(crate) async fn cmd_doc(
                     "Updated doc policy `{}` in {} (policy_version={}, epoch={})",
                     view.doc_name, view.channel_id, view.policy_version, view.mls_epoch
                 );
+            }
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            if let Some(ref mut session) = resolved.session {
+                session
+                    .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                        &client, &mut ks, opts, pass, &channel,
+                    )
+                    .await;
             }
             Ok(())
         }

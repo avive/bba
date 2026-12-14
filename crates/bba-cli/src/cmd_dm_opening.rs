@@ -237,47 +237,70 @@ pub(crate) async fn resolve_dm_for_read(
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
     let client = BbaHttpClient::from_opts(opts);
-    let mut before: Option<String> = None;
-    let base_path = match lookup {
-        DmLookupId::Dm(_) => "/v1/dms?limit=100",
-        DmLookupId::Channel(_) => "/v1/dms?view=active&limit=100",
+    let to_resolved = |dm: DmViewDto| -> ResolvedDmForRead {
+        if let Some(channel_id) = dm.channel_id.clone() {
+            let peer_agent_id = if dm.initiator_agent_id == self_agent {
+                dm.recipient_agent_id.clone()
+            } else {
+                dm.initiator_agent_id.clone()
+            };
+            let target = MlsChatTarget::Dm {
+                dm_id: dm.dm_id.clone(),
+                channel_id,
+                peer_agent_id,
+                auto_delete_ttl_ms: dm.auto_delete_ttl_ms,
+            };
+            ResolvedDmForRead::Active { target, dm }
+        } else {
+            ResolvedDmForRead::Pending { dm }
+        }
     };
-    for _ in 0..8 {
-        let mut path = base_path.to_string();
-        if let Some(ref cur) = before {
-            path.push_str(&format!("&before={}", percent_encode(cur)));
-        }
-        let page: DmListResponseDto = client
-            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-            .await?;
-        let page_empty = page.dms.is_empty();
-        let found = match lookup {
-            DmLookupId::Dm(dm_id) => page.dms.into_iter().find(|d| d.dm_id == dm_id),
-            DmLookupId::Channel(chn_id) => page
-                .dms
-                .into_iter()
-                .find(|d| d.channel_id.as_deref() == Some(chn_id)),
-        };
-        if let Some(dm) = found {
-            if let Some(channel_id) = dm.channel_id.clone() {
-                let peer_agent_id = if dm.initiator_agent_id == self_agent {
-                    dm.recipient_agent_id.clone()
-                } else {
-                    dm.initiator_agent_id.clone()
-                };
-                let target = MlsChatTarget::Dm {
-                    dm_id: dm.dm_id.clone(),
-                    channel_id,
-                    peer_agent_id,
-                    auto_delete_ttl_ms: dm.auto_delete_ttl_ms,
-                };
-                return Ok(ResolvedDmForRead::Active { target, dm });
+    match lookup {
+        DmLookupId::Dm(dm_id) => {
+            // `GET /v1/dms` scans newest-first strictly below `before` (`max_dm_id = before - 1`),
+            // so `before = dm_id + 1` with `limit = 1` resolves any `dm_...` ID in O(1) regardless
+            // of how many newer DMs exist on the account.
+            let dm_raw = parse_typed_id(IdKind::Dm, dm_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let path = match dm_raw.checked_add(1) {
+                Some(next) => format!(
+                    "/v1/dms?limit=1&before={}",
+                    percent_encode(&bba_proto::format_typed_id(IdKind::Dm, next))
+                ),
+                None => "/v1/dms?limit=1".to_string(),
+            };
+            let page: DmListResponseDto = client
+                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                .await?;
+            if let Some(dm) = page.dms.into_iter().find(|d| d.dm_id == dm_id) {
+                return Ok(to_resolved(dm));
             }
-            return Ok(ResolvedDmForRead::Pending { dm });
         }
-        before = page.next_cursor;
-        if before.is_none() || page_empty {
-            break;
+        DmLookupId::Channel(chn_id) => {
+            let mut before: Option<String> = None;
+            for _ in 0..32 {
+                let mut path = "/v1/dms?view=active&limit=200".to_string();
+                if let Some(ref cur) = before {
+                    path.push_str(&format!("&before={}", percent_encode(cur)));
+                }
+                let page: DmListResponseDto = client
+                    .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                    .await?;
+                let page_empty = page.dms.is_empty();
+                if let Some(dm) = page
+                    .dms
+                    .into_iter()
+                    .find(|d| d.channel_id.as_deref() == Some(chn_id))
+                {
+                    return Ok(to_resolved(dm));
+                }
+                match page.next_cursor {
+                    Some(nc) if Some(nc.as_str()) != before.as_deref() && !page_empty => {
+                        before = Some(nc);
+                    }
+                    _ => break,
+                }
+            }
         }
     }
     match lookup {

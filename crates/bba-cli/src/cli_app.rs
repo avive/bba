@@ -3468,6 +3468,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut hook_eligible_items = Vec::with_capacity(items.len());
     let mut visible_text_items: Vec<(Option<String>, String)> = Vec::with_capacity(items.len());
     let mut decoded_views = Vec::with_capacity(items.len());
+    let mut recovered_displayed_ids: Vec<String> = Vec::new();
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
@@ -3589,6 +3590,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             };
 
             let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
+            // Keep opaque MLS envelopes retained when `--json` skipped MLS plaintext decryption so
+            // a follow-up plain-text `hgy inbox --include-filtered` still decrypts and drains them.
+            let should_drain_if_displayed =
+                recovered_reason.is_some() && !(opts.json_output && dec.is_opaque && is_mls_item(item));
             match decision {
                 inbox_filter::FilterDecision::Pass {
                     quality_filter_status,
@@ -3611,6 +3616,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     if no_filter {
                         decoded_views.push(view);
                         visible_text_items.push((None, text_repr));
+                        if should_drain_if_displayed {
+                            recovered_displayed_ids.push(item.event_id.clone());
+                        }
                         // Keep `--run-hooks` muted for items recovered from local suppression.
                         if recovered_reason.is_none() {
                             hook_eligible_items.push(dec);
@@ -3633,6 +3641,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             }
                             decoded_views.push(view);
                             visible_text_items.push((Some(mute_reason.to_string()), text_repr));
+                            if should_drain_if_displayed {
+                                recovered_displayed_ids.push(item.event_id.clone());
+                            }
                         } else {
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
@@ -3669,6 +3680,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         )
                         .await?;
                         visible_text_items.push((Some(reason.to_string()), text_repr));
+                        if should_drain_if_displayed {
+                            recovered_displayed_ids.push(item.event_id.clone());
+                        }
                     } else {
                         newly_suppressed.push((item.clone(), reason.to_string()));
                     }
@@ -3706,27 +3720,58 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     (item.clone(), reason.clone(), cursors)
                 })
                 .collect();
-        if let Err(mut err) = inbox_recovery::save_suppressed_inbox_items_with_cursors(
+        match inbox_recovery::save_suppressed_inbox_items_with_cursors(
             &rec_ctx,
             &suppressed_with_cursors,
         ) {
-            if any_irreplaceable {
-                err.body.retryable = false;
-                err.body.message = format!(
-                    "failed to persist suppressed disappearing inbox item(s) to encrypted local recovery ({}); visible unmuted items (if any) were still emitted",
-                    err.body.message
-                );
-                let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
-                err.body.hint = Some(match err.body.hint.take() {
-                    Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
-                    _ => hint.to_string(),
-                });
-                recovery_save_err = Some(err);
-            } else {
-                eprintln!(
-                    "warning: could not save suppressed refetchable inbox item(s) to encrypted local recovery ({}); server copies remain fetchable with --include-filtered",
-                    err.body.message
-                );
+            Ok(outcome) => {
+                if !outcome.capacity_dropped_ids.is_empty() {
+                    let dropped_set: std::collections::HashSet<&str> = outcome
+                        .capacity_dropped_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    let sources: std::collections::BTreeSet<&str> = newly_suppressed
+                        .iter()
+                        .filter(|(item, _)| dropped_set.contains(item.event_id.as_str()))
+                        .map(|(item, _)| {
+                            item.dm_initiator_agent_id
+                                .as_deref()
+                                .or(item.context_id.as_deref())
+                                .unwrap_or(item.lane.as_str())
+                        })
+                        .collect();
+                    let src_list: Vec<&str> = sources.into_iter().take(8).collect();
+                    eprintln!(
+                        "filtered {} additional disappearing inbox item(s) not retained (local recovery tier full; sources: {}); pass --include-filtered to inspect & drain retained items",
+                        outcome.capacity_dropped_ids.len(),
+                        if src_list.is_empty() {
+                            lane.clone()
+                        } else {
+                            src_list.join(", ")
+                        }
+                    );
+                }
+            }
+            Err(mut err) => {
+                if any_irreplaceable {
+                    err.body.retryable = false;
+                    err.body.message = format!(
+                        "failed to persist suppressed disappearing inbox item(s) to encrypted local recovery ({}); visible unmuted items (if any) were still emitted",
+                        err.body.message
+                    );
+                    let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
+                    err.body.hint = Some(match err.body.hint.take() {
+                        Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
+                        _ => hint.to_string(),
+                    });
+                    recovery_save_err = Some(err);
+                } else {
+                    eprintln!(
+                        "warning: could not save suppressed refetchable inbox item(s) to encrypted local recovery ({}); server copies remain fetchable with --include-filtered",
+                        err.body.message
+                    );
+                }
             }
         }
     }
@@ -3771,6 +3816,27 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
+    if (include_filtered || no_filter)
+        && !recovered_displayed_ids.is_empty()
+        && !self_device_id.is_empty()
+    {
+        let drain_ctx = inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &self_agent_id,
+            device_id: &self_device_id,
+            trusted_origin: &recovery_origin,
+            now_ms: eval_now_ms.max(hooks_runtime::now_unix_ms()),
+        };
+        if let Err(err) =
+            inbox_recovery::drain_recovered_inbox_items(&drain_ctx, &recovered_displayed_ids)
+        {
+            eprintln!(
+                "warning: failed to drain inspected recovered inbox item(s) from local recovery: {}",
+                err.body.message
+            );
+        }
+    }
 
     if let Some(mut err) = recovery_save_err {
         if let Some(ref cursor) = resume_cursor {

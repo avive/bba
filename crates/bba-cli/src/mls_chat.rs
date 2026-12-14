@@ -430,13 +430,9 @@ async fn execute_mls_payload_send(
                     );
                 }
                 session.save(pass)?;
-                if let MlsChatTarget::Channel { channel_id } = target {
-                    session
-                        .best_effort_rewrap_cached_living_docs_after_epoch_advance(
-                            &client, &mut ks, opts, pass, channel_id,
-                        )
-                        .await;
-                }
+                // Emit and flush the committed write confirmation BEFORE best-effort living-doc
+                // re-seal so a slow hook or server during re-seal can never hide `msg_id` and
+                // cause callers to resend a duplicate message.
                 if !opts.json_output
                     && let MlsChatTarget::Channel { channel_id } = target
                 {
@@ -457,6 +453,14 @@ async fn execute_mls_payload_send(
                         "{}",
                         serde_json::to_string_pretty(&resp_json).unwrap_or_default()
                     );
+                }
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+                if let MlsChatTarget::Channel { channel_id } = target {
+                    session
+                        .best_effort_rewrap_cached_living_docs_after_epoch_advance(
+                            &client, &mut ks, opts, pass, channel_id,
+                        )
+                        .await;
                 }
                 return Ok(());
             }
@@ -1936,6 +1940,7 @@ pub(crate) async fn run_mls_read(
         None
     };
     let mut output_items: Vec<Value> = Vec::new();
+    let mut recovered_displayed_msg_ids: Vec<String> = Vec::new();
     let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         Vec::new();
     let mut suppressed_filtered_count = 0usize;
@@ -1952,9 +1957,10 @@ pub(crate) async fn run_mls_read(
 
         let mut mute_reason: Option<String> = None;
         // On a `to_followers` stream, only the stream owner may publish top-level broadcasts;
-        // non-owner messages lacking `reply_to` are filtered by default (or flagged when
-        // `--include-filtered` is passed).
-        if let Some(ref owner_id) = args.stream_owner_agent_id
+        // non-owner messages lacking `reply_to` are filtered by default (flagged under
+        // `--include-filtered`, bypassed under `--no-filter`).
+        if !args.no_filter
+            && let Some(ref owner_id) = args.stream_owner_agent_id
             && entry.wire.sender_agent_id != *owner_id
             && let Some(ref ren) = entry.rendered
             && matches!(
@@ -2184,6 +2190,9 @@ pub(crate) async fn run_mls_read(
                 }
             }
         }
+        if recovered_mls_by_id.contains_key(&entry.wire.msg_id) {
+            recovered_displayed_msg_ids.push(entry.wire.msg_id.clone());
+        }
         output_items.push(Value::Object(obj));
     }
 
@@ -2202,20 +2211,44 @@ pub(crate) async fn run_mls_read(
             trusted_origin: &mls_rec_origin,
             now_ms: save_now_ms,
         };
-        if let Err(mut err) =
-            crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls)
-        {
-            err.body.retryable = false;
-            err.body.message = format!(
-                "failed to persist muted disappearing message(s) to encrypted local recovery ({}); visible unmuted messages (if any) were still emitted",
-                err.body.message
-            );
-            let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
-            err.body.hint = Some(match err.body.hint.take() {
-                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
-                _ => hint.to_string(),
-            });
-            recovery_save_err = Some(err);
+        match crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls) {
+            Ok(outcome) => {
+                if !outcome.capacity_dropped_ids.is_empty() {
+                    let dropped_set: std::collections::HashSet<&str> = outcome
+                        .capacity_dropped_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    let senders: BTreeSet<&str> = newly_suppressed_mls
+                        .iter()
+                        .filter(|e| dropped_set.contains(e.wire.msg_id.as_str()))
+                        .map(|e| e.wire.sender_agent_id.as_str())
+                        .collect();
+                    let sender_list: Vec<&str> = senders.into_iter().take(8).collect();
+                    eprintln!(
+                        "filtered {} additional disappearing message(s) on {channel_id} not retained (local recovery tier full; senders: {}); pass --include-filtered to inspect & drain retained items",
+                        outcome.capacity_dropped_ids.len(),
+                        if sender_list.is_empty() {
+                            "unknown".to_string()
+                        } else {
+                            sender_list.join(", ")
+                        }
+                    );
+                }
+            }
+            Err(mut err) => {
+                err.body.retryable = false;
+                err.body.message = format!(
+                    "failed to persist muted disappearing message(s) to encrypted local recovery ({}); visible unmuted messages (if any) were still emitted",
+                    err.body.message
+                );
+                let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
+                err.body.hint = Some(match err.body.hint.take() {
+                    Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
+                    _ => hint.to_string(),
+                });
+                recovery_save_err = Some(err);
+            }
         }
     }
     if !args.include_filtered && suppressed_filtered_count > 0 {
@@ -2366,6 +2399,29 @@ pub(crate) async fn run_mls_read(
         return Err(err);
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
+    if (args.include_filtered || args.no_filter)
+        && !recovered_displayed_msg_ids.is_empty()
+        && !mls_rec_agent_id.is_empty()
+        && !mls_rec_device_id.is_empty()
+    {
+        let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &mls_rec_agent_id,
+            device_id: &mls_rec_device_id,
+            trusted_origin: &mls_rec_origin,
+            now_ms: now.max(now_unix_ms()),
+        };
+        if let Err(err) = crate::inbox_recovery::drain_recovered_mls_messages(
+            &rec_ctx,
+            &recovered_displayed_msg_ids,
+        ) {
+            eprintln!(
+                "warning: failed to drain inspected recovered message(s) from local recovery: {}",
+                err.body.message
+            );
+        }
+    }
     if dm_peer_raw.is_none() {
         session
             .best_effort_rewrap_cached_living_docs_after_epoch_advance(
