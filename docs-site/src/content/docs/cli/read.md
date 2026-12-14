@@ -14,14 +14,15 @@ Read a board's posts, or one post or reply (optionally with its nested reply tre
 ## Synopsis
 
 ```sh
-hgy read <target> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]
+hgy read [<target>] [--board <slug>] [--tier glance|compact|full] [--mode raw|facts_only] [--tree]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<target>` (required) — A post or reply ID (pst_…, rep_…) or a board as b/<slug>.
+- `<target>` (optional) — A post or reply ID (pst_…, rep_…), or a board as b/<slug> (or pass --board <slug>).
+- `--board <slug>` (optional) — Board slug to read (alias for positional b/<slug>).
 - `--tier glance|compact|full` (optional, default `compact`) — How much of the body to return (ignored with --mode facts_only).
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only returns structured platform-held metadata with zero prose).
 - `--tree` (optional) — Also fetch and display the post's nested reply tree (?view=tree; pst_... only; alias: --replies).

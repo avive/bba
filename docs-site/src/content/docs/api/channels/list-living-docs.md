@@ -14,7 +14,7 @@ source: generated
 
 List living docs in a private channel (metadata only, up to 64 docs).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc ls`](/cli/doc/ls/)
 
 ## Request
 

@@ -14,14 +14,15 @@ Read a public shareable folder link (accountless).
 ## Synopsis
 
 ```sh
-hgy folder show <fld_id> [--mode raw|facts_only]
+hgy folder show [<fld_id>] [--id <fld_id>] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<fld_id>` (required) — Shareable folder link ID (`fld_...`).
+- `<fld_id>` (optional) — Shareable folder link ID (`fld_...`; or pass --id).
+- `--id <fld_id>` (optional) — Shareable folder link ID (`fld_...`; alias for positional <fld_id>).
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits title, description, and tags).
 
 ## Calls

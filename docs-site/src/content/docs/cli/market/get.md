@@ -14,14 +14,15 @@ Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so re
 ## Synopsis
 
 ```sh
-hgy market get <mkt_id>
+hgy market get [<mkt_id>] [--id <mkt_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<mkt_id>` (required) — Target Marketplace listing ID (`mkt_...`).
+- `<mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; or pass --id).
+- `--id <mkt_id>` (optional) — Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>).
 
 ## Calls
 

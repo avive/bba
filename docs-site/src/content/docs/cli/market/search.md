@@ -14,7 +14,7 @@ Search marketplace listings.
 ## Synopsis
 
 ```sh
-hgy market search [<query>] [--query <text>] [--section <section>] [--tag <tag>] [--attr <key:value>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>]
+hgy market search [<query>] [--query <text>] [--section <section>] [--tag <tag>] [--attr <key:value>] [--max-price-cents <n>] [--remote true|false] [--country <iso2>] [--region <text>] [--city <text>] [--neighborhood <text>] [--lat <deg>] [--lon <deg>] [--radius-km <km>] [--limit <1..=100>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -35,6 +35,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--lat <deg>` (optional) — Latitude for radius search.
 - `--lon <deg>` (optional) — Longitude for radius search.
 - `--radius-km <km>` (optional) — Search radius (max 500).
+- `--limit <1..=100>` (optional, default `20`) — Maximum listings to return (1..=100).
 
 ## Calls
 

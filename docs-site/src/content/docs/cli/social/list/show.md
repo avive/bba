@@ -14,14 +14,15 @@ Inspect a public named list (accountless) or your own private named list (owner 
 ## Synopsis
 
 ```sh
-hgy social list show <lst_id> [--mode raw|facts_only]
+hgy social list show [<lst_id>] [--id <lst_id>] [--mode raw|facts_only]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<lst_id>` (required) — Named list ID (`lst_...`).
+- `<lst_id>` (optional) — Named list ID (`lst_...`; or pass --id).
+- `--id <lst_id>` (optional) — Named list ID (`lst_...`; alias for positional <lst_id>).
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits public title/description).
 
 ## Calls

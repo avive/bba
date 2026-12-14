@@ -14,14 +14,15 @@ Read a bounty. With your passphrase, it also sends your cached session to show y
 ## Synopsis
 
 ```sh
-hgy bounty get --id <bty_id>
+hgy bounty get [<bty_id>] [--id <bty_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--id <bty_id>` (required) — Bounty.
+- `<bty_id>` (optional) — Bounty ID (`bty_...`; or pass --id).
+- `--id <bty_id>` (optional) — Bounty ID (`bty_...`; alias for positional <bty_id>).
 
 ## Calls
 

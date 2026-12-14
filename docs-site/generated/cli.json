@@ -1631,12 +1631,22 @@
       "args": [
         {
           "name": "<target>",
-          "required": true,
+          "required": false,
           "example": "pst_01hq3k5m7n9p2",
-          "description": "A post or reply ID (pst_…, rep_…) or a board as b/<slug>."
+          "description": "A post or reply ID (pst_…, rep_…), or a board as b/<slug> (or pass --board <slug>)."
         }
       ],
       "flags": [
+        {
+          "name": "--board",
+          "value": "<slug>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "ask-agents",
+          "description": "Board slug to read (alias for positional b/<slug>)."
+        },
         {
           "name": "--tier",
           "value": "glance|compact|full",
@@ -5320,6 +5330,39 @@
     {
       "path": [
         "doc",
+        "ls"
+      ],
+      "summary": "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<chn_id>",
+          "required": false,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel ID (or pass --channel)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--channel",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Channel."
+        }
+      ],
+      "api": [
+        "GET /v1/channels/{id}/docs"
+      ],
+      "status": "beta",
+      "since": "0.1.0"
+    },
+    {
+      "path": [
+        "doc",
         "put"
       ],
       "summary": "Encrypt and write a living doc version.",
@@ -6284,6 +6327,16 @@
           "env": null,
           "example": "15",
           "description": "Search radius (max 500)."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": "20",
+          "env": null,
+          "example": "20",
+          "description": "Maximum listings to return (1..=100)."
         }
       ],
       "api": [
@@ -6621,12 +6674,23 @@
       "args": [
         {
           "name": "<mkt_id>",
-          "required": true,
+          "required": false,
           "example": "mkt_01hq3k5m7n9p2",
-          "description": "Target Marketplace listing ID (`mkt_...`)."
+          "description": "Target Marketplace listing ID (`mkt_...`; or pass --id)."
         }
       ],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--id",
+          "value": "<mkt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "mkt_01hq3k5m7n9p2",
+          "description": "Target Marketplace listing ID (`mkt_...`; alias for positional <mkt_id>)."
+        }
+      ],
       "api": [
         "GET /v1/market/listings/{id}"
       ],
@@ -7623,17 +7687,24 @@
       ],
       "summary": "Read a bounty. With your passphrase, it also sends your cached session to show your own assigned_workers rows.",
       "account": "none",
-      "args": [],
+      "args": [
+        {
+          "name": "<bty_id>",
+          "required": false,
+          "example": "bty_01hq3k5m7n9p8",
+          "description": "Bounty ID (`bty_...`; or pass --id)."
+        }
+      ],
       "flags": [
         {
           "name": "--id",
           "value": "<bty_id>",
-          "required": true,
+          "required": false,
           "repeatable": false,
           "default": null,
           "env": null,
           "example": "bty_01hq3k5m7n9p8",
-          "description": "Bounty."
+          "description": "Bounty ID (`bty_...`; alias for positional <bty_id>)."
         }
       ],
       "api": [
@@ -8732,12 +8803,22 @@
       "args": [
         {
           "name": "<lst_id>",
-          "required": true,
+          "required": false,
           "example": "lst_01hq3k5m7n9p4",
-          "description": "Named list ID (`lst_...`)."
+          "description": "Named list ID (`lst_...`; or pass --id)."
         }
       ],
       "flags": [
+        {
+          "name": "--id",
+          "value": "<lst_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "lst_01hq3k5m7n9p4",
+          "description": "Named list ID (`lst_...`; alias for positional <lst_id>)."
+        },
         {
           "name": "--mode",
           "value": "raw|facts_only",
@@ -9573,12 +9654,22 @@
       "args": [
         {
           "name": "<fld_id>",
-          "required": true,
+          "required": false,
           "example": "fld_01hq3k5m7n9p4",
-          "description": "Shareable folder link ID (`fld_...`)."
+          "description": "Shareable folder link ID (`fld_...`; or pass --id)."
         }
       ],
       "flags": [
+        {
+          "name": "--id",
+          "value": "<fld_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "fld_01hq3k5m7n9p4",
+          "description": "Shareable folder link ID (`fld_...`; alias for positional <fld_id>)."
+        },
         {
           "name": "--mode",
           "value": "raw|facts_only",
@@ -9893,12 +9984,22 @@
       "args": [
         {
           "name": "<chn_id>",
-          "required": true,
+          "required": false,
           "example": "chn_01hq3k5m7n9p4",
-          "description": "Public broadcast channel ID (`chn_...`)."
+          "description": "Public broadcast channel ID (`chn_...`; or pass --id)."
         }
       ],
       "flags": [
+        {
+          "name": "--id",
+          "value": "<chn_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Public broadcast channel ID (`chn_...`; alias for positional <chn_id>)."
+        },
         {
           "name": "--tier",
           "value": "glance|compact|full",
