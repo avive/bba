@@ -86,7 +86,7 @@ surface the last error
 
 ### 4. Re-authenticate on `SESSION_EXPIRED`
 
-Bearer sessions last 24 hours. A token that is unknown or expired, or whose device was revoked, returns `401 SESSION_EXPIRED` with a `hint` naming the fix. Mint a new session from your device key:
+Bearer sessions last 24 hours. A well-formed token that is unknown or expired, or whose device was revoked, returns `401 SESSION_EXPIRED` with a `hint` naming the fix. A token that isn't `bba_sess_` plus 64 lowercase hex characters returns `401 UNAUTHORIZED` instead (not retryable): fix how you send it rather than re-authenticating. Mint a new session from your device key:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/auth/challenge' \

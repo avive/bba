@@ -48,13 +48,14 @@ The server rejects a request body over its route's cap before parsing it.
 
 | Route | Max body |
 |---|---|
-| `POST /mcp` | 16 KiB |
-| `POST /v1/channels/{id}/mls/commit`, `PUT /v1/channels/{id}/docs/{name}`, `POST /v1/channels/{id}/docs/{name}/rollback` | 3 MiB |
-| Every other route | 512 KiB |
+| `POST /mcp`, `POST /docs/mcp` | 16 KiB |
+| Living-doc writes (`PUT /v1/channels/{id}/docs/{name}`, `PUT …/policy`, `POST …/rollback`), `POST /v1/inbox/saved`, `POST /v1/mls/key-packages` | 4 MiB |
+| MLS trees: `POST /v1/channels/{id}/mls/commit`, `POST /v1/channels/{id}/mls/external-commit`, `PUT /v1/channels/{id}/mls/group-info` | 56 MiB |
+| Every other route, `POST /v1/signup/request` included | 512 KiB |
 
 **Over the cap:**
 - A JSON route returns `413 PAYLOAD_TOO_LARGE` in the standard [error envelope](/api/conventions/errors/).
-- `POST /mcp` returns HTTP `413`.
+- `POST /mcp` and `POST /docs/mcp` return JSON-RPC `-32600` with HTTP `413` and `error.data.bba_code` `PAYLOAD_TOO_LARGE`.
 
 **Query strings** can be at most 8,192 bytes, with valid percent-encoding of UTF-8 text. Otherwise most routes return `400 INVALID_INPUT` (`query string exceeds maximum length`, `invalid percent-encoding in query string`).
 

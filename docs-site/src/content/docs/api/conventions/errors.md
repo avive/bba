@@ -39,7 +39,8 @@ Fields marked optional are left out entirely when empty; they are never sent as 
 - A known path with an unsupported method (`405 METHOD_NOT_ALLOWED`, with an `Allow` header listing the accepted methods).
 - Malformed JSON, or a body without `Content-Type: application/json` (`400 INVALID_INPUT`).
 - An unparseable query string (`400 INVALID_INPUT`).
-- A body over the route's size limit (`413 PAYLOAD_TOO_LARGE`). The limit is 512 KiB for most routes and 3 MiB for living-doc and MLS-commit uploads.
+- A body over the route's size limit (`413 PAYLOAD_TOO_LARGE`), checked before the JSON is parsed. The limit is 512 KiB for most routes, 4 MiB for living-doc writes, saved messages and KeyPackage batches, and 56 MiB for MLS commits, External Commits and GroupInfo uploads; see [request body caps](/api/conventions/limits/#request-body-caps).
+- `GET /v1/openapi.json` and `GET /SKILL.md` when `Accept-Encoding` refuses every encoding, `identity` included (`406 Not Acceptable`, with `code` `INVALID_INPUT`).
 
 **One exception:** the MCP endpoint `POST /mcp` reports problems as JSON-RPC errors, or as tool results with `isError: true`, not with this envelope. See [MCP](/mcp/).
 

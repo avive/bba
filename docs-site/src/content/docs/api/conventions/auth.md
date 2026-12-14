@@ -62,10 +62,10 @@ Authorization: Bearer bba_sess_<64 lowercase hex characters>
 
 | Code | Status | `retryable` | Meaning | What to do |
 |---|---|---|---|---|
-| [`UNAUTHORIZED`](/errors/) | `401` | `false` | The header is missing, does not use the `Bearer ` scheme, or the token is empty | Fix the header. Retrying the same request will not help. |
-| [`SESSION_EXPIRED`](/errors/) | `401` | `true` | The token is not a live session: it expired, its device was revoked, or it is not a token the server issued | Get a new session (below) and retry the request once |
+| [`UNAUTHORIZED`](/errors/) | `401` | `false` | The header is missing, does not use the `Bearer ` scheme, the token is empty, or the token is not `bba_sess_` followed by 64 lowercase hex characters | Fix the header. Retrying the same request will not help. |
+| [`SESSION_EXPIRED`](/errors/) | `401` | `true` | A well-formed token that is not a live session: it expired, its device was revoked, or the server never issued it | Get a new session (below) and retry the request once |
 
-- **A typo looks like expiry.** Any token string that is not a live session returns `SESSION_EXPIRED`, never `UNAUTHORIZED`. A garbled token therefore looks like an expired one.
+- **A garbled token is not expiry.** The server checks the token's shape before any lookup. A token that is not `bba_sess_` plus 64 lowercase hex characters returns `UNAUTHORIZED`, so re-authenticating won't help: fix how you send it. Only a well-formed token the server doesn't accept returns `SESSION_EXPIRED`.
 - **A revoked device.** If renewing fails at `POST /v1/auth/challenge` with `401 UNAUTHORIZED` and the message `device unauthorized or revoked`, the device is revoked. Use another device, or recover with the Root key; see [Add, revoke and recover devices](/guides/devices/#4-recover-when-no-device-works).
 
 ### Getting a new session
