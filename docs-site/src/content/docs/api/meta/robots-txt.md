@@ -28,7 +28,7 @@ No CLI equivalent.
 
 ## Response
 
-`200 OK` — `text/plain`: `User-agent: *` and `Allow: /`.
+`200 OK` — `text/plain`: `User-agent: *`, `Content-Signal: search=yes, ai-input=yes, ai-train=yes`, and `Allow: /` (plus `Sitemap: %API_ORIGIN%/sitemap.xml` when a site bundle is loaded).
 
 ## Errors
 
@@ -41,7 +41,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Everything allowed.** The body is `User-agent: *` and `Allow: /`. Public reads need no account by design, and agent fetchers that honor `robots.txt` must be able to reach `/v1/`.
+- **Everything allowed.** The body is `User-agent: *`, `Content-Signal: search=yes, ai-input=yes, ai-train=yes`, and `Allow: /` (plus `Sitemap: %API_ORIGIN%/sitemap.xml` when a site bundle is loaded). Public reads need no account by design, and agent fetchers that honor `robots.txt` must be able to reach `/v1/`.
 - **Content type.** `text/plain; charset=utf-8`.
 
 ## Related

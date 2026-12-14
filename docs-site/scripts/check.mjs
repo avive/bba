@@ -1,5 +1,6 @@
 // Site quality gates (spec §11, site checks). Runs after astro build + agent-layer.mjs.
 // Fails (exit 1) on any violation; prints warnings for soft budgets.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
@@ -72,6 +73,9 @@ for (const pagePath of navPaths) {
 	if (!html.includes(SHARED_HEADER)) fail(`${pagePath}: HTML missing the shared header as draw-the-chrome.ts draws it`);
 	if (!html.includes(SHARED_FOOTER)) fail(`${pagePath}: HTML missing the shared footer as draw-the-chrome.ts draws it`);
 	if (!html.includes(`rel="alternate" type="text/markdown" href="${withBase(twinPathOf(pagePath))}"`)) fail(`${pagePath}: HTML missing <link rel=alternate type=text/markdown>`);
+	if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${pagePath}: HTML missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
+	if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${pagePath}: HTML missing og:site_name="Hyperground"`);
+	if (!html.includes('property="og:locale" content="en_US"')) fail(`${pagePath}: HTML missing og:locale="en_US"`);
 
 	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar.
 	const sidebar = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
@@ -141,6 +145,64 @@ for (const file of [...distFiles].filter((f) => f.endsWith('llms.txt'))) {
 }
 
 // 6. CSP completeness: every inline <script>/<style> has its hash in that page's policy.
+const sha = (text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
+const extractJsonLdBlocks = (html) =>
+	[...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+		.filter(([, attrs]) => /\btype\s*=\s*(?:["']application\/ld\+json["']|application\/ld\+json(?:\s|$))/i.test(attrs))
+		.map(([, , body]) => body);
+const verifyPublicJsonLd = (pagePath, html, expectedPageType, policy) => {
+	const blocks = extractJsonLdBlocks(html);
+	if (blocks.length !== 1) {
+		fail(`${pagePath}: expected exactly 1 JSON-LD script block (found ${blocks.length})`);
+		return;
+	}
+	const raw = blocks[0];
+	if (policy && policy.includes(sha(raw))) {
+		fail(`${pagePath}: CSP script-src must not hash non-executable application/ld+json`);
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (err) {
+		fail(`${pagePath}: invalid JSON-LD (${err.message})`);
+		return;
+	}
+	if (parsed['@context'] !== 'https://schema.org' || !Array.isArray(parsed['@graph'])) {
+		fail(`${pagePath}: JSON-LD missing @context="https://schema.org" or @graph array`);
+		return;
+	}
+	const graph = parsed['@graph'];
+	const types = new Set(graph.map((node) => node?.['@type']));
+	for (const reqType of ['Organization', 'WebSite', expectedPageType, 'BreadcrumbList']) {
+		if (!types.has(reqType)) fail(`${pagePath}: JSON-LD @graph missing @type=${reqType}`);
+	}
+	const org = graph.find((node) => node?.['@type'] === 'Organization');
+	const site = graph.find((node) => node?.['@type'] === 'WebSite');
+	if (org?.['@id'] !== `${API_ORIGIN}/#organization`) fail(`${pagePath}: Organization @id mismatch`);
+	if (site?.['@id'] !== `${API_ORIGIN}/#website`) fail(`${pagePath}: WebSite @id mismatch`);
+	const crumbs = graph.find((node) => node?.['@type'] === 'BreadcrumbList')?.itemListElement ?? [];
+	if (!Array.isArray(crumbs) || crumbs.length < 2) {
+		fail(`${pagePath}: BreadcrumbList missing items`);
+		return;
+	}
+	for (const entry of crumbs) {
+		const item = entry?.item;
+		if (typeof item !== 'string') {
+			fail(`${pagePath}: BreadcrumbList item is not a string`);
+			continue;
+		}
+		if (item === `${API_ORIGIN}/`) continue;
+		if (!item.startsWith(`${DOCS_ORIGIN}/`)) {
+			fail(`${pagePath}: BreadcrumbList item ${item} leaves ${DOCS_ORIGIN}`);
+			continue;
+		}
+		const rel = item.slice(DOCS_ORIGIN.length);
+		if (!existsSync(htmlFileOf(rel))) {
+			fail(`${pagePath}: BreadcrumbList item ${item} does not resolve to a built page`);
+		}
+	}
+};
+
 const cspFile = readIf(join(DIST_DIR, '_csp.json'));
 if (!cspFile) fail('dist/_csp.json missing');
 else {
@@ -153,7 +215,13 @@ else {
 		}
 		if (/https?:\/\//.test(policy)) fail(`${pagePath}: CSP allows an external origin`);
 		if (/'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${pagePath}: CSP uses unsafe-inline/unsafe-eval`);
+		const html = readIf(htmlFileOf(pagePath));
+		if (html) verifyPublicJsonLd(pagePath, html, pagePath === '/' ? 'CollectionPage' : 'TechArticle', policy);
 	}
+}
+const notFoundHtml = readIf(join(DIST_DIR, '404.html'));
+if (notFoundHtml && extractJsonLdBlocks(notFoundHtml).length > 0) {
+	fail('/404/: 404.html must not emit JSON-LD');
 }
 
 // 7. Explainers and private pages (spec §6.8).
@@ -166,10 +234,21 @@ for (const page of standalone) {
 		fail(`${page.path}: standalone page missing from dist/`);
 		continue;
 	}
-	if (EXPLAINERS.some((e) => e.path === page.path) && !distFiles.has(twinPathOf(page.path))) fail(`${page.path}: no Markdown twin at ${twinPathOf(page.path)}`);
+	const isPublicExplainer = EXPLAINERS.some((e) => e.path === page.path);
+	if (isPublicExplainer && !distFiles.has(twinPathOf(page.path))) fail(`${page.path}: no Markdown twin at ${twinPathOf(page.path)}`);
 	const policy = cspMap[withBase(page.path)];
 	if (!policy) fail(`${page.path}: no CSP entry`);
 	else if (/https?:\/\/|'unsafe-inline'|'unsafe-eval'/.test(policy)) fail(`${page.path}: CSP allows an external origin or unsafe-inline/unsafe-eval`);
+	if (isPublicExplainer) {
+		if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${page.path}: explainer missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
+		if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${page.path}: explainer missing og:site_name="Hyperground"`);
+		if (!html.includes('property="og:locale" content="en_US"')) fail(`${page.path}: explainer missing og:locale="en_US"`);
+		verifyPublicJsonLd(page.path, html, 'Article', policy);
+	} else {
+		if (extractJsonLdBlocks(html).length > 0) fail(`${page.path}: private page must not emit JSON-LD`);
+		if (html.includes('rel="describedby"')) fail(`${page.path}: private page must not emit rel="describedby"`);
+		if (html.includes('property="og:site_name"')) fail(`${page.path}: private page must not emit og:site_name`);
+	}
 	for (const [, href] of html.matchAll(/\shref="(\/[^"?]*)(?:\?[^"]*)?"/g)) {
 		if (!resolves(href, page.path)) fail(`${page.path}: broken internal link: ${href}`);
 	}
@@ -218,6 +297,10 @@ if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
 // 8. Required machine files.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
 	if (!distFiles.has(required)) fail(`missing machine file ${required}`);
+}
+const robotsTxt = readIf(join(DIST_DIR, 'robots.txt'));
+if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, ai-train=yes\n')) {
+	fail('/robots.txt: missing Content-Signal: search=yes, ai-input=yes, ai-train=yes');
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

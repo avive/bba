@@ -144,6 +144,7 @@ expect_body "/llms.txt" '/SKILL.md'
 expect_body "/llms.txt" '/.well-known/ard.json'
 [ "$(wc -c < "$B")" -le 2048 ] && pass "/llms.txt: at most 2 KB" || fail "/llms.txt: over 2 KB"
 fetch /robots.txt '*/*'
+expect_body "/robots.txt" "Content-Signal: search=yes, ai-input=yes, ai-train=yes"
 expect_body "/robots.txt" "Sitemap: $ORIGIN/sitemap.xml"
 fetch /sitemap.xml '*/*'
 expect_header "/sitemap.xml" content-type "xml"

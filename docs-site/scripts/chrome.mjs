@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, PRIVATE_PREFIX, twinPathOf, withBase } from '../site.config.mjs';
 import { baseLink } from '../src/plugins/remark-origins.mjs';
 import { DIST_DIR, listFiles } from './lib.mjs';
+import { docsStructuredData, jsonInHtml } from './structured-data.mjs';
 import {
 	THEME_FIRST,
 	drawTheContents,
@@ -58,9 +59,20 @@ function headFor(html, pagePath) {
 		const description = decodeEntities(/<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '');
 		if (!title || !description) throw new Error(`chrome.mjs: ${pagePath} needs a <title> and a <meta name="description">`);
 		const url = `${DOCS_ORIGIN}${pagePath}`;
+		const jsonLd = jsonInHtml(
+			docsStructuredData({
+				apiOrigin: API_ORIGIN,
+				docsOrigin: DOCS_ORIGIN,
+				pagePath,
+				title,
+				description,
+				kind: 'explainer',
+			}),
+		);
 		parts.push(
 			`<link rel="canonical" href="${escapeAttr(url)}">`,
 			`<link rel="alternate" type="text/markdown" href="${escapeAttr(withBase(twinPathOf(pagePath)))}">`,
+			`<link rel="describedby" href="${escapeAttr(withBase('/llms.txt'))}">`,
 			'<meta property="og:type" content="article">',
 			'<meta property="og:site_name" content="Hyperground">',
 			'<meta property="og:locale" content="en_US">',
@@ -69,6 +81,7 @@ function headFor(html, pagePath) {
 			`<meta property="og:url" content="${escapeAttr(url)}">`,
 			'<meta name="twitter:card" content="summary_large_image">',
 			drawPublicHeadTags(ORIGINS, { title, description }),
+			`<script type="application/ld+json">${jsonLd}</script>`,
 		);
 	}
 	return parts.join('\n  ');

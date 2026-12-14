@@ -337,7 +337,7 @@ const sitemap = [
 // page's <head>: drop it and point the link at the site's sitemap index (website-spec §6.3).
 for (const name of listFiles(DIST_DIR).filter((f) => /^sitemap-(index|\d+)\.xml$/.test(f))) rmSync(join(DIST_DIR, name));
 write('sitemap.xml', sitemap);
-write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
+write('robots.txt', `User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nSitemap: ${DOCS_ORIGIN}/sitemap.xml\n`);
 
 const skillSource = join(ROOT, '..', 'SKILL.md');
 // SKILL.md names the production origins literally (it is also read on GitHub and built into the CLI);
@@ -415,9 +415,14 @@ for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
 
 const sha = (text) => `'sha256-${createHash('sha256').update(text, 'utf8').digest('base64')}'`;
 const csp = {};
+const isJsonLdScript = (attrs) =>
+	/\btype\s*=\s*(?:["']application\/ld\+json["']|application\/ld\+json(?:\s|$))/i.test(attrs);
 for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
 	const html = readFileSync(join(DIST_DIR, file), 'utf8');
-	const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => sha(m[1]));
+	// Exclude non-executable JSON-LD data blocks from script-src so `_csp.json` stays lean.
+	const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+		.filter(([, attrs]) => !/\bsrc\s*=/i.test(attrs) && !isJsonLdScript(attrs))
+		.map(([, , body]) => sha(body));
 	const styles = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => sha(m[1]));
 	const attrStyles = [...html.matchAll(/\sstyle="([^"]*)"/g)].map((m) => sha(m[1]));
 	const styleSrc = ["'self'", ...new Set(styles)];

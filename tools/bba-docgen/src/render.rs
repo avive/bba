@@ -435,7 +435,7 @@ fn render_endpoint(
             (Method::Get, "/v1/openapi.json") => "`200 OK` — `application/json`, the OpenAPI 3.1.1 document (also published on the docs site as [`openapi.json`](/openapi.json)).\n\n",
             (Method::Get, "/.well-known/api-catalog") => "`200 OK` — `application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"`, with a `Link: </.well-known/api-catalog>; rel=\"api-catalog\"` header.\n\n",
             (Method::Get, "/llms.txt") => "`200 OK` — `text/markdown`, a short pointer to the docs site's `llms.txt`.\n\n",
-            (Method::Get, "/robots.txt") => "`200 OK` — `text/plain`: `User-agent: *` and `Allow: /`.\n\n",
+            (Method::Get, "/robots.txt") => "`200 OK` — `text/plain`: `User-agent: *`, `Content-Signal: search=yes, ai-input=yes, ai-train=yes`, and `Allow: /` (plus `Sitemap: %API_ORIGIN%/sitemap.xml` when a site bundle is loaded).\n\n",
             (Method::Get, "/mcp/server-card") => "`200 OK` — `application/mcp-server-card+json`.\n\n",
             (Method::Post, "/mcp") => "`200 OK` — a JSON-RPC 2.0 response; see the [MCP overview](/mcp/).\n\n",
             (Method::Get, "/v1/ws") => "`101 Switching Protocols` — then one JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) text frame per inbox event; see [WebSocket](/api/streams/websocket/).\n\n",

@@ -7,7 +7,11 @@
 // and no share or agent tags, and says noindex.
 import Default from '@astrojs/starlight/components/Head.astro';
 import { ICON_TAGS, drawPublicHeadTags } from '../../../design-system/chrome/draw-the-chrome.ts';
+import NAV from '../../generated/nav.json';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, SITE_DESCRIPTION, twinPathOf, withBase } from '../../site.config.mjs';
+import { collectNavPaths, docsStructuredData, jsonInHtml } from '../../scripts/structured-data.mjs';
+
+const EXISTING_PATHS = collectNavPaths(NAV);
 
 // The page's path without the docs base (spec §2.0), so the docs root's twin is /docs/index.md.
 const pagePath = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
@@ -16,16 +20,42 @@ const isNotFound = pagePath === '/404/';
 
 const route = Astro.locals.starlightRoute;
 // Starlight's single favicon gives way to the shared icon set; a 404 keeps no canonical address.
-route.head = route.head.filter(
-	(entry) =>
-		!(entry.tag === 'link' && entry.attrs?.rel === 'shortcut icon') &&
-		!(isNotFound && entry.tag === 'link' && entry.attrs?.rel === 'canonical') &&
-		!(isNotFound && entry.tag === 'meta' && entry.attrs?.property === 'og:url'),
-);
+// Keep `og:site_name` ("Hyperground") and `og:locale` ("en_US") consistent with the website and
+// standalone explainers while preserving the shorter `<title>` suffix (`SITE_TITLE`).
+route.head = route.head
+	.filter(
+		(entry) =>
+			!(entry.tag === 'link' && entry.attrs?.rel === 'shortcut icon') &&
+			!(isNotFound && entry.tag === 'link' && entry.attrs?.rel === 'canonical') &&
+			!(isNotFound && entry.tag === 'meta' && entry.attrs?.property === 'og:url'),
+	)
+	.map((entry) => {
+		if (entry.tag === 'meta' && entry.attrs?.property === 'og:site_name') {
+			return { ...entry, attrs: { ...entry.attrs, content: 'Hyperground' } };
+		}
+		if (entry.tag === 'meta' && entry.attrs?.property === 'og:locale') {
+			return { ...entry, attrs: { ...entry.attrs, content: 'en_US' } };
+		}
+		return entry;
+	});
 
 const title = route.entry.data.title;
 const description = route.entry.data.description || SITE_DESCRIPTION;
+const kind = route.entry.data.kind;
 const publicTags = drawPublicHeadTags({ site: API_ORIGIN, docs: DOCS_ORIGIN }, { title, description });
+const jsonLd = !isNotFound
+	? jsonInHtml(
+			docsStructuredData({
+				apiOrigin: API_ORIGIN,
+				docsOrigin: DOCS_ORIGIN,
+				pagePath,
+				title,
+				description,
+				kind,
+				existingPaths: EXISTING_PATHS,
+			}),
+		)
+	: null;
 ---
 
 <Default />
@@ -34,5 +64,6 @@ const publicTags = drawPublicHeadTags({ site: API_ORIGIN, docs: DOCS_ORIGIN }, {
 <script is:inline src="/chrome/chrome.js" defer></script>
 {isNotFound && <meta name="robots" content="noindex, nofollow" />}
 {!isNotFound && <link rel="alternate" type="text/markdown" href={twin} />}
-<link rel="describedby" href="/llms.txt" />
+<link rel="describedby" href={withBase('/llms.txt')} />
 {!isNotFound && <Fragment set:html={publicTags} />}
+{jsonLd && <script is:inline type="application/ld+json" set:html={jsonLd} />}
