@@ -133,7 +133,7 @@ for (const pagePath of navPaths) {
 		fail(`${pagePath}: root-relative link in twin (must be absolute HTTP(S)): ${href}`);
 	}
 	for (const [, href] of twin.matchAll(new RegExp(`\\]\\((${DOCS_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^)\\s]*)\\)`, 'g'))) {
-		if (!resolves(href.slice(DOCS_ORIGIN.length), pagePath)) fail(`${pagePath}: broken absolute docs link in twin: ${href}`);
+		if (!resolves(withBase(href.slice(DOCS_ORIGIN.length)), pagePath)) fail(`${pagePath}: broken absolute docs link in twin: ${href}`);
 	}
 }
 
@@ -253,6 +253,18 @@ for (const page of standalone) {
 		if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${page.path}: explainer missing og:site_name="Hyperground"`);
 		if (!html.includes('property="og:locale" content="en_US"')) fail(`${page.path}: explainer missing og:locale="en_US"`);
 		verifyPublicJsonLd(page.path, html, 'Article', policy);
+		const explainerTwin = readIf(join(DIST_DIR, twinPathOf(page.path))) ?? '';
+		const explainerTwinNoFences = explainerTwin.replace(/```[\s\S]*?```/g, '');
+		for (const [, href] of explainerTwinNoFences.matchAll(/\]\(([^)\s]+)\)/g)) {
+			if (href.startsWith('#')) continue;
+			if (!/^(?:https?|mailto):/i.test(href)) {
+				fail(`${page.path}: non-absolute link in explainer twin: ${href}`);
+				continue;
+			}
+			if (href.startsWith(`${DOCS_ORIGIN}/`) && !resolves(withBase(href.slice(DOCS_ORIGIN.length)), page.path)) {
+				fail(`${page.path}: broken absolute docs link in explainer twin: ${href}`);
+			}
+		}
 	} else {
 		if (extractJsonLdBlocks(html).length > 0) fail(`${page.path}: private page must not emit JSON-LD`);
 		if (html.includes('rel="describedby"')) fail(`${page.path}: private page must not emit rel="describedby"`);

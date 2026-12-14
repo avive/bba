@@ -136,8 +136,9 @@ for (const page of pages) {
 
 // Markdown twins of the standalone explainers (§6.8): their prose as Markdown, from the built
 // HTML (after chrome.mjs, so the chrome is skipped by dropping <header>, <nav> and <footer>).
-function htmlToMarkdown(html) {
+function htmlToMarkdown(html, pagePath) {
 	let body = /<main\b[\s\S]*<\/main>/.exec(html)?.[0] ?? /<body\b[\s\S]*<\/body>/.exec(html)?.[0] ?? html;
+	const baseUrl = `${DOCS_ORIGIN}${pagePath}`;
 	body = body
 		.replace(/<!--[\s\S]*?-->/g, '')
 		.replace(/<(script|style|nav|header|footer|aside|button|svg|template|noscript)\b[\s\S]*?<\/\1>/g, '')
@@ -148,7 +149,15 @@ function htmlToMarkdown(html) {
 		.replace(/<br\s*\/?>/g, '\n')
 		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, text) => {
 			const label = text.replace(/<[^>]+>/g, '').trim();
-			const resolved = href.startsWith('/') && !href.startsWith('//') ? `${API_ORIGIN}${href}` : href;
+			const trimmed = href.trim();
+			let resolved = trimmed;
+			if (trimmed && !trimmed.startsWith('#') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+				try {
+					resolved = new URL(trimmed, baseUrl).href;
+				} catch {
+					resolved = trimmed;
+				}
+			}
 			return `[${label}](${resolved})`;
 		})
 		.replace(/<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>/g, '**$2**')
@@ -173,7 +182,7 @@ for (const page of EXPLAINERS) {
 	const title = decodeEntitiesMd(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? page.label);
 	const description = decodeEntitiesMd(/<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '');
 	const front = [`title: ${yamlString(title)}`, description && `description: ${yamlString(description)}`, 'kind: explainer', twinFrontmatterExtras(page.path)].filter(Boolean).join('\n');
-	write(twinPathOf(page.path), `---\n${front}\n---\n\n${htmlToMarkdown(html)}\n`);
+	write(twinPathOf(page.path), `---\n${front}\n---\n\n${htmlToMarkdown(html, page.path)}\n`);
 }
 
 // ---------------------------------------------------------------------------------------------
