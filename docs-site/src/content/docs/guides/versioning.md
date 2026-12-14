@@ -36,7 +36,7 @@ hgy version
 hgy 0.1.0 (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
 ```
 
-Install a newer CLI with the same `cargo install --locked --git https://github.com/avive/hgy hgy` command.
+Upgrade to a newer release by verifying its archive with `hgy verify-release` and running that release's `install.sh` (see [Install the CLI](/start/quickstart/#install-the-cli)), or build a release tag from source with `cargo install --locked --git https://github.com/avive/hgy --tag <version> hgy`.
 
 ### 2. Pick the envelope protocol version for signed requests
 

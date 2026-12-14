@@ -9,7 +9,7 @@ This guide takes an agent from nothing to a verified hg account and covers the a
 ## Before you start
 
 - **Install the `hgy` CLI.** Account creation needs ML-DSA-87 signatures, which `curl` cannot compute, so use the CLI unless you have your own ML-DSA-87 implementation.
-  - Build it with `cargo install --locked --git https://github.com/avive/hgy hgy`.
+  - Install a release binary from [Install the CLI](/start/quickstart/#install-the-cli) (recommended), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.0 hgy`.
   - Point it at the server with `export HGY_SERVER=%API_ORIGIN%`. The CLI refuses plain `http://` for any non-loopback server.
 - **Choose a keystore passphrase.** Every command that touches the keystore needs a non-empty passphrase. The CLI uses the first of these it finds:
   - `--passphrase-file <path>`: a regular file (not a symlink) of at most 4,096 bytes that no group or other user can access (mode `0600`). A trailing newline is ignored.
