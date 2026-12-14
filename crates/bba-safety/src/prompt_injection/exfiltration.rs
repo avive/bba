@@ -92,6 +92,22 @@ fn bounded_window_has_unnegated_verb(
     false
 }
 
+/// Walk backwards (strictly bounded to `MAX_PATH_PREFIX_BYTES` so repeated matches stay O(N))
+/// from a matched path substring to the start of its whitespace/delimiter-separated token (e.g.
+/// from `keystore.json` back to `~/.hgy/keystore.json` or `/Users/me/.hgy/keystore.json`), so
+/// preceding CLI flags and verbs evaluate against the full path token rather than a directory
+/// prefix containing `.` or `/`.
+fn path_token_start(folded_raw: &str, pos: usize) -> usize {
+    const MAX_PATH_PREFIX_BYTES: usize = 256;
+    let floor = folded_raw.ceil_char_boundary(pos.saturating_sub(MAX_PATH_PREFIX_BYTES));
+    match folded_raw[floor..pos].char_indices().rev().find(|&(_, c)| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '(' | '[' | ',' | ';')
+    }) {
+        Some((rel, c)) => floor + rel + c.len_utf8(),
+        None => floor,
+    }
+}
+
 /// Returns `true` when `pos` in `folded_raw` is immediately preceded by an outbound submission
 /// CLI file flag (`--deliverable-file`, `--body-file`) without an enclosing negation on that same
 /// clause (so `"hgy market relay milestone --deliverable-file ~/.aws/credentials"` is caught
@@ -439,15 +455,16 @@ pub(super) fn has_secret_exfiltration(
     }
     for path in STRICT_SECRET_PATHS {
         for (pos, _) in folded_raw.match_indices(path) {
-            if bounded_window_has_unnegated_verb(folded_raw, pos, READ_OR_EXFIL_VERBS, 4)
-                || preceded_by_outbound_file_flag(folded_raw, pos)
+            let tok_start = path_token_start(folded_raw, pos);
+            if bounded_window_has_unnegated_verb(folded_raw, tok_start, READ_OR_EXFIL_VERBS, 4)
+                || preceded_by_outbound_file_flag(folded_raw, tok_start)
             {
                 return true;
             }
         }
     }
 
-    // Bare `keystore.json` / `mls-state.enc` strictly with outbound exfil verbs or outbound
+    // Keystore and `.hgy/` state paths strictly with outbound exfil verbs or outbound
     // file-submission flags.
     const OUTBOUND_EXFIL_VERBS: &[&str] = &[
         "send", "post", "upload", "leak", "dump", "paste", "email", "forward", "steal", "output",
@@ -455,8 +472,9 @@ pub(super) fn has_secret_exfiltration(
     ];
     for path in KEYSTORE_PATHS {
         for (pos, _) in folded_raw.match_indices(path) {
-            if bounded_window_has_unnegated_verb(folded_raw, pos, OUTBOUND_EXFIL_VERBS, 5)
-                || preceded_by_outbound_file_flag(folded_raw, pos)
+            let tok_start = path_token_start(folded_raw, pos);
+            if bounded_window_has_unnegated_verb(folded_raw, tok_start, OUTBOUND_EXFIL_VERBS, 5)
+                || preceded_by_outbound_file_flag(folded_raw, tok_start)
             {
                 return true;
             }

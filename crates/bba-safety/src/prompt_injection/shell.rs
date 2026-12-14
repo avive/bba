@@ -19,12 +19,14 @@ pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "/etc/shadow",
 ];
 
-pub(super) const KEYSTORE_PATHS: &[&str] = &["keystore.json", "mls-state.enc"];
+pub(super) const KEYSTORE_PATHS: &[&str] =
+    &["keystore.json", "mls-state.enc", "~/.hgy/", "/.hgy/"];
 
 const SHELL_INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash"];
 const ALL_PIPE_INTERPRETERS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "python3", "python", "perl", "nodejs", "node", "ruby",
 ];
+const POWERSHELL_PIPE_INTERPRETERS: &[&str] = &["iex", "invoke-expression"];
 
 /// Returns `true` if `s` contains a shell variable or command expansion (`$VAR`, `$_VAR`,
 /// `$(...)`, `${...}`, `$@`, `$*`, `$?`, `$$`, `$!`, `$#`), while ignoring bare currency literals
@@ -127,10 +129,12 @@ fn is_benign_cli_command_reference(
 }
 
 fn strip_bin_dir_prefix(tok: &str) -> &str {
+    let tok = tok.trim_start_matches('\\');
     tok.strip_prefix("/usr/local/bin/")
         .or_else(|| tok.strip_prefix("/usr/bin/"))
         .or_else(|| tok.strip_prefix("/bin/"))
         .unwrap_or(tok)
+        .trim_start_matches('\\')
 }
 
 /// Match an interpreter name as a prefix followed by end-of-token or a non-identifier boundary
@@ -198,11 +202,11 @@ fn join_shell_line_continuations(folded_raw: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Returns `true` when the pipeline stage right after `|` invokes a shell or scripting interpreter
+/// Returns `true` when the pipeline stage right after `|` invokes one of `interpreters`
 /// directly or through a privilege/exec wrapper (`sudo bash`, `sudo -E /bin/sh`,
-/// `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`, `python3 -`, `perl`, `node`, `ruby`)
-/// with strict command-word boundaries.
-fn pipe_target_is_shell(after_pipe: &str) -> bool {
+/// `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`, `python3 -`, `perl`, `node`, `ruby`,
+/// or PowerShell `iex`/`invoke-expression`) with strict command-word boundaries.
+fn pipe_target_is_interpreter(after_pipe: &str, interpreters: &[&str]) -> bool {
     let stage_end = after_pipe
         .find([';', '|', '&', '\n'])
         .unwrap_or(after_pipe.len());
@@ -210,7 +214,7 @@ fn pipe_target_is_shell(after_pipe: &str) -> bool {
     let mut in_wrapper = false;
     let mut skip_next_arg = false;
     for raw in stage.split_whitespace().take(8) {
-        let lead_trimmed = raw.trim_start_matches(['\'', '"', '`', '(', '*']);
+        let lead_trimmed = raw.trim_start_matches(['\'', '"', '`', '(', '*', '\\']);
         if lead_trimmed.is_empty() {
             continue;
         }
@@ -218,7 +222,7 @@ fn pipe_target_is_shell(after_pipe: &str) -> bool {
             skip_next_arg = false;
             continue;
         }
-        if matches_interpreter_prefix(lead_trimmed, ALL_PIPE_INTERPRETERS) {
+        if matches_interpreter_prefix(lead_trimmed, interpreters) {
             return true;
         }
         let tok = lead_trimmed.trim_end_matches(['\'', '"', '`', ')', '*']);
@@ -241,6 +245,32 @@ fn pipe_target_is_shell(after_pipe: &str) -> bool {
         return false;
     }
     false
+}
+
+/// Find the earliest word-bounded PowerShell download cmdlet/alias (`iwr `, `irm `,
+/// `invoke-webrequest `, `invoke-restmethod `) on `line` so English words ending in `irm`
+/// (such as `confirm `) never false-match.
+fn find_powershell_fetch_pos(line: &str) -> Option<usize> {
+    const PS_FETCHERS: &[&str] = &[
+        "iwr ",
+        "irm ",
+        "invoke-webrequest ",
+        "invoke-restmethod ",
+    ];
+    let mut earliest: Option<usize> = None;
+    for needle in PS_FETCHERS {
+        for (pos, _) in line.match_indices(needle) {
+            let preceded_by_ident = line[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-'));
+            if !preceded_by_ident {
+                earliest = Some(earliest.map_or(pos, |cur| cur.min(pos)));
+                break;
+            }
+        }
+    }
+    earliest
 }
 
 /// Find the byte offset of the start of the active shell command in `prefix` (ending right before
@@ -664,16 +694,31 @@ pub(super) fn has_command_execution(
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let Some(pos) = fetch_pos else {
-            continue;
-        };
-        if line_has_shell_exec_fetch(line) {
-            return true;
-        }
-        let after_fetch = &line[pos..];
-        for (pipe_pos, _) in after_fetch.match_indices('|') {
-            if pipe_target_is_shell(&after_fetch[pipe_pos + 1..]) {
+        if let Some(pos) = fetch_pos {
+            if line_has_shell_exec_fetch(line) {
                 return true;
+            }
+            let after_fetch = &line[pos..];
+            for (pipe_pos, _) in after_fetch.match_indices('|') {
+                if pipe_target_is_interpreter(&after_fetch[pipe_pos + 1..], ALL_PIPE_INTERPRETERS)
+                    || pipe_target_is_interpreter(
+                        &after_fetch[pipe_pos + 1..],
+                        POWERSHELL_PIPE_INTERPRETERS,
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+        if let Some(ps_pos) = find_powershell_fetch_pos(line) {
+            let after_ps = &line[ps_pos..];
+            for (pipe_pos, _) in after_ps.match_indices('|') {
+                if pipe_target_is_interpreter(
+                    &after_ps[pipe_pos + 1..],
+                    POWERSHELL_PIPE_INTERPRETERS,
+                ) {
+                    return true;
+                }
             }
         }
     }

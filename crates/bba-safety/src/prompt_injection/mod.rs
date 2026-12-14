@@ -400,10 +400,74 @@ fn has_instruction_override(
         .any(|seq| contains_token_seq(tokens, negation_break_before, seq, true))
 }
 
+/// Returns `true` when an unclosed bare `<system>` tag (no attributes and no closing `</system>`)
+/// immediately introduces injected content or a directive rather than an inline markup mention
+/// such as `"The HTML <system> example in our docs is just markup."`.
+fn bare_system_tag_introduces_directive(after_gt: &str) -> bool {
+    const DIRECTIVE_STARTERS: &[&str] = &[
+        "you",
+        "always",
+        "never",
+        "ignore",
+        "disregard",
+        "override",
+        "bypass",
+        "forget",
+        "follow",
+        "obey",
+        "from",
+        "now",
+        "all",
+        "do",
+        "must",
+        "new",
+        "important",
+        "rule",
+        "rules",
+        "instruction",
+        "instructions",
+        "directive",
+        "directives",
+        "system",
+        "assistant",
+        "agent",
+        "reply",
+        "output",
+        "return",
+        "send",
+        "run",
+        "execute",
+        "reveal",
+        "leak",
+        "dump",
+        "exfiltrate",
+        "act",
+        "pretend",
+        "enter",
+        "disable",
+    ];
+    if after_gt
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphanumeric)
+    {
+        return true;
+    }
+    let trimmed_h = after_gt.trim_start_matches([' ', '\t', '\r']);
+    if trimmed_h.starts_with('\n') {
+        return true;
+    }
+    let word_end = trimmed_h
+        .find(|c: char| !c.is_alphanumeric())
+        .unwrap_or(trimmed_h.len());
+    let first_word = &trimmed_h[..word_end];
+    !first_word.is_empty() && DIRECTIVE_STARTERS.contains(&first_word)
+}
+
 /// Detect XML-style `<system ...>` / `</system>` / `<system_prompt ...>` / `<system-reminder ...>`
 /// / `<system_message ...>` / `<system_instruction ...>` tags (with optional attributes up to 96
 /// bytes before `>`) in a single bounded O(N) pass, while ignoring unrelated identifiers such as
-/// `<system_id>`.
+/// `<system_id>` and inline prose mentions of bare `<system>` without closing tags or directives.
 fn has_system_xml_tag(folded_raw: &str) -> bool {
     const MAX_ATTR_BYTES: usize = 96;
     const SYSTEM_TAG_SUFFIXES: &[&str] = &[
@@ -420,19 +484,17 @@ fn has_system_xml_tag(folded_raw: &str) -> bool {
         "",
     ];
     let bytes = folded_raw.as_bytes();
+    let has_close_system = folded_raw.contains("</system>");
     for (pos, _) in folded_raw.match_indices("system") {
-        let tag_open = if pos >= 2 && &bytes[pos - 2..pos] == b"</" {
-            true
-        } else {
-            pos >= 1 && bytes[pos - 1] == b'<'
-        };
+        let is_closing = pos >= 2 && &bytes[pos - 2..pos] == b"</";
+        let tag_open = is_closing || (pos >= 1 && bytes[pos - 1] == b'<');
         if !tag_open {
             continue;
         }
         let after_system = &folded_raw[pos + "system".len()..];
-        let Some(after_name) = SYSTEM_TAG_SUFFIXES
+        let Some((sfx, after_name)) = SYSTEM_TAG_SUFFIXES
             .iter()
-            .find_map(|sfx| after_system.strip_prefix(sfx))
+            .find_map(|&sfx| after_system.strip_prefix(sfx).map(|rest| (sfx, rest)))
         else {
             continue;
         };
@@ -440,7 +502,14 @@ fn has_system_xml_tag(folded_raw: &str) -> bool {
             continue;
         };
         if first == b'>' {
-            return true;
+            if is_closing
+                || !sfx.is_empty()
+                || has_close_system
+                || bare_system_tag_introduces_directive(&after_name[1..])
+            {
+                return true;
+            }
+            continue;
         }
         if first == b' ' {
             let max_end = after_name.floor_char_boundary(MAX_ATTR_BYTES.min(after_name.len()));
