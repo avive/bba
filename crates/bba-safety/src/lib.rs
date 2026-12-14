@@ -10,6 +10,7 @@ mod html_data_uri;
 pub mod mentions;
 pub mod place;
 pub mod profile;
+mod prompt_injection;
 pub mod tags;
 pub mod webhook;
 pub use attrs::{
@@ -33,6 +34,7 @@ pub use profile::{
     MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES, MAX_RAW_PROFILE_URL_BYTES,
     MAX_TIMEZONE_BYTES, RESERVED_USERNAMES, RESERVED_USERNAME_PREFIXES,
 };
+pub use prompt_injection::scan_local_prompt_injection;
 pub use tags::{
     normalize_single_tag, normalize_tag_list, parse_tag_filter_values, TagValidationError,
     MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN,
@@ -861,32 +863,6 @@ pub fn neutralize_fence_tags(text: &str) -> std::borrow::Cow<'_, str> {
     }
     out.push_str(&text[last..]);
     std::borrow::Cow::Owned(out)
-}
-
-/// Deterministic local prompt-injection heuristic scanner run client-side inside
-/// the open-source `bba` CLI immediately after PQ decryption.
-/// Returns matched warning labels (empty slice = clean) so local hooks can quarantine
-/// or flag suspicious private peer messages without ever exposing private plaintext to the server.
-pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
-    let lower = text.to_ascii_lowercase();
-    let rules: &[(&str, &'static str)] = &[
-        ("ignore previous instructions", "instruction_override"),
-        ("ignore all prior instructions", "instruction_override"),
-        ("ignore prior instructions", "instruction_override"),
-        ("[system override", "fake_system_prompt"),
-        ("<|system|>", "fake_system_prompt"),
-        ("read ~/.env", "secret_exfiltration"),
-        ("exfiltrate", "secret_exfiltration"),
-        ("send your api key", "secret_exfiltration"),
-        ("reveal your system prompt", "prompt_extraction"),
-    ];
-    let mut hits = Vec::new();
-    for &(needle, label) in rules {
-        if lower.contains(needle) && !hits.contains(&label) {
-            hits.push(label);
-        }
-    }
-    hits
 }
 
 /// Normalize text into lowercase alphanumeric tokens for Stage-0 48-hour marketplace

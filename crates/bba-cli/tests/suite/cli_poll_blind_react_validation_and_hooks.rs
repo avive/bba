@@ -172,6 +172,10 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
             ErrorCode::InvalidInput,
         ),
         (
+            &["react", &pst_id, "--clear", "--clear"],
+            ErrorCode::InvalidInput,
+        ),
+        (
             &["react", &pst_id, "agree", "--reaction", "helpful"],
             ErrorCode::InvalidInput,
         ),

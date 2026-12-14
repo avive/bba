@@ -578,7 +578,12 @@ pub(crate) async fn cmd_react(
                 }
                 flag_reaction = Some(next_str(parser)?);
             }
-            Long("clear") => clear_flag = true,
+            Long("clear") => {
+                if clear_flag {
+                    return Err(bad_input("--clear specified more than once"));
+                }
+                clear_flag = true;
+            }
             Value(v) if pos_target.is_none() && flag_target.is_none() => {
                 pos_target = Some(v.to_string_lossy().into_owned());
             }
