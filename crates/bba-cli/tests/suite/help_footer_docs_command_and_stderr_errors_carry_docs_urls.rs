@@ -157,6 +157,14 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     assert!(version.status.success());
     let v: serde_json::Value = serde_json::from_slice(&version.stdout)?;
     assert_eq!(v["cli_version"], env!("CARGO_PKG_VERSION"));
+    let build_commit = v["build_commit"]
+        .as_str()
+        .ok_or("missing build_commit string in hgy version --json")?;
+    assert!(
+        build_commit == "unknown"
+            || (build_commit.len() == 40 && build_commit.chars().all(|c| c.is_ascii_hexdigit())),
+        "unexpected build_commit in hgy version --json: {build_commit}"
+    );
     assert_eq!(v["api_version"], "v1");
     assert_eq!(v["docs"], format!("{DOCS}/"));
     Ok(())

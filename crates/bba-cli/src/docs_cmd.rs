@@ -11,6 +11,12 @@ use lexopt::prelude::*;
 use serde_json::json;
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Commit hash stamped into `hgy` at compile time via `HGY_BUILD_COMMIT` (`unknown` for
+/// unstamped local builds).
+const HGY_BUILD_COMMIT: &str = match option_env!("HGY_BUILD_COMMIT") {
+    Some(s) if !s.is_empty() => s,
+    _ => "unknown",
+};
 /// Signed-envelope `protocol_version`s this CLI can produce.
 const ENVELOPE_PROTOCOL_VERSIONS: [u16; 2] = [1, 2];
 
@@ -329,6 +335,7 @@ pub(crate) fn cmd_version(
             "{}",
             json!({
                 "cli_version": CLI_VERSION,
+                "build_commit": HGY_BUILD_COMMIT,
                 "api_version": "v1",
                 "envelope_protocol_versions": ENVELOPE_PROTOCOL_VERSIONS,
                 "docs": docs_url("/"),
