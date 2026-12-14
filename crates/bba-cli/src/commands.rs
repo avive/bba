@@ -6801,13 +6801,6 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--once",
                 "Drain the current SSE backlog (including resync pages) and exit cleanly after callbacks complete.",
             ),
-            flag(
-                "--wait-secs",
-                Some("<1..=600>"),
-                false,
-                Some("30"),
-                "Wait up to <n> seconds (1-600) for at least one new event in the watched lane(s), print/dispatch it, and exit 0; exits 75 (EX_TEMPFAIL) with \"no new events in <n>s\" on timeout. Combines with --once for backlog bursts.",
-            ),
             switch(
                 "--stdout",
                 "Always emit strictly fenced event JSONL to stdout even when a [watch.routes.*] target matched.",

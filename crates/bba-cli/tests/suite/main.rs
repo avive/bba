@@ -36,4 +36,3 @@ mod mls_app_payload_safety_and_fencing;
 mod read_plain_text_metadata_and_edit_accepted_hint;
 mod signup_origin_binding_defer_and_rebind_guard;
 mod skill_playbook_commands_and_flags_exist_in_help_table;
-mod watch_wait_secs_bounded_wait_e2e;

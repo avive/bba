@@ -145,7 +145,7 @@ pub async fn run_from_env() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = if err.payment_required().is_some() || err.hooks_floor_warning().is_some() {
+            let line = if err.payment_required.is_some() || err.hooks_floor_warning.is_some() {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
                         "code": "INTERNAL_ERROR",
@@ -154,7 +154,7 @@ pub async fn run_from_env() -> ExitCode {
                     })
                 });
                 if let Some(obj) = val.as_object_mut() {
-                    if let Some(pr) = err.payment_required() {
+                    if let Some(ref pr) = err.payment_required {
                         obj.insert("payment_required".into(), Value::String(pr.to_string()));
                         if let Ok(raw) = b64_decode(pr)
                             && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
@@ -162,7 +162,7 @@ pub async fn run_from_env() -> ExitCode {
                             obj.insert("payment_required_decoded".into(), decoded);
                         }
                     }
-                    if let Some(warn) = err.hooks_floor_warning() {
+                    if let Some(ref warn) = err.hooks_floor_warning {
                         obj.insert(
                             "hooks_floor_warning".into(),
                             Value::String(warn.to_string()),
@@ -234,7 +234,7 @@ pub async fn run_with_args_and_floor_paths(
                     .no_owner_floor_warning_emitted
                     .swap(true, std::sync::atomic::Ordering::AcqRel)
             {
-                err.set_hooks_floor_warning(warning.clone());
+                err.hooks_floor_warning = Some(Box::new(warning.clone()));
             }
             Err(err)
         }
@@ -666,7 +666,7 @@ async fn run() -> Result<(), CliError> {
                     .no_owner_floor_warning_emitted
                     .swap(true, std::sync::atomic::Ordering::AcqRel)
             {
-                err.set_hooks_floor_warning(warning.clone());
+                err.hooks_floor_warning = Some(Box::new(warning.clone()));
             }
             Err(err)
         }

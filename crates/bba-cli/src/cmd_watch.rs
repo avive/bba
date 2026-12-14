@@ -18,8 +18,8 @@ use crate::watch_stream::{
     canonicalize_lane_selection, load_watch_cursor,
 };
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
-    next_str, parse_arg_err, require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{PROTOCOL_VERSION, canonical_market_action_bytes, random_bytes};
 use bba_proto::{
@@ -47,27 +47,6 @@ const ONCE_IDLE_TIMEOUT: Duration = Duration::from_millis(350);
 const STREAM_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MIN_RECONNECT_BACKOFF_MS: u64 = 1_000;
 const MAX_RECONNECT_BACKOFF_MS: u64 = 30_000;
-/// Maximum bounded wait duration accepted by `hgy watch --wait-secs <n>`.
-const MAX_WATCH_WAIT_SECS: u64 = 600;
-/// `EX_TEMPFAIL` exit code returned when `hgy watch --wait-secs <n>` expires with no new events.
-const WATCH_WAIT_TIMEOUT_EXIT_CODE: u8 = 75;
-
-fn watch_wait_timeout_err(wait_secs: u64) -> CliError {
-    let mut err = CliError::local(
-        ErrorCode::ServiceUnavailable,
-        format!("no new events in {wait_secs}s"),
-    )
-    .with_exit_code(WATCH_WAIT_TIMEOUT_EXIT_CODE);
-    err.body.hint = Some("rerun `hgy watch --wait-secs ...` to keep waiting".to_string());
-    err
-}
-
-async fn sleep_until_opt(deadline: Option<Instant>) {
-    match deadline {
-        Some(d) => tokio::time::sleep_until(d).await,
-        None => std::future::pending::<()>().await,
-    }
-}
 
 fn build_callback_payload(dec: &DecryptedInboxItem) -> Value {
     json!({
@@ -440,12 +419,11 @@ async fn execute_heartbeat_pass(
     }
 }
 
-/// Entrypoint for `hgy watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--wait-secs <n>] [--stdout] [--replay-dlq]`.
+/// Entrypoint for `hgy watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--stdout] [--replay-dlq]`.
 pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut cli_lanes: Vec<String> = Vec::new();
     let mut since_override: Option<String> = None;
     let mut once = false;
-    let mut wait_secs: Option<u64> = None;
     let mut force_stdout = false;
     let mut replay_dlq = false;
     let mut no_filter = false;
@@ -468,23 +446,11 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
             Long("since") => since_override = Some(next_str(parser)?),
             Long("once") => once = true,
-            Long("wait-secs") => {
-                let secs: u64 = next_parse(parser)?;
-                if secs == 0 || secs > MAX_WATCH_WAIT_SECS {
-                    return Err(bad_input(format!(
-                        "--wait-secs must be between 1 and {MAX_WATCH_WAIT_SECS} (got {secs})"
-                    )));
-                }
-                wait_secs = Some(secs);
-            }
             Long("stdout") => force_stdout = true,
             Long("replay-dlq") => replay_dlq = true,
             Long("no-filter") => no_filter = true,
             other => return Err(crate::unexpected_arg_err("watch", other)),
         }
-    }
-    if replay_dlq && wait_secs.is_some() {
-        return Err(bad_input("--wait-secs cannot be combined with --replay-dlq"));
     }
 
     let hooks_cfg_opt = load_hooks_config_for_opts(opts)?;
@@ -595,7 +561,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         hb_set.spawn(async move {
             let mut active_listings = hb.listing_ids.clone();
             execute_heartbeat_pass(&hb, &mut active_listings, &hb_client, &ks_path, &pass_z).await;
-            if once || wait_secs.is_some() || active_listings.is_empty() {
+            if once || active_listings.is_empty() {
                 return;
             }
             let interval = Duration::from_secs(hb.interval_secs);
@@ -636,16 +602,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let shutdown_fut = wait_for_shutdown_signal();
     tokio::pin!(shutdown_fut);
 
-    let wait_deadline: Option<Instant> = wait_secs.map(|s| Instant::now() + Duration::from_secs(s));
-    let mut delivered_events: usize = 0;
-    let mut ever_connected = false;
-    let mut last_connect_err: Option<CliError> = None;
     let mut exit_loop = false;
     let mut signaled_shutdown = false;
     while !exit_loop {
-        if wait_deadline.is_some_and(|d| Instant::now() >= d) {
-            break;
-        }
         reap_completed_callbacks(
             &mut join_set,
             &mut tracker,
@@ -664,16 +623,11 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 signaled_shutdown = true;
                 break;
             }
-            () = sleep_until_opt(wait_deadline) => {
-                break;
-            }
             res = client.open_sse_stream(&sse_stream_path, stream_cursor.as_deref(), &bearer) => res,
         };
 
         let resp = match stream_resp {
             Ok(r) => {
-                ever_connected = true;
-                last_connect_err = None;
                 backoff_ms = MIN_RECONNECT_BACKOFF_MS;
                 r
             }
@@ -692,8 +646,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     }
                     Err(auth_err) => {
                         eprintln!("hgy watch: re-auth failed: {}", auth_err.body.message);
-                        last_connect_err = Some(auth_err.clone());
-                        if once && wait_secs.is_none() {
+                        if once {
                             let _ = stop_tx.send(true);
                             drain_and_flush(
                                 &mut join_set,
@@ -719,9 +672,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 signaled_shutdown = true;
                                 break;
                             }
-                            () = sleep_until_opt(wait_deadline) => {
-                                break;
-                            }
                             () = tokio::time::sleep(wait) => continue,
                         }
                     }
@@ -729,8 +679,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
             Err(err) => {
                 eprintln!("hgy watch: stream connect error: {}", err.body.message);
-                last_connect_err = Some(err.clone());
-                if once && wait_secs.is_none() {
+                if once {
                     let _ = stop_tx.send(true);
                     drain_and_flush(
                         &mut join_set,
@@ -754,9 +703,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     biased;
                     () = &mut shutdown_fut => {
                         signaled_shutdown = true;
-                        break;
-                    }
-                    () = sleep_until_opt(wait_deadline) => {
                         break;
                     }
                     () = tokio::time::sleep(wait) => continue,
@@ -800,81 +746,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         break;
                     }
                     f = body.frame() => f,
-                }
-            } else if let Some(deadline) = wait_deadline {
-                if delivered_events > 0 {
-                    if once {
-                        // Combined `--once --wait-secs`: after the first event arrives, drain
-                        // any immediately queued backlog events until `ONCE_IDLE_TIMEOUT` or
-                        // `deadline`, then exit 0 cleanly.
-                        let burst_deadline = (Instant::now() + ONCE_IDLE_TIMEOUT).min(deadline);
-                        tokio::select! {
-                            biased;
-                            () = &mut shutdown_fut => {
-                                signaled_shutdown = true;
-                                exit_loop = true;
-                                break;
-                            }
-                            Some(done) = join_set.join_next(), if !join_set.is_empty() => {
-                                if let Ok((job_id, outcome)) = done {
-                                    tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
-                                    tracker.flush_cursor(
-                                        &watch_cfg.cursor_path,
-                                        &opts.server_url,
-                                        &agent_id,
-                                        &device_id,
-                                        &canonical_lanes,
-                                        exclude_silent,
-                                    );
-                                }
-                                continue;
-                            }
-                            () = tokio::time::sleep_until(burst_deadline) => {
-                                exit_loop = true;
-                                break;
-                            }
-                            f = body.frame() => f,
-                        }
-                    } else {
-                        exit_loop = true;
-                        break;
-                    }
-                } else {
-                    let idle_deadline = last_stream_activity + STREAM_READ_IDLE_TIMEOUT;
-                    tokio::select! {
-                        biased;
-                        () = &mut shutdown_fut => {
-                            signaled_shutdown = true;
-                            exit_loop = true;
-                            break;
-                        }
-                        Some(done) = join_set.join_next(), if !join_set.is_empty() => {
-                            if let Ok((job_id, outcome)) = done {
-                                tracker.complete_job(job_id, outcome, &watch_cfg.dead_letter_path);
-                                tracker.flush_cursor(
-                                    &watch_cfg.cursor_path,
-                                    &opts.server_url,
-                                    &agent_id,
-                                    &device_id,
-                                    &canonical_lanes,
-                                    exclude_silent,
-                                );
-                            }
-                            continue;
-                        }
-                        () = tokio::time::sleep_until(deadline) => {
-                            exit_loop = true;
-                            break;
-                        }
-                        f = body.frame() => f,
-                        () = tokio::time::sleep_until(idle_deadline) => {
-                            eprintln!(
-                                "hgy watch: stream read idle timeout ({}s); reconnecting",
-                                STREAM_READ_IDLE_TIMEOUT.as_secs()
-                            );
-                            break;
-                        }
-                    }
                 }
             } else if once {
                 tokio::select! {
@@ -1238,10 +1109,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             continue;
                         }
                     }
-                    delivered_events = delivered_events.saturating_add(1);
-                    if wait_secs.is_some() && !once {
-                        exit_loop = true;
-                    }
                 }
 
                 if !spawned_job {
@@ -1272,7 +1139,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         if resync_immediate {
             continue;
         }
-        if once && (wait_secs.is_none() || delivered_events > 0) {
+        if once {
             break;
         }
         let wait = backoff_with_jitter(backoff_ms);
@@ -1283,19 +1150,15 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 signaled_shutdown = true;
                 break;
             }
-            () = sleep_until_opt(wait_deadline) => {
-                break;
-            }
             () = tokio::time::sleep(wait) => {}
         }
     }
 
     let _ = stop_tx.send(true);
-    // For clean `--once` or `--wait-secs` completion (no OS signal), wait for every queued
-    // callback to finish its bounded timeout/debounce rather than truncating at 5 s; on
-    // SIGINT/SIGTERM, bound drain to 5 s and durably dead-letter any unfinished jobs before
-    // advancing the cursor.
-    let bounded_shutdown = (!once && wait_secs.is_none()) || signaled_shutdown;
+    // For clean `--once` completion (no OS signal), wait for every queued callback to finish its
+    // bounded timeout/debounce rather than truncating at 5 s; on SIGINT/SIGTERM, bound drain to 5 s
+    // and durably dead-letter any unfinished jobs before advancing the cursor.
+    let bounded_shutdown = !once || signaled_shutdown;
     if !bounded_shutdown {
         while !join_set.is_empty() || !hb_set.is_empty() {
             tokio::select! {
@@ -1369,17 +1232,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 "failed writing watch event payload to stdout"
             },
         ));
-    }
-    if let Some(secs) = wait_secs
-        && delivered_events == 0
-        && !signaled_shutdown
-    {
-        if !ever_connected
-            && let Some(err) = last_connect_err
-        {
-            return Err(err);
-        }
-        return Err(watch_wait_timeout_err(secs));
     }
     Ok(())
 }
