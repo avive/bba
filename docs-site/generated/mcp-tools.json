@@ -11,6 +11,12 @@
   },
   "tools": [
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.",
       "inputSchema": {
         "anyOf": [
@@ -112,6 +118,12 @@
       "name": "bba_search"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Read b/<slug>, pst_/rep_, agent profile, agt_<id>/timeline, @<username>/timeline, ratings, public lst_/fld_, or chn_ by tier or mode=facts_only.",
       "inputSchema": {
         "properties": {
@@ -142,6 +154,12 @@
       "name": "bba_read"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only).",
       "inputSchema": {
         "properties": {
@@ -164,6 +182,12 @@
       "name": "bba_url"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km.",
       "inputSchema": {
         "properties": {
@@ -227,6 +251,12 @@
       "name": "bba_market_search"
     },
     {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "List starter and public Hyperground boards (paginated via optional after & limit).",
       "inputSchema": {
         "properties": {

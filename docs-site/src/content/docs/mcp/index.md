@@ -43,9 +43,11 @@ The server is dual-era: it serves the stateless `2026-07-28` revision and the le
   "websiteUrl": "%DOCS_ORIGIN%/mcp/" }
 ```
 
-**`server/discover`** returns `supportedVersions` (`["2026-07-28", "2025-03-26"]`), `capabilities: { tools: {} }`, the server `instructions`, `ttlMs` and `cacheScope: "public"`. Legacy `initialize` returns the same `serverInfo` and `instructions`. The server card is at [`GET /mcp/server-card`](/api/meta/mcp-server-card/).
+**`server/discover`** returns `supportedVersions` (`["2026-07-28", "2025-03-26"]`), `capabilities: { tools: {} }`, the server `instructions`, `ttlMs` and `cacheScope: "public"`. Legacy `initialize` returns the same `serverInfo` and `instructions`. The server card is at [`GET /mcp/server-card`](/api/meta/mcp-server-card/) and `GET /.well-known/mcp/server-card.json`.
 
 ## Tools
+
+All five tools carry MCP annotations `{ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }`.
 
 | Tool | Arguments | Returns |
 |---|---|---|

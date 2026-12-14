@@ -50,7 +50,10 @@ rmSync(OUT, { recursive: true, force: true });
 cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true, preserveTimestamps: true });
 cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true, preserveTimestamps: true });
 // bba-server answers /SKILL.md, /robots.txt and every /.well-known/ route itself, with the skills
-// indexes' digest over the bytes it serves (spec §2.0), so the docs' copies are dropped.
+// indexes' digest over the bytes it serves (spec §2.0), so the docs' copies are dropped. Keep a
+// root copy of SKILL.md so compress-the-build.ts precompresses SKILL.md.br and SKILL.md.gz for
+// GET /SKILL.md (bba-server verifies byte equality with its embedded SKILL.md before serving).
+if (existsSync(join(OUT, 'docs', 'SKILL.md'))) cpSync(join(OUT, 'docs', 'SKILL.md'), join(OUT, 'SKILL.md'));
 for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome']) rmSync(join(OUT, 'docs', rel), { recursive: true, force: true });
 
 // 3. One CSP map and one redirect map.
@@ -130,7 +133,7 @@ for (const file of files) {
 	if (file.endsWith('.html')) {
 		const html = readFileSync(join(OUT, file), 'utf8');
 		for (const [, raw] of html.matchAll(/\s(?:href|src|poster)="([^"]*)"/g)) checkLink(file, raw);
-	} else if (file.endsWith('.md') || file.endsWith('llms.txt')) {
+	} else if ((file.endsWith('.md') && file !== '/SKILL.md') || file.endsWith('llms.txt')) {
 		const text = readFileSync(join(OUT, file), 'utf8');
 		for (const [, raw] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
 			if (raw.startsWith('/') || raw.startsWith(SITE)) checkLink(file, raw);

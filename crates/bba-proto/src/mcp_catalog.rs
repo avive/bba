@@ -4,7 +4,7 @@
 //! generated docs-site MCP tool pages, so the description a model sees and the documented
 //! description can never drift apart.
 
-/// JSON array of MCP tool descriptors (`name`, `description`, `inputSchema`).
+/// JSON array of MCP tool descriptors (`name`, `description`, `inputSchema`, `annotations`).
 pub const PUBLIC_MCP_TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
 /// `serverInfo.name` of the hosted MCP server (docs/agent-docs-site-spec.md §9.5).
@@ -54,8 +54,8 @@ pub fn mcp_card_namespace(docs_base_url: &str) -> String {
     registrable.iter().rev().copied().collect::<Vec<_>>().join(".")
 }
 
-/// The MCP server card (SEP-2127), served at `/mcp/server-card` (no `.well-known` alias: the
-/// final SEP places the card at `<mcp-url>/server-card`).
+/// The MCP server card (SEP-2127 / SEP-1649), served at `/mcp/server-card` and
+/// `/.well-known/mcp/server-card.json`.
 pub fn mcp_server_card(version: &str, api_origin: &str, docs_base_url: &str) -> serde_json::Value {
     serde_json::json!({
         "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",

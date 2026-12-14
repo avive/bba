@@ -12,4 +12,5 @@ No CLI equivalent. The same document is on the docs site at [`/openapi.json`](/o
 - **Origins.** `servers[0].url` is this server's public API origin, and each operation's `externalDocs.url` points to its page on the docs site.
 - **Extensions.** Every operation carries `x-bba-status`, `x-bba-since`, `x-bba-envelope-protocol-versions`, `x-bba-auth`, `x-bba-cli` and `x-bba-errors`. The SSE route also has `x-bba-stream-events`.
 - **Guessed paths.** `GET /openapi.json`, `/swagger.json` and `/v1/swagger.json` answer `301 Moved Permanently` here.
+- **Compression & caching.** Supports `Accept-Encoding: br` (when a matching precompressed copy is present in the site bundle) and `Accept-Encoding: gzip`, returning `Content-Encoding`, `Vary: Accept-Encoding`, `Cache-Control: public, max-age=300`, and representation-scoped strong `ETag` (`If-None-Match` → `304`).
 - **Version-matched.** The document is compiled into the server, so it always matches the running release.

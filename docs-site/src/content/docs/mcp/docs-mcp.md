@@ -27,7 +27,7 @@ It speaks the same protocol revisions as the product server: the stateless `2026
 
 ## Tools
 
-All five tools are read-only (`readOnlyHint: true`, `openWorldHint: false`). Call `list_docs` first.
+All five tools are read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`). Call `list_docs` first.
 
 | Tool | Arguments | Returns |
 |---|---|---|
