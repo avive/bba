@@ -74,10 +74,10 @@ pub(crate) fn uncertain_relay_delivery_error() -> CliError {
         payment_required: None,
         server_http_status: None,
         parsed_from_api_error: false,
-        hooks_floor_warning: None,
         hook_runtime_failure: false,
         hook_hang_failure: false,
         delivery_uncertain: true,
+        extra: None,
     }
 }
 

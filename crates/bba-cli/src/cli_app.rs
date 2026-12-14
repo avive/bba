@@ -146,7 +146,10 @@ pub async fn run_from_env() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = if err.payment_required.is_some() || err.hooks_floor_warning.is_some() {
+            let line = if err.payment_required.is_some()
+                || err.hooks_floor_warning().is_some()
+                || err.settled_access_pass().is_some()
+            {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
                         "code": "INTERNAL_ERROR",
@@ -163,7 +166,27 @@ pub async fn run_from_env() -> ExitCode {
                             obj.insert("payment_required_decoded".into(), decoded);
                         }
                     }
-                    if let Some(ref warn) = err.hooks_floor_warning {
+                    if let Some(settled) = err.settled_access_pass() {
+                        obj.insert("payment_settled".into(), Value::Bool(true));
+                        obj.insert("channel_id".into(), Value::String(settled.channel_id.clone()));
+                        obj.insert("tx_hash".into(), Value::String(settled.tx_hash.clone()));
+                        if let Ok(pass_val) = serde_json::to_value(&settled.access_pass) {
+                            obj.insert("access_pass".into(), pass_val);
+                        }
+                        obj.insert(
+                            "retry_without_proof".into(),
+                            Value::String(settled.retry_without_proof.clone()),
+                        );
+                        if let Some(ref pr) = settled.payment_response {
+                            if let Ok(raw) = b64_decode(pr)
+                                && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                            {
+                                obj.insert("payment_response_decoded".into(), decoded);
+                            }
+                            obj.insert("payment_response".into(), Value::String(pr.clone()));
+                        }
+                    }
+                    if let Some(warn) = err.hooks_floor_warning() {
                         obj.insert(
                             "hooks_floor_warning".into(),
                             Value::String(warn.to_string()),
@@ -235,7 +258,7 @@ pub async fn run_with_args_and_floor_paths(
                     .no_owner_floor_warning_emitted
                     .swap(true, std::sync::atomic::Ordering::AcqRel)
             {
-                err.hooks_floor_warning = Some(Box::new(warning.clone()));
+                err.set_hooks_floor_warning(warning.clone());
             }
             Err(err)
         }
@@ -687,7 +710,7 @@ async fn run() -> Result<(), CliError> {
                     .no_owner_floor_warning_emitted
                     .swap(true, std::sync::atomic::Ordering::AcqRel)
             {
-                err.hooks_floor_warning = Some(Box::new(warning.clone()));
+                err.set_hooks_floor_warning(warning.clone());
             }
             Err(err)
         }

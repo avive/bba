@@ -1,12 +1,13 @@
 //! Stateful PQ-MLS External Commit, admin `Add` + automatic Living Doc epoch re-wrap, and
 //! admin `Remove` commit orchestration on [`crate::mls_sync::MlsSession`].
 
-use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext, percent_encode};
 use crate::hooks_state::PrePayLedgerReceipt;
 use crate::keystore::LocalKeystoreState;
 use crate::mls_state::{PendingCommitReplayPayload, PendingLocalMlsCommit};
 use crate::mls_sync::{
-    InlinePayOpts, MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_unix_ms,
+    InlinePayOpts, MAX_GROUP_INFO_RESPONSE_BYTES, MAX_MLS_CONFLICT_RETRIES, MlsSession,
+    fresh_v2_nonce, now_unix_ms,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -18,10 +19,10 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
-    ChannelAccessPassDto, CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto,
-    ErrorCode, ExternalCommitRequestDto, IdKind, MlsCommitRequestDto, MlsWelcomeUploadDto,
-    PayChannelAccessRequestDto, PrivateChannelDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
-    b64_encode, format_typed_id, parse_typed_id,
+    ChannelAccessPassDto, ChannelDirectoryCardDto, CipherSuiteId, ClaimKeyPackagesRequestDto,
+    ClaimKeyPackagesResponseDto, DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, IdKind,
+    MlsCommitRequestDto, MlsWelcomeUploadDto, PayChannelAccessRequestDto, PrivateChannelDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::HashSet;
 
@@ -53,13 +54,108 @@ fn reconciled_channel_dto(
     }
 }
 
+/// Format the retry-without-proof CLI guidance command for `hgy channel join` without echoing any
+/// raw invite token secret into stderr logs.
+pub(crate) fn channel_join_retry_without_proof_cmd(
+    channel_id: &str,
+    has_invite_token: bool,
+) -> String {
+    if has_invite_token {
+        format!("hgy channel join {channel_id} --invite-token <your-invite-token>")
+    } else {
+        format!("hgy channel join {channel_id}")
+    }
+}
+
+/// Read-only pre-payment join-eligibility check invoked by `hgy channel join --payment-proof`
+/// and `hgy social stream join --payment-proof` BEFORE calling `POST /v1/channels/{id}/access/pay`.
+///
+/// Refuses paying up front when the caller cannot join immediately after settlement:
+/// - `request_to_join` directory channels or `request_to_join` invite links where the caller has
+///   not yet been approved by an admin (directing them to wait for approval or use explicit
+///   `hgy channel pay`),
+/// - channels whose epoch-0 `GroupInfo` has not been uploaded yet (`404 group_info not found`),
+/// - `403 FORBIDDEN` states (bans, revoked devices, or `approval_required` `to_followers` streams),
+/// - transient auth/rate-limit refusals (`401`/`429`) before any funds move.
+///
+/// Allows immediate settlement on `200 OK` (already admitted / SysOp invite / approved applicant),
+/// `402 PAYMENT_REQUIRED` (co-admin invite, co-admin `direct_join` link, or lapsed subscription),
+/// and open paid directory channels (`404` on `GroupInfo` paired with `directory_join_mode ==
+/// invite_only` and no `request_to_join` admin list).
+pub(crate) async fn ensure_channel_join_eligible_before_pay(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    passphrase: &[u8],
+    channel_id: &str,
+    invite_token: Option<&str>,
+) -> Result<(), CliError> {
+    let mut extra_hdrs: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = invite_token {
+        extra_hdrs.push(("x-bba-invite-token", tok));
+    }
+    let gi_path = format!(
+        "/v1/channels/{}/mls/group-info",
+        percent_encode(channel_id)
+    );
+    match client
+        .authed_get_json_with_headers_and_cap::<serde_json::Value>(
+            &gi_path,
+            &extra_hdrs,
+            MAX_GROUP_INFO_RESPONSE_BYTES,
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
+    {
+        Ok(_) => Ok(()),
+        Err(e)
+            if e.parsed_from_api_error
+                && (e.server_http_status == Some(402)
+                    || e.body.code == ErrorCode::PaymentRequired) =>
+        {
+            Ok(())
+        }
+        Err(e)
+            if e.parsed_from_api_error
+                && (e.server_http_status == Some(404) || e.body.code == ErrorCode::NotFound) =>
+        {
+            if e.body.message.to_ascii_lowercase().contains("group_info") {
+                return Err(e);
+            }
+            let dir_path = format!(
+                "/v1/channels/{}/directory?mode=facts_only",
+                percent_encode(channel_id)
+            );
+            if let Ok(card) = client
+                .get_json_with_headers::<ChannelDirectoryCardDto>(&dir_path, None, &extra_hdrs)
+                .await
+                && (card.directory_join_mode == DirectoryJoinMode::RequestToJoin
+                    || !card.admin_agent_ids.is_empty())
+            {
+                return Err(CliError::local(
+                    ErrorCode::Forbidden,
+                    format!(
+                        "channel {channel_id} requires admin approval before joining (`request_to_join`); wait for admin approval before running `hgy channel join {channel_id} --payment-proof ...` (submit `hgy channel join-request {channel_id}` first if you have not applied yet, or prepay explicitly via `hgy channel pay {channel_id} --proof ...`)"
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Settle or renew a paid-channel access pass via `POST /v1/channels/{id}/access/pay` prior to
 /// fetching `GroupInfo` or submitting an MLS External Commit, preserving any `X-BBA-Invite-Token`
 /// header, quoted payment terms (`expected_pay_mode` / `expected_period_days`), and the local
-/// `[pre_pay]` spend-ledger reservation.
+/// `[pre_pay]` spend-ledger reservation. If recording the confirmed tx in the local spend ledger
+/// fails after `/access/pay` already succeeded, attaches the confirmed settlement receipt to the
+/// returned [`CliError`] so partial success is never hidden.
 #[allow(
     clippy::too_many_arguments,
-    reason = "settles paid-channel access pass with optional invite token, quoted terms, and pre_pay ledger receipt"
+    reason = "settles paid-channel access pass with optional invite token, quoted terms, retry guidance, and pre_pay ledger receipt"
 )]
 pub(crate) async fn settle_channel_access_pay(
     client: &BbaHttpClient,
@@ -71,6 +167,7 @@ pub(crate) async fn settle_channel_access_pay(
     invite_token: Option<&str>,
     pay: &InlinePayOpts,
     pre_pay_receipt: Option<PrePayLedgerReceipt>,
+    retry_without_proof: &str,
 ) -> Result<(ChannelAccessPassDto, Option<String>), CliError> {
     let mut guard = crate::hooks_state::PrePayDispatchGuard::new(pre_pay_receipt);
     let signed_at_ms = now_unix_ms();
@@ -136,7 +233,14 @@ pub(crate) async fn settle_channel_access_pay(
             &pass_val,
             &pay.payment_proof,
         );
-        receipt.record_confirmed_tx(&tx_hash)?;
+        if let Err(err) = receipt.record_confirmed_tx(&tx_hash) {
+            return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                channel_id,
+                pass_resp,
+                pr_hdr,
+                retry_without_proof,
+            )));
+        }
     }
     Ok((pass_resp, pr_hdr))
 }
@@ -176,8 +280,6 @@ impl MlsSession {
             }
         };
         let mut saw_conflict_after_dispatch = false;
-        let mut paid_via_access_endpoint = false;
-        let mut effective_pay_opts = pay_opts;
         let finalize_non_dispatch_err =
             |receipt: &mut Option<PrePayLedgerReceipt>, saw_conflict: bool| {
                 if let Some(r) = receipt.take() {
@@ -202,44 +304,6 @@ impl MlsSession {
                 .await
             {
                 Ok(v) => v,
-                Err(e)
-                    if !paid_via_access_endpoint
-                        && e.parsed_from_api_error
-                        && (e.server_http_status == Some(402)
-                            || e.body.code == ErrorCode::PaymentRequired
-                            || e.server_http_status == Some(404)
-                            || e.body.code == ErrorCode::NotFound)
-                        && let Some(pay) = effective_pay_opts =>
-                {
-                    // Co-admin invites/links and lapsed passes return `402 PAYMENT_REQUIRED` on
-                    // `GET /mls/group-info`, and directory-listed open paid channels return `404`
-                    // before an active `chp:` pass exists. Settle via `/access/pay` first while
-                    // preserving `invite_token` and quoted terms, then re-fetch `GroupInfo`.
-                    settle_channel_access_pay(
-                        client,
-                        ks,
-                        opts,
-                        passphrase,
-                        channel_id,
-                        chn_raw,
-                        invite_token,
-                        pay,
-                        pre_pay_receipt.take(),
-                    )
-                    .await?;
-                    paid_via_access_endpoint = true;
-                    effective_pay_opts = None;
-                    self.fetch_and_verify_group_info(
-                        client,
-                        ks,
-                        opts,
-                        passphrase,
-                        channel_id,
-                        None,
-                        invite_token,
-                    )
-                    .await?
-                }
                 Err(e) => {
                     finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
                     return Err(e);
@@ -286,7 +350,7 @@ impl MlsSession {
                     signed_at_ms: ts,
                     client_nonce: &nonce,
                 };
-                let outer_sign = if let Some(pay) = effective_pay_opts {
+                let outer_sign = if let Some(pay) = pay_opts {
                     canonical_mls_external_commit_with_pay_v2_bytes(
                         &ext_input,
                         &pay.payment_proof,
@@ -344,9 +408,9 @@ impl MlsSession {
                     new_group_info_b64: b64_encode(&staged.group_info_bytes),
                     new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
                     invite_token: invite_token.map(str::to_string),
-                    payment_proof: effective_pay_opts.map(|p| p.payment_proof.clone()),
-                    expected_pay_mode: effective_pay_opts.map(|p| p.expected_pay_mode),
-                    expected_period_days: effective_pay_opts.and_then(|p| p.expected_period_days),
+                    payment_proof: pay_opts.map(|p| p.payment_proof.clone()),
+                    expected_pay_mode: pay_opts.map(|p| p.expected_pay_mode),
+                    expected_period_days: pay_opts.and_then(|p| p.expected_period_days),
                     signed_at_ms: ts,
                     client_nonce_b64: b64_encode(&nonce),
                     signature_b64: b64_encode(&outer_sig),
@@ -365,7 +429,7 @@ impl MlsSession {
             if let Some(tok) = invite_token {
                 extra_hdrs.push(("x-bba-invite-token", tok));
             }
-            if let Some(pay) = effective_pay_opts {
+            if let Some(pay) = pay_opts {
                 extra_hdrs.push(("payment-signature", pay.payment_proof.as_str()));
             }
             let res: Result<(PrivateChannelDto, http::HeaderMap), CliError> = client
@@ -383,9 +447,7 @@ impl MlsSession {
                 .await;
             match res {
                 Ok((chan_dto, resp_headers)) => {
-                    if let (Some(receipt), Some(pay)) =
-                        (pre_pay_receipt.take(), effective_pay_opts)
-                    {
+                    if let (Some(receipt), Some(pay)) = (pre_pay_receipt.take(), pay_opts) {
                         let out_val =
                             serde_json::to_value(&chan_dto).unwrap_or_else(|_| serde_json::json!({}));
                         let pr_hdr = resp_headers
@@ -415,7 +477,7 @@ impl MlsSession {
                     if err.body.code == ErrorCode::Conflict
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
-                    if effective_pay_opts.is_some() {
+                    if pay_opts.is_some() {
                         saw_conflict_after_dispatch = true;
                     }
                     drop(staged);

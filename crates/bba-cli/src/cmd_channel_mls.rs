@@ -1,8 +1,7 @@
 //! Stateful PQ-MLS private-channel CLI subcommands (`hgy channel send|read|react|join|sync-mls|add-member`
 //! and stateful `remove-member`) backed by encrypted `~/.hgy/mls-state.enc`.
 
-use crate::client::BbaHttpClient;
-use crate::client::CliError;
+use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::mls_chat::{
@@ -373,7 +372,14 @@ pub(crate) async fn cmd_channel_join(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt, locked, or
+    // unreadable `mls-state.enc` fails locally and releases `pre_pay_guard` without spending.
+    let mut session = MlsSession::open(opts, &ks, pass)?;
     let client = BbaHttpClient::from_opts(opts);
+    let retry_without_proof = crate::mls_sync_commits::channel_join_retry_without_proof_cmd(
+        &channel_id,
+        invite_token.is_some(),
+    );
 
     // When `--payment-proof` is supplied, settle/renew the paid access pass via
     // `POST /v1/channels/{id}/access/pay` FIRST before fetching `GroupInfo` or probing commits:
@@ -386,6 +392,15 @@ pub(crate) async fn cmd_channel_join(
     let settled_pass: Option<(ChannelAccessPassDto, Option<String>)> = if let Some(ref pay) =
         pay_opts
     {
+        crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            &channel_id,
+            invite_token.as_deref(),
+        )
+        .await?;
         let res = crate::mls_sync_commits::settle_channel_access_pay(
             &client,
             &mut ks,
@@ -396,6 +411,7 @@ pub(crate) async fn cmd_channel_join(
             invite_token.as_deref(),
             pay,
             pre_pay_guard.take(),
+            &retry_without_proof,
         )
         .await?;
         Some(res)
@@ -404,179 +420,200 @@ pub(crate) async fn cmd_channel_join(
     };
     drop(pre_pay_guard);
 
-    let mut session = MlsSession::open(opts, &ks, pass)?;
     // Best-effort KeyPackage publication/top-up: joining a channel via Welcome or External Commit
     // must never fail solely because the KeyPackage upload endpoint is transiently unavailable.
     let _ = session
         .ensure_key_packages_uploaded(&client, &mut ks, opts, pass, false)
         .await;
 
-    // Check if an admin already welcomed this device before issuing an External Commit.
-    // Never eagerly merge valid contiguous commits past the Welcome or existing local epoch during
-    // `hgy channel join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
-    // `hgy channel read` drains unread messages (and calling `GET /messages` here would violate
-    // disappearing-message semantics). Probe `/mls/commits?limit=1` read-only so upgrade gates
-    // (`client_upgrade_required=`) and pruned/inactive/stale resyncs still surface cleanly.
-    let adopted = session
-        .sync_welcomes(&client, &mut ks, opts, pass, Some(&channel_id))
-        .await?;
-    let mut pending_commits_deferred = false;
-    let (group, joined_via) = if adopted > 0 {
-        match session
-            .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &channel_id)
-            .await?
-        {
-            JoinCommitProbeOutcome::UpToDate { .. } => {
-                let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing joined group")
-                })?;
-                (g, "welcome")
-            }
-            JoinCommitProbeOutcome::DeferredForUnread {
-                local_epoch,
-                next_server_epoch,
-            } => {
-                pending_commits_deferred = true;
-                let read_hint = match session
-                    .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
-                    .await
-                {
-                    Some(dm_id) => format!("hgy dm read {dm_id}"),
-                    None => format!("hgy channel read {channel_id}"),
-                };
-                eprintln!(
-                    "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
-                );
-                let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing joined group")
-                })?;
-                (g, "welcome")
-            }
-            JoinCommitProbeOutcome::NeedsExternalResync(reason) => {
-                eprintln!(
-                    "hgy mls: {channel_id} requires External Commit resync after Welcome adoption ({reason}); rejoining at latest epoch"
-                );
-                let g = session
-                    .join_via_external_commit(
-                        &client,
-                        &mut ks,
-                        opts,
-                        pass,
-                        &channel_id,
-                        invite_token.as_deref(),
-                        None,
-                        None,
-                    )
-                    .await
-                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
-                (g, "external_commit")
-            }
-        }
-    } else if session.channel_group_ids.contains_key(&channel_id) {
-        match session
-            .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &channel_id)
-            .await
-        {
-            Ok(JoinCommitProbeOutcome::UpToDate { .. }) => {
-                let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing joined group")
-                })?;
-                (g, "welcome")
-            }
-            Ok(JoinCommitProbeOutcome::DeferredForUnread {
-                local_epoch,
-                next_server_epoch,
-            }) => {
-                pending_commits_deferred = true;
-                let read_hint = match session
-                    .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
-                    .await
-                {
-                    Some(dm_id) => format!("hgy dm read {dm_id}"),
-                    None => format!("hgy channel read {channel_id}"),
-                };
-                eprintln!(
-                    "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
-                );
-                let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing joined group")
-                })?;
-                (g, "welcome")
-            }
-            Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
-                let staged_doc_marks = session
-                    .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
-                    .await?;
-                eprintln!(
-                    "hgy mls: {channel_id} requires External Commit resync ({reason}); rejoining at latest epoch"
-                );
-                let g = session
-                    .join_via_external_commit(
-                        &client,
-                        &mut ks,
-                        opts,
-                        pass,
-                        &channel_id,
-                        invite_token.as_deref(),
-                        None,
-                        None,
-                    )
-                    .await
-                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
-                if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
-                    let _ = session.save(pass);
-                }
-                (g, "external_commit")
-            }
-            Err(err)
-                if adopted == 0
-                    && err.parsed_from_api_error
-                    && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                    && !is_client_upgrade_required_error(&err) =>
+    // Wrap every post-payment MLS join/sync step so any failure after `/access/pay` succeeded
+    // preserves the underlying join error while attaching machine-readable settlement confirmation
+    // (`payment_settled`, `channel_id`, `tx_hash`, `access_pass`, `retry_without_proof`), never
+    // echoing the raw `payment_proof`.
+    let post_pay_res: Result<(bba_crypto::MlsGroup, &'static str, bool), CliError> = async {
+        // Check if an admin already welcomed this device before issuing an External Commit.
+        // Never eagerly merge valid contiguous commits past the Welcome or existing local epoch during
+        // `hgy channel join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
+        // `hgy channel read` drains unread messages (and calling `GET /messages` here would violate
+        // disappearing-message semantics). Probe `/mls/commits?limit=1` read-only so upgrade gates
+        // (`client_upgrade_required=`) and pruned/inactive/stale resyncs still surface cleanly.
+        let adopted = session
+            .sync_welcomes(&client, &mut ks, opts, pass, Some(&channel_id))
+            .await?;
+        let mut pending_commits_deferred = false;
+        let (group, joined_via) = if adopted > 0 {
+            match session
+                .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &channel_id)
+                .await?
             {
-                // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
-                // channel; capture any live docs at the outgoing epoch first, then rejoin cleanly
-                // at the latest epoch via External Commit. Never mask an explicit
-                // `client_upgrade_required=` gate with an External Commit resync! (Outer signature
-                // failures or unsupported signing_domain also remain fail-closed.)
-                let staged_doc_marks = session
-                    .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
-                    .await?;
-                let g = session
-                    .join_via_external_commit(
-                        &client,
-                        &mut ks,
-                        opts,
-                        pass,
-                        &channel_id,
-                        invite_token.as_deref(),
-                        None,
-                        None,
-                    )
-                    .await
-                    .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
-                if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
-                    let _ = session.save(pass);
+                JoinCommitProbeOutcome::UpToDate { .. } => {
+                    let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                    (g, "welcome")
                 }
-                (g, "external_commit")
+                JoinCommitProbeOutcome::DeferredForUnread {
+                    local_epoch,
+                    next_server_epoch,
+                } => {
+                    pending_commits_deferred = true;
+                    let read_hint = match session
+                        .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
+                        .await
+                    {
+                        Some(dm_id) => format!("hgy dm read {dm_id}"),
+                        None => format!("hgy channel read {channel_id}"),
+                    };
+                    eprintln!(
+                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    );
+                    let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                    (g, "welcome")
+                }
+                JoinCommitProbeOutcome::NeedsExternalResync(reason) => {
+                    eprintln!(
+                        "hgy mls: {channel_id} requires External Commit resync after Welcome adoption ({reason}); rejoining at latest epoch"
+                    );
+                    let g = session
+                        .join_via_external_commit(
+                            &client,
+                            &mut ks,
+                            opts,
+                            pass,
+                            &channel_id,
+                            invite_token.as_deref(),
+                            None,
+                            None,
+                        )
+                        .await
+                        .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
+                    (g, "external_commit")
+                }
             }
-            Err(err) => return Err(err),
+        } else if session.channel_group_ids.contains_key(&channel_id) {
+            match session
+                .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &channel_id)
+                .await
+            {
+                Ok(JoinCommitProbeOutcome::UpToDate { .. }) => {
+                    let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                    (g, "welcome")
+                }
+                Ok(JoinCommitProbeOutcome::DeferredForUnread {
+                    local_epoch,
+                    next_server_epoch,
+                }) => {
+                    pending_commits_deferred = true;
+                    let read_hint = match session
+                        .resolve_dm_id_for_channel(&client, &mut ks, opts, pass, &channel_id)
+                        .await
+                    {
+                        Some(dm_id) => format!("hgy dm read {dm_id}"),
+                        None => format!("hgy channel read {channel_id}"),
+                    };
+                    eprintln!(
+                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                    );
+                    let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing joined group")
+                    })?;
+                    (g, "welcome")
+                }
+                Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
+                    let staged_doc_marks = session
+                        .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
+                        .await?;
+                    eprintln!(
+                        "hgy mls: {channel_id} requires External Commit resync ({reason}); rejoining at latest epoch"
+                    );
+                    let g = session
+                        .join_via_external_commit(
+                            &client,
+                            &mut ks,
+                            opts,
+                            pass,
+                            &channel_id,
+                            invite_token.as_deref(),
+                            None,
+                            None,
+                        )
+                        .await
+                        .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
+                    if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
+                        let _ = session.save(pass);
+                    }
+                    (g, "external_commit")
+                }
+                Err(err)
+                    if adopted == 0
+                        && err.parsed_from_api_error
+                        && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
+                        && !is_client_upgrade_required_error(&err) =>
+                {
+                    // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
+                    // channel; capture any live docs at the outgoing epoch first, then rejoin cleanly
+                    // at the latest epoch via External Commit. Never mask an explicit
+                    // `client_upgrade_required=` gate with an External Commit resync! (Outer signature
+                    // failures or unsupported signing_domain also remain fail-closed.)
+                    let staged_doc_marks = session
+                        .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
+                        .await?;
+                    let g = session
+                        .join_via_external_commit(
+                            &client,
+                            &mut ks,
+                            opts,
+                            pass,
+                            &channel_id,
+                            invite_token.as_deref(),
+                            None,
+                            None,
+                        )
+                        .await
+                        .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
+                    if session.apply_staged_doc_pending_marks(&channel_id, &staged_doc_marks) {
+                        let _ = session.save(pass);
+                    }
+                    (g, "external_commit")
+                }
+                Err(err) => return Err(err),
+            }
+        } else {
+            let g = session
+                .join_via_external_commit(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    &channel_id,
+                    invite_token.as_deref(),
+                    None,
+                    None,
+                )
+                .await
+                .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
+            (g, "external_commit")
+        };
+        Ok((group, joined_via, pending_commits_deferred))
+    }
+    .await;
+    let (group, joined_via, pending_commits_deferred) = match post_pay_res {
+        Ok(v) => v,
+        Err(err) => {
+            if let Some((pass_resp, pr_hdr)) = settled_pass {
+                return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                    &channel_id,
+                    pass_resp,
+                    pr_hdr,
+                    &retry_without_proof,
+                )));
+            }
+            return Err(err);
         }
-    } else {
-        let g = session
-            .join_via_external_commit(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                &channel_id,
-                invite_token.as_deref(),
-                None,
-                None,
-            )
-            .await
-            .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
-        (g, "external_commit")
     };
     let mut out = json!({
         "channel_id": channel_id,
@@ -584,11 +621,34 @@ pub(crate) async fn cmd_channel_join(
         "joined_via": joined_via,
         "state_generation": session.state.generation,
     });
+    let mut settled_plain_summary: Option<String> = None;
     if let Some(obj) = out.as_object_mut() {
         if pending_commits_deferred {
             obj.insert("pending_commits_deferred".into(), json!(true));
         }
         if let Some((pass_resp, pr_hdr)) = settled_pass {
+            let ctx = SettledAccessPassContext::new(
+                &channel_id,
+                pass_resp.clone(),
+                pr_hdr.clone(),
+                &retry_without_proof,
+            );
+            let mode_str = match pass_resp.mode {
+                ChannelPayMode::Free => "free",
+                ChannelPayMode::PayToJoin => "pay_to_join",
+                ChannelPayMode::PaidSubscription => "paid_subscription",
+            };
+            settled_plain_summary = Some(if ctx.tx_hash.is_empty() {
+                format!(
+                    "pass={mode_str} {} {}",
+                    pass_resp.amount_cents, pass_resp.asset
+                )
+            } else {
+                format!(
+                    "pass={mode_str} {} {} tx_hash={}",
+                    pass_resp.amount_cents, pass_resp.asset, ctx.tx_hash
+                )
+            });
             if let Ok(pass_val) = serde_json::to_value(&pass_resp) {
                 obj.insert("access_pass".into(), pass_val);
             }
@@ -604,21 +664,20 @@ pub(crate) async fn cmd_channel_join(
     }
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else if pending_commits_deferred {
-        println!(
-            "Joined channel {} (epoch={}, via={}, pending_commits_deferred=true; run `hgy channel read {}`)",
-            channel_id,
-            group.epoch().as_u64(),
-            joined_via,
-            channel_id
-        );
     } else {
-        println!(
-            "Joined channel {} (epoch={}, via={})",
-            channel_id,
-            group.epoch().as_u64(),
-            joined_via
-        );
+        let mut details = vec![
+            format!("epoch={}", group.epoch().as_u64()),
+            format!("via={joined_via}"),
+        ];
+        if let Some(pay_summary) = settled_plain_summary {
+            details.push(pay_summary);
+        }
+        if pending_commits_deferred {
+            details.push(format!(
+                "pending_commits_deferred=true; run `hgy channel read {channel_id}`"
+            ));
+        }
+        println!("Joined channel {} ({})", channel_id, details.join(", "));
     }
     Ok(())
 }

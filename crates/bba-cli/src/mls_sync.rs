@@ -38,7 +38,7 @@ use std::path::PathBuf;
 
 /// Maximum response body accepted for `GET /v1/channels/{id}/mls/group-info` (accommodating
 /// up to 2,000-leaf CNSA 2.0 Level-5 out-of-band ratchet trees).
-const MAX_GROUP_INFO_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_GROUP_INFO_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum pages scanned from `GET /v1/channels/{id}/mls/member-keys?limit=200`
 /// (`32` pages comfortably covers the 2,000-leaf channel cap plus recently revoked devices and
 /// any intermediate empty gap pages returned while scanning sparse revoked ranges).

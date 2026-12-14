@@ -44,6 +44,67 @@ fn scaled_transfer_timeout(base: Duration, expected_bytes: usize) -> Duration {
         .min(MAX_LARGE_TRANSFER_TIMEOUT)
 }
 
+/// Machine-readable settlement receipt attached to a [`CliError`] when
+/// `POST /v1/channels/{id}/access/pay` succeeded (granting or renewing a paid pass) and a
+/// subsequent MLS join/sync or local persistence step failed. Never carries raw `payment_proof`.
+#[derive(Debug, Clone)]
+pub struct SettledAccessPassContext {
+    pub channel_id: String,
+    pub access_pass: bba_proto::ChannelAccessPassDto,
+    pub tx_hash: String,
+    pub payment_response: Option<String>,
+    pub retry_without_proof: String,
+}
+
+impl SettledAccessPassContext {
+    /// Build a settlement confirmation context strictly from the server-returned access pass and
+    /// optional `PAYMENT-RESPONSE` header (never reading or copying `payment_proof`).
+    pub fn new(
+        channel_id: impl Into<String>,
+        access_pass: bba_proto::ChannelAccessPassDto,
+        payment_response: Option<String>,
+        retry_without_proof: impl Into<String>,
+    ) -> Self {
+        let tx_hash = if !access_pass.tx_hash.trim().is_empty() {
+            access_pass.tx_hash.trim().to_string()
+        } else {
+            payment_response
+                .as_deref()
+                .and_then(|pr| b64_decode(pr).ok())
+                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+                .and_then(|v| {
+                    v.get("transaction")
+                        .or_else(|| v.get("txHash"))
+                        .or_else(|| v.get("tx_hash"))
+                        .and_then(|s| s.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            channel_id: channel_id.into(),
+            access_pass,
+            tx_hash,
+            payment_response,
+            retry_without_proof: retry_without_proof.into(),
+        }
+    }
+}
+
+/// Rare auxiliary CLI error context boxed together on [`CliError`] to keep `size_of::<CliError>()`
+/// below clippy's `result_large_err` threshold.
+#[derive(Debug, Clone, Default)]
+pub struct CliErrorExtra {
+    /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
+    /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
+    pub hooks_floor_warning: Option<String>,
+    /// Machine-readable settlement receipt preserved when `POST /v1/channels/{id}/access/pay`
+    /// succeeded before a subsequent MLS join/sync step failed.
+    pub settled_access_pass: Option<SettledAccessPassContext>,
+}
+
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
 /// every failure emits machine-parseable JSON on `stderr` and a deterministic exit code.
 #[derive(Debug, Clone)]
@@ -57,9 +118,6 @@ pub struct CliError {
     /// `true` strictly when the HTTP error body parsed as a structured BBA [`ApiErrorBody`] JSON
     /// payload (`false` for local errors or non-JSON proxy/CDN/firewall HTML error pages).
     pub parsed_from_api_error: bool,
-    /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
-    /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
-    pub hooks_floor_warning: Option<Box<String>>,
     /// `true` when this error came from a `[pre_send]` or `[post_decrypt]` hook runtime failure
     /// (spawn/I/O error, timeout, signal termination, or malformed/truncated/non-UTF-8 stdout)
     /// rather than an explicit policy verdict.
@@ -72,6 +130,9 @@ pub struct CliError {
     /// unreadable/undecodable response) such that server-side commit state is uncertain.
     /// `false` for local validation, pre-connect failures (`is_connect()`), and definite `4xx`.
     pub delivery_uncertain: bool,
+    /// Optional boxed auxiliary metadata (owner hooks floor warning and/or settled access-pass
+    /// confirmation after a partial-success paid channel/stream join).
+    pub extra: Option<Box<CliErrorExtra>>,
 }
 
 impl CliError {
@@ -81,10 +142,10 @@ impl CliError {
             payment_required: None,
             server_http_status: None,
             parsed_from_api_error: false,
-            hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
+            extra: None,
         }
     }
 
@@ -99,6 +160,42 @@ impl CliError {
         self
     }
 
+    pub fn set_hooks_floor_warning(&mut self, warning: String) {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .hooks_floor_warning = Some(warning);
+    }
+
+    pub fn hooks_floor_warning(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.hooks_floor_warning.as_deref())
+    }
+
+    pub fn settled_access_pass(&self) -> Option<&SettledAccessPassContext> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.settled_access_pass.as_ref())
+    }
+
+    /// Attach a confirmed `/access/pay` settlement receipt to a subsequent join/sync error,
+    /// preserving the underlying join error code/message/status while surfacing machine-readable
+    /// payment confirmation and retry-without-proof guidance (never including `payment_proof`).
+    pub fn with_settled_access_pass(mut self, ctx: SettledAccessPassContext) -> Self {
+        let pay_note = format!(
+            "payment_settled=true; channel_id={}; tx_hash={}; retry without --payment-proof: `{}`",
+            ctx.channel_id, ctx.tx_hash, ctx.retry_without_proof
+        );
+        self.body.hint = Some(match self.body.hint.take() {
+            Some(existing) if !existing.trim().is_empty() => format!("{existing}; {pay_note}"),
+            _ => pay_note,
+        });
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .settled_access_pass = Some(ctx);
+        self
+    }
+
     pub fn from_api_with_payment_required(
         mut body: ApiErrorBody,
         payment_required: Option<String>,
@@ -110,10 +207,10 @@ impl CliError {
             payment_required: payment_required.map(Box::new),
             server_http_status: None,
             parsed_from_api_error: true,
-            hooks_floor_warning: None,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
+            extra: None,
         }
     }
 
