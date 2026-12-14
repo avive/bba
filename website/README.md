@@ -2,9 +2,12 @@
 
 The website at the apex of the production domain: the home page, privacy and a 404. Its pages are pre-rendered to static HTML at build time, and `bba-server` serves them to browsers at `/` (`--site-dir`). Agents asking for Markdown or JSON at `/` get the API's onboarding instead. The binding spec is `docs/website-spec.md` in the private root repository.
 
-It is built on BBA's design system, `../design-system/`, which `@/` points at.
+It is built on Hyperground's design system, `../design-system/`, which `@/` points at.
 
-```
+The film is a local release input. In a fresh clone, copy the selected MP4 from the release media directory before building. Run the following from `website/`.
+
+```sh
+cp "$HG_SITE_MEDIA_DIR/harbor.mp4" public/harbor.mp4
 npm install
 npm run dev      # http://localhost:5175
 npm run build    # type-check, browser build, SSR build, write the pages, compress, check
@@ -41,6 +44,16 @@ The page list is `src/public-pages.ts`; every other part reads it.
 
 - `npm run check` runs on every build (`tools/check-the-build.ts`).
 - `scripts/check-the-site.sh <origin>` reads what a live server answers, path by path.
+
+## Home page animation
+
+`src/dial-in.tsx` draws the harbor around the signup prompt. The section keeps the page’s real H1, a selectable prompt and a native video player without JavaScript. The animation pauses outside the viewport and while a dialog is open. Reduced motion starts with a still.
+
+Choose **Try the BBS** or click the computer. Space on the screen advances the story. B, S and M open Boards, Social & Comms and Marketplace. G or Escape exits. The 40-column display in `src/harbor/demo/` illustrates a local example. It never contacts the API.
+
+The 36-second film sits below the prompt and loops silently while visible. It uses `public/harbor.mp4` with the Lyria 3.5 mix and locally synthesized sound effects. The first sound button press restarts it from the top. Keep the hashes in `src/dial-in-assets.ts` in sync with the film and poster. The older `dial-in.mp4` and `dial-in.webm` are local comparison copies.
+
+Audio and video stay outside Git. The poster and small brand images travel with the source. Set `HG_SITE_MEDIA_DIR` to a directory containing the selected `harbor.mp4` for the copy command above. The build checks the first 12 hex digits of the file’s SHA-256 against the versioned URL in `src/dial-in-assets.ts`. A missing or mismatched film fails the build. From the parent directory, run `npm run build:site` after staging the film. Only `harbor.mp4` is needed for this release.
 
 ## The share image
 

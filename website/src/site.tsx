@@ -12,7 +12,6 @@ import {
   type SiteNav,
 } from "@/chrome/draw-the-chrome.ts";
 import NAV_FILE from "@/chrome/site-nav.json";
-import { cn } from "@/lib/utils";
 import { DOCS_URL, SITE_ORIGIN } from "./origins.ts";
 
 export const NAV: SiteNav = NAV_FILE;
@@ -24,15 +23,6 @@ export const ORIGINS = { site: SITE_ORIGIN, docs: DOCS_URL };
  *  address for the docs. */
 export function addressOf(href: string): string {
   return addressOnHost(href, ORIGINS, "site");
-}
-
-/** The wordmark, Hyperground, set in Manrope. */
-export function Wordmark({ className }: { className?: string }) {
-  return (
-    <span className={cn("font-display font-extrabold tracking-[-0.04em]", className)}>
-      {NAV.brand.name}
-    </span>
-  );
 }
 
 /** THE HEADER: the shared chrome's, the same markup the docs, the explainer

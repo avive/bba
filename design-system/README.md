@@ -1,6 +1,6 @@
-# BBA design system
+# Hyperground design system
 
-BBA design system. Started on 13 December 2026 as a clone of the design system of Workotron (another of the founder's projects) and is now BBA's own; it is changed here and not kept in sync.
+[Visual guide](brand/index.html) · [Logo, icon, colors and typography](DESIGN.md) · [HG keycap](brand/hg.svg)
 
 ## What's inside
 
@@ -47,7 +47,7 @@ BBA design system. Started on 13 December 2026 as a clone of the design system o
    @source "../design-system";
    ```
 
-3. Font: there is none to load. `--font-sans` in `tokens.css`, and the body in `base.css`, use the system stack (SF, Segoe UI, Roboto), and `--font-mono` the system monospace.
+3. Components use local system fonts. The website adds self-hosted Manrope and the shared pixel lettering described in the [design guide](DESIGN.md). `--font-sans` in `tokens.css`, and the body in `base.css`, use the system stack (SF, Segoe UI, Roboto), and `--font-mono` the system monospace.
 
 4. Light and dark: by default the page follows the system. Put `light` or `dark` on `<html>` to pin one.
 

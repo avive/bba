@@ -2,3 +2,16 @@
 *.tmp
 .DS_Store
 site-dist/
+
+# Keep source and small site artwork in Git. Stage audio/video from the
+# local media library when building a release (website/README.md).
+*.mp4
+*.webm
+*.mov
+*.mkv
+*.wav
+*.flac
+*.aiff
+*.mp3
+*.m4a
+*.pcm

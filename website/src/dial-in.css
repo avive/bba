@@ -1,68 +1,567 @@
-/* The monitor and its controls stay dark in both themes. */
+/* The harbor is an illustration with its own night palette in either theme. */
 @layer components {
-  .dial-in {
-    width: 100%;
-    min-width: 0;
-    overflow: hidden;
+  .port {
+    position: relative;
+    isolation: isolate;
     color-scheme: dark;
-    color: #f4f4f6;
-    background: #101116;
-    border-radius: calc(var(--radius-card) + 6px);
-    border: 1px solid #282a32;
-    box-shadow: 0 18px 50px -22px rgb(0 0 0 / 50%), inset 0 1px rgb(255 255 255 / 10%);
+    color: #fff7db;
+    background: #060c23;
+    display: grid;
+    justify-items: center;
+    min-height: clamp(38rem, calc(100svh - var(--hg-header-height)), 72rem);
+    padding: clamp(1.25rem, 3.6svh, 3.75rem) 1rem clamp(1.15rem, 3svh, 3rem);
+    overflow: hidden;
   }
-
-  .dial-in video {
+  .port-signal {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+  }
+  .port-signal.over-monitor {
+    cursor: pointer;
+  }
+  .port-copy {
+    position: relative;
+    align-self: center;
+    pointer-events: none;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    min-width: 0;
+    text-align: center;
+  }
+  .port-type {
+    width: min(57vw, 50rem, 79svh);
+    color: #fff9e5;
+    filter: drop-shadow(0 0.045em #395571);
+    font-size: clamp(3rem, 6vw, 6rem);
+  }
+  .port-type svg {
+    width: 100%;
+    height: auto;
+  }
+  @keyframes port-blink {
+    50% {
+      visibility: hidden;
+    }
+  }
+  .port[data-moving="true"] .port-cursor {
+    animation: port-blink 1.06s steps(1) infinite;
+  }
+  .port-intro {
+    font-size: clamp(1.05rem, 1.42vw, 1.34rem);
+    line-height: 1.45;
+    letter-spacing: -0.012em;
+    color: #e0f1fc;
+    width: min(100%, 34em);
+    margin-top: clamp(0.75rem, 1.7svh, 1.35rem);
+    text-wrap: balance;
+    text-shadow: 0 1px 3px #081535;
+  }
+  .port-start {
+    width: min(100%, 39rem);
+    margin-top: clamp(0.85rem, 2svh, 1.8rem);
+    text-align: left;
+    font: 500 1rem/1.4 var(--font-mono);
+  }
+  .port-label {
+    color: #a1fbd6;
+    font-size: 0.89rem;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    margin: 0 0 0.45rem;
+  }
+  .port-prompt {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    border: 1px solid #588898;
+    border-radius: 6px;
+    background: #030d1e;
+    box-shadow:
+      0 4px #061028,
+      inset 0 0 0 3px #112537;
+    padding: 0.5rem 0.55rem 0.5rem 1rem;
+  }
+  .port-prompt code {
+    min-width: 0;
+    user-select: all;
+    -webkit-user-select: all;
+    color: #f0fff7;
+    overflow-wrap: anywhere;
+    font-size: clamp(0.87rem, 1.13vw, 0.965rem);
+    letter-spacing: -0.025em;
+  }
+  .port-prompt > span {
+    user-select: none;
+    color: #77efc2;
+    font-weight: bold;
+  }
+  .port-copy > * {
+    pointer-events: auto;
+  }
+  .port-copy .port-type {
+    pointer-events: none;
+  }
+  .port button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    min-height: 44px;
+    min-width: 44px;
+    gap: 0.5rem;
+    font-family: var(--font-sans);
+    font-weight: 650;
+  }
+  .port button svg {
+    width: 1.03rem;
+    height: 1.03rem;
+  }
+  .port-prompt button {
+    font-size: 0.96rem;
+    margin-left: auto;
+    background: #ffb355;
+    color: #12152b;
+    border-radius: 3px;
+    box-shadow: inset 0 -3px #dd7430;
+    padding: 0 0.95rem;
+  }
+  .port-prompt button:hover {
+    background: #ffce78;
+  }
+  .port-prompt button:active {
+    box-shadow: inset 0 2px #dd7430;
+  }
+  .port :focus-visible {
+    outline: 3px solid #9bffe1;
+    outline-offset: 3px;
+  }
+  .port-motion {
+    position: absolute;
+    top: 0.65rem;
+    right: 0.8rem;
+    color: #e9f2fa;
+    background: #071632b8;
+    border-radius: 50%;
+  }
+  .port-motion:hover {
+    background: #1f3853;
+  }
+  .port-film {
+    width: clamp(20rem, min(47vw, 74svh - 12.8rem), 36rem);
+    margin-top: clamp(1.1rem, 2.45svh, 2rem);
+    color: #fff9e5;
+    background: #081625;
+    border: 1px solid #78a6b3;
+    box-shadow:
+      0 6px #030f22,
+      0 9px 25px #02081985;
+    border-radius: 8px;
+    overflow: hidden;
+    padding: 5px 5px 0;
+    text-align: left;
+  }
+  .port-screen {
+    position: relative;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #060605;
+  }
+  .port-screen video {
     display: block;
     width: 100%;
     height: auto;
-    aspect-ratio: 4 / 3;
-    background: #030410;
+    aspect-ratio: 4/3;
   }
-
-  .dial-in figcaption,
-  .dial-in-controls,
-  .dial-in button {
+  .port-film .port-screen-toggle {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    justify-content: flex-end;
+    align-items: flex-start;
+    padding: 0.75rem;
+  }
+  .port-film .port-screen-toggle svg {
+    width: 2.6rem;
+    height: 2.6rem;
+    padding: 0.65rem;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.82);
+    box-shadow: 0 0 0 2px #fff9e5;
+  }
+  .port-film figcaption {
     display: flex;
     align-items: center;
+    min-height: 44px;
+    gap: 0;
+    font-size: 0.93rem;
   }
-
-  .dial-in figcaption {
-    min-height: 3.25rem;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    padding: 0 0.5rem 0 1.15rem;
-    border-top: 1px solid #262934;
-    font-size: 0.875rem;
-    font-weight: 600;
+  .port-film figcaption:has(> span:only-child) {
+    display: none;
   }
-
-  .dial-in-motto {
-    color: #79f6ce;
-    font-family: var(--font-mono);
-    letter-spacing: 0.02em;
+  .port-film figcaption button {
+    flex: none;
+    min-width: 40px;
   }
-
-  .dial-in button {
-    gap: 0.5rem;
+  .port-film figcaption button:hover {
+    color: #ffbd67;
+  }
+  .port-film figcaption :focus-visible {
+    outline-offset: -3px;
+  }
+  .port-film input {
+    accent-color: #ffb556;
+    min-width: 0;
+    width: 100%;
     cursor: pointer;
-    justify-content: center;
-    border-radius: 0.5rem;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-    padding: 0.5rem;
+    height: 36px;
+    margin-inline: 0.3rem 0.65rem;
+  }
+  .port-length {
+    font: 0.8rem var(--font-mono);
+    color: #b6cdc9;
+  }
+  .port-film .port-enter {
+    color: #a1fbd6;
+    gap: 0.4rem;
+    padding-inline: 0.65rem;
+    border-left: 1px solid #395468;
+    white-space: nowrap;
+  }
+  .port-terminal::backdrop {
+    background: rgb(2 6 16 / 0.91);
+  }
+  html:has(.port dialog[open]) {
+    overflow: hidden;
+  }
+}
+@media (max-width: 64rem) {
+  .port {
+    padding-top: clamp(2rem, 4.1svh, 4rem);
+    min-height: clamp(41rem, calc(100svh - var(--hg-header-height)), 63rem);
+  }
+  .port-type {
+    width: min(67vw, 42rem, 77svh);
+  }
+  .port-intro {
+    font-size: 1.1rem;
+    width: min(100%, 31em);
+  }
+  .port-start {
+    width: min(100%, 37rem);
+  }
+}
+@media (max-width: 45rem) {
+  .port {
+    padding-top: clamp(4.65rem, 9.1svh, 6.5rem);
+    padding-bottom: clamp(9rem, 47vw, 18rem);
+    min-height: calc(100svh - var(--hg-header-height));
+  }
+  .port-type {
+    width: 100%;
+    max-width: 32rem;
+    font-size: 2.5rem;
+  }
+  .port-intro {
+    font-size: 0.97rem;
+    max-width: 27em;
+    margin-top: 0.75rem;
   }
 
-  .dial-in button:hover { background: #292d36; }
-  .dial-in button:focus-visible { outline: 2px solid #79f6ce; }
-  .dial-in button svg { width: 1.1rem; height: 1.1rem; }
+  .port-motion {
+    right: 0.35rem;
+    top: 0.3rem;
+  }
+  .port-prompt {
+    gap: 0.5rem;
+    padding: 0.45rem 0.5rem 0.45rem 0.75rem;
+  }
+  .port-prompt button {
+    font-size: 0.88rem;
+    padding: 0 0.58rem;
+    gap: 0.3rem;
+  }
+  .port-prompt code {
+    font-size: 0.87rem;
+    text-wrap: balance;
+  }
+  .port-label {
+    font-size: 0.78rem;
+  }
+  .port-start {
+    max-width: 27rem;
+  }
+}
+@media (max-width: 31rem) {
+  .port-prompt > span {
+    display: none;
+  }
+  .port-prompt button {
+    flex-direction: column;
+    gap: 0;
+    font-size: 0.75rem;
+  }
+  .port-prompt code {
+    font-size: clamp(0.78rem, 3.5vw, 0.88rem);
+  }
+}
+@media (max-width: 64rem) {
+  .port-film {
+    width: min(45vw, 71svh - 12.5rem);
+    min-width: 20rem;
+  }
+}
+@media (max-width: 45rem) {
+  .port-film {
+    margin-top: 1rem;
+    width: min(100%, 36svh, 25rem);
+    min-width: min(100%, 18rem);
+  }
+  .port-film figcaption button {
+    min-width: 36px;
+  }
+  .port-film .port-enter {
+    padding-inline: 0.42rem;
+    font-size: 0.8rem;
+  }
+  .port-film .port-length {
+    display: none;
+  }
+}
+@media (max-width: 23rem) {
+  .port-film .port-enter svg {
+    display: none;
+  }
+}
+@media (min-width: 45.01rem) and (max-height: 48rem) {
+  .port {
+    padding-top: 1.1rem;
+    padding-bottom: 1.1rem;
+  }
+  .port-intro {
+    font-size: 1.04rem;
+    margin-top: 0.65rem;
+  }
+  .port-start {
+    margin-top: 0.65rem;
+  }
+  .port-film {
+    margin-top: 1rem;
+  }
+  .port-type {
+    width: min(66vw, 75svh);
+  }
+}
+@media (forced-colors: active) {
+  .port-signal,
+  .port-type svg {
+    display: none;
+  }
+  .port-type span {
+    position: static;
+    clip: auto;
+    clip-path: none;
+    white-space: normal;
+    height: auto;
+    width: auto;
+  }
 }
 
-@media (max-width: 26rem) {
-  .dial-in figcaption { font-size: 0.75rem; padding-inline: 0.75rem 0.25rem; }
-  .dial-in button { gap: 0.25rem; padding-inline: 0.375rem; }
+.port-terminal {
+  width: min(94vw, 44rem, calc((100dvh - 13rem) * 4 / 3));
+  min-width: min(92vw, 20rem);
+  max-height: 96dvh;
+  margin: auto;
+  border-radius: 10px;
+  border: 2px solid #fae3b8;
+  color: #141827;
+  background: #dfc291;
+  box-shadow:
+    inset 0 -5px #ac8058,
+    0 15px 80px #020922;
+  font: 600 1rem/1.3 var(--font-mono);
+}
+.port-terminal > div {
+  padding: 0 clamp(0.65rem, 2.5vw, 1.35rem) 1.2rem;
+}
+.port-terminal-top,
+.port-terminal-bottom,
+.port-keys {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.port-terminal-top {
+  padding: 0.2rem 0;
+}
+.port-terminal-top > span {
+  margin-right: auto;
+  font-weight: bold;
+}
+.port-terminal-top button:hover,
+.port-terminal-bottom button:first-child:hover {
+  background: #cdac78;
+}
+.port .port-glass {
+  display: block;
+  width: 100%;
+  border-radius: 7px;
+  overflow: hidden;
+  border: clamp(5px, 1vw, 10px) solid #211e1b;
+  position: relative;
+  background: #060605;
+  box-shadow:
+    0 -3px #856854,
+    0 3px #fae3b8;
+}
+.port-glass canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4/3;
+  image-rendering: pixelated;
+}
+.port-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(transparent, transparent 2px, #10140929 2px, #10140929 3px);
+  box-shadow: inset 0 0 24px 6px #0008;
+}
+.port-terminal :focus-visible {
+  outline: 3px solid #0b5f76;
+}
+.port-keys {
+  gap: 0.5rem;
+  margin: 1rem 0 0.75rem;
+}
+.port-keys button,
+.port-terminal-bottom button {
+  font: 600 0.94rem var(--font-mono);
+  border-radius: 5px;
+}
+.port-keys button {
+  flex: 1 1 auto;
+  color: #fff5dc;
+  background: #293447;
+  box-shadow: inset 0 -4px #121a24;
+  padding: 0 0.25rem;
+}
+.port-keys kbd {
+  color: #ffb65c;
+}
+.port-keys button[aria-pressed="true"],
+.port-keys button:hover {
+  background: #12464e;
+  color: #98f2ce;
+}
+.port-terminal-bottom button:last-child {
+  background: #ff9f39;
+  box-shadow: inset 0 -4px #b36622;
+  padding: 0 0.9rem;
+}
+.port-terminal-bottom button:last-child:hover {
+  background: #ffb851;
+}
+@media (max-width: 38rem), (max-height: 38rem) {
+  .port-terminal {
+    font-size: 0.85rem;
+  }
+  .port-keys {
+    gap: 0.27rem;
+  }
+  .port-keys button {
+    flex-direction: column;
+    gap: 0.15rem;
+    font-size: 0.73rem;
+    padding: 0.4rem 0.12rem 0.55rem;
+  }
+  .port-terminal-bottom button {
+    font-size: 0.8rem;
+  }
+  .port-terminal-bottom button:last-child {
+    padding: 0 0.45rem;
+  }
+}
+@media (max-width: 24rem) {
+  .port-keys button {
+    font-size: 0.67rem;
+  }
+  .port-keys {
+    gap: 0.15rem;
+  }
+  .port-terminal-top button {
+    min-width: 38px;
+  }
+  .port-terminal-bottom button {
+    font-size: 0.74rem;
+  }
+}
+@media (max-width: 45rem) and (max-height: 46rem) {
+  .port {
+    padding-top: 4.75rem;
+    padding-bottom: 9.5rem;
+  }
+  .port-intro {
+    margin-top: 0.85rem;
+    font-size: 0.94rem;
+  }
+  .port-start {
+    margin-top: 0.9rem;
+  }
 }
 
-@media (max-width: 22rem) {
-  .dial-in-detail { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.port-reader {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 38rem) and (min-height: 33rem) {
+  .port-reader {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    min-height: 4em;
+    margin-top: 0.95rem;
+    font: 500 0.91rem/1.35 var(--font-sans);
+  }
+}
+@media (scripting: none) {
+  .port {
+    background: #060c23 url("./harbor/desktop.webp") center bottom / 100% 100% no-repeat;
+  }
+}
+@media (scripting: none) and (max-width: 45rem) {
+  .port {
+    background-image: url("./harbor/phone.webp");
+  }
+}
+
+.port-film {
+  container-type: inline-size;
+}
+@container (max-width: 24rem) {
+  .port-film .port-length {
+    display: none;
+  }
+  .port-film figcaption button {
+    min-width: 36px;
+  }
+  .port-film .port-enter {
+    font-size: 0.84rem;
+    padding-inline: 0.55rem;
+  }
+}
+@container (max-width: 19.5rem) {
+  .port-film .port-enter svg {
+    display: none;
+  }
 }

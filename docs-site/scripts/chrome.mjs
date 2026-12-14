@@ -2,7 +2,7 @@
 // page wears, the left contents of a long page, and the one theme setting. Runs after `astro build`
 // and before agent-layer.mjs, which hashes every inline script into the CSP.
 //
-// - Copies chrome.css, chrome.js and the wordmark's font from ../design-system/chrome/ into
+// - Copies chrome.css, chrome.js the wordmarks and the motto font from ../design-system/chrome/ into
 //   dist/chrome/, the same files the website serves.
 // - In every built page that holds a marker (the standalone explainers, served from public/),
 //   replaces it with what draw-the-chrome.ts draws for this build's origins:
@@ -35,7 +35,7 @@ import {
 } from '../../design-system/chrome/draw-the-chrome.ts';
 
 const CHROME_DIR = fileURLToPath(new URL('../../design-system/chrome/', import.meta.url));
-const CHROME_FILES = ['chrome.css', 'chrome.js', 'manrope-latin-800-normal.woff2'];
+const CHROME_FILES = ['chrome.css', 'chrome.js', 'hyperground.svg', 'hyperground-light.svg', 'manrope-latin-800-normal.woff2'];
 const NAV = JSON.parse(readFileSync(join(CHROME_DIR, 'site-nav.json'), 'utf8'));
 const ORIGINS = { site: API_ORIGIN, docs: DOCS_ORIGIN };
 

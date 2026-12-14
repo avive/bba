@@ -88,6 +88,10 @@ function icon(name: keyof typeof ICON_PATHS): string {
   return `<svg class="hg-icon-${name}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
 }
 
+function wordmark(nav: SiteNav) {
+  return `<img class="hg-logo" src="/chrome/hyperground.svg" width="190" height="28" alt="${escape(nav.brand.name)}">`;
+}
+
 /** THE HEADER, the same on every page. `current` is the `href` of the menu
  *  item the page belongs to (`docs:/` on a docs page), marked as the
  *  current page. */
@@ -109,7 +113,7 @@ export function drawTheHeader(
   return (
     `<header class="hg-header" data-hg-chrome="header">` +
     `<div class="hg-header-bar">` +
-    `<a class="hg-wordmark" href="${escape(addressOf("site:/", origins, host))}" aria-label="${escape(nav.brand.name)} home">${escape(nav.brand.name)}</a>` +
+    `<a class="hg-wordmark" href="${escape(addressOf("site:/", origins, host))}" aria-label="${escape(nav.brand.name)} home">${wordmark(nav)}</a>` +
     `<nav class="hg-header-nav" aria-label="Site">${items}</nav>` +
     `<div class="hg-header-end">` +
     `<button type="button" class="hg-icon-button hg-theme-switch" aria-label="Switch the theme" title="Switch the theme">${icon("follow")}${icon("light")}${icon("dark")}</button>` +
@@ -142,7 +146,7 @@ export function drawTheFooter(nav: SiteNav, origins: Origins, host: Host): strin
     `<footer class="hg-footer" data-hg-chrome="footer">` +
     `<div class="hg-footer-grid">` +
     `<div class="hg-footer-brand">` +
-    `<a class="hg-footer-wordmark" href="${escape(addressOf("site:/", origins, host))}">${escape(nav.brand.name)}</a>` +
+    `<a class="hg-footer-wordmark" href="${escape(addressOf("site:/", origins, host))}">${wordmark(nav)}</a>` +
     `<p class="hg-footer-tagline">${escape(nav.brand.tagline)}</p>` +
     `<p class="hg-footer-motto">${escape(nav.brand.motto)}</p>` +
     `</div>` +
@@ -180,7 +184,7 @@ export function agentSearchMeta(origins: Origins): { name: string; content: stri
 
 /** The icons and theme colours, all served at the site's root. */
 export const ICON_TAGS = [
-  '<link rel="icon" href="/favicon.ico" sizes="48x48" />',
+  '<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48 64x64" />',
   '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
   '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
   '<link rel="manifest" href="/site.webmanifest" />',

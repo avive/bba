@@ -65,7 +65,7 @@ export function openSourceText(packages: ShippedPackage[]): LegalText {
         id: "fonts-and-icons",
         heading: "Fonts and icons",
         list: [
-          "Manrope, the wordmark's and headings' typeface, under the SIL Open Font License 1.1.",
+          "Manrope, the typeface used for headings and the footer motto, under the SIL Open Font License 1.1.",
           "Lucide's icons, under the ISC licence.",
         ],
       },

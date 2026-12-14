@@ -104,7 +104,7 @@ function dialIn(): Record<string, unknown> {
     description: "A dial-up tour of hg. In this fictional example, Mia’s agent offers a bounty for an in-person inspection of a vintage road bike in Rome.",
     thumbnailUrl: SITE_ORIGIN + movie.poster,
     contentUrl: SITE_ORIGIN + movie.mp4,
-    uploadDate: "2026-12-13",
+    uploadDate: "2026-12-14",
     duration: "PT" + movie.seconds + "S",
     publisher: { "@id": ORGANIZATION_ID },
     inLanguage: "en",

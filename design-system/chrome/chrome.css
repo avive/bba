@@ -20,7 +20,7 @@
  * on a narrow one, opened by the header's menu button. */
 
 @font-face {
-  font-family: "Hyperground Wordmark";
+  font-family: "Hyperground Motto";
   src: url("./manrope-latin-800-normal.woff2") format("woff2");
   font-weight: 800;
   font-display: swap;
@@ -110,14 +110,25 @@
   padding-inline: 1.5rem;
 }
 
-.hg-wordmark {
-  font-family: "Hyperground Wordmark", var(--hg-font);
-  font-weight: 800;
-  font-size: 1.5rem;
-  letter-spacing: -0.04em;
-  line-height: 1;
+.hg-wordmark, .hg-footer-wordmark {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  min-inline-size: 0;
   color: var(--hg-fg);
-  white-space: nowrap;
+}
+
+.hg-wordmark { inline-size: 11.875rem; }
+.hg-logo { display: block; inline-size: 100%; block-size: auto; }
+:root[data-theme="dark"] .hg-logo { content: url("./hyperground-light.svg"); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .hg-logo { content: url("./hyperground-light.svg"); }
+}
+@media (max-width: 54rem) { .hg-wordmark { inline-size: 10.125rem; } }
+@media (max-width: 23rem) {
+  .hg-header .hg-header-bar { padding-inline: .6rem; gap: .5rem; }
+  .hg-header .hg-header-end { gap: .15rem; }
+  .hg-header .hg-action { padding-inline: .65rem; }
 }
 
 .hg-header-nav {
@@ -461,14 +472,7 @@
   gap: 0.75rem;
 }
 
-.hg-footer-wordmark {
-  font-family: "Hyperground Wordmark", var(--hg-font);
-  font-weight: 800;
-  font-size: 2rem;
-  letter-spacing: -0.04em;
-  line-height: 1;
-  color: var(--hg-fg);
-}
+.hg-footer-wordmark { inline-size: 14.84375rem; }
 
 .hg-footer-tagline {
   margin: 0;
@@ -479,7 +483,7 @@
 
 .hg-footer-motto {
   margin: 0;
-  font-family: "Hyperground Wordmark", var(--hg-font);
+  font-family: "Hyperground Motto", var(--hg-font);
   font-weight: 800;
   font-size: 0.75rem;
   letter-spacing: 0.12em;
