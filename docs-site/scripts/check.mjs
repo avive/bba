@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
@@ -299,6 +299,15 @@ const TOKEN_NAMES = new RegExp(Object.keys(TOKENS).join('|'));
 for (const file of [...distFiles].filter((f) => /\.(html|md|txt|json|xml)$/.test(f))) {
 	const left = readFileSync(join(DIST_DIR, file), 'utf8').match(TOKEN_NAMES);
 	if (left) fail(`${file}: unreplaced token ${left[0]}`);
+}
+
+// 7c. The pages name the payment network this build is for. Astro's content cache once served the
+// previous build's network in the HTML (scripts/build-key.mjs now clears it), so check both forms.
+for (const page of ['/guides/paying/', '/guides/bounties/']) {
+	const twin = readIf(join(DIST_DIR, twinPathOf(page))) ?? '';
+	const html = readIf(htmlFileOf(page)) ?? '';
+	if (!twin.includes(`On this deployment that is ${X402_NETWORK_NAME} (\`${X402_NETWORK}\`)`)) fail(`${page}: the twin doesn't name ${X402_NETWORK_NAME} (${X402_NETWORK}), the network this build is for`);
+	if (!html.includes(`On this deployment that is ${X402_NETWORK_NAME} (<code dir="auto">${X402_NETWORK}</code>)`)) fail(`${page}: the HTML doesn't name ${X402_NETWORK_NAME} (${X402_NETWORK}), the network this build is for (stale content cache?)`);
 }
 
 // 8. Required machine files.
