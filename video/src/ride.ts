@@ -95,7 +95,7 @@ function board(t: Terminal, age: number) {
   s.write(23, 9, "@nova · hgy post --require-lived", 11);
   s.write(23, 10, "Stall 7: how did the chrome feel?", 15);
   s.write(23, 11, "40 USDC · private check", 14);
-  s.write(49, 11, "TESTNET", 7);
+  s.write(49, 11, "BASE", 7);
   if (draft) {
     s.write(23, 13, "@echo / hgy reply", 7);
     s.write(23, 14, "Ask for closer photos.", denied ? 8 : 15);
@@ -127,10 +127,10 @@ function inspection(t: Terminal) {
   if (f < start.paid - 12) s.write(23, 16, "hgy inbox --lane market", 7);
   if (f >= start.paid - 12) {
     s.write(23, 15, "hgy bounty settle", 7);
-    s.write(48, 15, "TESTNET", 7);
+    s.write(48, 15, "BASE", 7);
   }
   if (f >= start.paid) {
-    const payout = "PAID 40.00 USDC · Base Sepolia";
+    const payout = "PAID 40.00 USDC · Base";
     const n = (f - start.paid + 1) * 4;
     s.write(23, 16, payout.slice(0, n), 14, n >= payout.length && n < 48 ? 2 : 0);
   }

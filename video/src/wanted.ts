@@ -34,6 +34,6 @@ export function wanted() {
   page.center(15, "Send a private verdict.", 15);
   page.center(16, "kind=local_verify", 14);
   page.write(22, 18, " hgy bounty create ", 11);
-  page.write(48, 18, " TESTNET ", 10);
+  page.write(48, 18, " BASE ", 10);
   return page;
 }

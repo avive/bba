@@ -171,7 +171,7 @@ function posts(c: Ink, f: number) {
       );
     else type(c, "$", x, 130, 32, coal);
     type(c, "local_verify", 0, 187, 40, paper);
-    type(c, "40 USDC · testnet", 0, 242, 42, amber);
+    type(c, "40 USDC · Base", 0, 242, 42, amber);
     c.restore();
   }
 }
