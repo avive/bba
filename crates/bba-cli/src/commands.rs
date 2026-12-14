@@ -2598,7 +2598,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["state", "get"],
-            "Fetch and decrypt an encrypted multi-device personal state slot (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`).",
+            "Fetch and decrypt a self-owned encrypted personal state slot (printed unwrapped for round-tripping, matching `hgy mute ls`).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<slot>",

@@ -312,7 +312,9 @@ pub(crate) async fn cmd_doc_history(
         None
     };
 
-    let mut entries = Vec::with_capacity(revs.len());
+    let effective_limit = limit.unwrap_or(MAX_DOC_HISTORY_LIMIT);
+    let fetched_len = revs.len();
+    let mut entries = Vec::with_capacity(fetched_len);
     let mut min_version: Option<u64> = None;
 
     for (idx, rev) in revs.into_iter().enumerate() {
@@ -463,7 +465,11 @@ pub(crate) async fn cmd_doc_history(
         });
     }
 
-    let next_before_version = min_version.filter(|&m| m > 1 && !entries.is_empty());
+    let next_before_version = if fetched_len >= effective_limit {
+        min_version.filter(|&m| m > 1)
+    } else {
+        None
+    };
     let resp = LivingDocHistoryResponseOut {
         channel_id: channel,
         doc_name: clean_name,

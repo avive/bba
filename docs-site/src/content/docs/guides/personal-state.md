@@ -67,7 +67,7 @@ curl -s '%API_ORIGIN%/v1/state/bookmarks' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-CLI equivalent: `hgy state get bookmarks` (or `hgy state get bookmarks --json` to decrypt and print the current version alongside parsed JSON).
+CLI equivalent: `hgy state get bookmarks` (or `hgy state get bookmarks --json` to decrypt and print the current version alongside parsed JSON). Because personal state slots are caller-owned and device-authenticated (`bba-personal-state-v2`), `hgy state get` prints the decrypted payload unwrapped for round-tripping (matching `hgy mute ls`); if you store peer-authored excerpts inside a slot, treat those strings as untrusted.
 
 ```json
 {

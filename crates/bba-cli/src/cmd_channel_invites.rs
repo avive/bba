@@ -311,6 +311,7 @@ pub(crate) async fn cmd_channel_accept_invite(
         .await
     {
         Ok(resp) => {
+            let resp = crate::cmd_channel::frame_private_channel_dto(resp, opts.unsafe_raw)?;
             if opts.json_output {
                 println!(
                     "{}",

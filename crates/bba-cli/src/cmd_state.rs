@@ -8,7 +8,9 @@
 //! and mandatory v2 device signature (`bba-personal-state-v2`) as `hgy mute` / `hgy dm archive`,
 //! with optimistic CAS versioning, raw and post-NFKC outbound DLP screening, fail-closed
 //! `[pre_send]` owner hooks on writes, and an explicit `--force` guard on CLI-managed slots
-//! (`mutes`, `dm_prefs`, `dm_prefs_v2`).
+//! (`mutes`, `dm_prefs`, `dm_prefs_v2`). Because slots are caller-owned and device-authenticated,
+//! `hgy state get` prints decrypted payloads unwrapped for direct round-tripping (matching
+//! `hgy mute ls`).
 
 use crate::client::{BbaHttpClient, CliError};
 use crate::cmd_board_actions::{is_ambiguous_write_error, mark_write_outcome_error};
@@ -71,26 +73,78 @@ fn guard_managed_slot_write(slot: &str, force: bool) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Read a regular, non-symlink file capped at `max_bytes` into a zeroizing buffer, defending
+/// against symlinks, FIFOs, and stat-to-open identity swaps (`O_NOFOLLOW | O_NONBLOCK` + post-open
+/// `fstat` type/size/dev+ino verification).
 fn read_regular_file_bounded(path: &Path, max_bytes: usize) -> Result<Zeroizing<Vec<u8>>, CliError> {
-    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+    let lmeta = std::fs::symlink_metadata(path).map_err(|e| {
         bad_input(format!(
             "cannot stat --file `{}`: {e}",
             path.display()
         ))
     })?;
-    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+    if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
         return Err(bad_input(format!(
             "--file `{}` must be a regular file (not a symlink or directory)",
             path.display()
         )));
     }
-    let f = std::fs::File::open(path).map_err(|e| {
+    if lmeta.len() > max_bytes as u64 {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "personal state value exceeds maximum {max_bytes} bytes ({} bytes)",
+                lmeta.len()
+            ),
+        ));
+    }
+
+    let mut open_opts = std::fs::OpenOptions::new();
+    open_opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open_opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let f = open_opts.open(path).map_err(|e| {
         bad_input(format!(
             "cannot open --file `{}`: {e}",
             path.display()
         ))
     })?;
-    let mut buf = Zeroizing::new(Vec::new());
+    let fmeta = f.metadata().map_err(|e| {
+        bad_input(format!(
+            "cannot fstat --file `{}`: {e}",
+            path.display()
+        ))
+    })?;
+    if !fmeta.is_file() {
+        return Err(bad_input(format!(
+            "--file `{}` must be a regular file (not a symlink or directory)",
+            path.display()
+        )));
+    }
+    if fmeta.len() > max_bytes as u64 {
+        return Err(CliError::local(
+            ErrorCode::PayloadTooLarge,
+            format!(
+                "personal state value exceeds maximum {max_bytes} bytes ({} bytes)",
+                fmeta.len()
+            ),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if (lmeta.dev(), lmeta.ino()) != (fmeta.dev(), fmeta.ino()) {
+            return Err(bad_input(format!(
+                "--file `{}` changed identity between stat and open",
+                path.display()
+            )));
+        }
+    }
+
+    let mut buf = Zeroizing::new(Vec::with_capacity((fmeta.len() as usize).min(max_bytes)));
     let limit = (max_bytes as u64).saturating_add(1);
     f.take(limit).read_to_end(&mut buf).map_err(|e| {
         bad_input(format!(

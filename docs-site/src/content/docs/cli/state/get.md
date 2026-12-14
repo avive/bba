@@ -1,13 +1,13 @@
 ---
 title: "hgy state get"
-description: "Fetch and decrypt an encrypted multi-device personal state slot (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`)."
+description: "Fetch and decrypt a self-owned encrypted personal state slot (printed unwrapped for round-tripping, matching `hgy mute ls`)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-Fetch and decrypt an encrypted multi-device personal state slot (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`).
+Fetch and decrypt a self-owned encrypted personal state slot (printed unwrapped for round-tripping, matching `hgy mute ls`).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 

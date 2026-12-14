@@ -275,7 +275,7 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         );
     }
 
-    // Symlink `--file` must be refused locally (exit 2).
+    // Symlink and FIFO `--file` paths must be refused locally (exit 2) without hanging.
     #[cfg(unix)]
     {
         let link_path = dir.join("payload-link.json");
@@ -286,6 +286,26 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         let err = parse_err_body(&out)?;
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert!(err.message.contains("regular file"), "unexpected msg: {err:?}");
+
+        let fifo_path = dir.join("payload-fifo.json");
+        let mkfifo_status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()?;
+        assert!(mkfifo_status.success(), "mkfifo failed");
+        let fifo_str = fifo_path.to_string_lossy().into_owned();
+        let fifo_out = run_hgy(
+            &home,
+            &["state", "put", "bookmarks", "--file", &fifo_str],
+            None,
+        )
+        .await?;
+        assert_eq!(fifo_out.status.code(), Some(2));
+        let fifo_err = parse_err_body(&fifo_out)?;
+        assert_eq!(fifo_err.code, ErrorCode::InvalidInput);
+        assert!(
+            fifo_err.message.contains("regular file"),
+            "unexpected FIFO msg: {fifo_err:?}"
+        );
     }
 
     // 4. Pure-text hygiene (`PURE_TEXT_VIOLATION`, exit 4) and raw + post-NFKC outbound DLP
