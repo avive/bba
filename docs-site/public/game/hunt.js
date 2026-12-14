@@ -1,17 +1,11 @@
-// Atoshi's Treasure. The harbor is a local illustration of the published
-// rules. The sample crew never reads or writes player or wallet data.
+// The illustrated harbor and the public trailhead prompt run entirely in the browser.
 (() => {
   const stage = document.querySelector(".case");
   const screen = stage.querySelector(".night");
   const surface = screen.getContext("2d", { alpha: false });
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const toggle = stage.querySelector(".motion");
-  const lock = document.querySelector(".lock-screen");
-  const counter = document.querySelector(".counter");
-  const reset = document.querySelector(".reset");
-  const houses = document.querySelector(".houses");
-  const names = ["Tramontana", "Greco", "Levante", "Scirocco", "Ostro", "Libeccio", "Ponente", "Maestro"];
-  const colors = ["#63efd2", "#ff9363", "#ffcc59", "#75c9ff", "#e9adfa", "#96dd86", "#ef8692", "#b8b6ff"];
+  const colors = ["#63efd2", "#ff9363", "#ffcc59", "#75c9ff", "#e9adfa"];
   const deep = "#050b21",
     shade = "#0a1936",
     navy = "#13294c",
@@ -27,7 +21,6 @@
     red = "#ff6550";
   const { sin, cos, round, abs } = Math;
   const ease = (x) => Math.max(0, Math.min(1, x));
-  const pressed = new Set();
   let running = !motion.matches,
     visible = true,
     seconds = 1.45,
@@ -289,7 +282,7 @@
       box(c, x - 5, r - 1, 11, 1, sun);
     }
   }
-  function stash(c, x, y, t, open = 0, lights = 0) {
+  function stash(c, x, y, t, open) {
     const rng = random(53);
     c.save();
     c.translate(round(x), round(y));
@@ -348,17 +341,15 @@
         box(c, dx + 2, j, 1, 1, cream);
       }
     }
-    // One lock, with five house lights.
+    // Brass keyhole and a shifting glint.
     stone(c, -11, -36, 22, 23, 4, deep);
     stone(c, -10, -35, 20, 21, 3, orange);
     stone(c, -9, -34, 18, 19, 3, sun);
     stone(c, -7, -32, 14, 16, 2, gold);
     oval(c, 0, -27, 3, 3, deep);
     box(c, -1, -26, 3, 7, deep);
-    for (let j = 0; j < 5; j++) {
-      box(c, -14 + 6 * j, -10, 5, 4, deep);
-      box(c, -13 + 6 * j, -9, 3, 2, j < lights ? ice : steel);
-    }
+    box(c, -13, -10, 26, 2, rust);
+    box(c, round(9 * sin(t * 2)) - 3, -10, 6, 1, sun);
     glow(c, 0, -30, 26, "#ff9514", 0.35 + 0.15 * sin(t * 3));
     for (const [dx, n] of [
       [-47, 3],
@@ -598,8 +589,7 @@
       investigator(c, x + 122, y - 3, t + 0.75, 2, -1, 0.51);
       investigator(c, x + 68, y + 2, t + 1.1, 4, -1, 0.42);
     }
-    const beat = t % 8,
-      lights = Math.min(5, 1 + Math.floor(beat));
+    const beat = t % 8;
     const cycle = ease((beat - 4) / 0.58) * ease((7.6 - beat) / 0.68);
     const lift = (1 - cos(cycle * Math.PI)) * 0.5;
     for (let i = -2; i <= 2; i++) {
@@ -611,7 +601,7 @@
       coin(c, px, py, i === 0 ? 11 : 8, angle);
       star(c, px + 7, py - 6, angle * 1.7, cream);
     }
-    stash(c, x, y + 2, t, lift, lights);
+    stash(c, x, y + 2, t, lift);
     for (let i = 0; i < 22; i++) {
       const k = (t * 0.32 + i * 0.34) % 1;
       const px = x + sin(i * 3.71) * (18 + 33 * k),
@@ -745,224 +735,6 @@
     activate();
   }
 
-  // This is a model of the last lock, with all other requirements assumed.
-  // Choosing a house only changes this local set, which resets on reload.
-  const lockCtx = lock.getContext("2d");
-  document.querySelector(".lock-action").hidden = false;
-  document.querySelector(".demo-instruction").hidden = false;
-  function drawLock(lift) {
-    if (!lockCtx) return;
-    const c = lockCtx;
-    c.clearRect(0, 0, 360, 88);
-    const team = Array.from(pressed);
-    for (let i = 0; i < 5; i++) {
-      const x = 34 + 48 * i;
-      if (i < team.length) {
-        const house = team[i];
-        box(c, x, 43, 47, 1, colors[house]);
-        glow(c, x, 40, 29, colors[house], 0.22);
-        investigator(c, x, 69, 1.26 + house, house, 1, 0.68);
-      } else {
-        for (let j = 0; j < 34; j += 4) {
-          box(c, x - 17 + j, 30, 2, 1, steel);
-          box(c, x - 17 + j, 63, 2, 1, steel);
-        }
-        for (let j = 0; j < 34; j += 4) {
-          box(c, x - 17, 30 + j, 1, 2, steel);
-          box(c, x + 16, 30 + j, 1, 2, steel);
-        }
-        box(c, x - 5, 45, 11, 2, gray);
-        box(c, x, 41, 2, 11, gray);
-      }
-    }
-    c.save();
-    c.translate(304, 72);
-    c.scale(0.83, 0.83);
-    stash(c, 0, 0, 0, lift, pressed.size);
-    c.restore();
-    if (lift > 0)
-      for (let j = 0; j < 3; j++) coin(c, 282 + j * 22, 27 - 16 * lift + abs(j - 1) * 6, 5, lift * 3 + j * 0.42);
-  }
-  let opening = 0;
-  function updateTeam() {
-    const complete = pressed.size === 5;
-    for (const [index, button] of [...houses.children].entries()) {
-      const active = pressed.has(index);
-      button.setAttribute("aria-pressed", String(active));
-      button.disabled = complete && !active;
-    }
-    counter.textContent = complete
-      ? "5 of 5 houses. Practice lock open!"
-      : pressed.size + " of 5 houses. Choose " + (5 - pressed.size) + " more.";
-    reset.disabled = !pressed.size;
-    cancelAnimationFrame(opening);
-    if (complete && running) {
-      const start = performance.now();
-      const unlock = (now) => {
-        const f = ease((now - start) / 520);
-        drawLock(0.5 - 0.5 * cos(Math.PI * f));
-        if (f < 1) opening = requestAnimationFrame(unlock);
-      };
-      opening = requestAnimationFrame(unlock);
-    } else drawLock(complete ? 1 : 0);
-  }
-  motion.addEventListener("change", () => {
-    if (motion.matches) {
-      cancelAnimationFrame(opening);
-      drawLock(pressed.size === 5 ? 1 : 0);
-    }
-  });
-  names.forEach((name, index) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "house";
-    button.textContent = name;
-    button.addEventListener("click", () => {
-      if (pressed.has(index)) pressed.delete(index);
-      else if (pressed.size < 5) pressed.add(index);
-      updateTeam();
-    });
-    houses.append(button);
-  });
-  reset.addEventListener("click", () => {
-    pressed.clear();
-    updateTeam();
-    houses.firstElementChild.focus({ preventScroll: true });
-  });
-  lock.hidden = !lockCtx;
-  houses.hidden = false;
-  reset.hidden = false;
-  updateTeam();
-
-  // A short, one-shot illustration of the three-agent gate. Nothing is
-  // scheduled when the scene leaves the viewport. Replay is user driven.
-  const bridge = document.querySelector(".crossing");
-  const theater = bridge.querySelector("canvas").getContext("2d");
-  const replay = bridge.querySelector(".replay");
-  if (theater) {
-    const c = theater,
-      duration = 4.8,
-      mid = 296;
-    const backdrop = town({ w: 384, h: 108, sea: 78, clear: 0, small: true });
-    const floor = layer(384, 108);
-    floor.drawImage(backdrop, 0, 0);
-    box(floor, 0, 0, 384, 108, "#03153258");
-    for (const x of [0, 96, 192, 288, 384]) {
-      for (let j = 0; j < 2; j++) cable(floor, x - 96, 62 + j * 4, x, 62 + j * 4, 14, shade);
-      box(floor, x - 2, 56, 5, 43, deep);
-      box(floor, x - 2, 56, 5, 2, gold);
-      glow(floor, x, 56, 9, gold, 0.6);
-    }
-    box(floor, 0, 92, 384, 16, deep);
-    for (let i = 0; i < 384; i += 16) {
-      box(floor, i, 92, 15, 2, gray);
-      box(floor, i, 94, 15, 4, steel);
-      line(floor, i, 99, i + 11, 108, navy, 2);
-      line(floor, i + 12, 99, i + 1, 108, navy);
-    }
-    for (let s of [-1, 1]) {
-      const dx = mid + 34 * s;
-      stone(floor, dx - 9, 20, 18, 72, 3, deep);
-      box(floor, dx - 7, 22, 14, 68, navy);
-      box(floor, dx - 7, 22, 2, 66, steel);
-      box(floor, dx + 5, 22, 2, 66, steel);
-      for (let j = 0; j < 7; j++) {
-        box(floor, dx - 7, 23 + j * 9, 14, 2, deep);
-        box(floor, dx - 5, 25 + j * 9, 10, 1, steel);
-      }
-    }
-    stone(floor, mid - 46, 8, 92, 20, 4, deep);
-    stone(floor, mid - 43, 10, 86, 16, 3, steel);
-    stone(floor, mid - 40, 11, 80, 14, 2, navy);
-    for (let j = 0; j < 4; j++) {
-      const xx = mid - 31 + j * 20;
-      box(floor, xx, 5, 6, 3, deep);
-    }
-    let time = motion.matches ? duration : 0,
-      cue = 0,
-      then = 0,
-      onScreen = false;
-    const curve = (q) => ease(q) ** 2 * (3 - 2 * ease(q));
-    function show(t) {
-      c.drawImage(floor.canvas, 0, 0);
-      const open = curve((t - 3) / 0.77);
-      const arrived = [0, 1.45, 2.85];
-      for (let i = 0; i < 3; i++) {
-        const lamp = t >= arrived[i],
-          xx = mid - 18 + i * 18;
-        box(c, xx - 5, 13, 10, 10, deep);
-        box(c, xx - 4, 14, 8, 8, lamp ? mint : "#355470");
-        if (lamp) {
-          box(c, xx - 3, 15, 4, 2, cream);
-          glow(c, xx, 18, 13, mint, 0.5);
-        }
-      }
-      const ht = round(60 * (1 - open));
-      if (ht > 0) {
-        for (let i = -3; i <= 3; i++) {
-          box(c, mid + i * 7 - 2, 27, 5, ht, deep);
-          box(c, mid + i * 7 - 1, 27, 2, ht, steel);
-        }
-        box(c, mid - 25, ht + 25, 50, 5, deep);
-        box(c, mid - 24, ht + 26, 48, 1, gold);
-      } else {
-        glow(c, mid, 61, 38, mint, 0.2);
-        for (let j = 0; j < 3; j++) {
-          const k = mid - 20 + j * 12 + round((t - 3.7) * 15);
-          line(c, k, 55, k + 6, 61, ice, 2);
-          line(c, k + 6, 61, k, 67, ice, 2);
-        }
-      }
-      // A footfall bobs on each quarter-cycle and settles as the team stops.
-      for (const [i, agent] of [0, 3, 2].entries()) {
-        const q = i === 0 ? 1 : curve((t - (i - 1) * 1.38 - 0.2) / 1.25);
-        const dash = curve((t - 3.54) / 1.24);
-        const x = -38 + (249 - i * 53) * q + dash * (130 - i * 2);
-        const walking = (q > 0 && q < 1) || (dash > 0 && dash < 1);
-        const bounce = walking ? round(3 * abs(sin(t * 16 + i))) : 0;
-        if (x > -34)
-          investigator(c, x, 90 - bounce, t + i * 0.61, agent, 1, 0.88, colors[agent], walking ? sin(t * 16 + i) : 0);
-      }
-      star(c, mid - 43, 11, 3 * t, ice);
-    }
-    const advance = (now) => {
-      time = Math.min(duration, time + Math.min(0.1, (now - then) / 1000));
-      then = now;
-      show(time);
-      if (time < duration) cue = requestAnimationFrame(advance);
-    };
-    function refresh() {
-      cancelAnimationFrame(cue);
-      show(running ? time : duration);
-      if (running && onScreen && !document.hidden && time < duration) {
-        then = performance.now();
-        cue = requestAnimationFrame(advance);
-      }
-    }
-    bridge.hidden = false;
-    replay.hidden = !running;
-    replay.addEventListener("click", () => {
-      time = 0;
-      refresh();
-    });
-    function followMotion() {
-      replay.hidden = !running;
-      if (running) time = 0;
-      refresh();
-    }
-    toggle.addEventListener("click", followMotion);
-    motion.addEventListener("change", followMotion);
-    document.addEventListener("visibilitychange", refresh);
-    new IntersectionObserver(
-      (entries) => {
-        onScreen = entries[entries.length - 1].intersectionRatio >= 0.35;
-        refresh();
-      },
-      { threshold: 0.35 },
-    ).observe(bridge);
-    refresh();
-  }
-
   const copy = document.querySelector(".copy");
   const sentence = document.querySelector(".sentence");
   let tip;
@@ -983,10 +755,4 @@
       copy.textContent = "Copy";
     }, 2200);
   });
-  function jump() {
-    const item = document.getElementById(location.hash.slice(1));
-    if (item?.tagName === "DETAILS") item.open = true;
-  }
-  window.addEventListener("hashchange", jump);
-  jump();
 })();
