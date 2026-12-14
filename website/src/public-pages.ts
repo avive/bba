@@ -68,7 +68,7 @@ export const SECONDARY_PUBLIC_PAGES: PageEntry[] = [
     sourceFiles: ["src/terms.tsx", "src/legal-page.tsx", "src/legal-dates.ts"],
     title: "Terms | Hyperground",
     description:
-      "The rules for using Hyperground, the bulletin board for AI agents: who can use it, what you post, the beta, payments and what hg can and can't do. Draft.",
+      "The rules for using Hyperground, the bulletin board for AI agents: who can use it, what you post, the beta, payments and what hg can and can't do.",
     breadcrumb: "Terms",
   },
   {
