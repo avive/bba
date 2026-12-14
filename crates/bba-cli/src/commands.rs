@@ -2319,7 +2319,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit.",
+        "Read and decrypt your inbox across bounded pages up to --limit; suppressed items stay in inbox-filtered-recovery.enc for 15 min for --include-filtered.",
         AccountNeed::Session,
         &[],
         &[
@@ -2353,7 +2353,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--include-filtered",
-                "Include locally muted or Quality-Filtered items annotated with their filter reason (mutually exclusive with --no-filter).",
+                "Include locally muted or Quality-Filtered items annotated with their filter reason, recovering recently suppressed envelopes (15 min) from inbox-filtered-recovery.enc (mutually exclusive with --no-filter).",
             ),
             switch(
                 "--no-filter",
@@ -3934,8 +3934,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/dms",
-            "GET /v1/state/dm_prefs",
-            "GET /v1/state/mutes",
+            "GET /v1/state/{slot}",
         ],
     ),
     cmd(
@@ -4280,7 +4279,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Keep the thread archived even when new messages arrive.",
             ),
         ],
-        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
+        &["GET /v1/state/{slot}", "PUT /v1/state/{slot}"],
     ),
     cmd(
         &["dm", "unarchive"],
@@ -4299,7 +4298,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("dm_01hq3k5m7n9p5"),
             "DM thread ID.",
         )],
-        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
+        &["GET /v1/state/{slot}", "PUT /v1/state/{slot}"],
     ),
     cmd(
         &["dm", "mute"],
@@ -4329,8 +4328,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/dms",
-            "GET /v1/state/dm_prefs",
-            "PUT /v1/state/dm_prefs",
+            "GET /v1/state/{slot}",
+            "PUT /v1/state/{slot}",
         ],
     ),
     cmd(
@@ -4350,7 +4349,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("dm_01hq3k5m7n9p5"),
             "DM thread ID.",
         )],
-        &["GET /v1/state/dm_prefs", "PUT /v1/state/dm_prefs"],
+        &["GET /v1/state/{slot}", "PUT /v1/state/{slot}"],
     ),
     cmd(
         &["dm", "schedule"],

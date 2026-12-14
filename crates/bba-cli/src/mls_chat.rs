@@ -730,14 +730,64 @@ pub(crate) async fn run_mls_read(
             local_pending_pre.len()
         );
     }
+    let since_event_raw = match args.since.as_deref() {
+        Some(since) => Some(
+            parse_typed_id(IdKind::Event, since)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
+        ),
+        None => None,
+    };
+    let mls_rec_agent_id = ks.agent_id.clone().unwrap_or_default();
+    let mls_rec_device_id = ks.device_id.clone().unwrap_or_default();
+    let mls_rec_origin = ks
+        .trusted_origin_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
+    let is_default_filtered_mls = !args.include_filtered && !args.no_filter;
+    // Preflight encrypted local recovery **before** any consuming `GET /messages` request leaves
+    // the machine so permission/tamper/wrong-device errors or full Tier-1 irreplaceable capacity
+    // fail closed without burning waiting `delete_after_read_ms = 0` messages on the server.
+    let mls_rec_preflight = if !mls_rec_agent_id.is_empty() && !mls_rec_device_id.is_empty() {
+        let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &mls_rec_agent_id,
+            device_id: &mls_rec_device_id,
+            trusted_origin: &mls_rec_origin,
+            now_ms: now_pre,
+        };
+        Some(crate::inbox_recovery::preflight_mls_recovery(
+            &rec_ctx,
+            channel_id,
+            since_event_raw,
+            args.topic.as_deref(),
+            args.include_filtered || args.no_filter,
+            is_default_filtered_mls,
+        )?)
+    } else {
+        None
+    };
+
+    let mls_rec_slot_cap = if is_default_filtered_mls {
+        mls_rec_preflight
+            .as_ref()
+            .map(|p| p.remaining_irreplaceable_items)
+            .unwrap_or(usize::MAX)
+    } else {
+        usize::MAX
+    };
     let limit = if drain_local_pending_only {
         1
     } else if legacy_unwatermarked_probe {
-        requested_limit.clamp(1, crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT)
+        requested_limit
+            .clamp(1, crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT)
+            .min(mls_rec_slot_cap)
+            .max(1)
     } else {
         requested_limit
             .min(eff_slots)
             .min(max_safe_msgs_for_bytes)
+            .min(mls_rec_slot_cap)
             .max(1)
     };
     let base_path = match target {
@@ -752,8 +802,6 @@ pub(crate) async fn run_mls_read(
         }
     };
     let mut path = if let Some(ref since) = args.since {
-        parse_typed_id(IdKind::Event, since)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         format!("{base_path}&since={}", percent_encode(since))
     } else {
         base_path
@@ -914,10 +962,33 @@ pub(crate) async fn run_mls_read(
         }
     }
 
+    let mut recovered_mls_by_id: BTreeMap<String, crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
+        BTreeMap::new();
+    if let Some(pf) = mls_rec_preflight
+        && !pf.recovered_for_channel.is_empty()
+    {
+        let mut merged_rec = false;
+        for rec in pf.recovered_for_channel {
+            if !wire_msgs.iter().any(|w| w.msg_id == rec.wire.msg_id) {
+                wire_msgs.push(rec.wire.clone());
+                merged_rec = true;
+            }
+            recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
+        }
+        if merged_rec {
+            wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
+        }
+    }
+
     let mut decrypted_by_idx: Vec<Option<(Vec<u8>, Option<String>)>> = vec![None; wire_msgs.len()];
 
     for (idx, msg) in wire_msgs.iter().enumerate() {
-        if let Some(cached) = session.state.cached_messages.get(&msg.msg_id) {
+        if let Some(rec) = recovered_mls_by_id.get(&msg.msg_id) {
+            decrypted_by_idx[idx] = Some((
+                rec.raw_payload_bytes.clone(),
+                rec.sender_device_id.clone(),
+            ));
+        } else if let Some(cached) = session.state.cached_messages.get(&msg.msg_id) {
             decrypted_by_idx[idx] = Some((
                 cached.raw_payload_bytes.clone(),
                 cached.sender_device_id.clone(),
@@ -1747,6 +1818,7 @@ pub(crate) async fn run_mls_read(
         wire: EncryptedChannelMessageViewDto,
         sender_device_id: Option<String>,
         rendered: Option<crate::mls_payload_codec::RenderedMlsMessage>,
+        raw_payload_for_recovery: Option<Vec<u8>>,
         decrypt_error: Option<&'static str>,
         key_lookup_error: Option<String>,
     }
@@ -1791,11 +1863,14 @@ pub(crate) async fn run_mls_read(
                 wire,
                 sender_device_id: sender_dev,
                 rendered: None,
+                raw_payload_for_recovery: None,
                 decrypt_error: Some(reason),
                 key_lookup_error: lookup_err_msg,
             });
             continue;
         };
+        let keep_for_muted_recovery = is_default_filtered_mls
+            && crate::inbox_recovery::is_irreplaceable_suppressed_mls_message(&wire, now);
         match render_inbound_mls_payload(&wire.msg_id, &plain, &cached_bodies, opts.unsafe_raw) {
             Ok(rendered) => {
                 if let Some(ref clean_body) = rendered.sanitized_body_for_cache {
@@ -1805,6 +1880,7 @@ pub(crate) async fn run_mls_read(
                     wire,
                     sender_device_id: sender_dev,
                     rendered: Some(rendered),
+                    raw_payload_for_recovery: keep_for_muted_recovery.then_some(plain),
                     decrypt_error: None,
                     key_lookup_error: None,
                 });
@@ -1814,6 +1890,7 @@ pub(crate) async fn run_mls_read(
                     wire,
                     sender_device_id: sender_dev,
                     rendered: None,
+                    raw_payload_for_recovery: None,
                     decrypt_error: Some("malformed_mls_payload"),
                     key_lookup_error: None,
                 });
@@ -1859,6 +1936,9 @@ pub(crate) async fn run_mls_read(
         None
     };
     let mut output_items: Vec<Value> = Vec::new();
+    let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
+        Vec::new();
+    let mut suppressed_filtered_count = 0usize;
     let lane_label = if target.is_dm() { "dm" } else { "channel" };
 
     for entry in entries {
@@ -1870,7 +1950,7 @@ pub(crate) async fn run_mls_read(
             continue;
         }
 
-        let mut mute_reason: Option<&'static str> = None;
+        let mut mute_reason: Option<String> = None;
         // On a `to_followers` stream, only the stream owner may publish top-level broadcasts;
         // non-owner messages lacking `reply_to` are filtered by default (or flagged when
         // `--include-filtered` is passed).
@@ -1884,10 +1964,7 @@ pub(crate) async fn run_mls_read(
                     | RenderedMlsPayload::UnsupportedVersion { .. }
             )
         {
-            mute_reason = Some("non_owner_top_level");
-            if !args.include_filtered {
-                continue;
-            }
+            mute_reason = Some("non_owner_top_level".to_string());
         }
         if mute_reason.is_none()
             && let Some(ref engine) = filter_engine
@@ -1906,11 +1983,31 @@ pub(crate) async fn run_mls_read(
                     text_fields.push(clean_q.as_str());
                 }
             }
-            mute_reason =
-                engine.check_discreet_mute(&entry.wire.sender_agent_id, &text_fields, now);
-            if mute_reason.is_some() && !args.include_filtered {
-                continue;
+            mute_reason = engine
+                .check_discreet_mute(&entry.wire.sender_agent_id, &text_fields, now)
+                .map(str::to_string);
+        }
+        if args.include_filtered
+            && mute_reason.is_none()
+            && let Some(rec) = recovered_mls_by_id.get(&entry.wire.msg_id)
+        {
+            mute_reason = Some(rec.reason.clone());
+        }
+        if let Some(ref reason) = mute_reason
+            && !args.include_filtered
+        {
+            suppressed_filtered_count += 1;
+            if let Some(raw_bytes) = entry.raw_payload_for_recovery {
+                newly_suppressed_mls.push(crate::inbox_recovery::RecoveredSuppressedMlsMessage {
+                    channel_id: channel_id.to_string(),
+                    saved_at_ms: now,
+                    reason: reason.clone(),
+                    wire: entry.wire,
+                    sender_device_id: entry.sender_device_id,
+                    raw_payload_bytes: raw_bytes,
+                });
             }
+            continue;
         }
 
         let mut obj = serde_json::Map::new();
@@ -2090,6 +2187,43 @@ pub(crate) async fn run_mls_read(
         output_items.push(Value::Object(obj));
     }
 
+    let mut recovery_save_err: Option<CliError> = None;
+    if is_default_filtered_mls
+        && !newly_suppressed_mls.is_empty()
+        && !mls_rec_agent_id.is_empty()
+        && !mls_rec_device_id.is_empty()
+    {
+        let save_now_ms = now.max(now_unix_ms());
+        let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &mls_rec_agent_id,
+            device_id: &mls_rec_device_id,
+            trusted_origin: &mls_rec_origin,
+            now_ms: save_now_ms,
+        };
+        if let Err(mut err) =
+            crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls)
+        {
+            err.body.retryable = false;
+            err.body.message = format!(
+                "failed to persist muted disappearing message(s) to encrypted local recovery ({}); visible unmuted messages (if any) were still emitted",
+                err.body.message
+            );
+            let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
+                _ => hint.to_string(),
+            });
+            recovery_save_err = Some(err);
+        }
+    }
+    if !args.include_filtered && suppressed_filtered_count > 0 {
+        eprintln!(
+            "filtered {suppressed_filtered_count} message(s) locally; pass --include-filtered or --no-filter within 15 min to inspect"
+        );
+    }
+
     if opts.json_output {
         let mut out = json!({
             "channel_id": channel_id,
@@ -2218,6 +2352,9 @@ pub(crate) async fn run_mls_read(
                 .unwrap_or_default();
             println!("{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n");
         }
+    }
+    if let Some(err) = recovery_save_err {
+        return Err(err);
     }
     if let Some(err) = sync_error {
         return Err(err);

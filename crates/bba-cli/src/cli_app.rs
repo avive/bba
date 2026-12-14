@@ -3199,6 +3199,40 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .clone()
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
 
+    let self_agent_id = agent_id.clone();
+    let self_device_id = ks.device_id.clone().unwrap_or_default();
+    let recovery_origin = ks
+        .trusted_origin_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
+    let eval_now_ms = hooks_runtime::now_unix_ms();
+    let initial_since = since.clone();
+    let is_default_filtered = !include_filtered && !no_filter;
+
+    // Preflight encrypted local inbox recovery **before** any consuming `GET /v1/inbox` request
+    // leaves the machine so permission/tamper/wrong-device errors or full Tier-1 irreplaceable
+    // capacity fail closed without burning any waiting zero-delay disappearing messages on the
+    // server. Supports both canonical `evt_...` event IDs and opaque `cur_...` cursors.
+    let preflight = if !self_device_id.is_empty() {
+        let rec_ctx = inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: pass,
+            agent_id: &self_agent_id,
+            device_id: &self_device_id,
+            trusted_origin: &recovery_origin,
+            now_ms: eval_now_ms,
+        };
+        Some(inbox_recovery::preflight_inbox_recovery(
+            &rec_ctx,
+            &lane,
+            initial_since.as_deref(),
+            include_filtered || no_filter,
+            is_default_filtered,
+        )?)
+    } else {
+        None
+    };
+
     let client = BbaHttpClient::from_opts(opts);
     let mut filter_engine = if no_filter {
         None
@@ -3216,16 +3250,38 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
     let target_limit = limit.unwrap_or(50).clamp(1, 200);
     const MAX_INBOX_FOLLOW_PAGES: usize = 32;
-    let initial_since = since.clone();
     let mut cur_since = since;
     let mut items: Vec<SealedInboxItemDto> = Vec::new();
     let mut cursor_truncated = false;
     let mut more_remaining = false;
     let mut resume_cursor: Option<String> = None;
     let mut continuation_err: Option<CliError> = None;
+    let mut fetched_irreplaceable_items = 0usize;
+    let mut fetched_irreplaceable_bytes = 0usize;
+    let mut stopped_for_recovery_budget = false;
+    let mut item_source_cursors: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
+    let initial_opaque_cursor: Option<String> = initial_since
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err())
+        .map(str::to_string);
 
     for _page in 0..MAX_INBOX_FOLLOW_PAGES {
-        let remaining = target_limit.saturating_sub(items.len());
+        let cap_remaining_items = if is_default_filtered {
+            preflight
+                .as_ref()
+                .map(|p| {
+                    p.remaining_irreplaceable_items
+                        .saturating_sub(fetched_irreplaceable_items)
+                })
+                .unwrap_or(usize::MAX)
+        } else {
+            usize::MAX
+        };
+        let remaining = target_limit
+            .saturating_sub(items.len())
+            .min(cap_remaining_items);
         if remaining == 0 {
             break;
         }
@@ -3272,6 +3328,34 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             .map(str::to_string)
             .or_else(|| page_items.last().map(|i| i.event_id.clone()));
 
+        if is_default_filtered {
+            let page_opaque_cursor: Option<&str> = cur_since
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err());
+            let check_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
+            for item in &page_items {
+                if initial_opaque_cursor.is_some() || page_opaque_cursor.is_some() {
+                    let entry = item_source_cursors.entry(item.event_id.clone()).or_default();
+                    if let Some(ref c) = initial_opaque_cursor
+                        && !entry.iter().any(|x| x == c)
+                    {
+                        entry.push(c.clone());
+                    }
+                    if let Some(c) = page_opaque_cursor
+                        && !entry.iter().any(|x| x == c)
+                    {
+                        entry.push(c.to_string());
+                    }
+                }
+                if inbox_recovery::is_irreplaceable_suppressed_item(item, check_now_ms) {
+                    fetched_irreplaceable_items =
+                        fetched_irreplaceable_items.saturating_add(1);
+                    fetched_irreplaceable_bytes = fetched_irreplaceable_bytes
+                        .saturating_add(inbox_recovery::estimate_item_recovery_bytes(item));
+                }
+            }
+        }
         items.extend(page_items);
         if !has_more {
             more_remaining = false;
@@ -3296,6 +3380,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         if items.len() >= target_limit {
             break;
         }
+        if is_default_filtered
+            && let Some(ref pf) = preflight
+        {
+            let rem_items = pf
+                .remaining_irreplaceable_items
+                .saturating_sub(fetched_irreplaceable_items);
+            let rem_bytes = pf
+                .remaining_irreplaceable_bytes
+                .saturating_sub(fetched_irreplaceable_bytes);
+            if rem_items == 0 || rem_bytes < inbox_recovery::SERVER_MAX_INBOX_PAGE_BYTES {
+                stopped_for_recovery_budget = true;
+                break;
+            }
+        }
     }
 
     if cursor_truncated {
@@ -3303,63 +3401,43 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
         );
     }
+    if stopped_for_recovery_budget {
+        eprintln!(
+            "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `hgy inbox --lane {lane} --include-filtered`"
+        );
+    }
     if more_remaining && let Some(ref cursor) = resume_cursor {
         eprintln!("hgy inbox: more items available; resume with --since {cursor}");
     }
 
-    let self_agent_id = agent_id.clone();
-    let self_device_id = ks.device_id.clone().unwrap_or_default();
-    let recovery_origin = ks
-        .trusted_origin_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
-    let eval_now_ms = hooks_runtime::now_unix_ms();
-
     // When inspecting suppressed items via `--include-filtered` or `--no-filter`, merge any
-    // locally retained suppressed envelopes for this lane BEFORE opening `mls-state.enc` so
-    // zero-delay disappearing messages already purged by the server on first delivery still
-    // decrypt read-only (in plain text) or emit losslessly (in `--json`).
+    // preflighted locally retained suppressed envelopes for this lane BEFORE opening
+    // `mls-state.enc` so zero-delay disappearing messages already purged by the server on first
+    // delivery still decrypt read-only (in plain text) or emit losslessly (in `--json`).
     let mut recovered_reasons: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    if (include_filtered || no_filter) && !self_device_id.is_empty() {
-        let since_filter = match initial_since.as_deref() {
-            None => Some(None),
-            Some(s) => parse_typed_id(IdKind::Event, s).ok().map(Some),
-        };
-        if let Some(since_raw) = since_filter {
-            let rec_ctx = inbox_recovery::InboxRecoveryContext {
-                keystore_path: &opts.keystore_path,
-                passphrase: pass,
-                agent_id: &self_agent_id,
-                device_id: &self_device_id,
-                trusted_origin: &recovery_origin,
-                now_ms: eval_now_ms,
-            };
-            let recovered = inbox_recovery::load_recovered_inbox_items_for_lane(
-                &rec_ctx, &lane, since_raw,
-            )?;
-            if !recovered.is_empty() {
-                let mut seen_ids: std::collections::HashSet<String> =
-                    items.iter().map(|i| i.event_id.clone()).collect();
-                let mut added_any = false;
-                for entry in recovered {
-                    if seen_ids.insert(entry.item.event_id.clone()) {
-                        recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
-                        items.push(entry.item);
-                        added_any = true;
-                    }
-                }
-                if added_any {
-                    items.sort_by(|a, b| {
-                        let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
-                        let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
-                        a_raw
-                            .cmp(&b_raw)
-                            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                            .then_with(|| a.event_id.cmp(&b.event_id))
-                    });
-                }
+    if let Some(pf) = preflight
+        && !pf.recovered_for_lane.is_empty()
+    {
+        let mut seen_ids: std::collections::HashSet<String> =
+            items.iter().map(|i| i.event_id.clone()).collect();
+        let mut added_any = false;
+        for entry in pf.recovered_for_lane {
+            if seen_ids.insert(entry.item.event_id.clone()) {
+                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                items.push(entry.item);
+                added_any = true;
             }
+        }
+        if added_any {
+            items.sort_by(|a, b| {
+                let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                a_raw
+                    .cmp(&b_raw)
+                    .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                    .then_with(|| a.event_id.cmp(&b.event_id))
+            });
         }
     }
 
@@ -3576,31 +3654,64 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
+    let mut recovery_save_err: Option<CliError> = None;
     if !include_filtered
         && !no_filter
         && !newly_suppressed.is_empty()
         && !self_device_id.is_empty()
     {
+        let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
+        let any_irreplaceable = newly_suppressed.iter().any(|(item, _)| {
+            inbox_recovery::is_irreplaceable_suppressed_item(item, save_now_ms)
+        });
         let rec_ctx = inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: pass,
             agent_id: &self_agent_id,
             device_id: &self_device_id,
             trusted_origin: &recovery_origin,
-            now_ms: eval_now_ms,
+            now_ms: save_now_ms,
         };
-        if let Err(err) = inbox_recovery::save_suppressed_inbox_items(&rec_ctx, &newly_suppressed) {
-            eprintln!(
-                "warning: could not save suppressed inbox item(s) to encrypted local recovery ({}); --include-filtered may not recover disappearing messages",
-                err.body.message
-            );
+        let suppressed_with_cursors: Vec<(SealedInboxItemDto, String, Vec<String>)> =
+            newly_suppressed
+                .iter()
+                .map(|(item, reason)| {
+                    let cursors = item_source_cursors
+                        .get(&item.event_id)
+                        .cloned()
+                        .unwrap_or_default();
+                    (item.clone(), reason.clone(), cursors)
+                })
+                .collect();
+        if let Err(mut err) = inbox_recovery::save_suppressed_inbox_items_with_cursors(
+            &rec_ctx,
+            &suppressed_with_cursors,
+        ) {
+            if any_irreplaceable {
+                err.body.retryable = false;
+                err.body.message = format!(
+                    "failed to persist suppressed disappearing inbox item(s) to encrypted local recovery ({}); visible unmuted items (if any) were still emitted",
+                    err.body.message
+                );
+                let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
+                err.body.hint = Some(match err.body.hint.take() {
+                    Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
+                    _ => hint.to_string(),
+                });
+                recovery_save_err = Some(err);
+            } else {
+                eprintln!(
+                    "warning: could not save suppressed refetchable inbox item(s) to encrypted local recovery ({}); server copies remain fetchable with --include-filtered",
+                    err.body.message
+                );
+            }
         }
     }
 
     let total_suppressed = suppressed_muted + suppressed_quality;
     if !include_filtered && total_suppressed > 0 {
         eprintln!(
-            "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter to inspect"
+            "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter within 15 min to inspect"
         );
     }
 
@@ -3638,6 +3749,16 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
 
+    if let Some(mut err) = recovery_save_err {
+        if let Some(ref cursor) = resume_cursor {
+            let resume_hint = format!("more items remain on server; resume with --since {cursor}");
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {resume_hint}"),
+                _ => resume_hint,
+            });
+        }
+        return Err(err);
+    }
     if let Some(mut err) = continuation_err {
         if let Some(ref cursor) = resume_cursor {
             let resume_hint = format!("partial inbox emitted; resume with --since {cursor}");

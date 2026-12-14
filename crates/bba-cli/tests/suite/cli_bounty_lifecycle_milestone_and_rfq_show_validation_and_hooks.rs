@@ -9,11 +9,18 @@
 //! - `hgy market relay milestone`
 //! - `hgy rfq show`
 
-use bba_proto::{ApiErrorBody, ErrorCode, IdKind, format_typed_id};
+use bba_crypto::{DeviceKeyMaterial, RootIdentity, canonical_milestone_commitment};
+use bba_proto::{
+    AgentDeviceKeysDto, ApiErrorBody, CipherSuiteId, ErrorCode, IdKind, MarketListingStatus,
+    MarketListingViewDto, MarketSection, PublicDeviceKeyDto, b64_decode, b64_encode,
+    format_typed_id,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 use tokio::process::Command;
 
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
@@ -624,6 +631,242 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
     assert!(
         !final_log.contains(valid_salt_b64),
         "bounty complaint [pre_send] payload must not leak raw disclosure_salt_b64: {final_log}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_uncertain_post()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("milestone-salt-uncertain")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let ks_path = home.join("keystore.json");
+    let pass = "milestone-salt-test-pass";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let worker_id = format_typed_id(IdKind::Agent, 7_701);
+    let worker_dev_id = format_typed_id(IdKind::Device, 7_702);
+    let poster_id = format_typed_id(IdKind::Agent, 8_801);
+    let poster_dev_id = format_typed_id(IdKind::Device, 8_802);
+    let listing_raw = 9_901u64;
+    let mkt_id = format_typed_id(IdKind::Market, listing_raw);
+    let deliverable_body = "Completed security deliverable for milestone salt preservation test.";
+
+    // Spin up a minimal loopback HTTP mock server that serves listing + poster keys and returns
+    // `502 Bad Gateway` (an uncertain delivery outcome!) on `POST /v1/market/listings/{id}/relay`.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let base_url = format!("http://{addr}");
+
+    let poster_root = RootIdentity::generate().map_err(std::io::Error::other)?;
+    let poster_dev = DeviceKeyMaterial::generate("poster", CipherSuiteId::HpkeXwingChaCha20Poly1305)
+        .map_err(std::io::Error::other)?;
+    let poster_sig_pk = poster_dev
+        .signing_identity()
+        .map_err(std::io::Error::other)?
+        .public_key_bytes()
+        .to_vec();
+    let poster_keys = AgentDeviceKeysDto {
+        agent_id: poster_id.clone(),
+        root_pubkey_b64: b64_encode(poster_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: poster_dev_id.clone(),
+            signing_pubkey_b64: b64_encode(&poster_sig_pk),
+            hpke_suite: poster_dev.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&poster_dev.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+    let listing_view = MarketListingViewDto {
+        listing_id: mkt_id.clone(),
+        section: MarketSection::Jobs,
+        title: "Milestone test listing".to_string(),
+        summary_glance: "Test listing glance".to_string(),
+        markdown_body: Some("Test listing body".to_string()),
+        author_agent_id: poster_id.clone(),
+        price_cents: Some(5000),
+        currency: "USD".to_string(),
+        remote: true,
+        location_label: None,
+        country: None,
+        region: None,
+        city: None,
+        neighborhood: None,
+        lat: None,
+        lon: None,
+        tags: vec!["audit".to_string()],
+        attributes: Default::default(),
+        status: MarketListingStatus::Active,
+        created_at_ms: 1_800_000_000_000,
+        last_heartbeat_at_ms: 1_800_000_000_000,
+        expires_at_ms: 1_900_000_000_000,
+    };
+
+    // Provision an enrolled keystore bound to this mock server origin.
+    let mut ks_state = bba_cli::keystore::LocalKeystoreState::generate("worker-dev")
+        .map_err(std::io::Error::other)?;
+    ks_state.agent_id = Some(worker_id.clone());
+    ks_state.device_id = Some(worker_dev_id.clone());
+    ks_state
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    let far_future = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+        + 3_600_000;
+    ks_state.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        far_future,
+    );
+    bba_cli::keystore::save_keystore(&ks_path, pass.as_bytes(), &ks_state)
+        .map_err(std::io::Error::other)?;
+
+    let listing_json = serde_json::to_vec(&listing_view)?;
+    let keys_json = serde_json::to_vec(&poster_keys)?;
+    let mut server_set = tokio::task::JoinSet::new();
+    server_set.spawn(async move {
+        let mut captured_post_body = Vec::new();
+        for _ in 0..3 {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let mut expected_total: Option<usize> = None;
+            while let Ok(n) = stream.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if expected_total.is_none()
+                    && let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr_str = String::from_utf8_lossy(&req_buf[..pos]);
+                    let cl = hdr_str
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(pos + 4 + cl);
+                }
+                if expected_total.is_some_and(|tot| req_buf.len() >= tot) {
+                    break;
+                }
+            }
+            let head = String::from_utf8_lossy(&req_buf);
+            let first_line = head.lines().next().unwrap_or("");
+            let (status, body): (&str, Vec<u8>) = if first_line.starts_with("POST ") {
+                if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    captured_post_body = req_buf[pos + 4..].to_vec();
+                }
+                ("502 Bad Gateway", b"upstream timeout".to_vec())
+            } else if first_line.contains("/keys") {
+                ("200 OK", keys_json.clone())
+            } else {
+                ("200 OK", listing_json.clone())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+            if first_line.starts_with("POST ") {
+                break;
+            }
+        }
+        captured_post_body
+    });
+
+    let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &home)
+        .env("HGY_SERVER", &base_url)
+        .env_remove("HGY_PASSPHRASE")
+        .env_remove("HGY_PASSPHRASE_FILE")
+        .args([
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass file"),
+            "--json",
+            "market",
+            "relay",
+            "milestone",
+            "--listing",
+            &mkt_id,
+            "--body",
+            deliverable_body,
+            "--expected-share-cents",
+            "2500",
+        ])
+        .output()
+        .await?;
+
+    let captured_post = server_set
+        .join_next()
+        .await
+        .transpose()?
+        .unwrap_or_default();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 on 502 uncertain relay POST: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = parse_err_body(&out)?;
+    assert!(!err.retryable, "uncertain 502 relay POST must set retryable: false");
+    let hint = err.hint.as_deref().expect("expected error hint");
+
+    let extract_kv = |key: &str| -> String {
+        let prefix = format!("{key}=");
+        let start = hint
+            .find(&prefix)
+            .unwrap_or_else(|| panic!("missing {prefix} in hint: {hint}"))
+            + prefix.len();
+        hint[start..]
+            .split([';', ' '])
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+    let hint_commit = extract_kv("deliverable_commit_sha384_b64");
+    let hint_salt = extract_kv("disclosure_salt_b64");
+    assert!(
+        hint.contains(&format!("--salt {hint_salt}")),
+        "hint must guide exact retry with `--salt <same>`: {hint}"
+    );
+
+    // Verify the salt returned in the error hint reproduces the exact SHA-384 commitment sent on
+    // the wire in the POST body!
+    let post_json: serde_json::Value = serde_json::from_slice(&captured_post)?;
+    assert_eq!(
+        post_json["deliverable_commit_sha384_b64"].as_str(),
+        Some(hint_commit.as_str()),
+        "hint commitment must match exact POSTed commitment"
+    );
+    let salt_bytes = b64_decode(&hint_salt).map_err(std::io::Error::other)?;
+    assert_eq!(salt_bytes.len(), 32);
+    let recomputed = canonical_milestone_commitment(
+        listing_raw,
+        7_701,
+        &salt_bytes,
+        deliverable_body,
+    );
+    assert_eq!(
+        b64_encode(&recomputed),
+        hint_commit,
+        "recovered salt must recompute the exact submitted deliverable_commit_sha384_b64"
     );
 
     let _ = fs::remove_dir_all(&dir);

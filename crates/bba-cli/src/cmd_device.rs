@@ -1698,6 +1698,88 @@ async fn cmd_device_recover(
         }
     }
 
+    // When an in-place recovery rotated an existing enrolled device to a different `device_id`,
+    // rotate (or remove if fully expired) any sibling encrypted inbox recovery store owned by the
+    // replaced device so follow-up `hgy inbox` / `hgy inbox --include-filtered` on the replacement
+    // device never fails closed against stale prior-device recovery state.
+    let mut rotated_inbox_recovery_backup: Option<String> = None;
+    let mut inbox_recovery_note: Option<String> = None;
+    let (inbox_rec_path, _) =
+        crate::inbox_recovery::resolve_inbox_recovery_paths(&target_keystore_path);
+    if std::fs::symlink_metadata(&inbox_rec_path).is_ok_and(|m| m.file_type().is_file())
+        && prev_device_id.as_deref() != Some(resp.device_id.as_str())
+    {
+        if in_place_keystore
+            && let (Some(old_agt), Some(old_dev)) =
+                (prev_agent_id.as_deref(), prev_device_id.as_deref())
+        {
+            match crate::inbox_recovery::rotate_inbox_recovery_for_device_recovery(
+                &target_keystore_path,
+                &target_pass,
+                old_agt,
+                old_dev,
+                &prev_origin,
+                now_unix_ms(),
+            ) {
+                Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::NotPresent) => {}
+                Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::RemovedExpired) => {
+                    eprintln!(
+                        "hgy device recover: removed expired previous device inbox recovery store {}",
+                        inbox_rec_path.display()
+                    );
+                }
+                Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::Rotated {
+                    backup_path,
+                }) => {
+                    let backup_str = backup_path.display().to_string();
+                    eprintln!(
+                        "hgy device recover: moved previous device inbox recovery store {} to {backup_str} for replacement device {}",
+                        inbox_rec_path.display(),
+                        resp.device_id
+                    );
+                    rotated_inbox_recovery_backup = Some(backup_str);
+                }
+                Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::LeftUntouchedForeign {
+                    reason,
+                }) => {
+                    let note = format!(
+                        "existing inbox recovery store {} was left untouched ({reason}); move it aside before running `hgy inbox` with {}",
+                        inbox_rec_path.display(),
+                        target_keystore_path.display()
+                    );
+                    eprintln!("hgy device recover: {note}");
+                    inbox_recovery_note = Some(note);
+                }
+                Err(rot_err) => {
+                    let mut e = CliError::local(
+                        rot_err.body.code,
+                        format!(
+                            "device recovered on server (agent_id={}; device_id={}) and keystore {} was updated, but rotating previous device inbox recovery store {} failed: {}",
+                            resp.agent_id,
+                            resp.device_id,
+                            target_keystore_path.display(),
+                            inbox_rec_path.display(),
+                            rot_err.body.message
+                        ),
+                    );
+                    e.body = e.body.with_hint(format!(
+                        "close any process holding the inbox-recovery lock and move {} aside before running `hgy inbox`",
+                        inbox_rec_path.display()
+                    ));
+                    return Err(e);
+                }
+            }
+        } else {
+            let note = format!(
+                "existing inbox recovery store {} was left untouched because it may belong to another device; move it aside if unused before running `hgy inbox` with {}",
+                inbox_rec_path.display(),
+                target_keystore_path.display()
+            );
+            eprintln!("hgy device recover: {note}");
+            inbox_recovery_note = Some(note);
+        }
+    }
+
     // Never print the raw Bearer `session_token` to stdout.
     let mut out = json!({
         "recovered": true,
@@ -1731,6 +1813,16 @@ async fn cmd_device_recover(
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert("mls_state_note".into(), json!(note));
+    }
+    if let Some(ref backup) = rotated_inbox_recovery_backup
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("rotated_inbox_recovery_backup".into(), json!(backup));
+    }
+    if let Some(ref note) = inbox_recovery_note
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("inbox_recovery_note".into(), json!(note));
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())

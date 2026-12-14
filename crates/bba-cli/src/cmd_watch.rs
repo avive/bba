@@ -523,6 +523,31 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
 
+    // Preflight encrypted local inbox recovery BEFORE opening the consuming SSE stream so bad
+    // permissions, wrong-device state, or full Tier-1 capacity fail closed without burning
+    // waiting zero-delay disappearing messages on the server.
+    let recovery_origin = ks
+        .trusted_origin_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
+    if !no_filter {
+        let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+            keystore_path: &opts.keystore_path,
+            passphrase: &pass,
+            agent_id: &agent_id,
+            device_id: &device_id,
+            trusted_origin: &recovery_origin,
+            now_ms: now_unix_ms(),
+        };
+        let first_lane = canonical_lanes
+            .first()
+            .map(String::as_str)
+            .unwrap_or("dm");
+        let _ = crate::inbox_recovery::preflight_inbox_recovery(
+            &rec_ctx, first_lane, None, false, true,
+        )?;
+    }
+
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
     let mut bearer = client
         .ensure_session_token(&mut ks, &opts.keystore_path, &pass)
@@ -941,12 +966,77 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         quality_filter_status: None,
                     }
                 };
-                let (suppressed_by_filter, qf_status) = match filter_decision {
-                    FilterDecision::Suppress { .. } => (true, None),
+                let (suppressed_reason, qf_status) = match filter_decision {
+                    FilterDecision::Suppress { reason } => (Some(reason), None),
                     FilterDecision::Pass {
                         quality_filter_status,
-                    } => (false, quality_filter_status),
+                    } => (None, quality_filter_status),
                 };
+                let suppressed_by_filter = suppressed_reason.is_some();
+                if let Some(reason) = suppressed_reason {
+                    let save_now_ms = now_unix_ms();
+                    let irreplaceable =
+                        crate::inbox_recovery::is_irreplaceable_suppressed_item(&item, save_now_ms);
+                    let ks_path = opts.keystore_path.clone();
+                    let pass_z = Zeroizing::new(pass.clone());
+                    let agt = agent_id.clone();
+                    let dev = device_id.clone();
+                    let orig = recovery_origin.clone();
+                    let item_clone = item.clone();
+                    let reason_str = reason.to_string();
+                    let save_res = tokio::task::spawn_blocking(move || {
+                        let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                            keystore_path: &ks_path,
+                            passphrase: &pass_z,
+                            agent_id: &agt,
+                            device_id: &dev,
+                            trusted_origin: &orig,
+                            now_ms: save_now_ms,
+                        };
+                        crate::inbox_recovery::save_suppressed_inbox_items_with_cursors(
+                            &rec_ctx,
+                            &[(item_clone, reason_str, Vec::new())],
+                        )
+                    })
+                    .await
+                    .map_err(|e| {
+                        CliError::local(
+                            ErrorCode::InternalError,
+                            format!("inbox recovery worker failed: {e}"),
+                        )
+                    })
+                    .and_then(|r| r);
+                    if let Err(err) = save_res {
+                        eprintln!(
+                            "hgy watch: failed saving suppressed item {} to encrypted local recovery: {}",
+                            item.event_id, err.body.message
+                        );
+                        if irreplaceable {
+                            let entry = dlq_entry_for_item(
+                                &dec,
+                                &opts.server_url,
+                                &agent_id,
+                                &device_id,
+                                format!(
+                                    "suppressed disappearing item recovery save failed: {}",
+                                    err.body.message
+                                ),
+                            );
+                            if let Err(dlq_err) =
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                    .await
+                            {
+                                eprintln!(
+                                    "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
+                                );
+                                tracker.dlq_write_failed = true;
+                                tracker.record_failed_blocking(&ev_id);
+                                exit_loop = true;
+                                continue;
+                            }
+                        }
+                    }
+                }
 
                 let mut spawned_job = false;
                 if !suppressed_by_filter && !(dec.silent && watch_cfg.suppress_silent) {

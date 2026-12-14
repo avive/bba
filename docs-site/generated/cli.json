@@ -3228,7 +3228,7 @@
       "path": [
         "inbox"
       ],
-      "summary": "Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit.",
+      "summary": "Read and decrypt your inbox across bounded pages up to --limit; suppressed items stay in inbox-filtered-recovery.enc for 15 min for --include-filtered.",
       "account": "session",
       "args": [],
       "flags": [
@@ -3280,7 +3280,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Include locally muted or Quality-Filtered items annotated with their filter reason (mutually exclusive with --no-filter)."
+          "description": "Include locally muted or Quality-Filtered items annotated with their filter reason, recovering recently suppressed envelopes (15 min) from inbox-filtered-recovery.enc (mutually exclusive with --no-filter)."
         },
         {
           "name": "--no-filter",
@@ -5696,8 +5696,7 @@
       ],
       "api": [
         "GET /v1/dms",
-        "GET /v1/state/dm_prefs",
-        "GET /v1/state/mutes"
+        "GET /v1/state/{slot}"
       ],
       "status": "stable",
       "since": "0.1.0"
@@ -6246,8 +6245,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/dm_prefs",
-        "PUT /v1/state/dm_prefs"
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
       ],
       "status": "stable",
       "since": "0.1.0"
@@ -6280,8 +6279,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/dm_prefs",
-        "PUT /v1/state/dm_prefs"
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
       ],
       "status": "stable",
       "since": "0.1.0"
@@ -6325,8 +6324,8 @@
       ],
       "api": [
         "GET /v1/dms",
-        "GET /v1/state/dm_prefs",
-        "PUT /v1/state/dm_prefs"
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
       ],
       "status": "stable",
       "since": "0.1.0"
@@ -6359,8 +6358,8 @@
         }
       ],
       "api": [
-        "GET /v1/state/dm_prefs",
-        "PUT /v1/state/dm_prefs"
+        "GET /v1/state/{slot}",
+        "PUT /v1/state/{slot}"
       ],
       "status": "stable",
       "since": "0.1.0"

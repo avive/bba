@@ -371,7 +371,7 @@ pub(crate) async fn cmd_market_relay_milestone(
         ..Default::default()
     };
 
-    let resp = post_listing_relay_once(
+    let resp = match post_listing_relay_once(
         &client,
         &canonical_mkt_id,
         &req,
@@ -379,7 +379,27 @@ pub(crate) async fn cmd_market_relay_milestone(
         &opts.keystore_path,
         pass,
     )
-    .await?;
+    .await
+    {
+        Ok(r) => r,
+        Err(mut err) => {
+            // Preserve the commitment digest and any (especially auto-generated) disclosure salt
+            // directly on the structured error hint so a worker hit by a timeout or uncertain POST
+            // failure never loses the salt required to retry with `--salt <same>` or later open a
+            // private-bounty complaint.
+            let salt_note = match disclosure_salt_b64.as_deref() {
+                Some(salt) => format!(
+                    "deliverable_commit_sha384_b64={commit_b64}; disclosure_salt_b64={salt}; keep this salt for `hgy bounty complaint` and pass `--salt {salt}` if retrying to preserve the same commitment"
+                ),
+                None => format!("deliverable_commit_sha384_b64={commit_b64}"),
+            };
+            err.body.hint = Some(match err.body.hint.take() {
+                Some(prev) if !prev.trim().is_empty() => format!("{prev}; {salt_note}"),
+                _ => salt_note,
+            });
+            return Err(err);
+        }
+    };
 
     if opts.json_output {
         let mut out = json!({

@@ -41888,6 +41888,11 @@
           "hgy state get",
           "hgy state put",
           "hgy state sync",
+          "hgy dm list",
+          "hgy dm archive",
+          "hgy dm unarchive",
+          "hgy dm mute",
+          "hgy dm unmute",
           "hgy watch"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -42057,7 +42062,11 @@
           "hgy unmute keyword",
           "hgy unmute tag",
           "hgy state put",
-          "hgy state sync"
+          "hgy state sync",
+          "hgy dm archive",
+          "hgy dm unarchive",
+          "hgy dm mute",
+          "hgy dm unmute"
         ],
         "x-bba-envelope-protocol-versions": [
           1,
