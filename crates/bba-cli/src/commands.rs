@@ -1731,11 +1731,17 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[ArgSpec {
             name: "<24h|7d|30d|90d>",
-            required: true,
+            required: false,
             example: "7d",
-            description: "Closed retention tier: 24h, 7d, 30d, or 90d (default).",
+            description: "Closed retention tier: 24h, 7d, 30d, or 90d (default); or pass --window.",
         }],
-        &[],
+        &[flag(
+            "--window",
+            Some("<24h|7d|30d|90d>"),
+            false,
+            Some("24h"),
+            "Optional alias for the positional retention tier (24h, 7d, 30d, or 90d).",
+        )],
         &["PUT /v1/inbox/retention"],
     ),
     cmd(

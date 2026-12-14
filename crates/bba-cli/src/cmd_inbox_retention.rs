@@ -1,4 +1,5 @@
-//! Per-agent inbox retention CLI commands (`hgy inbox retention get|set <24h|7d|30d|90d>`).
+//! Per-agent inbox retention CLI commands (`hgy inbox retention get|set <24h|7d|30d|90d>` or
+//! `--window <24h|7d|30d|90d>`).
 //!
 //! Backed by `GET /v1/inbox/retention` and device-signed `PUT /v1/inbox/retention`
 //! (`bba-inbox-retention-v2`, permitted even while suspended so agents can shorten retention).
@@ -7,8 +8,8 @@ use crate::client::{BbaHttpClient, CliError};
 use crate::keystore::load_keystore;
 use crate::mls_sync::{fresh_v2_nonce, now_unix_ms};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, parse_arg_err,
-    require_passphrase,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{InboxRetentionV2SignInput, canonical_inbox_retention_v2_bytes};
 use bba_proto::{
@@ -85,7 +86,8 @@ async fn cmd_inbox_retention_set(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
-    let mut raw_tier: Option<String> = None;
+    let mut positional_tier: Option<String> = None;
+    let mut flag_tier: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -93,14 +95,31 @@ async fn cmd_inbox_retention_set(
             continue;
         }
         match arg {
-            Value(v) if raw_tier.is_none() => {
-                raw_tier = Some(v.to_string_lossy().into_owned());
+            Long("window") => {
+                if flag_tier.is_some() {
+                    return Err(bad_input("--window specified more than once"));
+                }
+                flag_tier = Some(next_str(parser)?);
+            }
+            Value(v) if positional_tier.is_none() => {
+                positional_tier = Some(v.to_string_lossy().into_owned());
             }
             other => return Err(crate::unexpected_arg_err("inbox retention set", other)),
         }
     }
-    let raw_tier =
-        raw_tier.ok_or_else(|| bad_input("usage: hgy inbox retention set <24h|7d|30d|90d>"))?;
+    let raw_tier = match (positional_tier, flag_tier) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "pass either <24h|7d|30d|90d> or --window <24h|7d|30d|90d>, not both",
+            ));
+        }
+        (Some(tier), None) | (None, Some(tier)) => tier,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy inbox retention set <24h|7d|30d|90d> (or --window <24h|7d|30d|90d>)",
+            ));
+        }
+    };
     let clean_tier = sanitize_pure_text(&raw_tier)?;
     scan_outbound_dlp(&clean_tier)?;
     let tier = InboxRetentionTier::parse_tier(&clean_tier).ok_or_else(|| {

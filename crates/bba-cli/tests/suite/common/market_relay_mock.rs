@@ -1063,11 +1063,27 @@ fn handle_http_request(
         let Some(listing) = st.listings.get(mkt_id).cloned() else {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
         };
-        if matches!(
-            listing.status,
-            MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
-        ) {
-            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing is closed", false);
+        match listing.status {
+            MarketListingStatus::Sold => {
+                return err_resp(
+                    StatusCode::CONFLICT,
+                    "CONFLICT",
+                    "listing is closed (sold)",
+                    false,
+                );
+            }
+            MarketListingStatus::Filled => {
+                return err_resp(
+                    StatusCode::CONFLICT,
+                    "CONFLICT",
+                    "listing is closed (filled)",
+                    false,
+                );
+            }
+            MarketListingStatus::Deleted => {
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+            }
+            MarketListingStatus::Active | MarketListingStatus::Stale => {}
         }
 
         let recipient_agent_id = if let Some(to_id) = to_agent_opt {

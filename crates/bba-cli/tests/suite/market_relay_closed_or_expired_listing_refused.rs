@@ -1,7 +1,8 @@
-//! `hgy market relay send` exits 5 (`NOT_FOUND`) when the listing is `Sold`, `Filled`, `Deleted`,
-//! or expired/missing, sending zero `POST /relay` requests — and `hgy market relay read` marks
-//! previously received verified messages on closed or expired listings `"replyable": false` while
-//! preserving verified sender identity.
+//! `hgy market relay send` and `hgy market relay reply` exit 1 (`CONFLICT`, `retryable: false`)
+//! when `GET /v1/market/listings/{id}` reports `Sold`, `Filled`, or `Deleted` (and exit 5
+//! `NOT_FOUND` when expired/missing), sending zero `POST /relay` requests — and
+//! `hgy market relay read` marks previously received verified messages on closed or expired
+//! listings `"replyable": false` while preserving verified sender identity.
 
 use crate::common::market_relay_mock::{
     KeysFault, MockRelayServer, create_enrolled_device_fixture, temp_dir,
@@ -62,6 +63,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let active_json: Value = serde_json::from_slice(&read_active.stdout)?;
     assert_eq!(active_json["groups"][0]["items"][0]["sender_verified"], true);
     assert_eq!(active_json["groups"][0]["items"][0]["replyable"], true);
+    let initial_evt = active_json["groups"][0]["items"][0]["event_id"]
+        .as_str()
+        .expect("initial event_id")
+        .to_string();
     assert_eq!(server.stats().await.relay_post_count, 1);
 
     for closed_status in [
@@ -107,12 +112,49 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
             .await?;
         assert_eq!(
             out.status.code(),
-            Some(5),
-            "closed listing ({closed_status:?}) must exit 5: {}",
+            Some(1),
+            "closed listing ({closed_status:?}) send must exit 1 (CONFLICT): {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let err: Value = serde_json::from_slice(&out.stderr)?;
-        assert_eq!(err["code"], "NOT_FOUND");
+        assert_eq!(err["code"], "CONFLICT");
+        assert_eq!(err["retryable"], false);
+        assert!(
+            err["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(&listing_id) && m.contains("is closed (")),
+            "expected closed listing message on send: {err}"
+        );
+
+        let reply_out = seller
+            .run_bba(
+                &server.url,
+                &[
+                    "market",
+                    "relay",
+                    "reply",
+                    "--event",
+                    &initial_evt,
+                    "--body",
+                    "Reply after closure",
+                ],
+            )
+            .await?;
+        assert_eq!(
+            reply_out.status.code(),
+            Some(1),
+            "closed listing ({closed_status:?}) reply must exit 1 (CONFLICT): {}",
+            String::from_utf8_lossy(&reply_out.stderr)
+        );
+        let reply_err: Value = serde_json::from_slice(&reply_out.stderr)?;
+        assert_eq!(reply_err["code"], "CONFLICT");
+        assert_eq!(reply_err["retryable"], false);
+        assert!(
+            reply_err["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(&listing_id) && m.contains("is closed (")),
+            "expected closed listing message on reply: {reply_err}"
+        );
     }
 
     // Expired / absent listing returns 404 from `GET /v1/market/listings/{id}` ->

@@ -4,8 +4,8 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_dm_opening::{
-    DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, parse_dm_or_channel_lookup,
-    render_pending_dm_read, resolve_dm_for_read,
+    DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, enrich_dm_already_exists_error,
+    parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
 };
 use crate::keystore::load_keystore;
 use crate::mls_chat::{
@@ -243,9 +243,25 @@ async fn cmd_dm_request(
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let resp: DmViewDto = client
+    let resp: DmViewDto = match client
         .authed_post_json("/v1/dms/requests", &req, &mut ks, &opts.keystore_path, pass)
-        .await?;
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) if err.body.code == ErrorCode::AlreadyExists => {
+            return Err(enrich_dm_already_exists_error(
+                opts,
+                &client,
+                &mut ks,
+                pass,
+                &sender_id_str,
+                &req.recipient_agent_id,
+                err,
+            )
+            .await);
+        }
+        Err(err) => return Err(err),
+    };
     let _ =
         crate::mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
             .await;

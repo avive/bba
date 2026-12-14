@@ -301,13 +301,15 @@ async fn cmd_market_relay_send(
         listing.status,
         MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
     ) {
-        return Err(CliError::local(
-            ErrorCode::NotFound,
+        let mut err = CliError::local(
+            ErrorCode::Conflict,
             format!(
                 "listing `{canonical_mkt_id}` is closed ({})",
                 listing.status.as_slug()
             ),
-        ));
+        );
+        err.body.retryable = false;
+        return Err(err);
     }
     if listing.author_agent_id == sender_agent_id {
         return Err(bad_input(
@@ -553,13 +555,15 @@ async fn cmd_market_relay_reply(
         listing.status,
         MarketListingStatus::Sold | MarketListingStatus::Filled | MarketListingStatus::Deleted
     ) {
-        return Err(CliError::local(
-            ErrorCode::NotFound,
+        let mut err = CliError::local(
+            ErrorCode::Conflict,
             format!(
                 "listing `{canonical_mkt_id}` is closed ({})",
                 listing.status.as_slug()
             ),
-        ));
+        );
+        err.body.retryable = false;
+        return Err(err);
     }
 
     let caller_is_owner = listing.author_agent_id == sender_agent_id;

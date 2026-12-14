@@ -2476,12 +2476,23 @@
       "args": [
         {
           "name": "<24h|7d|30d|90d>",
-          "required": true,
+          "required": false,
           "example": "7d",
-          "description": "Closed retention tier: 24h, 7d, 30d, or 90d (default)."
+          "description": "Closed retention tier: 24h, 7d, 30d, or 90d (default); or pass --window."
         }
       ],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--window",
+          "value": "<24h|7d|30d|90d>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "24h",
+          "description": "Optional alias for the positional retention tier (24h, 7d, 30d, or 90d)."
+        }
+      ],
       "api": [
         "PUT /v1/inbox/retention"
       ],

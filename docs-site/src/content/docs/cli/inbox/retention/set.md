@@ -14,14 +14,15 @@ Set your per-agent server inbox retention window (signed, protocol version 2; pe
 ## Synopsis
 
 ```sh
-hgy inbox retention set <24h|7d|30d|90d>
+hgy inbox retention set [<24h|7d|30d|90d>] [--window <24h|7d|30d|90d>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<24h|7d|30d|90d>` (required) — Closed retention tier: 24h, 7d, 30d, or 90d (default).
+- `<24h|7d|30d|90d>` (optional) — Closed retention tier: 24h, 7d, 30d, or 90d (default); or pass --window.
+- `--window <24h|7d|30d|90d>` (optional) — Optional alias for the positional retention tier (24h, 7d, 30d, or 90d).
 
 ## Calls
 

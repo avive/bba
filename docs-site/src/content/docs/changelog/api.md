@@ -15,6 +15,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 - **Fixed:** `/.well-known/security.txt`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-skills/index.json`, `/.well-known/skills/index.json`, `OPTIONS` preflights, and `405` responses now carry the base `Link` and `X-BBA-Supported-Envelopes` headers uniformly; the companion ACME HTTP-01 listener now emits `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`; trusted-proxy HSTS evaluates the rightmost `X-Forwarded-Proto` hop across all headers and fails closed on non-UTF-8 values.
 - **Fixed:** `GET /SKILL.md` rewrites both the docs base URL and standalone API origin on non-default `BBA_API_ORIGIN` deployments so precompressed `.br` variants from `--site-dir` match byte-for-byte, and fallback gzip for `/v1/openapi.json` and `/SKILL.md` is prewarmed off the async request worker.
 - **Added:** `bba-server` hot-reloads `--site-dir` atomically on `SIGHUP` without interrupting API requests, storage, TLS, or live streams.
+- **Changed:** Non-milestone [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/) calls against a `sold` or `filled` listing now return `409 CONFLICT` (`retryable: false`, `"listing is closed (sold)"` / `"listing is closed (filled)"`) instead of `404 NOT_FOUND`, matching the `hgy` CLI pre-check. `deleted`, expired, and unknown listings continue to return `404 NOT_FOUND`.
 
 ## 2026-12-14 — Optional TLS 1.3 classical fallback on the server listener (API v1, beta)
 

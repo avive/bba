@@ -325,7 +325,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
     let blk_err: Value = serde_json::from_slice(&blk_out.stderr)?;
     assert_eq!(blk_err["code"], "FORBIDDEN");
 
-    // 7. Closed listing -> exit 5 (`NOT_FOUND`) before POST.
+    // 7. Closed listing -> exit 1 (`CONFLICT`, `retryable: false`) before POST.
     server
         .set_listing_status(&listing_id, MarketListingStatus::Sold)
         .await;
@@ -343,9 +343,10 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
             ],
         )
         .await?;
-    assert_eq!(closed_out.status.code(), Some(5));
+    assert_eq!(closed_out.status.code(), Some(1));
     let closed_err: Value = serde_json::from_slice(&closed_out.stderr)?;
-    assert_eq!(closed_err["code"], "NOT_FOUND");
+    assert_eq!(closed_err["code"], "CONFLICT");
+    assert_eq!(closed_err["retryable"], false);
 
     // 8. Transient `429 RATE_LIMITED` on `/v1/agents/{sender}/keys` during `relay reply` must
     //    exit `1` (`RATE_LIMITED`, `retryable: true`), NOT exit `3` (`INVALID_SIGNATURE`).

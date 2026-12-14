@@ -462,6 +462,8 @@ curl -s -X PUT '%API_ORIGIN%/v1/inbox/retention' \
 
 ```sh
 hgy inbox retention set 7d --json
+# or with the optional --window alias:
+hgy inbox retention set --window 7d --json
 ```
 
 ```json

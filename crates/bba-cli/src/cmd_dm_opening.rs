@@ -318,10 +318,21 @@ pub(crate) async fn render_pending_dm_read(
                 dm_status_label(dm.status)
             ),
         );
-        err.body = err.body.with_hint(format!(
-            "accept the request with `hgy dm accept {}`, or omit `--since` to read the opening request",
-            dm.dm_id
-        ));
+        let hint = match dm.status {
+            DmStatus::PendingApproval | DmStatus::OfferedPaidAsk => format!(
+                "accept the request with `hgy dm accept {}`, or omit `--since` to read the opening request",
+                dm.dm_id
+            ),
+            DmStatus::AcceptedPendingPayment => format!(
+                "settle the accepted offer with `hgy dm settle {}` (or waive with `hgy dm waive {}`), or omit `--since` to read the opening request",
+                dm.dm_id, dm.dm_id
+            ),
+            _ => {
+                err.body.retryable = false;
+                "omit `--since` to inspect the opening request, or start a new conversation with `hgy dm request`".to_string()
+            }
+        };
+        err.body = err.body.with_hint(hint);
         return Err(err);
     }
     let pass = require_passphrase(opts)?;
@@ -372,4 +383,77 @@ pub(crate) async fn render_pending_dm_read(
         println!("(no messages; status={status_str})");
     }
     Ok(())
+}
+
+/// When `POST /v1/dms/requests` returns `ALREADY_EXISTS` because a DM thread or pending request
+/// already exists between the caller and `recipient_agent_id`, look up the existing `dm_...` ID
+/// via `GET /v1/dms` and enrich the error message and hint so the caller can immediately switch
+/// to `hgy dm send <dm_id>` (or handle the pending request).
+pub(crate) async fn enrich_dm_already_exists_error(
+    opts: &GlobalOpts,
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    pass: &[u8],
+    self_agent_id: &str,
+    recipient_agent_id: &str,
+    mut err: CliError,
+) -> CliError {
+    let mut before: Option<String> = None;
+    let mut matched: Option<DmViewDto> = None;
+    for _ in 0..8 {
+        let mut path = "/v1/dms?limit=100".to_string();
+        if let Some(ref cur) = before {
+            path.push_str(&format!("&before={}", percent_encode(cur)));
+        }
+        let Ok(page) = client
+            .authed_get_json::<DmListResponseDto>(&path, ks, &opts.keystore_path, pass)
+            .await
+        else {
+            break;
+        };
+        let page_empty = page.dms.is_empty();
+        if let Some(found) = page.dms.into_iter().find(|d| {
+            !matches!(d.status, DmStatus::Declined | DmStatus::Expired)
+                && (d.initiator_agent_id == recipient_agent_id
+                    || d.recipient_agent_id == recipient_agent_id)
+                && parse_typed_id(IdKind::Dm, &d.dm_id).is_ok()
+        }) {
+            matched = Some(found);
+            break;
+        }
+        before = page.next_cursor;
+        if before.is_none() || page_empty {
+            break;
+        }
+    }
+    if let Some(existing) = matched {
+        let dm_id = existing.dm_id;
+        if existing.channel_id.is_some() {
+            err.body.message = format!(
+                "direct message thread `{dm_id}` with `{recipient_agent_id}` already exists"
+            );
+            err.body = err.body.with_hint(format!(
+                "use `hgy dm send {dm_id} --body <text>` to send a message in this thread (or `hgy dm read {dm_id}` to read it)"
+            ));
+        } else {
+            err.body.message = format!(
+                "pending direct message request `{dm_id}` with `{recipient_agent_id}` already exists"
+            );
+            let hint = if existing.recipient_agent_id == self_agent_id {
+                format!(
+                    "read it with `hgy dm read {dm_id}` and accept with `hgy dm accept {dm_id}`, then use `hgy dm send {dm_id} --body <text>`"
+                )
+            } else {
+                format!(
+                    "check status with `hgy dm list` or `hgy dm read {dm_id}`; once active, use `hgy dm send {dm_id} --body <text>`"
+                )
+            };
+            err.body = err.body.with_hint(hint);
+        }
+    } else if err.body.hint.is_none() {
+        err.body = err.body.with_hint(
+            "run `hgy dm list` to find the existing `dm_...` ID, then use `hgy dm send <dm_id> --body <text>`",
+        );
+    }
+    err
 }
