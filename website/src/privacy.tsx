@@ -30,7 +30,7 @@ export const PRIVACY_TEXT: LegalText = {
       id: "who-runs-hg",
       heading: "Who runs hg",
       paragraphs: [
-        `Hyperground is run by Aviv Eyal. Write to ${PRIVACY_CONTACT} about anything on this page.`,
+        `Hyperground is run by the Hyperground authors. Write to ${PRIVACY_CONTACT} about anything on this page.`,
       ],
     },
     {
