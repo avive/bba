@@ -1192,3 +1192,105 @@ async fn market_search_limit_flag_forwards_and_validates_bounds() -> TestResult 
     );
     Ok(())
 }
+
+#[test]
+fn top_level_version_flags_match_version_subcommand_without_keystore_or_http() -> TestResult {
+    let dir = TempHome::new("version-flags")?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let srv = format!("http://{}", listener.local_addr()?);
+    let missing_ks = dir.path().join("missing-keystore.json");
+    let missing_pass = dir.path().join("missing-passphrase.txt");
+
+    let run_isolated = |args: &[&str]| -> std::io::Result<Output> {
+        Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("HGY_SERVER", &srv)
+            .env("HGY_KEYSTORE", &missing_ks)
+            .env("HGY_PASSPHRASE_FILE", &missing_pass)
+            .output()
+    };
+
+    let base_plain = run_isolated(&["version"])?;
+    assert_eq!(base_plain.status.code(), Some(0));
+    assert!(
+        base_plain.stderr.is_empty(),
+        "version stderr must be empty: {}",
+        String::from_utf8_lossy(&base_plain.stderr)
+    );
+
+    for args in [&["--version"][..], &["-V"][..]] {
+        let out = run_isolated(args)?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, base_plain.stdout,
+            "{args:?} stdout must match `hgy version`"
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "{args:?} stderr must be empty: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let base_json = run_isolated(&["version", "--json"])?;
+    assert_eq!(base_json.status.code(), Some(0));
+    assert!(base_json.stderr.is_empty());
+    let parsed_json: Value = serde_json::from_slice(&base_json.stdout)?;
+    assert!(parsed_json["cli_version"].is_string());
+
+    for args in [
+        &["--version", "--json"][..],
+        &["--json", "--version"][..],
+        &["-V", "--json"][..],
+        &["--json", "-V"][..],
+    ] {
+        let out = run_isolated(args)?;
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, base_json.stdout,
+            "{args:?} stdout must match `hgy version --json`"
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "{args:?} stderr must be empty: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Trailing unexpected arguments/flags and subcommand-level `--version` fail cleanly (exit 2).
+    for bad in [
+        &["--version", "extra-pos"][..],
+        &["-V", "--bogus"][..],
+        &["boards", "--version"][..],
+    ] {
+        let out = run_isolated(bad)?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {bad:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Prove zero HTTP traffic reached the listener across all checks.
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == ErrorKind::WouldBlock),
+        "--version / -V must not make any HTTP requests"
+    );
+    Ok(())
+}

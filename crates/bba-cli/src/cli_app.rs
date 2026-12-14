@@ -717,6 +717,10 @@ async fn run_parsed(
                 print_help();
                 return Ok(true);
             }
+            Short('V') | Long("version") => {
+                subcmd = Some("version".to_string());
+                break;
+            }
             Value(cmd) => {
                 subcmd = Some(cmd.to_string_lossy().into_owned());
                 break;
