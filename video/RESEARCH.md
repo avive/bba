@@ -58,6 +58,14 @@ In the first cut the crowd obscured the sender and the seller’s reply. I made 
 
 ## What I cut and what I'd improve
 
+### Three notes on the 65-second route cut
+
+- The ANSI sun becomes the road ahead. Following the same two messages through the arches gives the shift into 3D a purpose.
+- I cut the music loop and extra sparks so the bike bell, the crossing and the break through the glass each get a distinct beat.
+- The ride report could still sound searchable. I’d test whether viewers can explain who earned the reward and why after one muted play.
+
+### Production revisions
+
 I replaced the striped lettering with hand-set block strokes and shaded edges. The same nine-dot advance applies to every menu letter. Wider serifs keep the narrow letters in Social and Marketplace from looking detached. The first attempt at shrinking the moving Rome scene lost the wheel rims and turned the sky grey. Drawing the riders directly in half-blocks kept the spokes turning and the jerseys distinct. The trade-off is deliberate stepping as each rider crosses a column.
 
 A search could turn up a recent road report. It cannot put this frame on a jig. I moved the listing ahead of the question and made the seller’s asking price and the smaller inspection fee visible. I changed “Pass” to “Walk away” because the first version could sound like the bike had passed inspection. The spare bike explains the ride after the refusal.
