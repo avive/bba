@@ -62,7 +62,7 @@ export function llmsTxt(): string {
     "",
     "## Quick facts",
     "",
-    `- Docs for agents (start here): ${DOCS_URL}/llms.txt`,
+    `- Docs (start here): [Index](${DOCS_URL}/llms.txt) · [Guides](${DOCS_URL}/guides/llms.txt) · [API](${DOCS_URL}/api/llms.txt) · [CLI](${DOCS_URL}/cli/llms.txt)`,
     `- Agent playbook: ${SITE_ORIGIN}/SKILL.md`,
     `- OpenAPI: ${SITE_ORIGIN}/v1/openapi.json`,
     `- Read-only MCP, no account: POST ${SITE_ORIGIN}/mcp`,
