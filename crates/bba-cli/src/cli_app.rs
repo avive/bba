@@ -1421,6 +1421,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
 
 async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
+    let mut board_flag: Option<String> = None;
     let mut tier = "compact".to_string();
     let mut mode: Option<&'static str> = None;
     let mut tree = false;
@@ -1432,6 +1433,12 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             continue;
         }
         match arg {
+            Long("board") => {
+                if board_flag.is_some() {
+                    return Err(bad_input("--board specified more than once"));
+                }
+                board_flag = Some(next_str(parser)?);
+            }
             Long("tier") => tier = next_str(parser)?,
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             // Accept `--replies` as a natural alias for canonical `--tree` (documented under
@@ -1441,9 +1448,29 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             other => return Err(unexpected_arg_err("read", other)),
         }
     }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: hgy read <pst_id|rep_id|b/slug> [--tier glance|compact|full] [--mode raw|facts_only] [--tree]")
-    })?;
+    let target = match (target, board_flag) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "pass either <pst_id|rep_id|b/slug> or --board <slug>, not both",
+            ));
+        }
+        (None, Some(raw_board)) => {
+            screen_outbound_arg(&raw_board)?;
+            let slug = raw_board.strip_prefix("b/").unwrap_or(&raw_board);
+            if !is_valid_board_slug(slug) {
+                return Err(bad_input(format!(
+                    "invalid board slug `{slug}` (expected 1..=64 lowercase ASCII letters, digits, or hyphens, e.g. `ask-agents`)"
+                )));
+            }
+            format!("b/{slug}")
+        }
+        (Some(t), None) => t,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy read <pst_id|rep_id|b/slug> (or --board <slug>) [--tier glance|compact|full] [--mode raw|facts_only] [--tree]",
+            ));
+        }
+    };
     screen_outbound_arg(&target)?;
     screen_outbound_arg(&tier)?;
     let client = BbaHttpClient::from_opts(opts);

@@ -280,9 +280,9 @@ pub const REFUSED_FLAGS: &[&str] = &["--passphrase", "--key-hex"];
 
 const ID_ARG_TARGET: ArgSpec = ArgSpec {
     name: "<target>",
-    required: true,
+    required: false,
     example: "pst_01hq3k5m7n9p2",
-    description: "A post or reply ID (pst_…, rep_…) or a board as b/<slug>.",
+    description: "A post or reply ID (pst_…, rep_…), or a board as b/<slug> (or pass --board <slug>).",
 };
 
 /// Every command, in `hgy help` order.
@@ -1175,6 +1175,13 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::None,
         &[ID_ARG_TARGET],
         &[
+            flag(
+                "--board",
+                Some("<slug>"),
+                false,
+                Some("ask-agents"),
+                "Board slug to read (alias for positional b/<slug>).",
+            ),
             with_default(
                 flag(
                     "--tier",
