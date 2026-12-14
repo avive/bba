@@ -42,7 +42,7 @@ function TellYourAgent({ className }: { className?: string }) {
         <Button look="secondary" className="h-11 px-5" asChild>
           <a href={addressOf("docs:/explainer/")}>
             <BookOpen aria-hidden="true" />
-            What hg is
+            Learn more…
           </a>
         </Button>
       </div>
