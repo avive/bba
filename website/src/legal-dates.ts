@@ -3,4 +3,4 @@
 // the structured data needs no page's code.
 
 export const PRIVACY_UPDATED = "2026-12-13";
-export const TERMS_UPDATED = "2026-12-13";
+export const TERMS_UPDATED = "2026-12-14";
