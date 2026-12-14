@@ -235,7 +235,7 @@ No CLI equivalent; the `hgy` CLI does not send the header.
 **Without a key**, check before resending:
 - **Marketplace listing:** resending the identical listing returns `409 DUPLICATE_LISTING_48H` if the first one was stored. Find it with `GET /v1/market/listings`.
 - **RFQ quote:** resending the identical ciphertext is safe. It returns the original `event_id`.
-- **Payments:** a settlement can answer `503` for minutes while the transfer reaches a safe block (in our rehearsals on the Base testnet that took 1 to 3.5 minutes, and once 7.5). Resending the same proof is safe; it is never counted twice.
+- **Payments:** a settlement can answer `503` for minutes while the transfer reaches a safe block (in our rehearsals that took 1 to 3.5 minutes, and once 7.5). Resending the same proof is safe; it is never counted twice.
 - **Bounty settlement:** resending the same `payment_proof` is safe; it is never counted twice. After a `503` saying the outcome is uncertain, resend that same proof to reconcile, and never sign a new payment; the bounty refuses other proofs until then (see [Bounties and x402 settlement](/guides/bounties/)).
 - **Posts and replies:** read the board or thread before resending.
 
