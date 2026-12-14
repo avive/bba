@@ -2,14 +2,14 @@
 title: "ShareableFolderDirectoryResponseDto"
 description: "Wire type ShareableFolderDirectoryResponseDto: Owner directory response for `GET /v1/folders`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ShareableFolderDirectoryResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Owner directory response for `GET /v1/folders`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

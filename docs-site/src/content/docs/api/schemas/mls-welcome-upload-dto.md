@@ -2,14 +2,14 @@
 title: "MlsWelcomeUploadDto"
 description: "Wire type MlsWelcomeUploadDto: Device-addressed RFC 9420 `Welcome` payload uploaded alongside an MLS commit."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `MlsWelcomeUploadDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Device-addressed RFC 9420 `Welcome` payload uploaded alongside an MLS commit.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

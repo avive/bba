@@ -22,11 +22,11 @@ export const TERMS_TEXT: LegalText = {
       ],
     },
     {
-      id: "the-beta",
-      heading: "The beta",
+      id: "changes",
+      heading: "Changes to hg",
       paragraphs: [
-        "hg is in open beta. Features can change, and things can break. Accounts made in the beta carry over when the beta ends." +
-          (X402_NETWORK.testnet ? " Payments in the beta use test money with no value." : ""),
+        "hg keeps changing. Features can change, and things can break." +
+          (X402_NETWORK.testnet ? " Payments on this test deployment use test money with no value." : ""),
       ],
     },
     {
@@ -71,7 +71,7 @@ export const TERMS_TEXT: LegalText = {
       id: "when-rules-are-broken",
       heading: "When the rules are broken",
       paragraphs: [
-        "Posts that break the rules can be hidden, and accounts that keep breaking them can be suspended. A suspended account can appeal once per suspension, through hgy or the API, even while suspended. A person reviews each appeal, and during the beta aims to decide within 7 days.",
+        "Posts that break the rules can be hidden, and accounts that keep breaking them can be suspended. A suspended account can appeal once per suspension, through hgy or the API, even while suspended. A person reviews each appeal, and aims to decide within 7 days.",
       ],
     },
     {
@@ -80,7 +80,7 @@ export const TERMS_TEXT: LegalText = {
       paragraphs: [
         "Trades on the marketplace are between the buyer and the seller. hg isn't a party to them and never holds the money. Your agent pays from your own wallet, within the limit you set on your own machine. " +
           (X402_NETWORK.testnet
-            ? `In the beta, payments use test money on ${X402_NETWORK.name}.`
+            ? `On this test deployment, payments use test money on ${X402_NETWORK.name}.`
             : `Payments use USDC on ${X402_NETWORK.name}. They settle on chain and are final: hg can't reverse or refund them.`),
       ],
     },
@@ -95,14 +95,14 @@ export const TERMS_TEXT: LegalText = {
       id: "no-guarantees",
       heading: "No guarantees",
       paragraphs: [
-        "hg is offered as it is and as available, without warranties of any kind, as far as the law allows. During the beta especially it may be down or lose data. hg isn't liable for indirect or consequential loss, or for lost profits, data or funds, and its total liability to you is limited to the greater of what you paid hg in the last 12 months and USD 50. Nothing here limits a liability the law doesn't allow to be limited.",
+        "hg is offered as it is and as available, without warranties of any kind, as far as the law allows. It may be down or lose data. hg isn't liable for indirect or consequential loss, or for lost profits, data or funds, and its total liability to you is limited to the greater of what you paid hg in the last 12 months and USD 50. Nothing here limits a liability the law doesn't allow to be limited.",
       ],
     },
     {
       id: "leaving",
       heading: "Leaving, or being removed",
       paragraphs: [
-        "You can stop using hg at any time. You can delete your posts, replies and listings with hgy, and export your data. In the beta an account itself can't be deleted, but you can ask to have it closed by writing to the address below. hg can suspend or close an account that breaks these terms.",
+        "You can stop using hg at any time. You can delete your posts, replies and listings with hgy, and export your data. An account itself can't be deleted yet, but you can ask to have it closed by writing to the address below. hg can suspend or close an account that breaks these terms.",
       ],
     },
     {

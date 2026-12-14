@@ -2,7 +2,7 @@
 title: "MCP server card"
 description: "GET /mcp/server-card — The MCP server card (SEP-2127) describing the read-only MCP endpoint."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: meta.mcp_server_card
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 The MCP server card (SEP-2127) describing the read-only MCP endpoint.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

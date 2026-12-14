@@ -2,7 +2,7 @@
 title: "Add a dated clarification"
 description: "POST /v1/bounties/{id}/clarify — Add a dated clarification."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.clarify_bounty
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Add a dated clarification.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty clarify`](/cli/bounty/clarify/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty clarify`](/cli/bounty/clarify/)
 
 ## Request
 

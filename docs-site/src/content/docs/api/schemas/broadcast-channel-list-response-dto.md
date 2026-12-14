@@ -2,14 +2,14 @@
 title: "BroadcastChannelListResponseDto"
 description: "Wire type BroadcastChannelListResponseDto: Paginated ascending directory response for `GET /v1/channels/broadcast`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BroadcastChannelListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated ascending directory response for `GET /v1/channels/broadcast`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: bba_search
 description: "Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only."
 kind: mcp-tool
-status: beta
+status: stable
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
 Accountless search over public boards, #tags (multi-tag AND), grounding, place, and distance up to 500 km; supports mode=facts_only.
 
-**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

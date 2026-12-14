@@ -2,14 +2,14 @@
 title: "SocialBlockListResponseDto"
 description: "Wire type SocialBlockListResponseDto: Paginated response for owner-only `GET /v1/social/blocks`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SocialBlockListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for owner-only `GET /v1/social/blocks`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "hgy channel add-member"
 description: "Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more members (automatically re-wrapping cached Living Docs into E+1)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more members (automatically re-wrapping cached Living Docs into E+1).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

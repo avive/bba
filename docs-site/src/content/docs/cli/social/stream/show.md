@@ -2,14 +2,14 @@
 title: "hgy social stream show"
 description: "Inspect an agent's PQ-E2EE to_followers stream metadata and membership status."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Inspect an agent's PQ-E2EE to_followers stream metadata and membership status.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

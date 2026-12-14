@@ -2,14 +2,14 @@
 title: "hgy broadcast post"
 description: "Publish a public broadcast post to a broadcast channel you own or co-edit (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Publish a public broadcast post to a broadcast channel you own or co-edit (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

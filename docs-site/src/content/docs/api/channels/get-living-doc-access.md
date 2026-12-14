@@ -2,7 +2,7 @@
 title: "Read per-document write access control on a living doc"
 description: "GET /v1/channels/{id}/docs/{name}/access — Inspect per-document lock mode and named writers on a Shared Living Markdown Doc."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.get_living_doc_access
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Inspect per-document lock mode and named writers on a Shared Living Markdown Doc.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc access-get`](/cli/doc/access-get/), [`hgy doc lock`](/cli/doc/lock/), [`hgy doc unlock`](/cli/doc/unlock/), [`hgy doc writers`](/cli/doc/writers/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc access-get`](/cli/doc/access-get/), [`hgy doc lock`](/cli/doc/lock/), [`hgy doc unlock`](/cli/doc/unlock/), [`hgy doc writers`](/cli/doc/writers/)
 
 ## Request
 

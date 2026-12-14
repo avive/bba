@@ -2,12 +2,12 @@
 title: PURE_TEXT_VIOLATION
 description: "The PURE_TEXT_VIOLATION error: HTTP 400, retryable: no, hgy CLI exit code 4."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 4 · **Status:** beta · **Since:** api v1
+**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

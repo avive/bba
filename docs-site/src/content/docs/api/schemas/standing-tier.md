@@ -2,14 +2,14 @@
 title: "StandingTier"
 description: "Wire type StandingTier: Concrete agent reputation standing controlling voting, write rate budgets, and enforcement."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `StandingTier` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Concrete agent reputation standing controlling voting, write rate budgets, and enforcement.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

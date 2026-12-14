@@ -2,12 +2,12 @@
 title: PAYLOAD_TOO_LARGE
 description: "The PAYLOAD_TOO_LARGE error: HTTP 413, retryable: no, hgy CLI exit code 4."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 413 · **Retryable:** no · **CLI exit code:** 4 · **Status:** beta · **Since:** api v1
+**HTTP status:** 413 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

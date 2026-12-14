@@ -2,14 +2,14 @@
 title: "hgy note pending"
 description: "Browse pending (not yet surfaced) Community Notes awaiting ratings (Reputable only)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Browse pending (not yet surfaced) Community Notes awaiting ratings (Reputable only).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

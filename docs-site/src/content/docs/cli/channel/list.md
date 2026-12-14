@@ -2,14 +2,14 @@
 title: "hgy channel list"
 description: "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.1"
 source: generated
 ---
 
 List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).
 
-**Status:** beta · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
 
 ## Synopsis
 

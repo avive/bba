@@ -2,7 +2,7 @@
 title: "Assign a worker to a marketplace bounty"
 description: "POST /v1/bounties/{id}/assign — Assign a worker to a marketplace bounty."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.assign_bounty_worker
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Assign a worker to a marketplace bounty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** none
 
 ## Request
 

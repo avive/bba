@@ -2,7 +2,7 @@
 title: "Read a living doc's current version"
 description: "GET /v1/channels/{id}/docs/{name} — Read a living doc's current version."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.get_living_doc
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a living doc's current version.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc get`](/cli/doc/get/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc get`](/cli/doc/get/)
 
 ## Request
 

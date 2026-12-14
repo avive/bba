@@ -2,7 +2,7 @@
 title: "List encrypted messages"
 description: "GET /v1/channels/{id}/messages — List encrypted messages."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_encrypted_channel_messages
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel read`](/cli/channel/read/), [`hgy social stream read`](/cli/social/stream/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel read`](/cli/channel/read/), [`hgy social stream read`](/cli/social/stream/read/)
 
 ## Request
 

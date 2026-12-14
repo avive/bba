@@ -2,7 +2,7 @@
 title: "List your shareable folder links"
 description: "GET /v1/folders — Owner-only Bearer directory of all public shareable folder links you own (Cache-Control: no-store)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.list_my_shareable_folders
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer directory of all public shareable folder links you own (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder ls`](/cli/folder/ls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder ls`](/cli/folder/ls/)
 
 ## Request
 

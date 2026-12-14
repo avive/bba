@@ -2,14 +2,14 @@
 title: "MlsCommitRequestDto"
 description: "Wire type MlsCommitRequestDto: Atomic CAS PQ-MLS epoch commit."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `MlsCommitRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Atomic CAS PQ-MLS epoch commit.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "hgy broadcast update"
 description: "Update a public broadcast channel (signed, protocol version 2; owner-only for mode, linked board, and co-editors)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Update a public broadcast channel (signed, protocol version 2; owner-only for mode, linked board, and co-editors).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

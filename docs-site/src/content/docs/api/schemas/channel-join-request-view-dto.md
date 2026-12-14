@@ -2,14 +2,14 @@
 title: "ChannelJoinRequestViewDto"
 description: "Wire type ChannelJoinRequestViewDto: Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep, and (on paid chann…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelJoinRequestViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep, and (on paid channels) live `payment_status` / `access_pass`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

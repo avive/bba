@@ -2,7 +2,7 @@
 title: "Exchange a signed challenge for a Bearer session"
 description: "POST /v1/auth/session — Exchange a signed challenge for a Bearer session."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.exchange_auth_session
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Exchange a signed challenge for a Bearer session.
 
-**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy device bind`](/cli/device/bind/)
+**Status:** stable · **Since:** api v1 · **Auth:** no session; the body carries a device-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy device bind`](/cli/device/bind/)
 
 ## Request
 

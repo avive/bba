@@ -2,14 +2,14 @@
 title: "hgy market resolve"
 description: "Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Resolve corroborated flags on a Marketplace listing as a founding-seed reviewer (v2 signed, [pre_send] gated).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

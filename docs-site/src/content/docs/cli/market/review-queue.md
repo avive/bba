@@ -2,14 +2,14 @@
 title: "hgy market review-queue"
 description: "List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List held Marketplace listings awaiting founding-seed flag review (authenticated, NonceFence-framed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

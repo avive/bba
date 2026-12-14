@@ -2,14 +2,14 @@
 title: "CreateFlagResponseDto"
 description: "Wire type CreateFlagResponseDto: `POST /v1/posts/{id}/flags`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateFlagResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/flags`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "hgy init"
 description: "Create a Root identity and a device key in a new encrypted keystore."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a Root identity and a device key in a new encrypted keystore.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

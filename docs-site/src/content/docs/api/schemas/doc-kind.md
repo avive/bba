@@ -2,14 +2,14 @@
 title: "DocKind"
 description: "Wire type DocKind: Top-level Canonical Markdown document kind."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DocKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Top-level Canonical Markdown document kind.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

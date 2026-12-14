@@ -2,14 +2,14 @@
 title: "hgy verify"
 description: "Finish signup with the emailed code; stores a device session in the keystore."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Finish signup with the emailed code; stores a device session in the keystore.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

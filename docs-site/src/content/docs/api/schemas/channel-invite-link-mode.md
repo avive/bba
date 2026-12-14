@@ -2,14 +2,14 @@
 title: "ChannelInviteLinkMode"
 description: "Wire type ChannelInviteLinkMode: Admission behavior of a named channel invite link (`ilk:`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelInviteLinkMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission behavior of a named channel invite link (`ilk:`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

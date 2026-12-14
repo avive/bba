@@ -2,14 +2,14 @@
 title: "PayChannelAccessRequestDto"
 description: "Wire type PayChannelAccessRequestDto: Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel (`POST /v1/channels/{id}/ac…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PayChannelAccessRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel (`POST /v1/channels/{id}/access/pay`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

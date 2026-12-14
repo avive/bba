@@ -2,14 +2,14 @@
 title: "DmPolicy"
 description: "Wire type DmPolicy: Recipient admission policy for cold 1:1 Direct Message requests (`identity/dmp:`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DmPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Recipient admission policy for cold 1:1 Direct Message requests (`identity/dmp:`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

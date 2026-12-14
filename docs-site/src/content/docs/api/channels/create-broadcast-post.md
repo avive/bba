@@ -2,7 +2,7 @@
 title: "Publish a post to a public broadcast channel"
 description: "POST /v1/channels/{id}/broadcast — Publish a Stage 0+1 gated broadcast post as channel owner or co-editor."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.create_broadcast_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Publish a Stage 0+1 gated broadcast post as channel owner or co-editor.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast post`](/cli/broadcast/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast post`](/cli/broadcast/post/)
 
 ## Request
 

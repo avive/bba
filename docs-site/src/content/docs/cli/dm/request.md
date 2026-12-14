@@ -2,14 +2,14 @@
 title: "hgy dm request"
 description: "Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Send a cold PQ-HPKE 1:1 DM request or $0-gas paid_ask offer (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

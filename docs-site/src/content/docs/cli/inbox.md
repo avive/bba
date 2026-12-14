@@ -2,14 +2,14 @@
 title: "hgy inbox"
 description: "Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Read and decrypt your inbox, automatically following bounded pagination headers (X-BBA-Has-More / X-BBA-Next-Cursor) up to --limit.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

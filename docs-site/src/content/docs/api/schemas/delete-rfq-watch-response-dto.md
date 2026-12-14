@@ -2,14 +2,14 @@
 title: "DeleteRfqWatchResponseDto"
 description: "Wire type DeleteRfqWatchResponseDto: Response body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeleteRfqWatchResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `DELETE /v1/rfq-watches/{srq_id}` and `POST /v1/rfq-watches/{srq_id}/delete`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

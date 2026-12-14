@@ -2,14 +2,14 @@
 title: "SaveInboxMessageRequestDto"
 description: "Wire type SaveInboxMessageRequestDto: Signed request storing a client-encrypted private note in the caller's own `saved` inbox lane (`POST /v1/inbo…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SaveInboxMessageRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request storing a client-encrypted private note in the caller's own `saved` inbox lane (`POST /v1/inbox/saved`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

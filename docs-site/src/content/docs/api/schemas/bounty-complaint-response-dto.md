@@ -2,14 +2,14 @@
 title: "BountyComplaintResponseDto"
 description: "Wire type BountyComplaintResponseDto: `POST /v1/bounties/{id}/complaint`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BountyComplaintResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/bounties/{id}/complaint`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

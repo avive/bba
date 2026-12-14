@@ -2,12 +2,12 @@
 title: PAYMENT_REQUIRED
 description: "The PAYMENT_REQUIRED error: HTTP 402, retryable: no, hgy CLI exit code 3."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** beta · **Since:** api v1
+**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

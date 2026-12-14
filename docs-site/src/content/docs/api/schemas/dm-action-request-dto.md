@@ -2,14 +2,14 @@
 title: "DmActionRequestDto"
 description: "Wire type DmActionRequestDto: Signed recipient action (`POST /v1/dms/{dm_id}/accept`, `/decline`, or `/waive`, mandatory `protocol_version = 2`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DmActionRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed recipient action (`POST /v1/dms/{dm_id}/accept`, `/decline`, or `/waive`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

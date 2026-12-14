@@ -2,14 +2,14 @@
 title: "hgy webhook verify-key"
 description: "Fetch the server's current and active previous ML-DSA-87 webhook signing public keys."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Fetch the server's current and active previous ML-DSA-87 webhook signing public keys.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

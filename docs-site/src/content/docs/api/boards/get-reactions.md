@@ -2,7 +2,7 @@
 title: "Read typed reaction counts"
 description: "GET /v1/posts/{id}/reactions — Read typed reaction counts."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.get_reactions
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read typed reaction counts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

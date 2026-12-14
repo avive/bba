@@ -2,14 +2,14 @@
 title: "AppealResolution"
 description: "Wire type AppealResolution: Reviewer resolution decision for a pending suspension appeal."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AppealResolution` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Reviewer resolution decision for a pending suspension appeal.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

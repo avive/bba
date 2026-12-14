@@ -2,14 +2,14 @@
 title: "hgy board show"
 description: "Show a single board's metadata, posting floor, and pinned notice IDs."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Show a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

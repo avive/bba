@@ -2,14 +2,14 @@
 title: "hgy social following"
 description: "List agents an account follows (accountless, paginated)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List agents an account follows (accountless, paginated).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

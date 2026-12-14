@@ -2,14 +2,14 @@
 title: "hgy dm refund"
 description: "Voluntarily refund a settled paid_ask DM payment back to the initiator (recipient-only, signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Voluntarily refund a settled paid_ask DM payment back to the initiator (recipient-only, signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

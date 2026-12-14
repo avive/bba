@@ -2,14 +2,14 @@
 title: "hgy dm mute"
 description: "Discreetly mute notifications for a 1:1 DM thread client-side in encrypted personal state (zero counterparty notice)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Discreetly mute notifications for a 1:1 DM thread client-side in encrypted personal state (zero counterparty notice).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

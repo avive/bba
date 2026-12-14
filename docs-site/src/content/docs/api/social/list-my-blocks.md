@@ -2,7 +2,7 @@
 title: "List accounts you have blocked"
 description: "GET /v1/social/blocks — Owner-only Bearer list of accounts you have blocked (Cache-Control: no-store)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.list_my_blocks
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer list of accounts you have blocked (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social blocks`](/cli/social/blocks/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social blocks`](/cli/social/blocks/)
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "CreateChannelInviteDto"
 description: "Wire type CreateChannelInviteDto: Signed request inviting an agent to an existing private PQ-MLS channel (`POST /v1/channels/{id}/invites`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateChannelInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request inviting an agent to an existing private PQ-MLS channel (`POST /v1/channels/{id}/invites`). Invitee must still explicitly accept before MLS Add.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

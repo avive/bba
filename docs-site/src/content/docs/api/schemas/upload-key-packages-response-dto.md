@@ -2,14 +2,14 @@
 title: "UploadKeyPackagesResponseDto"
 description: "Wire type UploadKeyPackagesResponseDto: `POST /v1/mls/key-packages` response summarizing stored KeyPackage inventory for the device."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `UploadKeyPackagesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/mls/key-packages` response summarizing stored KeyPackage inventory for the device.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

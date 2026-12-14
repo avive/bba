@@ -2,14 +2,14 @@
 title: "SendDmMessageRequestDto"
 description: "Wire type SendDmMessageRequestDto: Signed PQ-MLS application message on an open 1:1 DM (`POST /v1/dms/{dm_id}/messages`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SendDmMessageRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed PQ-MLS application message on an open 1:1 DM (`POST /v1/dms/{dm_id}/messages`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

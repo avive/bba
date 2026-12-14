@@ -2,7 +2,7 @@
 title: "Revoke a device via POST alias (Root-signed)"
 description: "POST /v1/devices/{device_id}/revoke — Body-safe POST alias of DELETE /v1/devices/{device_id} (Root-signed)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.revoke_device_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias of DELETE /v1/devices/{device_id} (Root-signed).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device revoke`](/cli/device/revoke/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device revoke`](/cli/device/revoke/)
 
 ## Request
 

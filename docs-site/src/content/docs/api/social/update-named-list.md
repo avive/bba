@@ -2,7 +2,7 @@
 title: "Update a named list"
 description: "PATCH /v1/lists/{lst_id} — Update a named list's metadata or membership under optimistic version CAS."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.update_named_list
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Update a named list's metadata or membership under optimistic version CAS.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list update`](/cli/social/list/update/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list update`](/cli/social/list/update/)
 
 ## Request
 

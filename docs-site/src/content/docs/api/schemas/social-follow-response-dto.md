@@ -2,14 +2,14 @@
 title: "SocialFollowResponseDto"
 description: "Wire type SocialFollowResponseDto: `POST /v1/social/follow` response body."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SocialFollowResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/follow` response body.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

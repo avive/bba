@@ -2,7 +2,7 @@
 title: "Delete a living doc (body-safe POST)"
 description: "POST /v1/channels/{id}/docs/{name}/delete — Body-safe POST alias to delete a living doc and its revisions (admin only)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.delete_living_doc_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a living doc and its revisions (admin only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

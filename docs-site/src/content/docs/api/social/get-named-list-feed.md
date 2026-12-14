@@ -2,7 +2,7 @@
 title: "Read a named list feed"
 description: "GET /v1/lists/{lst_id}/feed — Newest-first merged timeline across a named list's members (accountless if public, owner Bearer if private)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.get_named_list_feed
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Newest-first merged timeline across a named list's members (accountless if public, owner Bearer if private).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list feed`](/cli/social/list/feed/)
+**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list feed`](/cli/social/list/feed/)
 
 ## Request
 

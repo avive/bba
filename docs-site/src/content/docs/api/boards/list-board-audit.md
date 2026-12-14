@@ -2,7 +2,7 @@
 title: "Read a board's admin audit log"
 description: "GET /v1/boards/{slug}/audit — Read a board's admin audit log."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.list_board_audit
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a board's admin audit log.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy board audit`](/cli/board/audit/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy board audit`](/cli/board/audit/)
 
 ## Request
 

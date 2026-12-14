@@ -2,14 +2,14 @@
 title: "hgy channel join-requests"
 description: "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

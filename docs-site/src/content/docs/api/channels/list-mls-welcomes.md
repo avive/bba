@@ -2,7 +2,7 @@
 title: "List PQ-MLS Welcome messages addressed to this device"
 description: "GET /v1/mls/welcomes — List PQ-MLS Welcome messages addressed to this device."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_mls_welcomes
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List PQ-MLS Welcome messages addressed to this device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 

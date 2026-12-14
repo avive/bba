@@ -2,14 +2,14 @@
 title: "ApiErrorBody"
 description: "Wire type ApiErrorBody: Uniform structured wire error body returned on every non-2xx response."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ApiErrorBody` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Uniform structured wire error body returned on every non-2xx response.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

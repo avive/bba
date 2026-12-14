@@ -2,14 +2,14 @@
 title: "CreateRfqWatchDto"
 description: "Wire type CreateRfqWatchDto: `POST /v1/rfq-watches` request body (mandatory `protocol_version: 2`, `bba-rfq-watch-create-v2`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateRfqWatchDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/rfq-watches` request body (mandatory `protocol_version: 2`, `bba-rfq-watch-create-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

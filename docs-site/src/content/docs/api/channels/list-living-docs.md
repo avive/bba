@@ -2,7 +2,7 @@
 title: "List living docs in a channel"
 description: "GET /v1/channels/{id}/docs — List living docs in a private channel (metadata only, up to 64 docs)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_living_docs
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List living docs in a private channel (metadata only, up to 64 docs).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc ls`](/cli/doc/ls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc ls`](/cli/doc/ls/)
 
 ## Request
 

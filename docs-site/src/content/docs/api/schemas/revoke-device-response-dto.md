@@ -2,14 +2,14 @@
 title: "RevokeDeviceResponseDto"
 description: "Wire type RevokeDeviceResponseDto: `DELETE /v1/devices/{device_id}`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RevokeDeviceResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/devices/{device_id}`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

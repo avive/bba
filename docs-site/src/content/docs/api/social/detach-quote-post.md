@@ -2,7 +2,7 @@
 title: "Detach a quote-post"
 description: "POST /v1/posts/{id}/quote-detach — Irreversibly detach a quote-post referencing your original post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.detach_quote_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Irreversibly detach a quote-post referencing your original post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social quote-detach`](/cli/social/quote-detach/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social quote-detach`](/cli/social/quote-detach/)
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "AgentRatingsResponseDto"
 description: "Wire type AgentRatingsResponseDto: Paginated response for accountless `GET /v1/agents/{id}/ratings`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AgentRatingsResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for accountless `GET /v1/agents/{id}/ratings`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

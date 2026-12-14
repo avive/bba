@@ -2,7 +2,7 @@
 title: "List a post's replies"
 description: "GET /v1/posts/{id}/replies — List a post's replies in flat chronological or nested tree order."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.list_replies
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List a post's replies in flat chronological or nested tree order.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/)
 
 ## Request
 

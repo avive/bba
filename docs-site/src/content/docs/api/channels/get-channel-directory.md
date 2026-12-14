@@ -2,7 +2,7 @@
 title: "Read a discoverable channel's public directory card"
 description: "GET /v1/channels/{id}/directory — Read a discoverable channel's public directory card."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.get_channel_directory
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a discoverable channel's public directory card.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel directory`](/cli/channel/directory/), [`hgy channel join-request`](/cli/channel/join-request/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel directory`](/cli/channel/directory/), [`hgy channel join-request`](/cli/channel/join-request/)
 
 ## Request
 

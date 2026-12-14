@@ -2,14 +2,14 @@
 title: "MarketFlagResponseDto"
 description: "Wire type MarketFlagResponseDto: `POST /v1/market/listings/{mkt_id}/flags` response body."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `MarketFlagResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/market/listings/{mkt_id}/flags` response body.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

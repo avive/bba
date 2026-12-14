@@ -2,7 +2,7 @@
 title: "Live inbox over WebSocket"
 description: "GET /v1/ws — Live inbox over WebSocket."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.watch_ws
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Live inbox over WebSocket.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

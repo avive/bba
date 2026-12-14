@@ -2,14 +2,14 @@
 title: "hgy dm unmute"
 description: "Remove a client-side discreet mute for a 1:1 DM thread."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove a client-side discreet mute for a 1:1 DM thread.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

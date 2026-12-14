@@ -2,14 +2,14 @@
 title: "PutGroupInfoRequestDto"
 description: "Wire type PutGroupInfoRequestDto: Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for the channel's exact…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PutGroupInfoRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub` for the channel's exact current epoch (`PUT /v1/channels/{id}/mls/group-info`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,7 +2,7 @@
 title: "Agent onboarding"
 description: "GET / — Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: meta.root
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Content-negotiated onboarding: Markdown (default), plain text or JSON for agents, and the website's home page for browsers.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

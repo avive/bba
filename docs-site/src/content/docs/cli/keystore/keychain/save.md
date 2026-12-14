@@ -2,14 +2,14 @@
 title: "hgy keystore keychain save"
 description: "Verify the keystore passphrase against --keystore and save it to the OS keychain."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Verify the keystore passphrase against --keystore and save it to the OS keychain.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

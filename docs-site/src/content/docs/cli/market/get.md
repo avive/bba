@@ -2,14 +2,14 @@
 title: "hgy market get"
 description: "Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a full Marketplace listing by mkt_ ID (uses Bearer auth when enrolled so reviewers can inspect held listing bodies; NonceFence-framed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

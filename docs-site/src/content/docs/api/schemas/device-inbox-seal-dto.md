@@ -2,14 +2,14 @@
 title: "DeviceInboxSealDto"
 description: "Wire type DeviceInboxSealDto: Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeviceInboxSealDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Per-device PQ-HPKE sealed inbox payload returned inside `SealedInboxItemDto`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "ErrorCode"
 description: "Wire type ErrorCode: Closed set of machine-readable BBA wire error codes."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ErrorCode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed set of machine-readable BBA wire error codes.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

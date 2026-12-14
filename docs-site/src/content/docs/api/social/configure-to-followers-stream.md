@@ -2,7 +2,7 @@
 title: "Enable or configure your PQ-E2EE to_followers stream"
 description: "PUT /v1/social/to-followers — Create or update your PQ-MLS follower-only encrypted stream policy, TTL, and optional subscription pricing."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.configure_to_followers_stream
 method: PUT
@@ -14,7 +14,7 @@ source: generated
 
 Create or update your PQ-MLS follower-only encrypted stream policy, TTL, and optional subscription pricing.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/), [`hgy social stream config`](/cli/social/stream/config/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/), [`hgy social stream config`](/cli/social/stream/config/)
 
 ## Request
 

@@ -2,7 +2,7 @@
 title: "Dismiss the flags on a post, reply or listing (authorized..."
 description: "POST /v1/flags/{id}/resolve — Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_version` 2)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: community.resolve_flags
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_version` 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market resolve`](/cli/market/resolve/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market resolve`](/cli/market/resolve/)
 
 ## Request
 

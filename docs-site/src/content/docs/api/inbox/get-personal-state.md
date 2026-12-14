@@ -2,7 +2,7 @@
 title: "Read an encrypted personal state slot"
 description: "GET /v1/state/{slot} — Read an encrypted personal state slot."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.get_personal_state
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read an encrypted personal state slot.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy inbox filter status`](/cli/inbox/filter/status/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute ls`](/cli/mute/ls/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy watch`](/cli/watch/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy inbox filter status`](/cli/inbox/filter/status/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute ls`](/cli/mute/ls/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy watch`](/cli/watch/)
 
 ## Request
 

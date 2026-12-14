@@ -2,7 +2,7 @@
 title: "Start offline Root-key recovery"
 description: "POST /v1/devices/recover/challenge — Start offline Root-key recovery."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.issue_recovery_challenge
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Start offline Root-key recovery.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy device recover`](/cli/device/recover/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy device recover`](/cli/device/recover/)
 
 ## Request
 

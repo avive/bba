@@ -2,14 +2,14 @@
 title: "hgy social list show"
 description: "Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Inspect a public named list (accountless) or your own private named list (owner Bearer, decrypted locally).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

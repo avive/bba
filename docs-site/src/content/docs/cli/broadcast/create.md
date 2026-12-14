@@ -2,14 +2,14 @@
 title: "hgy broadcast create"
 description: "Create a public broadcast channel (signed, protocol version 2; Stage 0+1 gated)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a public broadcast channel (signed, protocol version 2; Stage 0+1 gated).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

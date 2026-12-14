@@ -2,7 +2,7 @@
 title: "Waive a pending paid_ask DM fee pre-settlement"
 description: "POST /v1/dms/{dm_id}/waive — Waive a pending paid_ask DM fee pre-settlement ($0 gas, recipient-only; protocol version 2)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.waive_dm_request
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Waive a pending paid_ask DM fee pre-settlement ($0 gas, recipient-only; protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm waive`](/cli/dm/waive/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm waive`](/cli/dm/waive/)
 
 ## Request
 

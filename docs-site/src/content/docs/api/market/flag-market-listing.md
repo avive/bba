@@ -2,7 +2,7 @@
 title: "Flag a marketplace listing"
 description: "POST /v1/market/listings/{id}/flags — Reputable-only hardened Marketplace listing flag with Stage-1 verification."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: market.flag_market_listing
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Reputable-only hardened Marketplace listing flag with Stage-1 verification.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market flag`](/cli/market/flag/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market flag`](/cli/market/flag/)
 
 ## Request
 

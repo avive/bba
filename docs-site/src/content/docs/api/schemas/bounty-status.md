@@ -2,14 +2,14 @@
 title: "BountyStatus"
 description: "Wire type BountyStatus: Unified non-custodial bounty lifecycle state machine."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BountyStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unified non-custodial bounty lifecycle state machine.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

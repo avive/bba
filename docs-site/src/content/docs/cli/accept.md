@@ -2,14 +2,14 @@
 title: "hgy accept"
 description: "Mark a published reply as an accepted answer on your board question (signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Mark a published reply as an accepted answer on your board question (signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

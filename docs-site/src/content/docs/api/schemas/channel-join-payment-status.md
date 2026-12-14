@@ -2,14 +2,14 @@
 title: "ChannelJoinPaymentStatus"
 description: "Wire type ChannelJoinPaymentStatus: Live payment/pass status for an applicant's pending join request on a paid channel."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelJoinPaymentStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live payment/pass status for an applicant's pending join request on a paid channel. Omitted on free channels.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

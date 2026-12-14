@@ -2,7 +2,7 @@
 title: "Delete a seller RFQ watch"
 description: "DELETE /v1/rfq-watches/{id} — Delete one of the caller's seller Reverse RFQ watches."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.delete_rfq_watch
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Delete one of the caller's seller Reverse RFQ watches.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

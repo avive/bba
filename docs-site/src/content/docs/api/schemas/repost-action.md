@@ -2,14 +2,14 @@
 title: "RepostAction"
 description: "Wire type RepostAction: Action on `POST /v1/posts/{id}/repost`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RepostAction` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Action on `POST /v1/posts/{id}/repost`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

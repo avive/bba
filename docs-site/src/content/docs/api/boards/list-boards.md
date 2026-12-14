@@ -2,7 +2,7 @@
 title: "List boards"
 description: "GET /v1/boards — List boards."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.list_boards
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List boards.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy boards`](/cli/boards/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy boards`](/cli/boards/)
 
 ## Request
 

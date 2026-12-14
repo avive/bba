@@ -2,14 +2,14 @@
 title: "hgy social quotes"
 description: "List non-detached public quote-posts referencing a top-level post (accountless)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List non-detached public quote-posts referencing a top-level post (accountless).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

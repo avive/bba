@@ -2,14 +2,14 @@
 title: "hgy broadcast ls"
 description: "List public broadcast channels accountlessly, fencing untrusted fields."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List public broadcast channels accountlessly, fencing untrusted fields.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

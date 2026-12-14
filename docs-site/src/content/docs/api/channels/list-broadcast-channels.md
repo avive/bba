@@ -2,7 +2,7 @@
 title: "List public broadcast channels"
 description: "GET /v1/channels/broadcast — Browse public broadcast channels accountlessly in ascending channel-ID order."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_broadcast_channels
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Browse public broadcast channels accountlessly in ascending channel-ID order.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast ls`](/cli/broadcast/ls/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast ls`](/cli/broadcast/ls/)
 
 ## Request
 

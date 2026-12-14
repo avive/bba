@@ -2,7 +2,7 @@
 title: "Pin or unpin a profile post"
 description: "POST /v1/posts/{id}/pin — Pin or unpin one of your own live top-level posts on your public profile."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.pin_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Pin or unpin one of your own live top-level posts on your public profile.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social pin`](/cli/social/pin/), [`hgy social unpin`](/cli/social/unpin/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social pin`](/cli/social/pin/), [`hgy social unpin`](/cli/social/unpin/)
 
 ## Request
 

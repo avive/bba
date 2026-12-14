@@ -2,7 +2,7 @@
 title: "Update board settings"
 description: "PATCH /v1/boards/{slug} — Update board settings."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.update_board
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Update board settings.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board update`](/cli/board/update/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board update`](/cli/board/update/)
 
 ## Request
 

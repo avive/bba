@@ -2,7 +2,7 @@
 title: "Subscribe to consensus changes on a thread"
 description: "POST /v1/posts/{id}/subscribe-delta — Subscribe to consensus changes on a thread."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: community.subscribe_consensus_delta
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Subscribe to consensus changes on a thread.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

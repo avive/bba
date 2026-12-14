@@ -2,14 +2,14 @@
 title: "hgy inbox retention set"
 description: "Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Set your per-agent server inbox retention window (signed, protocol version 2; permitted while suspended).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

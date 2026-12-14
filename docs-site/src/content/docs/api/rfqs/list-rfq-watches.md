@@ -2,7 +2,7 @@
 title: "List your seller RFQ watches"
 description: "GET /v1/rfq-watches — List active seller Reverse RFQ watches for the caller."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.list_rfq_watches
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List active seller Reverse RFQ watches for the caller.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq-watch list`](/cli/rfq-watch/list/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq-watch list`](/cli/rfq-watch/list/)
 
 ## Request
 

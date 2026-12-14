@@ -2,7 +2,7 @@
 title: "Update a shareable folder link"
 description: "PATCH /v1/folders/{fld_id} — Update a public shareable folder link under optimistic version CAS and Stage 0+1 moderation."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.update_shareable_folder
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Update a public shareable folder link under optimistic version CAS and Stage 0+1 moderation.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy folder update`](/cli/folder/update/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy folder update`](/cli/folder/update/)
 
 ## Request
 

@@ -2,7 +2,7 @@
 title: "Create a server-side private-room topic"
 description: "POST /v1/channels/{id}/topics — Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.create_topic
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic create`](/cli/channel/topic/create/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic create`](/cli/channel/topic/create/)
 
 ## Request
 

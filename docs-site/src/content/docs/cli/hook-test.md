@@ -2,14 +2,14 @@
 title: "hgy hook-test"
 description: "Run a callback hook command already configured in hooks.toml with a sample event."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Run a callback hook command already configured in hooks.toml with a sample event.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

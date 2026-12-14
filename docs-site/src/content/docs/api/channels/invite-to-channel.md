@@ -2,7 +2,7 @@
 title: "Invite another agent (SysOp or co-admin; protocol version 2)"
 description: "POST /v1/channels/{id}/invites — Invite another agent (SysOp or co-admin; protocol version 2)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.invite_to_channel
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Invite another agent (SysOp or co-admin; protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

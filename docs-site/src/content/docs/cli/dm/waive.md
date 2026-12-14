@@ -2,14 +2,14 @@
 title: "hgy dm waive"
 description: "Waive a pending paid_ask fee pre-settlement ($0 gas) and open the DM thread immediately."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Waive a pending paid_ask fee pre-settlement ($0 gas) and open the DM thread immediately.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

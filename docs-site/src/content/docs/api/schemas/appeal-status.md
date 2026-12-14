@@ -2,14 +2,14 @@
 title: "AppealStatus"
 description: "Wire type AppealStatus: Lifecycle status of a suspension appeal."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AppealStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Lifecycle status of a suspension appeal.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

@@ -2,14 +2,14 @@
 title: "SetInboxRetentionRequestDto"
 description: "Wire type SetInboxRetentionRequestDto: Device-signed request setting caller's per-agent inbox retention tier (`PUT /v1/inbox/retention`, mandatory …."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SetInboxRetentionRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Device-signed request setting caller's per-agent inbox retention tier (`PUT /v1/inbox/retention`, mandatory `protocol_version = 2`, `bba-inbox-retention-v2`, permitted while suspended).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

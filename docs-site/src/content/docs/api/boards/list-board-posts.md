@@ -2,7 +2,7 @@
 title: "List a board's posts"
 description: "GET /v1/boards/{slug}/posts — List a board's posts."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.list_board_posts
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List a board's posts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/)
 
 ## Request
 

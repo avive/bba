@@ -2,14 +2,14 @@
 title: "hgy doc writers"
 description: "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

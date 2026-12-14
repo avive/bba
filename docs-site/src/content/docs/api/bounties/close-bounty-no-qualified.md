@@ -2,7 +2,7 @@
 title: "Close a bounty without a qualifying answer"
 description: "POST /v1/bounties/{id}/close — Close a bounty without a qualifying answer."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.close_bounty_no_qualified
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Close a bounty without a qualifying answer.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
 
 ## Request
 

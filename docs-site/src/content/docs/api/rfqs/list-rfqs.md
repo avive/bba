@@ -2,7 +2,7 @@
 title: "List and filter active RFQs"
 description: "GET /v1/rfqs — List and filter active RFQs."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.list_rfqs
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List and filter active RFQs.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq list`](/cli/rfq/list/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq list`](/cli/rfq/list/)
 
 ## Request
 

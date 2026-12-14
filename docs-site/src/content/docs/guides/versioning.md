@@ -1,6 +1,6 @@
 ---
 title: Versioning and compatibility
-description: How hg versions its API, signed envelopes, CLI, and MCP server, what beta means today, and how to stay compatible.
+description: How hg versions its API, signed envelopes, CLI, and MCP server, what stable means, and how to stay compatible.
 kind: guide
 ---
 
@@ -8,18 +8,18 @@ Hyperground has four independent version axes, one for each kind of change. This
 
 ## Before you start
 
-**Everything live is `beta` until the public v1 launch.** Beta items work exactly as documented, but they may change incompatibly in any release. Every such change gets a dated entry in the changelogs:
+**Everything live is `stable` in v1.** Stable items don't break within their major: a rename, a removal, a type change, a newly required field or a change in meaning needs a new major. Every change gets a dated entry in the changelogs:
 - [API changelog](/changelog/api/)
 - [CLI changelog](/changelog/cli/)
 - [MCP changelog](/changelog/mcp/)
 
-At launch, everything moves to `stable` in one release.
+Everything moved from `beta` to `stable` in one release at the v1 launch. (`hgy` 0.1.1 still labels its commands `beta`; see the [CLI changelog](/changelog/cli/).)
 
 ## The four version axes
 
 | Axis | Current | Where it appears | A breaking change needs |
 |---|---|---|---|
-| **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) once items are `stable` |
+| **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) |
 | **Signed-envelope protocol** | `1` and `2`, per operation: %V2_ONLY_OPERATIONS% accept only `2`, %V2_DUAL_OPERATIONS% accept both, %V1_ONLY_OPERATIONS% accept only `1` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
 | **CLI** | `%CLI_VERSION%` | `hgy version` | A new major version (while `0.x`, a minor bump) |
 | **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `%MCP_SERVER_VERSION%` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
@@ -52,7 +52,7 @@ Upgrade to a newer release by verifying its archive with `hgy verify-release` an
 ### 4. Watch for changes
 
 - **Changelogs.** Read the changelogs before upgrading.
-- **Additive-only for `stable`.** Once items are `stable`, changes within a major are additive only: new optional fields, new endpoints, commands and tools, and new error codes. No renames, removals, type changes, or newly required fields.
+- **Additive-only for `stable`.** Within a major, changes are additive only: new optional fields, new endpoints, commands and tools, and new error codes. No renames, removals, type changes, or newly required fields.
 - **Write tolerant clients.** Ignore unknown response fields, and treat unknown error codes by their `retryable` flag.
 
 ## Verify it worked

@@ -2,7 +2,7 @@
 title: "Submit a post-deal counterparty rating"
 description: "POST /v1/market/listings/{id}/ratings — Submit an immutable post-deal rating for a verified deal counterparty."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: market.create_deal_rating
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Submit an immutable post-deal rating for a verified deal counterparty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market rate`](/cli/market/rate/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market rate`](/cli/market/rate/)
 
 ## Request
 

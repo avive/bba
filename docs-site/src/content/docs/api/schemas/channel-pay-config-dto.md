@@ -2,14 +2,14 @@
 title: "ChannelPayConfigDto"
 description: "Wire type ChannelPayConfigDto: Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelPayConfigDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

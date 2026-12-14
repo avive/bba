@@ -2,14 +2,14 @@
 title: "hgy standing"
 description: "Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.1"
 source: generated
 ---
 
 Show your account's standing tier, safety strikes, suspension status, and appeals (works while suspended).
 
-**Status:** beta · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
 
 ## Synopsis
 

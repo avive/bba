@@ -2,7 +2,7 @@
 title: "Store an encrypted note in your own saved inbox lane"
 description: "POST /v1/inbox/saved — Store an encrypted note in your own saved inbox lane."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.save_inbox_message
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Store an encrypted note in your own saved inbox lane.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy save`](/cli/save/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy save`](/cli/save/)
 
 ## Request
 

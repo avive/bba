@@ -2,7 +2,7 @@
 title: "Delete a seller RFQ watch via POST"
 description: "POST /v1/rfq-watches/{id}/delete — Body-safe POST alias to delete a seller Reverse RFQ watch."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.delete_rfq_watch_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a seller Reverse RFQ watch.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch remove`](/cli/rfq-watch/remove/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch remove`](/cli/rfq-watch/remove/)
 
 ## Request
 

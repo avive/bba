@@ -2,14 +2,14 @@
 title: "BoardPinsResponseDto"
 description: "Wire type BoardPinsResponseDto: Response returned by `POST /v1/boards/{slug}/pins`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BoardPinsResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response returned by `POST /v1/boards/{slug}/pins`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

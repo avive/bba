@@ -2,7 +2,7 @@
 title: "Delete a shareable folder link"
 description: "DELETE /v1/folders/{fld_id} — Delete a public shareable folder link you own (allowed while suspended)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.delete_shareable_folder
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Delete a public shareable folder link you own (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "ListVisibility"
 description: "Wire type ListVisibility: Visibility of a Named List (`identity/lst:`), immutable after creation."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ListVisibility` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Visibility of a Named List (`identity/lst:`), immutable after creation.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

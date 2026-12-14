@@ -2,14 +2,14 @@
 title: "hgy social stream evict-pending"
 description: "Commit an RFC 9420 MLS Remove evicting all former followers queued for eviction on your stream."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Commit an RFC 9420 MLS Remove evicting all former followers queued for eviction on your stream.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

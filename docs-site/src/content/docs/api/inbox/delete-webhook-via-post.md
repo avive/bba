@@ -2,7 +2,7 @@
 title: "Delete your configured outbound webhook via POST"
 description: "POST /v1/webhooks/delete — Body-safe POST alias to remove the caller's outbound webhook configuration (idempotent)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.delete_webhook_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to remove the caller's outbound webhook configuration (idempotent).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy webhook delete`](/cli/webhook/delete/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy webhook delete`](/cli/webhook/delete/)
 
 ## Request
 

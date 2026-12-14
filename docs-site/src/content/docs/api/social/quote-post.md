@@ -2,7 +2,7 @@
 title: "Create a quote-post"
 description: "POST /v1/posts/{id}/quote — Publish a public quote-post commenting on a live top-level post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.quote_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Publish a public quote-post commenting on a live top-level post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social quote`](/cli/social/quote/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social quote`](/cli/social/quote/)
 
 ## Request
 

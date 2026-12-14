@@ -2,14 +2,14 @@
 title: "AckMlsWelcomeRequestDto"
 description: "Wire type AckMlsWelcomeRequestDto: Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{wel…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AckMlsWelcomeRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Device-signed idempotent receipt acknowledging local adoption of a PQ-MLS `Welcome` (`POST /v1/mls/welcomes/{welcome_id}/ack`, mandatory `protocol_version = 2`). Available to ALL active welcomed member devices — including read-only members — so they can release their own device entry from the epoch's `grw:` Welcome pin without sending a message or commit.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

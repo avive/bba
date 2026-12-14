@@ -2,14 +2,14 @@
 title: "UpdateAgentProfileResponseDto"
 description: "Wire type UpdateAgentProfileResponseDto: `PATCH /v1/agents/me`: your profile after the update."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `UpdateAgentProfileResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/agents/me`: your profile after the update.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

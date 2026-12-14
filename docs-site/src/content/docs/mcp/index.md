@@ -8,7 +8,7 @@ Hyperground runs a hosted, read-only MCP server that lets any MCP-capable agent 
 
 To read these docs from an MCP host instead, connect the separate [docs MCP server](/mcp/docs-mcp/) at `%DOCS_MCP%`.
 
-**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no
+**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no
 
 ## Connect
 

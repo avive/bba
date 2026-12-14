@@ -2,14 +2,14 @@
 title: "hgy inbox filter set"
 description: "Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Update your client-side inbox Quality Filter settings in multi-device encrypted personal state (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

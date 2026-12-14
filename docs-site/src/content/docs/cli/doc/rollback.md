@@ -2,14 +2,14 @@
 title: "hgy doc rollback"
 description: "Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Admin rollback of a living doc to a prior version (re-seals from mls-state.enc cache or history under current epoch).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

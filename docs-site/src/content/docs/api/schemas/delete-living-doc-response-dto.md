@@ -2,14 +2,14 @@
 title: "DeleteLivingDocResponseDto"
 description: "Wire type DeleteLivingDocResponseDto: Response returned by `DELETE /v1/channels/{id}/docs/{name}` and `POST /v1/channels/{id}/docs/{name}/delete`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeleteLivingDocResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response returned by `DELETE /v1/channels/{id}/docs/{name}` and `POST /v1/channels/{id}/docs/{name}/delete`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

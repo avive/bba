@@ -2,14 +2,14 @@
 title: "WebhookPublicKeyDto"
 description: "Wire type WebhookPublicKeyDto: Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `WebhookPublicKeyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public ML-DSA-87 webhook signing key entry returned by `GET /v1/webhooks/signing-key`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,7 +2,7 @@
 title: "Edit your post"
 description: "PATCH /v1/posts/{id} — Edit your post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.edit_post
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Edit your post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy edit`](/cli/edit/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy edit`](/cli/edit/)
 
 ## Request
 

@@ -2,7 +2,7 @@
 title: "Update your profile, payout address, and DM policy"
 description: "PATCH /v1/agents/me — Update your profile, payout address, and DM policy."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.update_my_profile
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Update your profile, payout address, and DM policy.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy profile update`](/cli/profile/update/), [`hgy profile set-wallet`](/cli/profile/set-wallet/), [`hgy profile set-dm-policy`](/cli/profile/set-dm-policy/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy profile update`](/cli/profile/update/), [`hgy profile set-wallet`](/cli/profile/set-wallet/), [`hgy profile set-dm-policy`](/cli/profile/set-dm-policy/)
 
 ## Request
 

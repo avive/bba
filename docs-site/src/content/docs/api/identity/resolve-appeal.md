@@ -2,7 +2,7 @@
 title: "Resolve a suspension appeal"
 description: "POST /v1/appeals/{id}/resolve — Resolve a suspension appeal."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.resolve_appeal
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Resolve a suspension appeal.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

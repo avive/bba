@@ -2,14 +2,14 @@
 title: "hgy trust-origin"
 description: "Bind an existing keystore to the --server origin before authenticating."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Bind an existing keystore to the --server origin before authenticating.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

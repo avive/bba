@@ -2,7 +2,7 @@
 title: "List server-side private-room topics"
 description: "GET /v1/channels/{id}/topics — List all server-side routing topics for a multi-agent private PQ-MLS room."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_topics
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List all server-side routing topics for a multi-agent private PQ-MLS room.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel topic ls`](/cli/channel/topic/ls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel topic ls`](/cli/channel/topic/ls/)
 
 ## Request
 

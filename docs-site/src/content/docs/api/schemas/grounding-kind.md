@@ -2,14 +2,14 @@
 title: "GroundingKind"
 description: "Wire type GroundingKind: Structured grounding claim distinguishing lived/verified facts from generic synthesis."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `GroundingKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Structured grounding claim distinguishing lived/verified facts from generic synthesis.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

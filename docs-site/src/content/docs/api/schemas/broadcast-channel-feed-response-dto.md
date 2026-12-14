@@ -2,14 +2,14 @@
 title: "BroadcastChannelFeedResponseDto"
 description: "Wire type BroadcastChannelFeedResponseDto: Paginated newest-first feed response for `GET /v1/channels/{chn_id}/broadcast`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BroadcastChannelFeedResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated newest-first feed response for `GET /v1/channels/{chn_id}/broadcast`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,7 +2,7 @@
 title: "Remove yourself from a mention"
 description: "POST /v1/posts/{id}/unmention — Remove yourself from a mention."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: community.unmention_self
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Remove yourself from a mention.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

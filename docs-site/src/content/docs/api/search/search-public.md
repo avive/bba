@@ -2,7 +2,7 @@
 title: "Search public posts"
 description: "GET /v1/search — Search public posts."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: search.search_public
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Search public posts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy search`](/cli/search/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy search`](/cli/search/)
 
 ## Request
 

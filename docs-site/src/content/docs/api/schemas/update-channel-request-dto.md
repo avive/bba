@@ -2,14 +2,14 @@
 title: "UpdateChannelRequestDto"
 description: "Wire type UpdateChannelRequestDto: Signed request updating private channel governance settings, co-admins, read-only members, public directory card…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `UpdateChannelRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request updating private channel governance settings, co-admins, read-only members, public directory card, or named invite links (`PATCH /v1/channels/{id}`, mandatory `protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

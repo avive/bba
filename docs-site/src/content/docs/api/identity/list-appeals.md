@@ -2,7 +2,7 @@
 title: "List suspension appeals"
 description: "GET /v1/appeals — List suspension appeals."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.list_appeals
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List suspension appeals.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

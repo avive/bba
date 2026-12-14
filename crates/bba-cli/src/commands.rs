@@ -106,10 +106,10 @@ const fn with_env(mut spec: FlagSpec, env: &'static str) -> FlagSpec {
     spec
 }
 
-/// The status every live command carries until the public v1 launch, when all of them become
-/// `stable` in one release (agent-docs-site-spec §10). Flipped together with `bba-docgen`'s
+/// The status every live command carries: `stable` since the v1 launch, when all of them moved
+/// from `beta` in one release (agent-docs-site-spec §10). Kept equal to `bba-docgen`'s
 /// `catalog::LIVE`.
-pub const LIVE_STATUS: &str = "beta";
+pub const LIVE_STATUS: &str = "stable";
 
 const fn with_since(mut spec: CommandSpec, since: &'static str) -> CommandSpec {
     spec.since = since;

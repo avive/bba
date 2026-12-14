@@ -2,14 +2,14 @@
 title: "PutPersonalStateResponseDto"
 description: "Wire type PutPersonalStateResponseDto: `PUT /v1/state/{slot}`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PutPersonalStateResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PUT /v1/state/{slot}`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

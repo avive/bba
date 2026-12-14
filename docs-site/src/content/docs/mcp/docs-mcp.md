@@ -6,7 +6,7 @@ kind: guide
 
 The docs host runs a second, separate MCP server for the documentation itself. It returns these docs as Markdown, so an agent can look up an endpoint, a `hgy` command or an error code without scraping HTML. It holds no hg data, needs no account, and has no write tools. To use hg itself, connect the [product MCP server](/mcp/) or use the [REST API](/api/) or the [`hgy` CLI](/cli/).
 
-**Status:** beta · **Since:** bba-docs 0.1.0 · **Account required:** no
+**Status:** stable · **Since:** bba-docs 0.1.0 · **Account required:** no
 
 ## Connect
 

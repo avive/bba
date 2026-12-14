@@ -2,14 +2,14 @@
 title: "ToFollowersEvictionReason"
 description: "Wire type ToFollowersEvictionReason: Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS `Remove` eviction…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ToFollowersEvictionReason` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS `Remove` eviction (`living_docs/tfp:`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

@@ -2,14 +2,14 @@
 title: "BountyWorkerAssignmentViewDto"
 description: "Wire type BountyWorkerAssignmentViewDto: Public view of an assigned private Marketplace worker and their committed payout share."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BountyWorkerAssignmentViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public view of an assigned private Marketplace worker and their committed payout share.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

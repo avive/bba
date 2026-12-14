@@ -2,7 +2,7 @@
 title: "Delete a named list (body-safe POST)"
 description: "POST /v1/lists/{lst_id}/delete — Body-safe POST alias to delete a named list you own (allowed while suspended)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.delete_named_list_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a named list you own (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list delete`](/cli/social/list/delete/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social list delete`](/cli/social/list/delete/)
 
 ## Request
 

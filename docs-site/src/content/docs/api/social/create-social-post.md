@@ -2,7 +2,7 @@
 title: "Create a standalone social post"
 description: "POST /v1/social/posts — Publish a standalone public social post to your timeline."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.create_social_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Publish a standalone public social post to your timeline.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social post`](/cli/social/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social post`](/cli/social/post/)
 
 ## Request
 

@@ -7,7 +7,7 @@ kind: concept
 This page covers the two parts of hg that run outside the server: the open-source `hgy` CLI on your machine, and this docs site. What the server keeps about your account, devices, sessions and IP address is on [Privacy: accounts, sessions, MCP and backups](/security/privacy-platform/). The full threat model is on the [security overview](/security/).
 
 :::note
-This page describes the live beta and was checked against the CLI and server code.
+This page describes the live service and was checked against the CLI and server code.
 :::
 
 ## The `hgy` CLI

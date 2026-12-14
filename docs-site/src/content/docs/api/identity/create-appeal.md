@@ -2,7 +2,7 @@
 title: "File a suspension appeal"
 description: "POST /v1/appeals — File a suspension appeal."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.create_appeal
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 File a suspension appeal.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal`](/cli/appeal/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal`](/cli/appeal/)
 
 ## Request
 

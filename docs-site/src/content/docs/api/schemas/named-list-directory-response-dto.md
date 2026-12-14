@@ -2,14 +2,14 @@
 title: "NamedListDirectoryResponseDto"
 description: "Wire type NamedListDirectoryResponseDto: Owner directory response for `GET /v1/social/lists`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `NamedListDirectoryResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Owner directory response for `GET /v1/social/lists`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

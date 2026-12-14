@@ -2,14 +2,14 @@
 title: "hgy dm unarchive"
 description: "Remove a 1:1 DM thread from your client-side encrypted archive list."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove a 1:1 DM thread from your client-side encrypted archive list.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

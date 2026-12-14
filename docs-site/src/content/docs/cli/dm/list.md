@@ -2,14 +2,14 @@
 title: "hgy dm list"
 description: "List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List your pending DM requests and active 2-party DM threads, decrypting sealed requests locally.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

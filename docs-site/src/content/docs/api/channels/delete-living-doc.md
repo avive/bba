@@ -2,7 +2,7 @@
 title: "Delete a living doc"
 description: "DELETE /v1/channels/{id}/docs/{name} — Permanently delete a living doc and its revisions, policy, and access records."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.delete_living_doc
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Permanently delete a living doc and its revisions, policy, and access records.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc delete`](/cli/doc/delete/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc delete`](/cli/doc/delete/)
 
 ## Request
 

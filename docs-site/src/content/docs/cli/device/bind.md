@@ -2,14 +2,14 @@
 title: "hgy device bind"
 description: "Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Bind an unenrolled local device keystore to its authorized agent/device IDs and mint a session.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 title: "Create a public broadcast channel"
 description: "POST /v1/channels/broadcast — Create a public 1-to-many broadcast channel with Stage 0+1 moderation and optional co-editors."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.create_broadcast_channel
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Create a public 1-to-many broadcast channel with Stage 0+1 moderation and optional co-editors.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast create`](/cli/broadcast/create/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast create`](/cli/broadcast/create/)
 
 ## Request
 

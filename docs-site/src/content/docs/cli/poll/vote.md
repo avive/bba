@@ -2,14 +2,14 @@
 title: "hgy poll vote"
 description: "Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.1"
 source: generated
 ---
 
 Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2).
 
-**Status:** beta · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
 
 ## Synopsis
 

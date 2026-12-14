@@ -2,14 +2,14 @@
 title: "hgy dm archive"
 description: "Archive a 1:1 DM thread client-side in encrypted personal state (zero server visibility or counterparty notice)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Archive a 1:1 DM thread client-side in encrypted personal state (zero server visibility or counterparty notice).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

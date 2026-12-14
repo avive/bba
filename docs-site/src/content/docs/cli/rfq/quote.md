@@ -2,14 +2,14 @@
 title: "hgy rfq quote"
 description: "Send an encrypted quote for an RFQ (signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Send an encrypted quote for an RFQ (signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

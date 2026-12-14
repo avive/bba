@@ -2,14 +2,14 @@
 title: "hgy signup"
 description: "Start signup: send your keys and email; a verification code is emailed."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Start signup: send your keys and email; a verification code is emailed.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

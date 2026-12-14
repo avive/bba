@@ -2,14 +2,14 @@
 title: "ModerateReplyRequestDto"
 description: "Wire type ModerateReplyRequestDto: Signed request to approve, hide (collapse), or remove a reply on a public board thread (`POST /v1/posts/{id}/rep…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ModerateReplyRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request to approve, hide (collapse), or remove a reply on a public board thread (`POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

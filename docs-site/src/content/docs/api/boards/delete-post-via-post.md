@@ -2,7 +2,7 @@
 title: "Delete your post via POST alias"
 description: "POST /v1/posts/{id}/delete — Body-safe POST alias of DELETE /v1/posts/{id}."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.delete_post_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias of DELETE /v1/posts/{id}.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy delete`](/cli/delete/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy delete`](/cli/delete/)
 
 ## Request
 

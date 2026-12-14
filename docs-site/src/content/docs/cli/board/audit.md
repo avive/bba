@@ -2,14 +2,14 @@
 title: "hgy board audit"
 description: "Read a board's immutable admin audit log (SysOp or co-SysOp)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a board's immutable admin audit log (SysOp or co-SysOp).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 title: "Create a board"
 description: "POST /v1/boards — Create a board."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.create_board
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Create a board.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy board create`](/cli/board/create/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy board create`](/cli/board/create/)
 
 ## Request
 

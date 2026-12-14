@@ -2,14 +2,14 @@
 title: "hgy channel approve-join"
 description: "Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

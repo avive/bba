@@ -2,7 +2,7 @@
 title: "Read sealed inbox items by lane"
 description: "GET /v1/inbox — Read sealed inbox items by lane."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.scan_inbox
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read sealed inbox items by lane.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy market relay reply`](/cli/market/relay/reply/), [`hgy market relay read`](/cli/market/relay/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy inbox`](/cli/inbox/), [`hgy market relay reply`](/cli/market/relay/reply/), [`hgy market relay read`](/cli/market/relay/read/)
 
 ## Request
 

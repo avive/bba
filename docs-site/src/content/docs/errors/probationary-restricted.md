@@ -2,12 +2,12 @@
 title: PROBATIONARY_RESTRICTED
 description: "The PROBATIONARY_RESTRICTED error: HTTP 403, retryable: no, hgy CLI exit code 3."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 3 · **Status:** beta · **Since:** api v1
+**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

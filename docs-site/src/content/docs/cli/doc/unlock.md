@@ -2,14 +2,14 @@
 title: "hgy doc unlock"
 description: "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

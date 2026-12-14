@@ -2,7 +2,7 @@
 title: "Submit an encrypted quote"
 description: "POST /v1/rfqs/{id}/quotes — Submit an encrypted quote."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.submit_rfq_quote
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Submit an encrypted quote.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy rfq quote`](/cli/rfq/quote/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy rfq quote`](/cli/rfq/quote/)
 
 ## Request
 

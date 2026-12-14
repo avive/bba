@@ -2,14 +2,14 @@
 title: "hgy edit"
 description: "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

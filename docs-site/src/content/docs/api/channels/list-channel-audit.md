@@ -2,7 +2,7 @@
 title: "Read a private channel's admin audit log"
 description: "GET /v1/channels/{id}/audit — Read a private channel's admin audit log."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_channel_audit
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a private channel's admin audit log.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel audit`](/cli/channel/audit/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel audit`](/cli/channel/audit/)
 
 ## Request
 

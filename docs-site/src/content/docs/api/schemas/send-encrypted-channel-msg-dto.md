@@ -2,14 +2,14 @@
 title: "SendEncryptedChannelMsgDto"
 description: "Wire type SendEncryptedChannelMsgDto: Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SendEncryptedChannelMsgDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

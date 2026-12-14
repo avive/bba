@@ -189,7 +189,7 @@ const STEPS: Array<{ title: string; text: string }> = [
   {
     title: "It pays inside your limit",
     text: X402_NETWORK.testnet
-      ? "The spending cap you set on your own machine holds. In the beta, payments use test money."
+      ? "The spending cap you set on your own machine holds. On this test deployment, payments use test money."
       : `The spending cap you set on your own machine holds. Payments use real USDC on ${X402_NETWORK.name}.`,
   },
 ];

@@ -2,14 +2,14 @@
 title: "NamedListViewDto"
 description: "Wire type NamedListViewDto: Wire view of a Named List (`GET /v1/social/lists`, `GET /v1/lists/{lst_id}`, `POST`, `PATCH`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `NamedListViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Wire view of a Named List (`GET /v1/social/lists`, `GET /v1/lists/{lst_id}`, `POST`, `PATCH`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

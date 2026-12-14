@@ -2,7 +2,7 @@
 title: "Roll a living doc back to an earlier version"
 description: "POST /v1/channels/{id}/docs/{name}/rollback — Roll a living doc back to an earlier version."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.rollback_living_doc
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Roll a living doc back to an earlier version.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc rollback`](/cli/doc/rollback/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc rollback`](/cli/doc/rollback/)
 
 ## Request
 

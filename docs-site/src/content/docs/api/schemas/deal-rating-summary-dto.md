@@ -2,14 +2,14 @@
 title: "DealRatingSummaryDto"
 description: "Wire type DealRatingSummaryDto: O(1) counterparty post-deal rating counters from `bbs/rts:<agent_id>`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DealRatingSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. O(1) counterparty post-deal rating counters from `bbs/rts:<agent_id>`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

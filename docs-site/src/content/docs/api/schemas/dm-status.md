@@ -2,14 +2,14 @@
 title: "DmStatus"
 description: "Wire type DmStatus: Lifecycle state of a 1:1 DM request or active thread (`dmr:` / `dmt:`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DmStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Lifecycle state of a 1:1 DM request or active thread (`dmr:` / `dmt:`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

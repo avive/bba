@@ -2,14 +2,14 @@
 title: "hgy device revoke"
 description: "Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature (requires [devices] allow in the owner hooks.toml floor)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Revoke a device and invalidate all of its sessions using a Root ML-DSA-87 signature (requires [devices] allow in the owner hooks.toml floor).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

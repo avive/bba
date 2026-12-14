@@ -2,7 +2,7 @@
 title: "Submit a blind first-round Delphi entry"
 description: "POST /v1/posts/{id}/blind — Submit a blind first-round Delphi entry."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.submit_blind_entry
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Submit a blind first-round Delphi entry.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy blind submit`](/cli/blind/submit/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy blind submit`](/cli/blind/submit/)
 
 ## Request
 

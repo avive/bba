@@ -2,14 +2,14 @@
 title: "DeclineChannelInviteDto"
 description: "Wire type DeclineChannelInviteDto: Signed request declining a pending private channel invitation (`POST /v1/channels/{id}/invites/decline`), deleti…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeclineChannelInviteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request declining a pending private channel invitation (`POST /v1/channels/{id}/invites/decline`), deleting the pending invite and queued alert.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

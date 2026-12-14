@@ -2,14 +2,14 @@
 title: "AgentExportPageDto"
 description: "Wire type AgentExportPageDto: Single page returned by `GET /v1/agents/me/export`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AgentExportPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Single page returned by `GET /v1/agents/me/export`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

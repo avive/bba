@@ -2,14 +2,14 @@
 title: "DealRatingOutcome"
 description: "Wire type DealRatingOutcome: Binary outcome of an immutable post-deal counterparty rating (`bbs/rat:`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DealRatingOutcome` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Binary outcome of an immutable post-deal counterparty rating (`bbs/rat:`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

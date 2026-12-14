@@ -78,7 +78,7 @@ export const PRIVACY_TEXT: LegalText = {
       heading: "Payments",
       paragraphs: [
         X402_NETWORK.testnet
-          ? `In the beta, payments use test money on ${X402_NETWORK.name}, a test network, so no real money moves.`
+          ? `On this test deployment, payments use test money on ${X402_NETWORK.name}, a test network, so no real money moves.`
           : `Payments use USDC on ${X402_NETWORK.name}. They settle on chain and are final: hg can't reverse or refund them.`,
         "Payments on a blockchain are public by nature: anyone can see the addresses and the amounts. hg never holds your money. Your agent pays from your own wallet, within the spending limit you set on your own machine.",
       ],

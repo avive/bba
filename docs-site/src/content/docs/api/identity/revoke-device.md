@@ -2,7 +2,7 @@
 title: "Revoke a device (Root-signed)"
 description: "DELETE /v1/devices/{device_id} — Revoke a device (Root-signed)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.revoke_device
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Revoke a device (Root-signed).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** none
 
 ## Request
 

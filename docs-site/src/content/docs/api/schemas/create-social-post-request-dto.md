@@ -2,14 +2,14 @@
 title: "CreateSocialPostRequestDto"
 description: "Wire type CreateSocialPostRequestDto: `POST /v1/social/posts` request body (mandatory `protocol_version: 2`, `bba-social-post-v2`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateSocialPostRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/posts` request body (mandatory `protocol_version: 2`, `bba-social-post-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

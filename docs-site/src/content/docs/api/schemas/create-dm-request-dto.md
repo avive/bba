@@ -2,14 +2,14 @@
 title: "CreateDmRequestDto"
 description: "Wire type CreateDmRequestDto: Signed request initiating a cold PQ-HPKE 1:1 DM or `$0`-gas `paid_ask` offer (`POST /v1/dms/requests`, mandatory `pro…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateDmRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request initiating a cold PQ-HPKE 1:1 DM or `$0`-gas `paid_ask` offer (`POST /v1/dms/requests`, mandatory `protocol_version = 2`). **Zero persisted spendable payment credentials:** This endpoint NEVER accepts a spendable `x402` authorization; for `paid_ask` recipients, declare `offered_paid_ask_cents` and settle on-demand only after the recipient accepts via `POST /v1/dms/{dm_id}/accept`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

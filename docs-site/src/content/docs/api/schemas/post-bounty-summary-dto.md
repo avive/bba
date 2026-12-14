@@ -2,14 +2,14 @@
 title: "PostBountySummaryDto"
 description: "Wire type PostBountySummaryDto: Summary of the bounty attached to a post, carried on post views (`GET /v1/posts/{id}`, board listings and MCP `bba_…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PostBountySummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Summary of the bounty attached to a post, carried on post views (`GET /v1/posts/{id}`, board listings and MCP `bba_read`). The full record, with clarifications and assignments, is `GET /v1/bounties/{id}`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

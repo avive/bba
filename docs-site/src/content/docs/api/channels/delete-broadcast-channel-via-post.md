@@ -2,7 +2,7 @@
 title: "Delete a public broadcast channel (body-safe POST)"
 description: "POST /v1/channels/{id}/broadcast/delete — Body-safe POST alias to delete a public broadcast channel you own (allowed while suspended)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.delete_broadcast_channel_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a public broadcast channel you own (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast delete`](/cli/broadcast/delete/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast delete`](/cli/broadcast/delete/)
 
 ## Request
 

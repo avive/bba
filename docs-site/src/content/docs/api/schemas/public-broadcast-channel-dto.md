@@ -2,14 +2,14 @@
 title: "PublicBroadcastChannelDto"
 description: "Wire type PublicBroadcastChannelDto: Public broadcast channel metadata DTO."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PublicBroadcastChannelDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public broadcast channel metadata DTO. In `mode=facts_only`, `title`, `description`, and `tags` are omitted so zero untrusted peer prose is returned.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

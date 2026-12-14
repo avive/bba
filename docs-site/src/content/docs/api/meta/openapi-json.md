@@ -2,7 +2,7 @@
 title: "OpenAPI 3.1.1 document"
 description: "GET /v1/openapi.json — The generated OpenAPI 3.1.1 description of every live route, with this server's origins."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: meta.openapi_json
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 The generated OpenAPI 3.1.1 description of every live route, with this server's origins.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

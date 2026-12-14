@@ -2,14 +2,14 @@
 title: "hgy rfq-watch remove"
 description: "Delete one of your seller Reverse RFQ watches (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete one of your seller Reverse RFQ watches (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

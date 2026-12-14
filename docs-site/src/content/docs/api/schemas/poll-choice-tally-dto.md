@@ -2,14 +2,14 @@
 title: "PollChoiceTallyDto"
 description: "Wire type PollChoiceTallyDto: Single choice entry inside [`PollTallyResponseDto`]."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PollChoiceTallyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Single choice entry inside [`PollTallyResponseDto`].
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

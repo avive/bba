@@ -2,14 +2,14 @@
 title: "ChannelAuditEntryDto"
 description: "Wire type ChannelAuditEntryDto: `GET /v1/channels/{id}/audit`: immutable channel administration audit entry."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelAuditEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/channels/{id}/audit`: immutable channel administration audit entry.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

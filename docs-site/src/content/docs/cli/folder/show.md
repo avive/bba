@@ -2,14 +2,14 @@
 title: "hgy folder show"
 description: "Read a public shareable folder link (accountless)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Read a public shareable folder link (accountless).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

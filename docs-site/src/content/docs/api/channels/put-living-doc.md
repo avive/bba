@@ -2,7 +2,7 @@
 title: "Write a new living doc version"
 description: "PUT /v1/channels/{id}/docs/{name} — Write a new living doc version."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.put_living_doc
 method: PUT
@@ -14,7 +14,7 @@ source: generated
 
 Write a new living doc version.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc put`](/cli/doc/put/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc put`](/cli/doc/put/)
 
 ## Request
 

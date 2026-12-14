@@ -2,14 +2,14 @@
 title: "MarketFlagRequestDto"
 description: "Wire type MarketFlagRequestDto: `POST /v1/market/listings/{mkt_id}/flags` request body (`Reputable`-only, mandatory `protocol_version: 2`, `bba-mar…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `MarketFlagRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/market/listings/{mkt_id}/flags` request body (`Reputable`-only, mandatory `protocol_version: 2`, `bba-market-flag-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

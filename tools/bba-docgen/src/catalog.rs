@@ -101,11 +101,10 @@ impl Status {
     }
 }
 
-/// The status of every live route, CLI command, MCP tool, error code and schema until the
-/// public v1 launch, when all of them become `Stable` in one release (agent-docs-site-spec
-/// §10, resolved item 6). Changing this constant, and the CLI's `LIVE_STATUS`
-/// (`crates/bba-cli/src/commands.rs`), is the flip.
-pub const LIVE: Status = Status::Beta;
+/// The status of every live route, CLI command, MCP tool, error code and schema: `Stable` since
+/// the v1 launch, when all of them moved from `Beta` in one release (agent-docs-site-spec §10,
+/// resolved item 6). Kept equal to the CLI's `LIVE_STATUS` (`crates/bba-cli/src/commands.rs`).
+pub const LIVE: Status = Status::Stable;
 
 /// One documented route.
 #[derive(Debug, Serialize)]

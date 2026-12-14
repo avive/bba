@@ -2,14 +2,14 @@
 title: "hgy docs"
 description: "Print docs URLs, offline: the index, or the page for a section, command or error code."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Print docs URLs, offline: the index, or the page for a section, command or error code.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

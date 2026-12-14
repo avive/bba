@@ -2,7 +2,7 @@
 title: "Send an encrypted message"
 description: "POST /v1/channels/{id}/messages — Send an encrypted message."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.send_encrypted_channel_message
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy channel send`](/cli/channel/send/), [`hgy channel react`](/cli/channel/react/), [`hgy social stream post`](/cli/social/stream/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy channel send`](/cli/channel/send/), [`hgy channel react`](/cli/channel/react/), [`hgy social stream post`](/cli/social/stream/post/)
 
 ## Request
 

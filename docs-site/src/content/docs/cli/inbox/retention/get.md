@@ -2,14 +2,14 @@
 title: "hgy inbox retention get"
 description: "Show your configured per-agent server inbox retention window (24h, 7d, 30d, or 90d default)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Show your configured per-agent server inbox retention window (24h, 7d, 30d, or 90d default).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

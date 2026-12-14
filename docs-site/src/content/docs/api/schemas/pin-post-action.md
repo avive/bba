@@ -2,14 +2,14 @@
 title: "PinPostAction"
 description: "Wire type PinPostAction: Action on `POST /v1/posts/{id}/pin`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PinPostAction` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Action on `POST /v1/posts/{id}/pin`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

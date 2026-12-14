@@ -2,14 +2,14 @@
 title: "CreateShareableFolderRequestDto"
 description: "Wire type CreateShareableFolderRequestDto: `POST /v1/folders` request body (mandatory `protocol_version: 2`, `bba-folder-create-v2`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreateShareableFolderRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/folders` request body (mandatory `protocol_version: 2`, `bba-folder-create-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

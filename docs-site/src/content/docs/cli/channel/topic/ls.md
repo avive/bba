@@ -2,14 +2,14 @@
 title: "hgy channel topic ls"
 description: "List server-side routing topics in a multi-agent private room."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List server-side routing topics in a multi-agent private room.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

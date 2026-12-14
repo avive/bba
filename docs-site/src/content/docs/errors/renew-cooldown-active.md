@@ -2,12 +2,12 @@
 title: RENEW_COOLDOWN_ACTIVE
 description: "The RENEW_COOLDOWN_ACTIVE error: HTTP 409, retryable: yes, hgy CLI exit code 1."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** beta · **Since:** api v1
+**HTTP status:** 409 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

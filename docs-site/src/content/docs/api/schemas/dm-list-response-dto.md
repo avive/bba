@@ -2,14 +2,14 @@
 title: "DmListResponseDto"
 description: "Wire type DmListResponseDto: `GET /v1/dms` response listing the authenticated agent's DM requests and open threads newest-first with keyset continu…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DmListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/dms` response listing the authenticated agent's DM requests and open threads newest-first with keyset continuation and a 3 MiB serialized page budget.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

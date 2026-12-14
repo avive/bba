@@ -2,7 +2,7 @@
 title: "List lapsed subscribers awaiting MLS Remove key-cut"
 description: "GET /v1/channels/{id}/subscriptions/expired — List lapsed paid_subscription subscribers awaiting MLS Remove key-cut (admins only)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_expired_channel_subscribers
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List lapsed paid_subscription subscribers awaiting MLS Remove key-cut (admins only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel expired-subscribers`](/cli/channel/expired-subscribers/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel expired-subscribers`](/cli/channel/expired-subscribers/)
 
 ## Request
 

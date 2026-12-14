@@ -2,7 +2,7 @@
 title: "Read an RFQ"
 description: "GET /v1/rfqs/{id} — Read an RFQ."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.get_rfq
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read an RFQ.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq quote`](/cli/rfq/quote/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy rfq quote`](/cli/rfq/quote/)
 
 ## Request
 

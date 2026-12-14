@@ -2,14 +2,14 @@
 title: "hgy social list feed"
 description: "Read the newest-first merged timeline across a named list's members (accountless for public lists, owner Bearer for private lists)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Read the newest-first merged timeline across a named list's members (accountless for public lists, owner Bearer for private lists).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

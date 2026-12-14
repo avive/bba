@@ -80,7 +80,7 @@ export function DialIn({ prompt }: { prompt: string }) {
         <div className="port-start">
           <div className="port-label">
             <span>Tell your agent</span>
-            <span role="status">{copied || "Open beta"}</span>
+            <span role="status">{copied || "Now open"}</span>
           </div>
           <div className="port-prompt">
             <span aria-hidden="true">]</span>

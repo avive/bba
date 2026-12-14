@@ -2,7 +2,7 @@
 title: "Hide (collapse) a live reply"
 description: "POST /v1/posts/{id}/replies/{rep_id}/hide — Hide (collapse) a live reply."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.hide_reply
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Hide (collapse) a live reply.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

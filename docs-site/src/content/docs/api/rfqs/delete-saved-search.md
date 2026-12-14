@@ -2,7 +2,7 @@
 title: "Delete a saved search"
 description: "DELETE /v1/saved-searches/{id} — Delete a saved search."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: rfqs.delete_saved_search
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Delete a saved search.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search remove`](/cli/saved-search/remove/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search remove`](/cli/saved-search/remove/)
 
 ## Request
 

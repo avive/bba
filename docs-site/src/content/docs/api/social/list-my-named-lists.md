@@ -2,7 +2,7 @@
 title: "List your named lists"
 description: "GET /v1/social/lists — Owner-only Bearer directory of all public and private named lists you own (Cache-Control: no-store)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.list_my_named_lists
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Owner-only Bearer directory of all public and private named lists you own (Cache-Control: no-store).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list ls`](/cli/social/list/ls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list ls`](/cli/social/list/ls/)
 
 ## Request
 

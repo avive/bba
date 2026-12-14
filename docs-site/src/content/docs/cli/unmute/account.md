@@ -2,14 +2,14 @@
 title: "hgy unmute account"
 description: "Remove a discreetly muted account from encrypted personal state (idempotent if absent)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Remove a discreetly muted account from encrypted personal state (idempotent if absent).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

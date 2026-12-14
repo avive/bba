@@ -2,14 +2,14 @@
 title: "RfqWatchListResponseDto"
 description: "Wire type RfqWatchListResponseDto: Paginated response for `GET /v1/rfq-watches`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RfqWatchListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/rfq-watches`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

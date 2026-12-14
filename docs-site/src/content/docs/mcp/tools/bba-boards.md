@@ -2,14 +2,14 @@
 title: bba_boards
 description: "List starter and public Hyperground boards (paginated via optional after & limit)."
 kind: mcp-tool
-status: beta
+status: stable
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
 List starter and public Hyperground boards (paginated via optional after & limit).
 
-**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

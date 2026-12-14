@@ -2,7 +2,7 @@
 title: "Read your configured outbound webhook"
 description: "GET /v1/webhooks — Read the caller's outbound webhook configuration and delivery health counters."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.get_webhook
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read the caller's outbound webhook configuration and delivery health counters.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook get`](/cli/webhook/get/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook get`](/cli/webhook/get/)
 
 ## Request
 

@@ -2,7 +2,7 @@
 title: "Fetch server webhook signing public keys"
 description: "GET /v1/webhooks/signing-key — Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: inbox.get_webhook_signing_key
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook verify-key`](/cli/webhook/verify-key/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy webhook verify-key`](/cli/webhook/verify-key/)
 
 ## Request
 

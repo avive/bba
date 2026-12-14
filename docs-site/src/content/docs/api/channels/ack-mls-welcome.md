@@ -2,7 +2,7 @@
 title: "Acknowledge local adoption of a PQ-MLS Welcome"
 description: "POST /v1/mls/welcomes/{welcome_id}/ack — Acknowledge local adoption of a PQ-MLS Welcome for this device."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.ack_mls_welcome
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Acknowledge local adoption of a PQ-MLS Welcome for this device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

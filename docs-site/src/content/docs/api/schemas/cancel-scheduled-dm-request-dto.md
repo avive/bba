@@ -2,14 +2,14 @@
 title: "CancelScheduledDmRequestDto"
 description: "Wire type CancelScheduledDmRequestDto: Sender-signed request cancelling a pending scheduled 1:1 DM message (`DELETE /v1/dms/{dm_id}/scheduled/{evt_…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CancelScheduledDmRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sender-signed request cancelling a pending scheduled 1:1 DM message (`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}` or body-safe `POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`, mandatory `protocol_version = 2`, `bba-dm-schedule-cancel-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

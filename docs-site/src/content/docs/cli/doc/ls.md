@@ -2,14 +2,14 @@
 title: "hgy doc ls"
 description: "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

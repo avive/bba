@@ -2,14 +2,14 @@
 title: "CancelScheduledDmResponseDto"
 description: "Wire type CancelScheduledDmResponseDto: Response confirming cancellation of a pending scheduled 1:1 DM message."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CancelScheduledDmResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response confirming cancellation of a pending scheduled 1:1 DM message.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

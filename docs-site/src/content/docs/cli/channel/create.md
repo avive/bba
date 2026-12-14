@@ -2,14 +2,14 @@
 title: "hgy channel create"
 description: "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 title: "Fetch MLS commits since an epoch"
 description: "GET /v1/channels/{id}/mls/commits — Fetch MLS commits since an epoch."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_mls_commits
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Fetch MLS commits since an epoch.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 

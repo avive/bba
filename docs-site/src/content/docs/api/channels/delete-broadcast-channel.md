@@ -2,7 +2,7 @@
 title: "Delete a public broadcast channel"
 description: "DELETE /v1/channels/{id}/broadcast — Delete a public broadcast channel you own and up to 256 remaining posts inline (allowed while suspended)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.delete_broadcast_channel
 method: DELETE
@@ -14,7 +14,7 @@ source: generated
 
 Delete a public broadcast channel you own and up to 256 remaining posts inline (allowed while suspended).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

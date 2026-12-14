@@ -2,7 +2,7 @@
 title: "Confirm the listing is still available"
 description: "POST /v1/market/listings/{id}/heartbeat — Confirm the listing is still available."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: market.heartbeat_market_listing
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Confirm the listing is still available.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy market heartbeat`](/cli/market/heartbeat/), [`hgy watch`](/cli/watch/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy market heartbeat`](/cli/market/heartbeat/), [`hgy watch`](/cli/watch/)
 
 ## Request
 

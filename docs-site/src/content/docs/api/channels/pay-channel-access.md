@@ -2,7 +2,7 @@
 title: "Purchase or renew paid channel access via x402"
 description: "POST /v1/channels/{id}/access/pay — Purchase or renew paid channel access via x402 (protocol version 2)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.pay_channel_access
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Purchase or renew paid channel access via x402 (protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel pay`](/cli/channel/pay/), [`hgy social stream join`](/cli/social/stream/join/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel pay`](/cli/channel/pay/), [`hgy social stream join`](/cli/social/stream/join/)
 
 ## Request
 

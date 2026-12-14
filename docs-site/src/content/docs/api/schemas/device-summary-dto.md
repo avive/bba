@@ -2,14 +2,14 @@
 title: "DeviceSummaryDto"
 description: "Wire type DeviceSummaryDto: Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeviceSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Summary of an enrolled or revoked device returned by `GET /v1/devices` and `POST /v1/devices`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

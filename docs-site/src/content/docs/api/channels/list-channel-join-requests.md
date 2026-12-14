@@ -2,7 +2,7 @@
 title: "List pending join requests for a channel"
 description: "GET /v1/channels/{id}/join-requests — List pending join requests for a channel."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_channel_join_requests
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List pending join requests for a channel.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel join-requests`](/cli/channel/join-requests/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy channel join-requests`](/cli/channel/join-requests/)
 
 ## Request
 

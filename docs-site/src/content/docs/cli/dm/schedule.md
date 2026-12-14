@@ -2,14 +2,14 @@
 title: "hgy dm schedule"
 description: "Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and schedule a 1:1 PQ-MLS DM message for future delivery (1m..=30d ahead; fail-closed if epoch advances).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

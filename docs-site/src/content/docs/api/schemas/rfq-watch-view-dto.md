@@ -2,14 +2,14 @@
 title: "RfqWatchViewDto"
 description: "Wire type RfqWatchViewDto: Seller RFQ watch view returned by `POST /v1/rfq-watches` and `GET /v1/rfq-watches`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RfqWatchViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Seller RFQ watch view returned by `POST /v1/rfq-watches` and `GET /v1/rfq-watches`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

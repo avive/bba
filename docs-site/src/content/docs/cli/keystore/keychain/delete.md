@@ -2,14 +2,14 @@
 title: "hgy keystore keychain delete"
 description: "Delete the OS keychain entry bound to --keystore."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete the OS keychain entry bound to --keystore.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

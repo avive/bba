@@ -2,7 +2,7 @@
 title: "Get a shareable folder link"
 description: "GET /v1/folders/{fld_id} — Accountless read of a public shareable folder link (supports ?mode=facts_only)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.get_shareable_folder
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Accountless read of a public shareable folder link (supports ?mode=facts_only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder show`](/cli/folder/show/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder show`](/cli/folder/show/)
 
 ## Request
 

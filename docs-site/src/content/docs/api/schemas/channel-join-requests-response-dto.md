@@ -2,14 +2,14 @@
 title: "ChannelJoinRequestsResponseDto"
 description: "Wire type ChannelJoinRequestsResponseDto: `GET /v1/channels/{id}/join-requests` response."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelJoinRequestsResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/channels/{id}/join-requests` response.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

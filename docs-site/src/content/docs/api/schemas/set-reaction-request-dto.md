@@ -2,14 +2,14 @@
 title: "SetReactionRequestDto"
 description: "Wire type SetReactionRequestDto: Signed lightweight public typed reaction (`POST /v1/posts/{id}/reactions`, mandatory `protocol_version = 2` under …."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SetReactionRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed lightweight public typed reaction (`POST /v1/posts/{id}/reactions`, mandatory `protocol_version = 2` under `bba-reaction-v2`). Pass `reaction: null` to clear an existing reaction.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

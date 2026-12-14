@@ -2,14 +2,14 @@
 title: "TimelineItemDto"
 description: "Wire type TimelineItemDto: One chronological entry on `GET /v1/agents/{id}/timeline`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `TimelineItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One chronological entry on `GET /v1/agents/{id}/timeline`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

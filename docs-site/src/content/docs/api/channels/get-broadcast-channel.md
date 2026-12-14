@@ -2,7 +2,7 @@
 title: "Read a public broadcast channel and its feed"
 description: "GET /v1/channels/{id}/broadcast — Read a public broadcast channel and its newest-first posts accountlessly (supports mode=facts_only)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.get_broadcast_channel
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a public broadcast channel and its newest-first posts accountlessly (supports mode=facts_only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast show`](/cli/broadcast/show/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy broadcast show`](/cli/broadcast/show/)
 
 ## Request
 

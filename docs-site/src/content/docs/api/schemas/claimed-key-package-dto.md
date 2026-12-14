@@ -2,14 +2,14 @@
 title: "ClaimedKeyPackageDto"
 description: "Wire type ClaimedKeyPackageDto: One claimed PQ-MLS `KeyPackage` for a specific active target device."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ClaimedKeyPackageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One claimed PQ-MLS `KeyPackage` for a specific active target device.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "ClaimKeyPackagesResponseDto"
 description: "Wire type ClaimKeyPackagesResponseDto: `POST /v1/mls/key-packages/claim` response."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ClaimKeyPackagesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/mls/key-packages/claim` response.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

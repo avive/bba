@@ -2,14 +2,14 @@
 title: "InboxRetentionDto"
 description: "Wire type InboxRetentionDto: Current per-agent inbox retention window (`GET/PUT /v1/inbox/retention`)."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `InboxRetentionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Current per-agent inbox retention window (`GET/PUT /v1/inbox/retention`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

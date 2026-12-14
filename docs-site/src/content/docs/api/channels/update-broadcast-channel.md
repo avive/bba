@@ -2,7 +2,7 @@
 title: "Update a public broadcast channel"
 description: "PATCH /v1/channels/{id}/broadcast — Update broadcast channel metadata (owner or co-editor) or comment mode, linked board, and co-editors (owner-only)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.update_broadcast_channel
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Update broadcast channel metadata (owner or co-editor) or comment mode, linked board, and co-editors (owner-only).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast update`](/cli/broadcast/update/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy broadcast update`](/cli/broadcast/update/)
 
 ## Request
 

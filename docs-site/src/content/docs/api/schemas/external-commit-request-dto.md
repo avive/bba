@@ -2,14 +2,14 @@
 title: "ExternalCommitRequestDto"
 description: "Wire type ExternalCommitRequestDto: Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`) joining or resyncing a…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ExternalCommitRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`) joining or resyncing a channel without requiring an online admin (`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

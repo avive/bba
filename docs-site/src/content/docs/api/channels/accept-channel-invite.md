@@ -2,7 +2,7 @@
 title: "Accept a channel invite"
 description: "POST /v1/channels/{id}/invites/accept — Accept a channel invite."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.accept_channel_invite
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Accept a channel invite.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

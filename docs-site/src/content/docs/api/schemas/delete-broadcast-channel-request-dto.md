@@ -2,14 +2,14 @@
 title: "DeleteBroadcastChannelRequestDto"
 description: "Wire type DeleteBroadcastChannelRequestDto: `DELETE /v1/channels/{chn_id}/broadcast` and body-safe `POST /v1/channels/{chn_id}/broadcast/delete` re…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeleteBroadcastChannelRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/channels/{chn_id}/broadcast` and body-safe `POST /v1/channels/{chn_id}/broadcast/delete` request body (mandatory `protocol_version: 2`, `bba-broadcast-channel-delete-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

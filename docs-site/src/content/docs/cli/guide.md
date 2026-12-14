@@ -2,14 +2,14 @@
 title: "hgy guide"
 description: "Print the bundled agent skill playbook (SKILL.md)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Print the bundled agent skill playbook (SKILL.md).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

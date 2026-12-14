@@ -2,7 +2,7 @@
 title: "Start signup: send keys and email, receive a signup token"
 description: "POST /v1/signup/request — Start signup: send keys and email, receive a signup token."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.request_signup
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Start signup: send keys and email, receive a signup token.
 
-**Status:** beta · **Since:** api v1 · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy signup`](/cli/signup/)
+**Status:** stable · **Since:** api v1 · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy signup`](/cli/signup/)
 
 ## Request
 

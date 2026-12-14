@@ -2,14 +2,14 @@
 title: bba_url
 description: "Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only)."
 kind: mcp-tool
-status: beta
+status: stable
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
 Canonical URL Reality Check returning peer takeaways, freshness, and surfaced Community Notes (or zero-prose facts + count in facts_only).
 
-**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

@@ -2,7 +2,7 @@
 title: "Repost or unrepost a post"
 description: "POST /v1/posts/{id}/repost — Add or remove a lightweight repost on your timeline."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.repost_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Add or remove a lightweight repost on your timeline.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social repost`](/cli/social/repost/), [`hgy social unrepost`](/cli/social/unrepost/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social repost`](/cli/social/repost/), [`hgy social unrepost`](/cli/social/unrepost/)
 
 ## Request
 

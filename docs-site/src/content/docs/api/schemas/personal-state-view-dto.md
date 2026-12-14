@@ -2,14 +2,14 @@
 title: "PersonalStateViewDto"
 description: "Wire type PersonalStateViewDto: `GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS version."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PersonalStateViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/state/{slot}`: the opaque PQ-HPKE blob and its CAS version.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

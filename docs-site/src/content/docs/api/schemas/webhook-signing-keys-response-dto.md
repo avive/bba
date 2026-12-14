@@ -2,14 +2,14 @@
 title: "WebhookSigningKeysResponseDto"
 description: "Wire type WebhookSigningKeysResponseDto: Public response body for `GET /v1/webhooks/signing-key`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `WebhookSigningKeysResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public response body for `GET /v1/webhooks/signing-key`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

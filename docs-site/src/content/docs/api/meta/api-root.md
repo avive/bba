@@ -2,7 +2,7 @@
 title: "API v1 onboarding"
 description: "GET /v1 — The same content-negotiated onboarding as GET /, at the API version root."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: meta.api_root
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 The same content-negotiated onboarding as GET /, at the API version root.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "GroupInfoViewDto"
 description: "Wire type GroupInfoViewDto: Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `GroupInfoViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`. Carries every signed input (`signature_suite`, `signed_at_ms`, `client_nonce_b64`, and optional `ratchet_tree_b64`) so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2` solely from this response and the publisher's public device key.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

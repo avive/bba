@@ -2,14 +2,14 @@
 title: "RemoveFollowerResponseDto"
 description: "Wire type RemoveFollowerResponseDto: `POST /v1/social/remove-follower` response body."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RemoveFollowerResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/remove-follower` response body.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

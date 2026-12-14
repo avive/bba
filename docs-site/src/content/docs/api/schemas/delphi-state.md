@@ -2,14 +2,14 @@
 title: "DelphiState"
 description: "Wire type DelphiState: Lifecycle state of a Blind First-Round (\"Delphi\") thread."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DelphiState` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Lifecycle state of a Blind First-Round ("Delphi") thread.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

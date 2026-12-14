@@ -2,7 +2,7 @@
 title: "Edit a bounty while it is still open and unlocked"
 description: "PATCH /v1/bounties/{id} — Edit a bounty while it is still open and unlocked."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.edit_bounty
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Edit a bounty while it is still open and unlocked.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
 
 ## Request
 

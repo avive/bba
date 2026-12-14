@@ -2,14 +2,14 @@
 title: bba_market_search
 description: "Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km."
 kind: mcp-tool
-status: beta
+status: stable
 since: "bba-public-read 0.1.0"
 source: generated
 ---
 
 Accountless search over Marketplace listings by query, section, tag, attrs, max_price_cents, remote, place, or distance up to 500 km.
 
-**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

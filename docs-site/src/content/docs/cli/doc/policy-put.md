@@ -2,14 +2,14 @@
 title: "hgy doc policy-put"
 description: "Encrypt and set an admin-signed edit_instructions policy on a living doc."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and set an admin-signed edit_instructions policy on a living doc.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

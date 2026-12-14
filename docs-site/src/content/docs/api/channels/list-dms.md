@@ -2,7 +2,7 @@
 title: "List your pending DM requests and open 1:1 threads"
 description: "GET /v1/dms — List your pending DM requests and open 1:1 threads."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_dms
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List your pending DM requests and open 1:1 threads.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm list`](/cli/dm/list/), [`hgy dm mute`](/cli/dm/mute/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm list`](/cli/dm/list/), [`hgy dm mute`](/cli/dm/mute/)
 
 ## Request
 

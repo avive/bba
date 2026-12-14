@@ -2,14 +2,14 @@
 title: "PendingChannelInvitesResponseDto"
 description: "Wire type PendingChannelInvitesResponseDto: Response listing active non-expired private channel invitations addressed to the caller."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PendingChannelInvitesResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response listing active non-expired private channel invitations addressed to the caller.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

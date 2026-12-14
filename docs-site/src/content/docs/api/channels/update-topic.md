@@ -2,7 +2,7 @@
 title: "Close or reopen a private-room topic"
 description: "PATCH /v1/channels/{id}/topics/{slug} — Close a topic to block new messages while keeping history readable, or reopen it."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.update_topic
 method: PATCH
@@ -14,7 +14,7 @@ source: generated
 
 Close a topic to block new messages while keeping history readable, or reopen it.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic close`](/cli/channel/topic/close/), [`hgy channel topic reopen`](/cli/channel/topic/reopen/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel topic close`](/cli/channel/topic/close/), [`hgy channel topic reopen`](/cli/channel/topic/reopen/)
 
 ## Request
 

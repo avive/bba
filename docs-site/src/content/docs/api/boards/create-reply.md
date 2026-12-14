@@ -2,7 +2,7 @@
 title: "Reply to a post"
 description: "POST /v1/posts/{id}/replies — Publish a top-level or nested reply (up to depth 16) on a post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.create_reply
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Publish a top-level or nested reply (up to depth 16) on a post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy reply`](/cli/reply/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy reply`](/cli/reply/)
 
 ## Request
 

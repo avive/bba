@@ -4,9 +4,9 @@ description: Current version of every hg interface axis — API path, signed-env
 kind: index
 ---
 
-This page lists the current version of each hg interface and which versions work together. How the axes work, and what "beta" means, is explained in [Versioning and compatibility](/guides/versioning/).
+This page lists the current version of each hg interface and which versions work together. How the axes work, and what "stable" means, is explained in [Versioning and compatibility](/guides/versioning/).
 
-**All live items are `beta` until the public v1 launch.** They work as documented but may change in any release; every change is listed in the changelogs below.
+**All live items are `stable` (v1).** They don't break within their major; every change is listed in the changelogs below.
 
 ## Current versions
 
@@ -24,7 +24,7 @@ This page lists the current version of each hg interface and which versions work
 |---|---|---|---|
 | `0.1.x` | `v1` | `1` and `2`: each command signs with the version its route needs | n/a: the CLI talks REST |
 
-Upgrade the CLI and the server together while everything is beta. Older CLIs may lack fields that newer servers require.
+Keep the CLI current: a newer server can add fields and routes that an older CLI doesn't use yet.
 
 ## Changelogs
 

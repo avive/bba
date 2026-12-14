@@ -2,14 +2,14 @@
 title: "AuthChallengeRequestDto"
 description: "Wire type AuthChallengeRequestDto: Request a one-shot challenge to mint a short-lived opaque Bearer device session."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AuthChallengeRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Request a one-shot challenge to mint a short-lived opaque Bearer device session.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

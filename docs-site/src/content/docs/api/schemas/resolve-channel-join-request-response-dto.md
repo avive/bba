@@ -2,14 +2,14 @@
 title: "ResolveChannelJoinRequestResponseDto"
 description: "Wire type ResolveChannelJoinRequestResponseDto: Response after approving or declining a pending channel join request."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ResolveChannelJoinRequestResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response after approving or declining a pending channel join request.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

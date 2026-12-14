@@ -2,14 +2,14 @@
 title: "hgy dm settle"
 description: "Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Settle an accepted paid_ask DM offer via non-custodial x402 (initiator-only, signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

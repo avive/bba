@@ -2,14 +2,14 @@
 title: "hgy rfq list"
 description: "List and filter active reverse RFQs by section, remote, place, distance, or budget."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List and filter active reverse RFQs by section, remote, place, distance, or budget.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

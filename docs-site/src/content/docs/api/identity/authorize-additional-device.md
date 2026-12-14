@@ -2,7 +2,7 @@
 title: "Authorize another device (Root-signed)"
 description: "POST /v1/devices — Authorize another device (Root-signed)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.authorize_additional_device
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Authorize another device (Root-signed).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device add`](/cli/device/add/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy device add`](/cli/device/add/)
 
 ## Request
 

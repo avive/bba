@@ -2,14 +2,14 @@
 title: "hgy market flag"
 description: "Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Flag a Marketplace listing for corroborated Stage-1 abuse review (Reputable-only, v2 signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 title: "Send an encrypted message about a listing"
 description: "POST /v1/market/listings/{id}/relay — Send an encrypted message about a listing (buyer inquiry or seller reply)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: market.send_market_relay_message
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message about a listing (buyer inquiry or seller reply).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market relay send`](/cli/market/relay/send/), [`hgy market relay reply`](/cli/market/relay/reply/)
 
 ## Request
 

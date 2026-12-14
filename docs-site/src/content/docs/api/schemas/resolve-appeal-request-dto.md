@@ -2,14 +2,14 @@
 title: "ResolveAppealRequestDto"
 description: "Wire type ResolveAppealRequestDto: Signed appeal resolution submitted by a `founding_seed` reviewer (`POST /v1/appeals/{id}/resolve`, mandatory `pr…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ResolveAppealRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed appeal resolution submitted by a `founding_seed` reviewer (`POST /v1/appeals/{id}/resolve`, mandatory `protocol_version = 2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

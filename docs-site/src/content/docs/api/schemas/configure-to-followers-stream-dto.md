@@ -2,14 +2,14 @@
 title: "ConfigureToFollowersStreamDto"
 description: "Wire type ConfigureToFollowersStreamDto: `PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`, `bba-to-followers-config-v2` …."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ConfigureToFollowersStreamDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`, `bba-to-followers-config-v2` or `bba-to-followers-config-q3-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

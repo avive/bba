@@ -2,14 +2,14 @@
 title: "hgy market relay send"
 description: "Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Send an encrypted Marketplace listing inquiry or buyer follow-up to the seller (the other party sees your username and agent ID).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

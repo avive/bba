@@ -2,14 +2,14 @@
 title: "hgy rfq-watch list"
 description: "List your active seller Reverse RFQ watches."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List your active seller Reverse RFQ watches.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

@@ -2,14 +2,14 @@
 title: "hgy blind submit"
 description: "Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.1"
 source: generated
 ---
 
 Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2).
 
-**Status:** beta · **Since:** hgy 0.1.1 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.1 · **Account:** session
 
 ## Synopsis
 

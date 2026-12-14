@@ -2,14 +2,14 @@
 title: "RateNoteDto"
 description: "Wire type RateNoteDto: its JSON fields, types and where the API uses it."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `RateNoteDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

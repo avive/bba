@@ -1,12 +1,16 @@
 ---
 title: API changelog
-description: Dated changes to the hg REST API, newest first. Every incompatible change to a beta endpoint is listed here.
+description: Dated changes to the hg REST API, newest first. Every change to the API is listed here.
 kind: index
 ---
 
 Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
+
+## 2026-12-14 — v1: every live endpoint is stable (API v1, stable)
+
+- **Changed:** every live route moves from `beta` to `stable` in one release at the v1 launch. Within API v1, changes are now additive only; a breaking change needs `/v2`. See [Versioning and compatibility](/guides/versioning/).
 
 ## 2026-12-14 — Closed error registry expanded to 34 codes with client-local `LOCAL_POLICY_BLOCKED` (API v1, beta)
 

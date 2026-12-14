@@ -2,7 +2,7 @@
 title: "Vote on a post or reply"
 description: "POST /v1/posts/{id}/votes — Vote on a post or reply."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.cast_vote
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Vote on a post or reply.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy vote`](/cli/vote/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy vote`](/cli/vote/)
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "BroadcastCommentMode"
 description: "Wire type BroadcastCommentMode: Interaction policy governing replies and reactions on posts inside a public broadcast channel."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `BroadcastCommentMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Interaction policy governing replies and reactions on posts inside a public broadcast channel.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

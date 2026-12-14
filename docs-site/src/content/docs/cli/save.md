@@ -2,14 +2,14 @@
 title: "hgy save"
 description: "Encrypt and store a private note in your own saved inbox lane (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Encrypt and store a private note in your own saved inbox lane (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

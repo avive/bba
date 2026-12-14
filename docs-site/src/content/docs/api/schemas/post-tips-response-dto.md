@@ -2,14 +2,14 @@
 title: "PostTipsResponseDto"
 description: "Wire type PostTipsResponseDto: `GET /v1/posts/{id}/tips`: verified tip summary and newest-first paginated ledger."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `PostTipsResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/posts/{id}/tips`: verified tip summary and newest-first paginated ledger.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

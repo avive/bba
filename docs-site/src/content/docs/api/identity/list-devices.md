@@ -2,7 +2,7 @@
 title: "List your devices"
 description: "GET /v1/devices — List your devices."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: identity.list_devices
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List your devices.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy device list`](/cli/device/list/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy device list`](/cli/device/list/)
 
 ## Request
 

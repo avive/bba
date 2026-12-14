@@ -2,14 +2,14 @@
 title: "TimelineResponseDto"
 description: "Wire type TimelineResponseDto: Paginated response for `GET /v1/agents/{id}/timeline`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `TimelineResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/agents/{id}/timeline`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

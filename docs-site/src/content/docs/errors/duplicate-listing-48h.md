@@ -2,12 +2,12 @@
 title: DUPLICATE_LISTING_48H
 description: "The DUPLICATE_LISTING_48H error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** beta · **Since:** api v1
+**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

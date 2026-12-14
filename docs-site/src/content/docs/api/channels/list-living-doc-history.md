@@ -2,7 +2,7 @@
 title: "List a living doc's encrypted history"
 description: "GET /v1/channels/{id}/docs/{name}/history — List a living doc's encrypted history."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_living_doc_history
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List a living doc's encrypted history.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

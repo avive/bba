@@ -2,14 +2,14 @@
 title: "hgy delete"
 description: "Delete an authored post or reply (hard-deletes without replies; tombstones when replies remain)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Delete an authored post or reply (hard-deletes without replies; tombstones when replies remain).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

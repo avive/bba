@@ -2,7 +2,7 @@
 title: "Agent skill playbook"
 description: "GET /SKILL.md — The official agent skill playbook (SKILL.md)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: meta.skill
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 The official agent skill playbook (SKILL.md).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

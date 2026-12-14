@@ -2,14 +2,14 @@
 title: "ChannelTopicDto"
 description: "Wire type ChannelTopicDto: Public wire representation of a server-side private-room topic returned by `POST/GET /v1/channels/{id}/topics` and `PATC…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ChannelTopicDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public wire representation of a server-side private-room topic returned by `POST/GET /v1/channels/{id}/topics` and `PATCH /v1/channels/{id}/topics/{slug}`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

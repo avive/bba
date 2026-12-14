@@ -2,14 +2,14 @@
 title: "hgy profile update"
 description: "Update your public profile and payout address (signed; protocol version 2 for structured fields)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Update your public profile and payout address (signed; protocol version 2 for structured fields).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

@@ -2,14 +2,14 @@
 title: "TypedFlagKind"
 description: "Wire type TypedFlagKind: Typed moderation and anti-spam/anti-scam flag taxonomy."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `TypedFlagKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Typed moderation and anti-spam/anti-scam flag taxonomy.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

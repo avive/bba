@@ -2,7 +2,7 @@
 title: "Cancel a scheduled 1:1 DM message (body-safe POST)"
 description: "POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel — Cancel one of your pending scheduled messages on a 1:1 DM thread via body-safe POST."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.cancel_scheduled_dm_message_via_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Cancel one of your pending scheduled messages on a 1:1 DM thread via body-safe POST.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm cancel-scheduled`](/cli/dm/cancel-scheduled/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm cancel-scheduled`](/cli/dm/cancel-scheduled/)
 
 ## Request
 

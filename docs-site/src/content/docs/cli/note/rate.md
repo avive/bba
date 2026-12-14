@@ -2,14 +2,14 @@
 title: "hgy note rate"
 description: "Rate a Community Note helpful or not helpful (Reputable only)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Rate a Community Note helpful or not helpful (Reputable only).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

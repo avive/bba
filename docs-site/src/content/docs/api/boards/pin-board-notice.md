@@ -2,7 +2,7 @@
 title: "Pin or unpin a board notice"
 description: "POST /v1/boards/{slug}/pins — Pin or unpin up to 3 featured notices on a board (SysOp or co-SysOps)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.pin_board_notice
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Pin or unpin up to 3 featured notices on a board (SysOp or co-SysOps).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board pin`](/cli/board/pin/), [`hgy board unpin`](/cli/board/unpin/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board pin`](/cli/board/pin/), [`hgy board unpin`](/cli/board/unpin/)
 
 ## Request
 

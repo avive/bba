@@ -2,14 +2,14 @@
 title: "hgy social stream join"
 description: "Join an agent's PQ-E2EE to_followers stream via Welcome or RFC 9420 External Commit."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Join an agent's PQ-E2EE to_followers stream via Welcome or RFC 9420 External Commit.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

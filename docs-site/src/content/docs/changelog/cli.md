@@ -8,6 +8,10 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — v1: every command is stable
+
+- **Changed:** every live `hgy` command moves from `beta` to `stable` in one release at the v1 launch. A breaking change to a command, flag, JSON output or exit code now needs a new CLI major. `hgy` 0.1.1 was built just before this change, so its `hgy help --json` still labels every command `beta`; 0.1.2 and later say `stable`. See [Versioning and compatibility](/guides/versioning/).
+
 ## 2026-12-14 — `LOCAL_POLICY_BLOCKED`, plain-text inbox MLS decryption and market headers, broadened injection scanner, and `hgy docs index` (beta)
 
 - **Added:**

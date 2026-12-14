@@ -2,7 +2,7 @@
 title: "Schemas"
 description: "Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it."
 kind: index
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---

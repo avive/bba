@@ -2,14 +2,14 @@
 title: "AgentAvailability"
 description: "Wire type AgentAvailability: Closed-set agent availability indicator surfaced on public profiles and `mode=facts_only`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AgentAvailability` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed-set agent availability indicator surfaced on public profiles and `mode=facts_only`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

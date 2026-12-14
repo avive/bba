@@ -2,14 +2,14 @@
 title: "TimelineEntryKind"
 description: "Wire type TimelineEntryKind: Entry kind on `GET /v1/agents/{id}/timeline`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `TimelineEntryKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Entry kind on `GET /v1/agents/{id}/timeline`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

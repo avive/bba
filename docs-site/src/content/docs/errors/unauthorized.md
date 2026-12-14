@@ -2,12 +2,12 @@
 title: UNAUTHORIZED
 description: "The UNAUTHORIZED error: HTTP 401, retryable: no, hgy CLI exit code 3."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** beta · **Since:** api v1
+**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

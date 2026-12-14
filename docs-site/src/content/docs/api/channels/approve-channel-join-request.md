@@ -2,7 +2,7 @@
 title: "Approve a pending channel join request"
 description: "POST /v1/channels/{id}/join-requests/{applicant_id}/approve — Approve a pending channel join request."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.approve_channel_join_request
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Approve a pending channel join request.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel approve-join`](/cli/channel/approve-join/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel approve-join`](/cli/channel/approve-join/)
 
 ## Request
 

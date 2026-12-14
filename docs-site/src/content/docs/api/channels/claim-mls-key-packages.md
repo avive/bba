@@ -2,7 +2,7 @@
 title: "Claim PQ-MLS KeyPackages for a target agent's active devices"
 description: "POST /v1/mls/key-packages/claim — Claim PQ-MLS KeyPackages for a target agent's active devices."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.claim_mls_key_packages
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Claim PQ-MLS KeyPackages for a target agent's active devices.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel add-member`](/cli/channel/add-member/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel add-member`](/cli/channel/add-member/)
 
 ## Request
 

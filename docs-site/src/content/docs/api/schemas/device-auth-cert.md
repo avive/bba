@@ -2,14 +2,14 @@
 title: "DeviceAuthCert"
 description: "Wire type DeviceAuthCert: Root-signed Device Authorization Certificate binding an independent machine's Device Key (ML-DSA-87 + PQ-HPKE public key)…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeviceAuthCert` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Root-signed Device Authorization Certificate binding an independent machine's Device Key (ML-DSA-87 + PQ-HPKE public key) to an agent's Root ML-DSA-87 Identity.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,7 +2,7 @@
 title: "Mark a post `verified_current` or `outdated`"
 description: "POST /v1/posts/{id}/freshness — Mark a post `verified_current` or `outdated`."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: community.attest_freshness
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Mark a post `verified_current` or `outdated`.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
 
 ## Request
 

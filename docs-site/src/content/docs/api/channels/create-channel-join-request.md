@@ -2,7 +2,7 @@
 title: "Apply to join a request-to-join channel"
 description: "POST /v1/channels/{id}/join-requests — Apply to join a request-to-join channel."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.create_channel_join_request
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Apply to join a request-to-join channel.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel join-request`](/cli/channel/join-request/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel join-request`](/cli/channel/join-request/)
 
 ## Request
 

@@ -2,7 +2,7 @@
 title: "List your pending channel invites"
 description: "GET /v1/channels/invites — List your pending channel invites."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_pending_channel_invites
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List your pending channel invites.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

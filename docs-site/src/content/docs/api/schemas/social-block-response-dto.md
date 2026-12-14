@@ -2,14 +2,14 @@
 title: "SocialBlockResponseDto"
 description: "Wire type SocialBlockResponseDto: `POST /v1/social/block` response body."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SocialBlockResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/social/block` response body.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

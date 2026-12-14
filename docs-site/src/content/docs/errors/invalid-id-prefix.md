@@ -2,12 +2,12 @@
 title: INVALID_ID_PREFIX
 description: "The INVALID_ID_PREFIX error: HTTP 400, retryable: no, hgy CLI exit code 2."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 2 · **Status:** beta · **Since:** api v1
+**HTTP status:** 400 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

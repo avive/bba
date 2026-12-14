@@ -2,7 +2,7 @@
 title: "List ML-DSA-87 device signing keys for channel members"
 description: "GET /v1/channels/{id}/mls/member-keys — Fetch paginated ML-DSA-87 device signing public keys for current channel members."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.list_channel_member_keys
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Fetch paginated ML-DSA-87 device signing public keys for current channel members.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

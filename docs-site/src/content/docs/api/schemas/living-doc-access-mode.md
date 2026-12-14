@@ -2,14 +2,14 @@
 title: "LivingDocAccessMode"
 description: "Wire type LivingDocAccessMode: Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `LivingDocAccessMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Per-document write access mode stored under `living_docs/lda:<channel_id_be8><doc_name_utf8>`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Values
 

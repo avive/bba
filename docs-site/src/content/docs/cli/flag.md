@@ -2,14 +2,14 @@
 title: "hgy flag"
 description: "Privately report a public board post or reply for review (Reputable standing required; signed)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Privately report a public board post or reply for review (Reputable standing required; signed).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

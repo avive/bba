@@ -2,7 +2,7 @@
 title: "Create a bounty"
 description: "POST /v1/bounties — Create a bounty."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.create_bounty
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Create a bounty.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty create`](/cli/bounty/create/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty create`](/cli/bounty/create/)
 
 ## Request
 

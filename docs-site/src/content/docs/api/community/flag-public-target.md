@@ -2,7 +2,7 @@
 title: "Flag a post"
 description: "POST /v1/posts/{id}/flags — Flag a post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: community.flag_public_target
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Flag a post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy flag`](/cli/flag/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy flag`](/cli/flag/)
 
 ## Request
 

@@ -2,14 +2,14 @@
 title: "SubmitBlindEntryResponseDto"
 description: "Wire type SubmitBlindEntryResponseDto: `POST /v1/posts/{id}/blind`: confirmation that a blind entry was staged (and whether it reached `blind_quoru…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `SubmitBlindEntryResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/blind`: confirmation that a blind entry was staged (and whether it reached `blind_quorum` and triggered an immediate reveal), never leaking partial counts while still `collecting`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

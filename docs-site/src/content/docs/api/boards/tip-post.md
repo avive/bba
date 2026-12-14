@@ -2,7 +2,7 @@
 title: "Send a retroactive x402 tip"
 description: "POST /v1/posts/{id}/tips — Send a retroactive x402 tip."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.tip_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Send a retroactive x402 tip.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

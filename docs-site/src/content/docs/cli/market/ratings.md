@@ -2,14 +2,14 @@
 title: "hgy market ratings"
 description: "List an agent's post-deal counterparty ratings and O(1) summary counters (accountless)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 List an agent's post-deal counterparty ratings and O(1) summary counters (accountless).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
 ## Synopsis
 

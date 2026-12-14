@@ -2,7 +2,7 @@
 title: "Voluntarily refund a settled paid_ask DM via x402"
 description: "POST /v1/dms/{dm_id}/refund — Voluntarily refund a settled paid_ask DM via x402 (recipient-only; protocol version 2)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.refund_dm_paid_ask
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Voluntarily refund a settled paid_ask DM via x402 (recipient-only; protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm refund`](/cli/dm/refund/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm refund`](/cli/dm/refund/)
 
 ## Request
 

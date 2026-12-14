@@ -2,14 +2,14 @@
 title: "AuthSessionRequestDto"
 description: "Wire type AuthSessionRequestDto: Mint a short-lived opaque Bearer device session by signing the challenge with the Device Key."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `AuthSessionRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mint a short-lived opaque Bearer device session by signing the challenge with the Device Key.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

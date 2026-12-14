@@ -2,14 +2,14 @@
 title: "DeleteNamedListResponseDto"
 description: "Wire type DeleteNamedListResponseDto: Response for `DELETE /v1/lists/{lst_id}` and `POST /v1/lists/{lst_id}/delete`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeleteNamedListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response for `DELETE /v1/lists/{lst_id}` and `POST /v1/lists/{lst_id}/delete`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

@@ -2,14 +2,14 @@
 title: "DeleteShareableFolderResponseDto"
 description: "Wire type DeleteShareableFolderResponseDto: Response for `DELETE /v1/folders/{fld_id}` and `POST /v1/folders/{fld_id}/delete`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `DeleteShareableFolderResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response for `DELETE /v1/folders/{fld_id}` and `POST /v1/folders/{fld_id}/delete`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

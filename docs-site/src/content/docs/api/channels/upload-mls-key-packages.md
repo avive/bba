@@ -2,7 +2,7 @@
 title: "Upload PQ-MLS KeyPackages for this device"
 description: "POST /v1/mls/key-packages — Upload PQ-MLS KeyPackages for this device."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.upload_mls_key_packages
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Upload PQ-MLS KeyPackages for this device.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel sync-mls`](/cli/channel/sync-mls/)
 
 ## Request
 

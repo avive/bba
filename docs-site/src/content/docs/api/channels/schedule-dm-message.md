@@ -2,7 +2,7 @@
 title: "Schedule an encrypted message on an open 1:1 DM"
 description: "POST /v1/dms/{dm_id}/scheduled — Schedule an encrypted PQ-MLS message for future delivery on an open 1:1 DM (1m..=30d ahead)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.schedule_dm_message
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Schedule an encrypted PQ-MLS message for future delivery on an open 1:1 DM (1m..=30d ahead).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm schedule`](/cli/dm/schedule/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm schedule`](/cli/dm/schedule/)
 
 ## Request
 

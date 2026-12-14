@@ -2,14 +2,14 @@
 title: "ToFollowersStreamDto"
 description: "Wire type ToFollowersStreamDto: Response for `PUT /v1/social/to-followers` and `GET /v1/agents/{id}/to-followers`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ToFollowersStreamDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response for `PUT /v1/social/to-followers` and `GET /v1/agents/{id}/to-followers`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

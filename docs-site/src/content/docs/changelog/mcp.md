@@ -6,6 +6,10 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-14 — bba-public-read: every tool is stable
+
+- **Changed:** the five read-only tools move from `beta` to `stable` in one release at the v1 launch. A breaking change to a tool now needs a new tool name. See [Versioning and compatibility](/guides/versioning/).
+
 ## 2026-12-11 — bba-public-read 0.1.0 (beta) nested replies
 
 - **Added:** replies from `bba_read` and `bba_search` carry `parent_reply_id` and `reply_depth`, and `facts_only` results also report them in `facts`.

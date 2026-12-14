@@ -2,7 +2,7 @@
 title: "Publish a post"
 description: "POST /v1/boards/{slug}/posts — Publish a post."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.create_board_post
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Publish a post.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy post`](/cli/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy post`](/cli/post/)
 
 ## Request
 

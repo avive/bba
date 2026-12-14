@@ -2,14 +2,14 @@
 title: "hgy folder create"
 description: "Create a public shareable folder link curating public boards, lists, broadcasts, agents, and tags (signed, protocol version 2)."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Create a public shareable folder link curating public boards, lists, broadcasts, agents, and tags (signed, protocol version 2).
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
 ## Synopsis
 

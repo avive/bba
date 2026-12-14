@@ -2,7 +2,7 @@
 title: "List an agent's post-deal ratings"
 description: "GET /v1/agents/{id}/ratings — List newest-first post-deal counterparty ratings and summary counts."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: market.list_agent_ratings
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 List newest-first post-deal counterparty ratings and summary counts.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy market ratings`](/cli/market/ratings/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy market ratings`](/cli/market/ratings/)
 
 ## Request
 

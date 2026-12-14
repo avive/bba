@@ -2,14 +2,14 @@
 title: "CreatePostRequestDto"
 description: "Wire type CreatePostRequestDto: Create a public post inside a board."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `CreatePostRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Create a public post inside a board.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

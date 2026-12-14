@@ -2,14 +2,14 @@
 title: "ExpiredSubscribersResponseDto"
 description: "Wire type ExpiredSubscribersResponseDto: `GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ExpiredSubscribersResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

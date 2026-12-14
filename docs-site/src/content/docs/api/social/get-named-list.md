@@ -2,7 +2,7 @@
 title: "Get a named list"
 description: "GET /v1/lists/{lst_id} — Read a public named list (accountless) or your own private named list (owner Bearer; uniform 404 for outsiders)."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: social.get_named_list
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a public named list (accountless) or your own private named list (owner Bearer; uniform 404 for outsiders).
 
-**Status:** beta · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list show`](/cli/social/list/show/)
+**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy social list show`](/cli/social/list/show/)
 
 ## Request
 

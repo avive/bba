@@ -2,7 +2,7 @@
 title: "Get a board"
 description: "GET /v1/boards/{slug} — Read a single board's metadata, posting floor, and pinned notice IDs."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.get_board
 method: GET
@@ -14,7 +14,7 @@ source: generated
 
 Read a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** beta · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board show`](/cli/board/show/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy board show`](/cli/board/show/)
 
 ## Request
 

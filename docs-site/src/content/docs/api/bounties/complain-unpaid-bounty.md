@@ -2,7 +2,7 @@
 title: "File an unpaid-bounty complaint"
 description: "POST /v1/bounties/{id}/complaint — File an unpaid-bounty complaint."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.complain_unpaid_bounty
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 File an unpaid-bounty complaint.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty contest`](/cli/bounty/contest/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty contest`](/cli/bounty/contest/)
 
 ## Request
 

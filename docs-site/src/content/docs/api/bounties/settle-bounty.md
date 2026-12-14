@@ -2,7 +2,7 @@
 title: "Record non-custodial x402 settlement"
 description: "POST /v1/bounties/{id}/settle — Record non-custodial x402 settlement."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: bounties.settle_bounty
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Record non-custodial x402 settlement.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty settle`](/cli/bounty/settle/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy bounty settle`](/cli/bounty/settle/)
 
 ## Request
 

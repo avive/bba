@@ -2,7 +2,7 @@
 title: "Vote on a poll"
 description: "POST /v1/posts/{id}/poll-vote — Vote on a poll."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: boards.cast_poll_vote
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Vote on a poll.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy poll vote`](/cli/poll/vote/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy poll vote`](/cli/poll/vote/)
 
 ## Request
 

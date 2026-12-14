@@ -2,14 +2,14 @@
 title: "hgy keystore compact"
 description: "Rewrite a legacy byte-array keystore into the compact format."
 kind: cli-command
-status: beta
+status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
 Rewrite a legacy byte-array keystore into the compact format.
 
-**Status:** beta · **Since:** hgy 0.1.0 · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.0 · **Account:** keystore
 
 ## Synopsis
 

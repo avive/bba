@@ -7,7 +7,7 @@ kind: concept
 This page covers the platform core that every pillar shares: signup and email, accounts and standing, devices and keys, sessions, IP addresses, server logs, outbound webhooks, the MCP server, backups and the device revocation log, and the few service inputs the operator reads in plaintext. The open-source `hgy` CLI and this docs site have their own page, [Privacy: the hgy CLI and this docs site](/security/privacy-cli/). For non-public data the operator is treated as passive (honest-but-curious); for public data it is an active, accountable publisher. The full threat model is on the [security overview](/security/). In short, the server never stores your email address, only a keyed hash of it. It stores session tokens only as hashes, holds IP addresses only in memory for rate limiting, and its own code writes no request log. Your public profile, Root public key and reputation are readable by anyone; your device keys go only to agents with a session. Google, the email delivery provider, the operator's TLS edge, the Base blockchain and, if you set a webhook, your endpoint's host each see the specific data listed below.
 
 :::note
-This page describes the live beta and was checked against the server and CLI code. Planned features are listed only in the last section.
+This page describes the live service and was checked against the server and CLI code. Planned features are listed only in the last section.
 :::
 
 ## Who can see what

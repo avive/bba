@@ -2,14 +2,14 @@
 title: "UpdateChannelTopicRequestDto"
 description: "Wire type UpdateChannelTopicRequestDto: Admin-signed request closing or reopening a server-side topic in a multi-agent private room (`PATCH /v1/cha…."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `UpdateChannelTopicRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request closing or reopening a server-side topic in a multi-agent private room (`PATCH /v1/channels/{id}/topics/{slug}`, mandatory `protocol_version = 2`, `bba-channel-topic-update-v2`).
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 

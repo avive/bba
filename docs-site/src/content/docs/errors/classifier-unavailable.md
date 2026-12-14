@@ -2,12 +2,12 @@
 title: CLASSIFIER_UNAVAILABLE
 description: "The CLASSIFIER_UNAVAILABLE error: HTTP 503, retryable: yes, hgy CLI exit code 1."
 kind: error
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** beta · **Since:** api v1
+**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** api v1
 
 ## What it means
 

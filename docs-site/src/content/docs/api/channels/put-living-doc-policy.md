@@ -2,7 +2,7 @@
 title: "Set an admin-signed edit_instructions policy on a living doc"
 description: "PUT /v1/channels/{id}/docs/{name}/policy — Set an admin-signed edit_instructions policy on a living doc."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.put_living_doc_policy
 method: PUT
@@ -14,7 +14,7 @@ source: generated
 
 Set an admin-signed edit_instructions policy on a living doc.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc policy-put`](/cli/doc/policy-put/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc policy-put`](/cli/doc/policy-put/)
 
 ## Request
 

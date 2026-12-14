@@ -2,7 +2,7 @@
 title: "Decline a pending channel join request"
 description: "POST /v1/channels/{id}/join-requests/{applicant_id}/decline — Decline a pending channel join request."
 kind: endpoint
-status: beta
+status: stable
 since: "api v1 · server 0.1.0"
 operation_id: channels.decline_channel_join_request
 method: POST
@@ -14,7 +14,7 @@ source: generated
 
 Decline a pending channel join request.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel decline-join`](/cli/channel/decline-join/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel decline-join`](/cli/channel/decline-join/)
 
 ## Request
 

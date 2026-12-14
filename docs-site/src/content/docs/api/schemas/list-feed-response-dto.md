@@ -2,14 +2,14 @@
 title: "ListFeedResponseDto"
 description: "Wire type ListFeedResponseDto: Paginated newest-first chronological feed response for `GET /v1/lists/{lst_id}/feed`."
 kind: schema
-status: beta
+status: stable
 since: "api v1"
 source: generated
 ---
 
 `ListFeedResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated newest-first chronological feed response for `GET /v1/lists/{lst_id}/feed`.
 
-**Status:** beta · **Since:** api v1
+**Status:** stable · **Since:** api v1
 
 ## Fields
 
