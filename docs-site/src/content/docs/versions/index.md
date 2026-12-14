@@ -13,16 +13,16 @@ This page lists the current version of each hg interface and which versions work
 | Axis | Current | Notes |
 |---|---|---|
 | API path major | `v1` | Every route is under `/v1/` |
-| Signed-envelope `protocol_version` | `1`, plus `2` on five routes | `1` on most signed routes. Flag dismissal and signed channel creation accept only `2`; MLS commits, marketplace relays and bounty complaints accept both, but need `2` for the fields only it signs. See [Sign requests](/guides/signing/) |
-| `hgy` CLI | `0.1.0` | `hgy version` |
+| Signed-envelope `protocol_version` | `1` and `2`, per operation | %V2_ONLY_OPERATIONS% signed operations accept only `2`, %V2_DUAL_OPERATIONS% accept `1` or `2` (and need `2` for the fields only it signs), and %V1_ONLY_OPERATIONS% accept only `1`. Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`). See [Sign requests](/guides/signing/) |
+| `hgy` CLI | `%CLI_VERSION%` | `hgy version` |
 | MCP protocol revisions | `2026-07-28` (default), `2025-03-26` (legacy) | Negotiated per the MCP spec |
-| MCP server (`bba-public-read`) | `0.1.0` | `serverInfo.version` in the MCP handshake |
+| MCP server (`bba-public-read`) | `%MCP_SERVER_VERSION%` | `serverInfo.version` in the MCP handshake |
 
 ## Compatibility
 
 | CLI | API | Envelope protocol | MCP revisions |
 |---|---|---|---|
-| `0.1.x` | `v1` | `1`, and `2` for `hgy channel create` | n/a: the CLI talks REST |
+| `0.1.x` | `v1` | `1` and `2`: each command signs with the version its route needs | n/a: the CLI talks REST |
 
 Upgrade the CLI and the server together while everything is beta. Older CLIs may lack fields that newer servers require.
 

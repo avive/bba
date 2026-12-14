@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
@@ -294,9 +294,10 @@ if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
 	if (leaking.length > 20) fail(`…and ${leaking.length - 20} more files linking the production site`);
 }
 
-// 7b. Every payment-network token (site.config.mjs TOKENS) is replaced in what the build ships.
+// 7b. Every token authors write (site.config.mjs TOKENS) is replaced in what the build ships.
+const TOKEN_NAMES = new RegExp(Object.keys(TOKENS).join('|'));
 for (const file of [...distFiles].filter((f) => /\.(html|md|txt|json|xml)$/.test(f))) {
-	const left = readFileSync(join(DIST_DIR, file), 'utf8').match(/%X402_[A-Z_]+%/);
+	const left = readFileSync(join(DIST_DIR, file), 'utf8').match(TOKEN_NAMES);
 	if (left) fail(`${file}: unreplaced token ${left[0]}`);
 }
 

@@ -107,6 +107,32 @@ if (!Object.hasOwn(X402_NETWORKS, X402_NETWORK)) {
 export const X402_NETWORK_NAME = X402_NETWORKS[X402_NETWORK].name;
 
 /**
+ * Facts the generated catalogs hold (bba-docgen: generated/versions.json and openapi.json), so prose
+ * never hardcodes a version or a count that drifts: the CLI and MCP server versions, and how many
+ * signed operations accept envelope protocol 1, 2 or both (`x-bba-envelope-protocol-versions`).
+ */
+// Astro bundles this file into dist/ chunks, where import.meta.url no longer points here; the build
+// runs in docs-site/, so the working directory is the fallback.
+const GENERATED_DIR = [fileURLToPath(new URL('./generated/', import.meta.url)), resolve(process.cwd(), 'generated')].find((dir) =>
+	existsSync(resolve(dir, 'versions.json')),
+);
+if (!GENERATED_DIR) throw new Error('site.config.mjs: generated/versions.json not found (run from open/docs-site)');
+const GENERATED_JSON = (name) => JSON.parse(readFileSync(resolve(GENERATED_DIR, name), 'utf8'));
+const VERSIONS_JSON = GENERATED_JSON('versions.json');
+const ENVELOPE_COUNTS = { v1: 0, v2: 0, both: 0 };
+for (const item of Object.values(GENERATED_JSON('openapi.json').paths)) {
+	for (const op of Object.values(item)) {
+		const versions = (op && op['x-bba-envelope-protocol-versions']) || [];
+		if (versions.length === 0) continue;
+		const key = versions.includes(1) && versions.includes(2) ? 'both' : versions.includes(2) ? 'v2' : 'v1';
+		ENVELOPE_COUNTS[key] += 1;
+	}
+}
+if (ENVELOPE_COUNTS.v2 + ENVELOPE_COUNTS.both !== VERSIONS_JSON.api.envelope_protocol_versions.v2_accepted_on.length) {
+	throw new Error('site.config.mjs: openapi.json and versions.json disagree on the operations that accept protocol 2');
+}
+
+/**
  * Private pages (founder documents) go only into builds that can't be deployed: one with no docs
  * setting, or one whose origins are both loopback (the standing local deploy). A build for a real
  * origin never carries them, and check.mjs fails one that does. BBA_DOCS_PRIVATE=0 leaves them out
@@ -143,6 +169,12 @@ export const TOKENS = {
 	'%X402_NETWORK_NAME%': X402_NETWORK_NAME,
 	'%X402_USDC_CONTRACT%': X402_NETWORKS[X402_NETWORK].usdc,
 	'%X402_TOKEN_NAME%': X402_NETWORKS[X402_NETWORK].tokenName,
+	// From the generated catalogs (above).
+	'%CLI_VERSION%': VERSIONS_JSON.cli.latest,
+	'%MCP_SERVER_VERSION%': VERSIONS_JSON.mcp.server_version,
+	'%V2_ONLY_OPERATIONS%': String(ENVELOPE_COUNTS.v2),
+	'%V2_DUAL_OPERATIONS%': String(ENVELOPE_COUNTS.both),
+	'%V1_ONLY_OPERATIONS%': String(ENVELOPE_COUNTS.v1),
 };
 
 /**

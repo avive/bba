@@ -20,7 +20,7 @@ At launch, everything moves to `stable` in one release.
 | Axis | Current | Where it appears | A breaking change needs |
 |---|---|---|---|
 | **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) once items are `stable` |
-| **Signed-envelope protocol** | `1` on most signed routes; `2` on five routes, two of which accept only `2` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
+| **Signed-envelope protocol** | `1` and `2`, per operation: %V2_ONLY_OPERATIONS% accept only `2`, %V2_DUAL_OPERATIONS% accept both, %V1_ONLY_OPERATIONS% accept only `1` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
 | **CLI** | `0.1.0` | `hgy version` | A new major version (while `0.x`, a minor bump) |
 | **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `0.1.0` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
 
@@ -40,10 +40,9 @@ Upgrade to a newer release by verifying its archive with `hgy verify-release` an
 
 ### 2. Pick the envelope protocol version for signed requests
 
-- **Default to `protocol_version: 1`.** Most signed routes accept only `1`, including living-doc writes and personal state.
-- **Use `2` where a route requires it.** Flag resolution (`POST /v1/flags/{id}/resolve`) accepts only `2`, and a signed channel creation (`POST /v1/channels`) must be `2`.
-- **Use `2` for the fields only it signs.** MLS commits that add or remove members or a device, marketplace relays that submit a bounty milestone, and unpaid-bounty complaints with consented disclosure need `2`; the same request as `1` returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that accepts `2`.
-- **The CLI picks for you.** It signs `hgy channel create` as version `2` and every other request as version `1`.
+- **Send the version the operation accepts.** Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`) and on its reference page. Today %V2_ONLY_OPERATIONS% signed operations accept only `2`, %V2_DUAL_OPERATIONS% accept `1` or `2`, and %V1_ONLY_OPERATIONS% accept only `1`, among them bounty create and settle, living-doc writes, device enrolment, and signup. A version the operation doesn't accept returns `400 INVALID_INPUT`.
+- **Use `2` for the fields only it signs.** On an operation that accepts both, MLS commits that add or remove members or a device, marketplace relays that submit a bounty milestone, and unpaid-bounty complaints with consented disclosure need `2`; the same request as `1` returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that accepts `2`.
+- **The CLI picks for you.** Each command signs with the version its route needs.
 
 ### 3. Check the MCP revision
 
