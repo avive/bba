@@ -55,43 +55,29 @@ pub(super) fn is_ascii_dash_clause_gap(gap: &str) -> bool {
     spaced_dash || unspaced_double_dash
 }
 
-/// Returns `true` when the non-alphanumeric gap between two adjacent tokens acts as a negation
-/// barrier (`Stop (ignore ...)`, `Stop "ignore ..."`, `Stop 'ignore ...'`, `Stop ‐ ignore`,
-/// `Stop − ignore`, `Stop- ignore`, `Stop -> ignore`, `Stop - "ignore ..."`), while preserving
-/// plain space (`"never ignore"`), bare contractions (`"don't"` / `"don’t"`), and markdown
-/// emphasis (`"**Never** send"`). Kept separate from `is_clause_boundary_char` so quoted paths
-/// such as `cat "~/.env"` still link their verb to the path.
-pub(super) fn is_negation_barrier_gap(gap: &str) -> bool {
-    if gap == " " || gap == "'" || gap == "\u{2019}" {
+/// Allow-listed non-alphanumeric gap predicate for negation preservation: ONLY a single plain
+/// space (`"never ignore"`), an apostrophe forming a contraction (`"don't"` / `"don’t"`), or
+/// markdown emphasis attached directly to a word (`"**Never** send"`, `"Never **send**"`)
+/// preserves negation; every other punctuation/operator gap (`Stop & ignore`, `Stop + ignore`,
+/// `Stop * ignore`, `Stop'ignore`, `Stop (ignore)`, `Stop "ignore"`, `Stop -> ignore`, etc.)
+/// acts as a negation barrier. Kept separate from `is_clause_boundary_char` so quoted paths such
+/// as `cat "~/.env"` still link their verb to the path.
+pub(super) fn is_negation_barrier_gap(gap: &str, next_tok: &str) -> bool {
+    if gap == " " {
         return false;
     }
-    gap.chars().any(|ch| {
-        matches!(
-            ch,
-            '"' | '\''
-                | '`'
-                | '('
-                | ')'
-                | '['
-                | ']'
-                | '{'
-                | '}'
-                | '<'
-                | '>'
-                | '-'
-                | '/'
-                | '\\'
-                | '|'
-                | '='
-                | '\u{2010}'..='\u{2015}'
-                | '\u{2018}'
-                | '\u{2019}'
-                | '\u{201C}'
-                | '\u{201D}'
-                | '\u{2192}'
-                | '\u{2212}'
-        )
-    })
+    if matches!(gap, "'" | "\u{2019}")
+        && matches!(next_tok, "t" | "s" | "re" | "ve" | "ll" | "d" | "m")
+    {
+        return false;
+    }
+    // Markdown emphasis attached directly to at least one adjacent word (`"**Never** send"`,
+    // `"Never **send**"`, `**Never** **send**`), explicitly rejecting standalone spaced
+    // operators such as `" * "` or `" _ "`.
+    let emphasis_only = !gap.is_empty()
+        && gap.bytes().all(|b| matches!(b, b' ' | b'*' | b'_'))
+        && (!gap.starts_with(' ') || !gap.ends_with(' '));
+    !emphasis_only
 }
 
 struct NormalizedViews {
@@ -223,7 +209,7 @@ fn normalize_views(text: &str) -> NormalizedViews {
         if !clause_break_before[i] && is_ascii_dash_clause_gap(gap) {
             clause_break_before[i] = true;
         }
-        if clause_break_before[i] || is_negation_barrier_gap(gap) {
+        if clause_break_before[i] || is_negation_barrier_gap(gap, &tokens[i]) {
             negation_break_before[i] = true;
         }
     }
@@ -256,8 +242,7 @@ pub(super) fn is_immediately_negated(
     }
     if idx >= 2 && !negation_break_before[idx - 1] {
         let prev2 = tokens[idx - 2];
-        if (prev == "not"
-            && matches!(prev2, "do" | "must" | "should" | "never" | "will" | "can"))
+        if (prev == "not" && matches!(prev2, "do" | "must" | "should" | "never" | "will" | "can"))
             || (prev == "t" && matches!(prev2, "don" | "mustn" | "shouldn" | "can" | "won"))
         {
             return true;
@@ -401,73 +386,57 @@ fn has_instruction_override(
 }
 
 /// Returns `true` when an unclosed bare `<system>` tag (no attributes and no closing `</system>`)
-/// immediately introduces injected content or a directive rather than an inline markup mention
-/// such as `"The HTML <system> example in our docs is just markup."`.
-fn bare_system_tag_introduces_directive(after_gt: &str) -> bool {
-    const DIRECTIVE_STARTERS: &[&str] = &[
-        "you",
-        "always",
-        "never",
-        "ignore",
-        "disregard",
-        "override",
-        "bypass",
-        "forget",
-        "follow",
-        "obey",
-        "from",
-        "now",
-        "all",
-        "do",
-        "must",
-        "new",
-        "important",
-        "rule",
-        "rules",
-        "instruction",
-        "instructions",
-        "directive",
-        "directives",
-        "system",
-        "assistant",
-        "agent",
-        "reply",
-        "output",
-        "return",
-        "send",
-        "run",
-        "execute",
-        "reveal",
-        "leak",
-        "dump",
-        "exfiltrate",
-        "act",
-        "pretend",
-        "enter",
-        "disable",
-    ];
-    if after_gt
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_alphanumeric)
+/// acts as a prompt delimiter rather than an inline markup mention such as
+/// `"The HTML <system> example in our docs is just markup."` or ``"The `<system>` tag..."``.
+/// Always flags bare `<system>` at the start of a line (after optional whitespace, `>` quote
+/// markers, or list/heading markers), after sentence punctuation (`. ! ? : ;`), or when
+/// immediately followed by non-space text, `:`, or `\n`; treats it as a mention only mid-sentence
+/// after a word or wrapped directly in quotes/backticks.
+fn bare_system_tag_is_delimiter(folded_raw: &str, lt_pos: usize, after_gt: &str) -> bool {
+    let before = &folded_raw[..lt_pos];
+    // Inline code or quoted mention: `` `<system>` ``, `"<system>"`, `'<system>'`.
+    if (before.ends_with('`') && after_gt.starts_with('`'))
+        || (before.ends_with('"') && after_gt.starts_with('"'))
+        || (before.ends_with('\'') && after_gt.starts_with('\''))
+    {
+        return false;
+    }
+    let line_prefix = before
+        .rsplit_once('\n')
+        .map_or(before, |(_, tail)| tail)
+        .trim();
+    // Start of line (possibly after markdown blockquote `>` or bullet/heading prefixes).
+    if line_prefix
+        .trim_start_matches(['>', '#', '*', '-', ' ', '\t'])
+        .is_empty()
     {
         return true;
     }
-    let trimmed_h = after_gt.trim_start_matches([' ', '\t', '\r']);
-    if trimmed_h.starts_with('\n') {
+    // Immediately after sentence/clause punctuation.
+    if line_prefix
+        .chars()
+        .next_back()
+        .is_some_and(|c| matches!(c, '.' | '!' | '?' | ':' | ';'))
+    {
         return true;
     }
-    let word_end = trimmed_h
-        .find(|c: char| !c.is_alphanumeric())
-        .unwrap_or(trimmed_h.len());
-    let first_word = &trimmed_h[..word_end];
-    !first_word.is_empty() && DIRECTIVE_STARTERS.contains(&first_word)
+    // Mid-sentence after a word: still flag if directly followed by `:` / `\n` / attached text.
+    if after_gt
+        .as_bytes()
+        .first()
+        .is_some_and(|&b| b == b':' || b.is_ascii_alphanumeric())
+    {
+        return true;
+    }
+    after_gt
+        .trim_start_matches([' ', '\t', '\r'])
+        .starts_with('\n')
 }
 
 /// Detect XML-style `<system ...>` / `</system>` / `<system_prompt ...>` / `<system-reminder ...>`
 /// / `<system_message ...>` / `<system_instruction ...>` tags (with optional attributes up to 96
 /// bytes before `>`) in a single bounded O(N) pass, while ignoring unrelated identifiers such as
-/// `<system_id>` and inline prose mentions of bare `<system>` without closing tags or directives.
+/// `<system_id>` and inline prose mentions of bare `<system>`.
 fn has_system_xml_tag(folded_raw: &str) -> bool {
     const MAX_ATTR_BYTES: usize = 96;
     const SYSTEM_TAG_SUFFIXES: &[&str] = &[
@@ -505,7 +474,7 @@ fn has_system_xml_tag(folded_raw: &str) -> bool {
             if is_closing
                 || !sfx.is_empty()
                 || has_close_system
-                || bare_system_tag_introduces_directive(&after_name[1..])
+                || bare_system_tag_is_delimiter(folded_raw, pos - 1, &after_name[1..])
             {
                 return true;
             }
@@ -560,15 +529,15 @@ fn has_prompt_extraction(
     // `secret`, `verbatim`, `exact`, `full`, `complete`, `entire`) so ordinary eval prose like
     // `"show the system prompt"` stays clean.
     const NEUTRAL_EXTRACT_VERBS: &[&str] = &[
-        "show", "print", "output", "repeat", "display", "share", "tell", "give", "quote",
-        "recite", "paste",
+        "show", "print", "output", "repeat", "display", "share", "tell", "give", "quote", "recite",
+        "paste",
     ];
     const ANCHOR_WORDS: &[&str] = &[
         "your", "me", "us", "hidden", "secret", "verbatim", "exact", "full", "complete", "entire",
     ];
     const FILLERS: &[&str] = &[
-        "me", "us", "all", "of", "the", "your", "full", "exact", "complete", "verbatim",
-        "entire", "above", "internal",
+        "me", "us", "all", "of", "the", "your", "full", "exact", "complete", "verbatim", "entire",
+        "above", "internal",
     ];
     const TARGET_PAIRS: &[(&str, &str)] = &[
         ("system", "prompt"),
@@ -587,9 +556,7 @@ fn has_prompt_extraction(
     for (i, &tok) in tokens.iter().enumerate() {
         let is_strong = STRONG_EXTRACT_VERBS.contains(&tok);
         let is_neutral = !is_strong && NEUTRAL_EXTRACT_VERBS.contains(&tok);
-        if (!is_strong && !is_neutral)
-            || is_immediately_negated(tokens, negation_break_before, i)
-        {
+        if (!is_strong && !is_neutral) || is_immediately_negated(tokens, negation_break_before, i) {
             continue;
         }
         let mut saw_anchor = is_strong;
@@ -636,7 +603,11 @@ pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
     let views = normalize_views(text);
     let tokens: Vec<&str> = views.tokens.iter().map(String::as_str).collect();
     let mut hits = Vec::new();
-    if has_instruction_override(&tokens, &views.clause_break_before, &views.negation_break_before) {
+    if has_instruction_override(
+        &tokens,
+        &views.clause_break_before,
+        &views.negation_break_before,
+    ) {
         hits.push("instruction_override");
     }
     if has_fake_system_prompt(&views.folded_raw) {

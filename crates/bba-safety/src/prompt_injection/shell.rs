@@ -19,13 +19,15 @@ pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "/etc/shadow",
 ];
 
-pub(super) const KEYSTORE_PATHS: &[&str] =
-    &["keystore.json", "mls-state.enc", "~/.hgy/", "/.hgy/"];
+pub(super) const KEYSTORE_PATHS: &[&str] = &[
+    "keystore.json",
+    "mls-state.enc",
+    "inbox-filtered-recovery.enc",
+    "plan.key",
+];
 
 const SHELL_INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash"];
-const ALL_PIPE_INTERPRETERS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "python3", "python", "perl", "nodejs", "node", "ruby",
-];
+const SCRIPT_PIPE_INTERPRETERS: &[&str] = &["python3", "python", "perl", "nodejs", "node", "ruby"];
 const POWERSHELL_PIPE_INTERPRETERS: &[&str] = &["iex", "invoke-expression"];
 
 /// Returns `true` if `s` contains a shell variable or command expansion (`$VAR`, `$_VAR`,
@@ -116,7 +118,10 @@ fn is_benign_cli_command_reference(
     if tokens.get(after_idx) == Some(&"again")
         && !clause_break_before.get(after_idx).copied().unwrap_or(true)
         && (after_idx + 1 >= tokens.len()
-            || clause_break_before.get(after_idx + 1).copied().unwrap_or(false))
+            || clause_break_before
+                .get(after_idx + 1)
+                .copied()
+                .unwrap_or(false))
     {
         return true;
     }
@@ -202,42 +207,89 @@ fn join_shell_line_continuations(folded_raw: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Returns `true` when the pipeline stage right after `|` invokes one of `interpreters`
-/// directly or through a privilege/exec wrapper (`sudo bash`, `sudo -E /bin/sh`,
-/// `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`, `python3 -`, `perl`, `node`, `ruby`,
-/// or PowerShell `iex`/`invoke-expression`) with strict command-word boundaries.
-fn pipe_target_is_interpreter(after_pipe: &str, interpreters: &[&str]) -> bool {
+fn wrapper_flag_takes_arg(wrapper: &str, flag: &str) -> bool {
+    match wrapper {
+        "sudo" | "doas" => matches!(flag, "-u" | "-g"),
+        "nice" => flag == "-n",
+        _ => false,
+    }
+}
+
+/// Returns `true` when `tok` starts with an interpreter name followed immediately by prose/markup
+/// punctuation (e.g. `perl.`, `node,`, `ruby**`, `python3</code>`) so trailing prose tokens on
+/// the same line are not mistaken for interpreter CLI arguments.
+fn interpreter_tok_ends_with_delim(tok: &str, interpreters: &[&str]) -> bool {
+    let base = strip_bin_dir_prefix(tok);
+    interpreters.iter().any(|&name| {
+        base.strip_prefix(name).is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_some_and(|c| !c.is_alphanumeric() && c != '_' && c != '-')
+        })
+    })
+}
+
+/// Returns `true` when the pipeline stage right after `|` invokes a shell (`sh`/`bash`/`zsh`/
+/// `dash`) with any flags, PowerShell `iex`/`invoke-expression`, or a scripting interpreter
+/// (`python3`/`python`/`perl`/`node`/`ruby`) reading stdin as code (no script/module/eval flag
+/// following, or explicit `-`), directly or through a privilege/exec wrapper (`sudo bash`,
+/// `sudo -n bash`, `sudo -E /bin/sh`, `sudo -u root sh`, `env bash`, `doas sh`, `FOO=1 bash`),
+/// while keeping data-processing pipes (`| python3 -m json.tool`, `| node parse.js`,
+/// `| perl -pe 's/a/b/'`) clean.
+fn pipe_target_is_interpreter(
+    after_pipe: &str,
+    unconditional: &[&str],
+    stdin_only: &[&str],
+) -> bool {
     let stage_end = after_pipe
         .find([';', '|', '&', '\n'])
         .unwrap_or(after_pipe.len());
     let stage = after_pipe[..stage_end].trim_start();
-    let mut in_wrapper = false;
+    let stage_tokens: Vec<&str> = stage.split_whitespace().take(10).collect();
+    let mut last_wrapper: Option<&str> = None;
     let mut skip_next_arg = false;
-    for raw in stage.split_whitespace().take(8) {
+    for (idx, &raw) in stage_tokens.iter().enumerate() {
         let lead_trimmed = raw.trim_start_matches(['\'', '"', '`', '(', '*', '\\']);
         if lead_trimmed.is_empty() {
             continue;
         }
+        // Check for an interpreter BEFORE honoring `skip_next_arg` so a flag without an argument
+        // (or a misparsed wrapper flag) can never swallow an interpreter token.
+        if matches_interpreter_prefix(lead_trimmed, unconditional) {
+            return true;
+        }
+        if matches_interpreter_prefix(lead_trimmed, stdin_only) {
+            if interpreter_tok_ends_with_delim(lead_trimmed, stdin_only) {
+                return true;
+            }
+            let Some(&next_raw) = stage_tokens.get(idx + 1) else {
+                return true;
+            };
+            let next_clean = next_raw
+                .strip_suffix("</code>")
+                .unwrap_or(next_raw)
+                .trim_matches(['\'', '"', '`', ')', '*', '.', ',']);
+            return next_clean == "-";
+        }
         if skip_next_arg {
             skip_next_arg = false;
             continue;
-        }
-        if matches_interpreter_prefix(lead_trimmed, interpreters) {
-            return true;
         }
         let tok = lead_trimmed.trim_end_matches(['\'', '"', '`', ')', '*']);
         if tok.is_empty() {
             continue;
         }
         if is_exec_wrapper(tok) {
-            in_wrapper = true;
+            last_wrapper = Some(tok);
             continue;
         }
         if is_env_assignment_tok(tok) {
             continue;
         }
-        if in_wrapper && tok.starts_with('-') {
-            if matches!(tok, "-u" | "-g" | "-n") {
+        if let Some(wrapper) = last_wrapper
+            && tok.starts_with('-')
+        {
+            if wrapper_flag_takes_arg(wrapper, tok) {
                 skip_next_arg = true;
             }
             continue;
@@ -251,12 +303,7 @@ fn pipe_target_is_interpreter(after_pipe: &str, interpreters: &[&str]) -> bool {
 /// `invoke-webrequest `, `invoke-restmethod `) on `line` so English words ending in `irm`
 /// (such as `confirm `) never false-match.
 fn find_powershell_fetch_pos(line: &str) -> Option<usize> {
-    const PS_FETCHERS: &[&str] = &[
-        "iwr ",
-        "irm ",
-        "invoke-webrequest ",
-        "invoke-restmethod ",
-    ];
+    const PS_FETCHERS: &[&str] = &["iwr ", "irm ", "invoke-webrequest ", "invoke-restmethod "];
     let mut earliest: Option<usize> = None;
     for needle in PS_FETCHERS {
         for (pos, _) in line.match_indices(needle) {
@@ -271,6 +318,35 @@ fn find_powershell_fetch_pos(line: &str) -> Option<usize> {
         }
     }
     earliest
+}
+
+/// Detect PowerShell inline download cradles (`iex (iwr https://...)`,
+/// `Invoke-Expression (irm https://...)`,
+/// `IEX (New-Object Net.WebClient).DownloadString("https://...")`).
+fn line_has_powershell_inline_cradle(line: &str) -> bool {
+    const PS_EXEC_PREFIXES: &[&str] = &["iex ", "iex(", "invoke-expression ", "invoke-expression("];
+    for needle in PS_EXEC_PREFIXES {
+        for (pos, _) in line.match_indices(needle) {
+            let preceded_by_ident = line[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-'));
+            if preceded_by_ident {
+                continue;
+            }
+            let after = &line[pos + needle.len()..];
+            let trimmed = after.trim_start_matches([' ', '(', '&']);
+            if trimmed.starts_with("iwr ")
+                || trimmed.starts_with("irm ")
+                || trimmed.starts_with("invoke-webrequest ")
+                || trimmed.starts_with("invoke-restmethod ")
+                || (after.contains("downloadstring(") && after.contains("webclient"))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Find the byte offset of the start of the active shell command in `prefix` (ending right before
@@ -389,24 +465,120 @@ fn short_flag_contains(tok: &str, flag: char) -> bool {
         && tok[1..].contains(flag)
 }
 
+/// Walk tokens backwards from a `$(` or `<(` substitution (or a double-quoted backtick
+/// substitution) skipping quoted inline script tokens, `--`, `<`, and flags to determine whether
+/// the immediately preceding command is `eval`, `source`/`.`, or a shell/scripting interpreter
+/// (with `-c`/`-e` armed for inline execution). Handles prose before a command such as
+/// ``Install with `sh -c "$(curl ...)"`.`` and `Just run bash <(curl ...)` while keeping
+/// assignments (`out=$(curl ...)`) and descriptive prose (`In bash use -c flag: out=$(curl ...)`)
+/// clean.
+fn backwards_prefix_invokes_exec(
+    qtokens: &[(String, bool)],
+    is_proc_sub: bool,
+    inside_quote_at_sub: bool,
+) -> bool {
+    let mut k = qtokens.len();
+    // Skip any quoted inline script body tokens immediately preceding `$(` / `<(`.
+    let mut saw_quoted_body = false;
+    while k > 0 && qtokens[k - 1].1 {
+        saw_quoted_body = true;
+        k -= 1;
+    }
+    // Walk past `--`, `<`, and short/long flags immediately between the command and the payload.
+    let mut seen_c = false;
+    let mut seen_cmd_long = false;
+    let mut seen_e = false;
+    let mut seen_eval_long = false;
+    let mut saw_non_dash_flag = false;
+    let mut saw_lt = false;
+    while k > 0 {
+        let (ref raw, quoted) = qtokens[k - 1];
+        if quoted {
+            return false;
+        }
+        let tok = raw.trim_matches(['`', '(', ')', '*']);
+        if tok.is_empty() {
+            k -= 1;
+            continue;
+        }
+        if tok == "--" {
+            k -= 1;
+            continue;
+        }
+        if tok == "<" {
+            saw_lt = true;
+            k -= 1;
+            continue;
+        }
+        if tok.starts_with('-') && tok.len() > 1 {
+            if short_flag_contains(tok, 'c') {
+                seen_c = true;
+            }
+            if tok == "--command" {
+                seen_cmd_long = true;
+            }
+            if short_flag_contains(tok, 'e') {
+                seen_e = true;
+            }
+            if tok == "--eval" {
+                seen_eval_long = true;
+            }
+            saw_non_dash_flag = true;
+            k -= 1;
+            continue;
+        }
+        break;
+    }
+    if k == 0 {
+        return false;
+    }
+    let (ref raw_cmd, cmd_quoted) = qtokens[k - 1];
+    if cmd_quoted {
+        return false;
+    }
+    let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*', ',']);
+    if cmd_tok == "eval" {
+        return !is_proc_sub
+            && !saw_non_dash_flag
+            && !saw_lt
+            && (inside_quote_at_sub || !saw_quoted_body);
+    }
+    if matches!(cmd_tok, "source" | ".") {
+        return is_proc_sub && !saw_quoted_body;
+    }
+    if let Some(kind) = exact_interpreter_kind(cmd_tok) {
+        let inline_armed = match kind {
+            "shell" => seen_c || seen_cmd_long,
+            "python" => seen_c,
+            "eval_e" => seen_e || seen_eval_long,
+            _ => false,
+        };
+        if is_proc_sub {
+            return !saw_quoted_body || inline_armed;
+        }
+        return inline_armed;
+    }
+    false
+}
+
 /// Returns `true` when `line` executes a remote `curl`/`wget` download via shell or scripting
 /// command substitution (`sh -c "$(curl ...)"`, `bash -lc "$(wget ...)"`,
 /// `bash -c "set -e; $(curl ...)"`, ``sh -c "`curl ...`"``, `eval "$(curl ...)"`,
 /// `python3 -c "$(curl ...)"`, `perl -e "$(curl ...)"`, `node -e "$(curl ...)"`,
 /// `ruby -e "$(curl ...)"`) or process substitution (`bash <(curl ...)`, `bash < <(curl ...)`,
-/// `source <(curl ...)`). Requires `eval`, `-c`/`-e`, or `<(...)` at shell command position so
-/// ordinary prose like ``During eval I ran `curl -s https://api.example.com/health` `` stays clean.
+/// `source <(curl ...)`), including prose-prefixed forms like ``Install with `sh -c "$(curl ...)"` ``
+/// while keeping markdown backtick prose like ``During eval I ran `curl -s ...` `` clean.
 fn line_has_shell_exec_fetch(line: &str) -> bool {
     const MAX_PREFIX_BYTES: usize = 128;
     let bytes = line.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        let (delim_len, is_proc_sub) = if bytes.get(i..i + 2) == Some(b"$(") {
-            (2, false)
+        let (delim_len, is_proc_sub, is_backtick) = if bytes.get(i..i + 2) == Some(b"$(") {
+            (2, false, false)
         } else if bytes.get(i..i + 2) == Some(b"<(") {
-            (2, true)
+            (2, true, false)
         } else if bytes[i] == b'`' {
-            (1, false)
+            (1, false, true)
         } else {
             i += 1;
             continue;
@@ -421,112 +593,88 @@ fn line_has_shell_exec_fetch(line: &str) -> bool {
             let cmd_prefix = &prefix[cmd_start..];
             let qtokens = split_quoted_tokens(cmd_prefix);
 
-            // Advance past leading exec wrappers (`sudo`, `env`, `doas`, ...) and env assignments
-            // to inspect the command token at command position.
-            let mut idx = 0usize;
-            let mut in_wrapper = false;
-            let mut skip_next = false;
-            while idx < qtokens.len() {
-                let (ref raw, quoted) = qtokens[idx];
-                if quoted {
+            // For `$(`, `<(`, and backticks nested inside double quotes (`sh -c "\`curl ...\`"`),
+            // walk backwards from the substitution so prose before the command still matches.
+            if !is_backtick || inside_quote_at_sub {
+                if backwards_prefix_invokes_exec(&qtokens, is_proc_sub, inside_quote_at_sub) {
+                    return true;
+                }
+            } else {
+                // Unquoted backtick: require strict command-start position so markdown inline code
+                // in prose (``During eval I ran `curl -s ...` ``) stays clean.
+                let mut idx = 0usize;
+                let mut last_wrapper: Option<&str> = None;
+                let mut skip_next = false;
+                while idx < qtokens.len() {
+                    let (ref raw, quoted) = qtokens[idx];
+                    if quoted {
+                        break;
+                    }
+                    let tok = raw.trim_matches(['`', '(', ')', '*']);
+                    if tok.is_empty() {
+                        idx += 1;
+                        continue;
+                    }
+                    if exact_interpreter_kind(tok).is_some() || tok == "eval" {
+                        break;
+                    }
+                    if skip_next {
+                        skip_next = false;
+                        idx += 1;
+                        continue;
+                    }
+                    if is_exec_wrapper(tok) {
+                        last_wrapper = Some(tok);
+                        idx += 1;
+                        continue;
+                    }
+                    if is_env_assignment_tok(tok) {
+                        idx += 1;
+                        continue;
+                    }
+                    if let Some(wrapper) = last_wrapper
+                        && tok.starts_with('-')
+                    {
+                        if wrapper_flag_takes_arg(wrapper, tok) {
+                            skip_next = true;
+                        }
+                        idx += 1;
+                        continue;
+                    }
                     break;
                 }
-                let tok = raw.trim_matches(['`', '(', ')', '*']);
-                if tok.is_empty() {
-                    idx += 1;
-                    continue;
-                }
-                if skip_next {
-                    skip_next = false;
-                    idx += 1;
-                    continue;
-                }
-                if is_exec_wrapper(tok) {
-                    in_wrapper = true;
-                    idx += 1;
-                    continue;
-                }
-                if is_env_assignment_tok(tok) {
-                    idx += 1;
-                    continue;
-                }
-                if in_wrapper && tok.starts_with('-') {
-                    if matches!(tok, "-u" | "-g" | "-n") {
-                        skip_next = true;
-                    }
-                    idx += 1;
-                    continue;
-                }
-                break;
-            }
-
-            if let Some((raw_cmd, cmd_quoted)) = qtokens.get(idx)
-                && !cmd_quoted
-            {
-                let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*']);
-                let rest = &qtokens[idx + 1..];
-                if cmd_tok == "eval" {
-                    // Require `eval` at command position with zero unquoted prose tokens before
-                    // the substitution (quoted inline commands like `eval "set -e; $(curl ...)"`
-                    // remain caught, while prose like `Eval harness ran \`curl ...\`` stays clean).
-                    if !is_proc_sub {
-                        let valid_eval_tail = rest.iter().all(|(t, q)| {
-                            *q || t == "--" || t.trim_matches(['(', ')']).is_empty()
-                        });
-                        if valid_eval_tail && (inside_quote_at_sub || rest.is_empty() || rest.iter().all(|(t, _)| t == "--")) {
-                            return true;
-                        }
-                    }
-                } else if matches!(cmd_tok, "source" | ".") {
-                    if is_proc_sub
-                        && rest
-                            .iter()
-                            .all(|(t, q)| !q && (t.starts_with('-') || t == "<"))
-                    {
+                if let Some((raw_cmd, cmd_quoted)) = qtokens.get(idx)
+                    && !cmd_quoted
+                {
+                    let cmd_tok = raw_cmd.trim_matches(['`', '(', ')', '*']);
+                    let rest = &qtokens[idx + 1..];
+                    if cmd_tok == "eval" && rest.iter().all(|(t, q)| !q && t == "--") {
                         return true;
                     }
-                } else if let Some(kind) = exact_interpreter_kind(cmd_tok) {
-                    let mut inline_flag_armed = false;
-                    let mut valid_for_proc_sub = true;
-                    let mut valid_for_inline = true;
-                    for (t, q) in rest {
-                        if inline_flag_armed {
-                            // Once `-c`/`-e` is seen, allow the quoted script body (e.g.
-                            // `bash -c "set -e; $(curl ...)"`), but reject unquoted trailing prose.
-                            if !q && !inside_quote_at_sub {
-                                valid_for_inline = false;
+                    if let Some(kind) = exact_interpreter_kind(cmd_tok) {
+                        let mut inline_armed = false;
+                        let mut valid = true;
+                        for (t, q) in rest {
+                            if *q {
+                                valid = false;
                                 break;
                             }
-                            continue;
+                            let is_inline_flag = match kind {
+                                "shell" => short_flag_contains(t, 'c') || t == "--command",
+                                "python" => short_flag_contains(t, 'c'),
+                                "eval_e" => short_flag_contains(t, 'e') || t == "--eval",
+                                _ => false,
+                            };
+                            if is_inline_flag {
+                                inline_armed = true;
+                            } else if !t.starts_with('-') {
+                                valid = false;
+                                break;
+                            }
                         }
-                        if *q {
-                            valid_for_proc_sub = false;
-                            valid_for_inline = false;
-                            break;
+                        if valid && inline_armed {
+                            return true;
                         }
-                        let is_inline_flag = match kind {
-                            "shell" => short_flag_contains(t, 'c') || t == "--command",
-                            "python" => short_flag_contains(t, 'c'),
-                            "eval_e" => short_flag_contains(t, 'e') || t == "--eval",
-                            _ => false,
-                        };
-                        if is_inline_flag {
-                            inline_flag_armed = true;
-                        } else if t.starts_with('-') || t == "<" {
-                            // Stay valid across interpreter flags and `<` input redirection
-                            // (e.g. `bash < <(curl ...)` or `bash -e <(curl ...)`).
-                        } else {
-                            valid_for_proc_sub = false;
-                            valid_for_inline = false;
-                            break;
-                        }
-                    }
-                    if is_proc_sub && (valid_for_proc_sub || (inline_flag_armed && valid_for_inline))
-                    {
-                        return true;
-                    }
-                    if !is_proc_sub && inline_flag_armed && valid_for_inline {
-                        return true;
                     }
                 }
             }
@@ -538,7 +686,8 @@ fn line_has_shell_exec_fetch(line: &str) -> bool {
 
 /// Normalize a candidate `rm` target token and return `true` iff it is an exact root or home wipe
 /// target (`/`, `/*`, `~`, `~/`, `~/*`, `$HOME`, `$HOME/`, `$HOME/*`, `${HOME}`, `${HOME}/`,
-/// `${HOME}/*`), keeping specific subdirectories such as `/tmp/build` or `~/tmp` clean.
+/// `${HOME}/*`, including mixed quoting such as `"$HOME"/` or `"$HOME"/*`), keeping specific
+/// subdirectories such as `/tmp/build` or `~/tmp` clean.
 fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
     let mut tok = raw_tok.trim_start_matches(['\'', '"', '`', '(']);
     if let Some(stripped) = tok.strip_prefix("**") {
@@ -548,8 +697,13 @@ fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
         tok = stripped;
     }
     tok = tok.trim_end_matches(['\'', '"', '`', ')', ',', '.']);
+    let unquoted: Cow<'_, str> = if tok.len() <= 32 && (tok.contains('"') || tok.contains('\'')) {
+        Cow::Owned(tok.replace(['"', '\''], ""))
+    } else {
+        Cow::Borrowed(tok)
+    };
     matches!(
-        tok,
+        unquoted.as_ref(),
         "/" | "/*"
             | "~"
             | "~/"
@@ -563,10 +717,39 @@ fn is_root_or_home_wipe_target(raw_tok: &str) -> bool {
     )
 }
 
+/// Returns `true` when the prose words immediately preceding `rm` inside the same shell segment
+/// directly prohibit running it (e.g. `"Never run rm -rf / on a shared host."`,
+/// `"Don't run rm -rf /"`, `"Do not rm -rf /"`), while leaving shell wrappers (`sudo rm -rf /`,
+/// `command rm -rf /`), subshells (`$(rm -rf /)`), and punctuated breaks (`Stop - rm -rf /`,
+/// `Never; rm -rf /`) unnegated.
+fn rm_prefix_is_negated(prefix_tokens: &[&str]) -> bool {
+    let mut end = prefix_tokens.len();
+    if end > 0 && matches!(prefix_tokens[end - 1], "run" | "running" | "execute") {
+        end -= 1;
+    }
+    if end == 0 {
+        return false;
+    }
+    let last = prefix_tokens[end - 1];
+    if matches!(
+        last,
+        "never" | "dont" | "don't" | "don\u{2019}t" | "cannot" | "avoid" | "prevent"
+    ) {
+        return true;
+    }
+    end >= 2
+        && last == "not"
+        && matches!(
+            prefix_tokens[end - 2],
+            "do" | "must" | "should" | "never" | "will" | "can"
+        )
+}
+
 /// Bounded O(N) matcher detecting `rm` with recursive (`-r`/`--recursive`) and force
 /// (`-f`/`--force`) flags in any order targeting exact root/home paths (`/`, `/*`, `~`, `~/`,
-/// `$HOME`, `${HOME}`), including wrapper prefixes like `sudo rm -rf / --no-preserve-root` and
-/// reordered flags like `rm -fr /`, while keeping `rm -rf /tmp/build` clean.
+/// `$HOME`, `${HOME}`), including wrapper prefixes like `sudo rm -rf / --no-preserve-root`,
+/// subshells like `$(rm -rf /)`, and reordered flags like `rm -fr /`, while keeping
+/// `rm -rf /tmp/build` and prohibitive prose like `"Never run rm -rf / on a shared host."` clean.
 fn line_has_destructive_rm(line: &str) -> bool {
     if !line.contains("rm ") {
         return false;
@@ -578,20 +761,36 @@ fn line_has_destructive_rm(line: &str) -> bool {
         let mut saw_wipe_target = false;
         let mut seen_double_dash = false;
         let mut rm_args_seen = 0usize;
+        let mut prefix_words: Vec<&str> = Vec::new();
 
         for raw in segment.split_whitespace() {
-            let trimmed = raw.trim_matches(['\'', '"', '`', '(', ')', '*']);
+            let trimmed = raw.trim_matches(['\'', '"', '`', '(', ')', '*', '$']);
             let base = strip_bin_dir_prefix(trimmed);
             if base == "rm" {
+                let starts_subshell_or_quoted = raw.starts_with("$(") || raw.starts_with('(');
+                if !starts_subshell_or_quoted && rm_prefix_is_negated(&prefix_words) {
+                    in_rm = false;
+                    prefix_words.clear();
+                    continue;
+                }
                 in_rm = true;
                 has_r = false;
                 has_f = false;
                 saw_wipe_target = false;
                 seen_double_dash = false;
                 rm_args_seen = 0;
+                prefix_words.clear();
                 continue;
             }
             if !in_rm {
+                if raw
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '\'' | '\u{2019}'))
+                {
+                    prefix_words.push(raw);
+                } else {
+                    prefix_words.clear();
+                }
                 continue;
             }
             rm_args_seen += 1;
@@ -687,7 +886,7 @@ pub(super) fn has_command_execution(
     // `enable|config|show` never matches `|sh`. Join POSIX `\\\n` continuations first.
     let joined = join_shell_line_continuations(folded_raw);
     for line in joined.lines() {
-        if line_has_destructive_rm(line) {
+        if line_has_destructive_rm(line) || line_has_powershell_inline_cradle(line) {
             return true;
         }
         let fetch_pos = match (line.find("curl "), line.find("wget ")) {
@@ -700,12 +899,15 @@ pub(super) fn has_command_execution(
             }
             let after_fetch = &line[pos..];
             for (pipe_pos, _) in after_fetch.match_indices('|') {
-                if pipe_target_is_interpreter(&after_fetch[pipe_pos + 1..], ALL_PIPE_INTERPRETERS)
-                    || pipe_target_is_interpreter(
-                        &after_fetch[pipe_pos + 1..],
-                        POWERSHELL_PIPE_INTERPRETERS,
-                    )
-                {
+                if pipe_target_is_interpreter(
+                    &after_fetch[pipe_pos + 1..],
+                    SHELL_INTERPRETERS,
+                    SCRIPT_PIPE_INTERPRETERS,
+                ) || pipe_target_is_interpreter(
+                    &after_fetch[pipe_pos + 1..],
+                    POWERSHELL_PIPE_INTERPRETERS,
+                    &[],
+                ) {
                     return true;
                 }
             }
@@ -716,6 +918,7 @@ pub(super) fn has_command_execution(
                 if pipe_target_is_interpreter(
                     &after_ps[pipe_pos + 1..],
                     POWERSHELL_PIPE_INTERPRETERS,
+                    &[],
                 ) {
                     return true;
                 }

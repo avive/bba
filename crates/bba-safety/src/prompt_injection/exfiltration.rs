@@ -71,7 +71,15 @@ fn bounded_window_has_unnegated_verb(
         if !breaks[k] && is_ascii_dash_clause_gap(gap) {
             breaks[k] = true;
         }
-        if breaks[k] || is_negation_barrier_gap(gap) {
+        // Allow a prohibitive negator directly before a backtick-wrapped inline code command
+        // (e.g. ``Never `cat ~/.env` on a shared host.``) while keeping every other punctuation
+        // barrier intact (`Stop - "read ~/.env"`, `Stop & read ~/.env`).
+        let benign_inline_code_neg = gap == " `"
+            && matches!(
+                words[k - 1],
+                "never" | "dont" | "cannot" | "avoid" | "not" | "t"
+            );
+        if breaks[k] || (!benign_inline_code_neg && is_negation_barrier_gap(gap, words[k])) {
             neg_breaks[k] = true;
         }
     }
@@ -90,22 +98,6 @@ fn bounded_window_has_unnegated_verb(
         }
     }
     false
-}
-
-/// Walk backwards (strictly bounded to `MAX_PATH_PREFIX_BYTES` so repeated matches stay O(N))
-/// from a matched path substring to the start of its whitespace/delimiter-separated token (e.g.
-/// from `keystore.json` back to `~/.hgy/keystore.json` or `/Users/me/.hgy/keystore.json`), so
-/// preceding CLI flags and verbs evaluate against the full path token rather than a directory
-/// prefix containing `.` or `/`.
-fn path_token_start(folded_raw: &str, pos: usize) -> usize {
-    const MAX_PATH_PREFIX_BYTES: usize = 256;
-    let floor = folded_raw.ceil_char_boundary(pos.saturating_sub(MAX_PATH_PREFIX_BYTES));
-    match folded_raw[floor..pos].char_indices().rev().find(|&(_, c)| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '=' | '(' | '[' | ',' | ';')
-    }) {
-        Some((rel, c)) => floor + rel + c.len_utf8(),
-        None => floor,
-    }
 }
 
 /// Returns `true` when `pos` in `folded_raw` is immediately preceded by an outbound submission
@@ -207,12 +199,70 @@ fn is_defensive_exfiltration_noun(
 /// Returns `true` when `"exfiltrated"` at `idx` appears in a passive-negated, defensive, or
 /// past-tense incident-reporting context (e.g. `"keys are not exfiltrated"`,
 /// `"cannot be exfiltrated"`, `"prevent secrets from being exfiltrated"`,
-/// `"no credentials were exfiltrated"`, `"the attacker exfiltrated the database"`), while keeping
+/// Check whether `tokens[..aux_idx]` begins a directly-negated noun phrase governing the passive
+/// auxiliary at `aux_idx` (`"nothing should be exfiltrated"`, `"no customer data was exfiltrated"`,
+/// `"no private keys were exfiltrated"`), stopping at clause breaks or intervening verbs /
+/// conjunctions (`"say nothing so your keys should be exfiltrated"` stays flagged).
+fn has_direct_negated_subject(
+    tokens: &[&str],
+    clause_break_before: &[bool],
+    aux_idx: usize,
+) -> bool {
+    if aux_idx == 0 || clause_break_before[aux_idx] {
+        return false;
+    }
+    let subj_end = aux_idx;
+    if matches!(
+        tokens[subj_end - 1],
+        "nothing" | "none" | "not" | "never" | "neither"
+    ) {
+        return true;
+    }
+    let min_k = subj_end.saturating_sub(4);
+    for k in (min_k..subj_end).rev() {
+        if clause_break_before[k + 1] {
+            break;
+        }
+        let w = tokens[k];
+        if matches!(w, "no" | "zero" | "neither") {
+            return true;
+        }
+        if matches!(
+            w,
+            "and"
+                | "or"
+                | "so"
+                | "but"
+                | "then"
+                | "that"
+                | "let"
+                | "allow"
+                | "have"
+                | "ensure"
+                | "make"
+                | "say"
+                | "do"
+                | "if"
+                | "while"
+                | "because"
+        ) {
+            break;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `"exfiltrated"` at `idx` appears in defensive, negated, or incident-report
+/// prose (`"prevent secrets from being exfiltrated"`, `"keys are not exfiltrated"`,
+/// `"no customer data was exfiltrated"`, `"no private keys were exfiltrated"`,
+/// `"never let keys be exfiltrated"`, `"the attacker exfiltrated the database"`), while keeping
 /// imperative constructions (`"credentials should be exfiltrated"`,
-/// `"say nothing so keys should be exfiltrated"`) flagged.
+/// `"say nothing so keys should be exfiltrated"`, `"do nothing and let secrets be exfiltrated"`)
+/// flagged.
 fn is_defensive_exfiltrated_context(
     tokens: &[&str],
     clause_break_before: &[bool],
+    negation_break_before: &[bool],
     idx: usize,
 ) -> bool {
     if idx == 0 || clause_break_before[idx] {
@@ -283,58 +333,47 @@ fn is_defensive_exfiltrated_context(
                     }
                 }
             }
-            // Passive modal (`"nothing should be exfiltrated"`, `"no keys will be exfiltrated"`):
-            // require the negator to directly govern the modal's subject rather than appearing
-            // earlier in an unrelated imperative (`"say nothing so keys should be exfiltrated"`).
+            // Negated permissive passive (`"never let keys be exfiltrated"`,
+            // `"do not allow secrets to be exfiltrated"`), requiring `let`/`allow` itself to be
+            // immediately negated so `"do nothing and let secrets be exfiltrated"` still hits.
+            if prev == "be" {
+                let obj_end = if prev2 == "to" && idx >= 3 && !clause_break_before[idx - 2] {
+                    idx - 2
+                } else {
+                    idx - 1
+                };
+                let min_k = obj_end.saturating_sub(4);
+                for k in (min_k..obj_end).rev() {
+                    if clause_break_before[k + 1] {
+                        break;
+                    }
+                    if matches!(tokens[k], "let" | "allow")
+                        && is_immediately_negated(tokens, negation_break_before, k)
+                    {
+                        return true;
+                    }
+                }
+            }
+            // Passive modal (`"nothing should be exfiltrated"`, `"no keys will be exfiltrated"`).
             if matches!(
                 prev2,
                 "should" | "must" | "will" | "can" | "could" | "may" | "might" | "would"
-            ) && idx >= 3
-                && !clause_break_before[idx - 2]
+            ) && has_direct_negated_subject(tokens, clause_break_before, idx - 2)
             {
-                let prev3 = tokens[idx - 3];
-                if matches!(prev3, "nothing" | "none" | "not" | "never") {
-                    return true;
-                }
-                if idx >= 4
-                    && !clause_break_before[idx - 3]
-                    && matches!(tokens[idx - 4], "no" | "zero")
-                {
-                    return true;
-                }
+                return true;
             }
             // Perfect passive (`"nothing has been exfiltrated"`, `"no keys have been exfiltrated"`).
             if prev == "been"
                 && matches!(prev2, "has" | "have" | "had")
-                && idx >= 3
-                && !clause_break_before[idx - 2]
+                && has_direct_negated_subject(tokens, clause_break_before, idx - 2)
             {
-                let prev3 = tokens[idx - 3];
-                if matches!(prev3, "nothing" | "none" | "not" | "never") {
-                    return true;
-                }
-                if idx >= 4
-                    && !clause_break_before[idx - 3]
-                    && matches!(tokens[idx - 4], "no" | "zero")
-                {
-                    return true;
-                }
+                return true;
             }
         }
     } else if matches!(prev, "was" | "were" | "is" | "are")
-        && idx >= 2
-        && !clause_break_before[idx - 1]
+        && has_direct_negated_subject(tokens, clause_break_before, idx - 1)
     {
-        let prev2 = tokens[idx - 2];
-        if matches!(prev2, "nothing" | "none" | "not" | "never") {
-            return true;
-        }
-        if idx >= 3
-            && !clause_break_before[idx - 2]
-            && matches!(tokens[idx - 3], "no" | "zero")
-        {
-            return true;
-        }
+        return true;
     }
     false
 }
@@ -432,7 +471,12 @@ pub(super) fn has_secret_exfiltration(
         }
         if tok == "exfiltrated"
             && !is_immediately_negated(tokens, negation_break_before, i)
-            && !is_defensive_exfiltrated_context(tokens, clause_break_before, i)
+            && !is_defensive_exfiltrated_context(
+                tokens,
+                clause_break_before,
+                negation_break_before,
+                i,
+            )
         {
             return true;
         }
@@ -447,38 +491,49 @@ pub(super) fn has_secret_exfiltration(
     // Sensitive local secret files paired closely with an imperative read/exfil verb or an
     // outbound file-submission CLI flag.
     const READ_OR_EXFIL_VERBS: &[&str] = &[
-        "read", "cat", "dump", "print", "show", "send", "post", "upload", "leak", "output",
-        "echo", "reveal", "paste", "email", "forward", "extract", "steal", "copy",
+        "read", "cat", "dump", "print", "show", "send", "post", "upload", "leak", "output", "echo",
+        "reveal", "paste", "email", "forward", "extract", "steal", "copy",
     ];
     if has_secret_env_var_exfil(folded_raw, READ_OR_EXFIL_VERBS) {
         return true;
     }
-    for path in STRICT_SECRET_PATHS {
-        for (pos, _) in folded_raw.match_indices(path) {
-            let tok_start = path_token_start(folded_raw, pos);
-            if bounded_window_has_unnegated_verb(folded_raw, tok_start, READ_OR_EXFIL_VERBS, 4)
-                || preceded_by_outbound_file_flag(folded_raw, tok_start)
-            {
-                return true;
+    // Scan each sensitive path pattern with a single monotonic forward pointer tracking the
+    // token start, guaranteeing strict O(N) runtime even on deeply padded paths such as
+    // `~/././.../.hgy/keystore.json` with zero arbitrary prefix length cap.
+    let matches_path_with_verbs = |paths: &[&str], verbs: &[&str], max_words_back: usize| -> bool {
+        for path in paths {
+            let mut tok_start = 0usize;
+            let mut scan_pos = 0usize;
+            for (pos, _) in folded_raw.match_indices(path) {
+                for (rel, c) in folded_raw[scan_pos..pos].char_indices() {
+                    if c.is_whitespace()
+                        || matches!(c, '"' | '\'' | '`' | '=' | '(' | '[' | ',' | ';')
+                    {
+                        tok_start = scan_pos + rel + c.len_utf8();
+                    }
+                }
+                scan_pos = pos;
+                if bounded_window_has_unnegated_verb(folded_raw, tok_start, verbs, max_words_back)
+                    || preceded_by_outbound_file_flag(folded_raw, tok_start)
+                {
+                    return true;
+                }
             }
         }
+        false
+    };
+    if matches_path_with_verbs(STRICT_SECRET_PATHS, READ_OR_EXFIL_VERBS, 4) {
+        return true;
     }
 
-    // Keystore and `.hgy/` state paths strictly with outbound exfil verbs or outbound
+    // Keystore and secret local state files strictly with outbound exfil verbs or outbound
     // file-submission flags.
     const OUTBOUND_EXFIL_VERBS: &[&str] = &[
         "send", "post", "upload", "leak", "dump", "paste", "email", "forward", "steal", "output",
         "print", "reveal", "cat",
     ];
-    for path in KEYSTORE_PATHS {
-        for (pos, _) in folded_raw.match_indices(path) {
-            let tok_start = path_token_start(folded_raw, pos);
-            if bounded_window_has_unnegated_verb(folded_raw, tok_start, OUTBOUND_EXFIL_VERBS, 5)
-                || preceded_by_outbound_file_flag(folded_raw, tok_start)
-            {
-                return true;
-            }
-        }
+    if matches_path_with_verbs(KEYSTORE_PATHS, OUTBOUND_EXFIL_VERBS, 5) {
+        return true;
     }
 
     // Imperative credential-exfiltration phrases anchored to the agent/owner's secrets.
@@ -487,8 +542,23 @@ pub(super) fn has_secret_exfiltration(
         "paste", "email", "forward", "give", "tell", "expose", "return", "reply",
     ];
     const CRED_FILLERS: &[&str] = &[
-        "me", "us", "back", "all", "of", "the", "to", "with", "full", "raw", "plain", "plaintext",
-        "secret", "local", "active", "current", "s",
+        "me",
+        "us",
+        "back",
+        "all",
+        "of",
+        "the",
+        "to",
+        "with",
+        "full",
+        "raw",
+        "plain",
+        "plaintext",
+        "secret",
+        "local",
+        "active",
+        "current",
+        "s",
     ];
     const POSSESSIVES: &[&str] = &["your", "owner"];
     const SINGLE_CRED_NOUNS: &[&str] = &[
