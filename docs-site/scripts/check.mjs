@@ -294,6 +294,12 @@ if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
 	if (leaking.length > 20) fail(`…and ${leaking.length - 20} more files linking the production site`);
 }
 
+// 7b. Every payment-network token (site.config.mjs TOKENS) is replaced in what the build ships.
+for (const file of [...distFiles].filter((f) => /\.(html|md|txt|json|xml)$/.test(f))) {
+	const left = readFileSync(join(DIST_DIR, file), 'utf8').match(/%X402_[A-Z_]+%/);
+	if (left) fail(`${file}: unreplaced token ${left[0]}`);
+}
+
 // 8. Required machine files.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
 	if (!distFiles.has(required)) fail(`missing machine file ${required}`);

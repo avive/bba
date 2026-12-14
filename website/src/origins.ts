@@ -35,3 +35,8 @@ export const SITE_ORIGIN: string = strip(
 export const DOCS_URL: string = strip(
   process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN || LOCAL_DOCS_URL,
 );
+
+/** A local build: the site's origin is plain-http loopback (the standing
+ *  local deploy, or no setting at all). It is never deployed. The same
+ *  test as the docs build's (site.config.mjs) and build-site.mjs's. */
+export const IS_LOCAL_BUILD: boolean = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?$/.test(SITE_ORIGIN);

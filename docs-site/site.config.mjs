@@ -1,22 +1,3 @@
-
-/**
- * The payment network the deployment settles on: `BBA_X402_NETWORK`, the server's own setting, so
- * one deployment environment gives the server and its pages the same network. Base (`eip155:8453`)
- * unless set; Base Sepolia (`eip155:84532`) for a test deployment. Any other value fails the build,
- * so no page guesses whether the money is real (the website reads it the same way, src/network.ts).
- */
-// Each network's name and the server's defaults for it: the USDC contract and its EIP-712 name
-// (crates/bba-server/src/payments/types.rs), so a docs example never pairs one network with
-// another's token, which the server refuses.
-const X402_NETWORKS = {
-	'eip155:8453': { name: 'Base', usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', tokenName: 'USD Coin' },
-	'eip155:84532': { name: 'Base Sepolia', usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', tokenName: 'USDC' },
-};
-export const X402_NETWORK = (process.env.BBA_X402_NETWORK || 'eip155:8453').trim().toLowerCase();
-if (!Object.hasOwn(X402_NETWORKS, X402_NETWORK)) {
-	throw new Error(`BBA_X402_NETWORK=${process.env.BBA_X402_NETWORK}: the docs know only eip155:8453 (Base) and eip155:84532 (Base Sepolia)`);
-}
-export const X402_NETWORK_NAME = X402_NETWORKS[X402_NETWORK].name;
 // Single source of build-time configuration for the hg docs site.
 // Spec: docs/agent-docs-site-spec.md (§2 placeholders, §3.1 URL rules, §6.2 sections).
 
@@ -101,6 +82,29 @@ export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:
  */
 const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(\/[a-z0-9-]+)*$/;
 export const IS_LOOPBACK_BUILD = LOOPBACK_ORIGIN.test(DOCS_ORIGIN) && LOOPBACK_ORIGIN.test(API_ORIGIN);
+
+/**
+ * The payment network the deployment settles on: `BBA_X402_NETWORK`, the server's own setting, so
+ * one deployment environment gives the server and its pages the same network: Base (`eip155:8453`)
+ * or Base Sepolia (`eip155:84532`). Any other value fails the build, so no page guesses whether the
+ * money is real. Unset, the default follows the build (founder, 14 December: testnet for local and
+ * test builds, mainnet for production): a build whose API origin is loopback is for Base Sepolia, and
+ * a deploy build is for Base. A test deployment sets eip155:84532. The website reads it the same
+ * way (src/network.ts).
+ */
+// Each network's name and the server's defaults for it: the USDC contract and its EIP-712 name
+// (crates/bba-server/src/payments/types.rs), so a docs example never pairs one network with
+// another's token, which the server refuses.
+const X402_NETWORKS = {
+	'eip155:8453': { name: 'Base', usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', tokenName: 'USD Coin' },
+	'eip155:84532': { name: 'Base Sepolia', usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', tokenName: 'USDC' },
+};
+const DEFAULT_X402_NETWORK = LOOPBACK_ORIGIN.test(API_ORIGIN) ? 'eip155:84532' : 'eip155:8453';
+export const X402_NETWORK = (process.env.BBA_X402_NETWORK ?? '').trim().toLowerCase() || DEFAULT_X402_NETWORK;
+if (!Object.hasOwn(X402_NETWORKS, X402_NETWORK)) {
+	throw new Error(`BBA_X402_NETWORK=${process.env.BBA_X402_NETWORK}: the docs know only eip155:8453 (Base) and eip155:84532 (Base Sepolia)`);
+}
+export const X402_NETWORK_NAME = X402_NETWORKS[X402_NETWORK].name;
 
 /**
  * Private pages (founder documents) go only into builds that can't be deployed: one with no docs

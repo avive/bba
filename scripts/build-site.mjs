@@ -7,7 +7,8 @@
 //    own checks, for the same two addresses: BBA_API_ORIGIN (the site's origin) and BBA_DOCS_URL
 //    (the docs base URL on that origin, ending in /docs). Unset, both are the standing local
 //    deploy's: http://127.0.0.1:18480 and http://127.0.0.1:18480/docs. Both also get one payment
-//    network, BBA_X402_NETWORK: eip155:8453 (Base) unless set, or eip155:84532 (Base Sepolia).
+//    network, BBA_X402_NETWORK: unset, eip155:84532 (Base Sepolia) for a local build and eip155:8453
+//    (Base) for a deploy build; a test deployment sets eip155:84532.
 // 2. Merges them into site-dist/: the website's dist/ at the root, the docs' dist/ under docs/.
 //    The docs' agent-skills discovery files move to the root's .well-known/; their robots.txt,
 //    SKILL.md and api-catalog are dropped, since bba-server serves those itself.
@@ -33,9 +34,12 @@ if (docsUrl.origin !== new URL(SITE).origin || docsUrl.pathname !== '/docs') {
 	console.error(`build-site.mjs: the docs must be at ${SITE}/docs (got BBA_DOCS_URL=${DOCS})`);
 	process.exit(1);
 }
-// The payment network both builds render: BBA_X402_NETWORK, the server's own setting, Base unless set.
-// Both builds get the one value, and the website's manifest must name it (website-spec §9).
-const X402_NETWORK = (process.env.BBA_X402_NETWORK || 'eip155:8453').trim().toLowerCase();
+// The payment network both builds render: BBA_X402_NETWORK, the server's own setting. Unset, a local
+// build (a loopback site origin) is for Base Sepolia and a deploy build for Base (founder, 14 December:
+// testnet for local and test builds, mainnet for production). Both builds get the one value, and the
+// website's manifest must name it (website-spec §9).
+const LOCAL_SITE = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?$/.test(SITE);
+const X402_NETWORK = (process.env.BBA_X402_NETWORK ?? '').trim().toLowerCase() || (LOCAL_SITE ? 'eip155:84532' : 'eip155:8453');
 if (!['eip155:8453', 'eip155:84532'].includes(X402_NETWORK)) {
 	console.error(`build-site.mjs: BBA_X402_NETWORK must be eip155:8453 (Base) or eip155:84532 (Base Sepolia) (got ${process.env.BBA_X402_NETWORK})`);
 	process.exit(1);
@@ -52,8 +56,13 @@ if (!CHECK_ONLY) {
 	if (!process.argv.includes('--reuse-website')) run('website');
 }
 
-// 2. Merge.
+// 2. Merge, after checking that the website's dist/ (perhaps reused) was built for the same network.
 if (!CHECK_ONLY) {
+const builtFor = JSON.parse(readFileSync(join(OPEN, 'website', 'dist', '_pages.json'), 'utf8')).x402Network;
+if (builtFor !== X402_NETWORK) {
+	console.error(`build-site.mjs: the website was built for ${builtFor ?? 'no network'}, the docs for ${X402_NETWORK} (rebuild without --reuse-website)`);
+	process.exit(1);
+}
 rmSync(OUT, { recursive: true, force: true });
 cpSync(join(OPEN, 'website', 'dist'), OUT, { recursive: true, preserveTimestamps: true });
 cpSync(join(OPEN, 'docs-site', 'dist'), join(OUT, 'docs'), { recursive: true, preserveTimestamps: true });
@@ -66,9 +75,6 @@ for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome']) rmSync(jo
 
 // 3. One CSP map and one redirect map.
 const pages = JSON.parse(readFileSync(join(OUT, '_pages.json'), 'utf8'));
-if (pages.x402Network !== X402_NETWORK) {
-	throw new Error(`build-site.mjs: the website was built for ${pages.x402Network ?? 'no network'}, the docs for ${X402_NETWORK} (rebuild without --reuse-website)`);
-}
 const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
 // The website's pages get the policy bba-server builds for them (crates/bba-server/src/site.rs).
 const sitePolicy = `default-src 'none'; script-src ${scriptSrc}; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`;

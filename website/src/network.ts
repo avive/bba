@@ -3,15 +3,20 @@
 //
 // `BBA_X402_NETWORK` is the server's own setting (bba-server's x402 rail,
 // docs/api-spec.md), so one deployment environment gives the server and its
-// pages the same network. Unset, a build is for Base mainnet, where the
-// beta launch runs (founder, 14 December). The site knows two networks:
-// Base (`eip155:8453`, real USDC) and Base Sepolia (`eip155:84532`, test
-// USDC). Any other value fails the build, so no page has to guess whether
-// the money is real.
+// pages the same network. The site knows two networks: Base (`eip155:8453`,
+// real USDC) and Base Sepolia (`eip155:84532`, test USDC). Any other value
+// fails the build, so no page has to guess whether the money is real.
+//
+// Unset, the default follows the build (founder, 14 December: testnet for
+// local and test builds, mainnet for production): a local build
+// (`IS_LOCAL_BUILD`, src/origins.ts) is for Base Sepolia, and a deploy build
+// is for Base, where the launch runs. A test deployment sets eip155:84532.
 //
 // The build tools read `process.env` directly. In the browser and SSR
 // bundles, `vite.config.ts` replaces the expression below with the value it
 // read, so every bundle names the same network.
+
+import { IS_LOCAL_BUILD } from "./origins.ts";
 
 export interface X402Network {
   /** The CAIP-2 ID the server's `402` challenges name. */
@@ -37,7 +42,8 @@ const NETWORKS: Record<string, X402Network> = {
   },
 };
 
-export const DEFAULT_X402_NETWORK = "eip155:8453";
+/** The network an unset `BBA_X402_NETWORK` means for this build. */
+export const DEFAULT_X402_NETWORK = IS_LOCAL_BUILD ? "eip155:84532" : "eip155:8453";
 
 function theNetwork(raw: string | undefined): X402Network {
   const value = (raw ?? "").trim().toLowerCase() || DEFAULT_X402_NETWORK;

@@ -199,7 +199,7 @@ for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   if (manifest.x402Network !== X402_NETWORK.caip2) {
     fail(`_pages.json: x402Network is ${manifest.x402Network ?? "missing"}, expected ${X402_NETWORK.caip2}`);
   }
-  const WRONG = X402_NETWORK.testnet ? /real USDC|are final/ : /test money|testnet|Base Sepolia|no real money/i;
+  const WRONG = X402_NETWORK.testnet ? /real USDC|are final/i : /test money|testnet|Base Sepolia|no real money/i;
   for (const path of walk(DIST)) {
     if (!/\.(html|md|txt)$/.test(path) || path.includes("/.vite/")) continue;
     const said = readFileSync(path, "utf8").match(WRONG);
