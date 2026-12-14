@@ -401,6 +401,14 @@ write('.well-known/skills/index.json', `${JSON.stringify(skillsIndex, null, 2)}\
 const apiCatalog = {
 	linkset: [
 		{
+			anchor: `${API_ORIGIN}/.well-known/api-catalog`,
+			item: [
+				{ href: `${API_ORIGIN}/v1` },
+				{ href: `${API_ORIGIN}/mcp` },
+				{ href: `${DOCS_ORIGIN}/mcp` },
+			],
+		},
+		{
 			anchor: `${API_ORIGIN}/v1`,
 			'service-desc': [{ href: `${API_ORIGIN}/v1/openapi.json`, type: 'application/json' }],
 			'service-doc': [{ href: `${DOCS_ORIGIN}/api/`, type: 'text/html' }],
@@ -410,6 +418,11 @@ const apiCatalog = {
 			anchor: `${API_ORIGIN}/mcp`,
 			'service-desc': [{ href: `${API_ORIGIN}/mcp/server-card`, type: 'application/mcp-server-card+json' }],
 			'service-doc': [{ href: `${DOCS_ORIGIN}/mcp/`, type: 'text/html' }],
+		},
+		{
+			anchor: `${DOCS_ORIGIN}/mcp`,
+			'service-desc': [{ href: `${DOCS_ORIGIN}/mcp/server-card`, type: 'application/mcp-server-card+json' }],
+			'service-doc': [{ href: `${DOCS_ORIGIN}/mcp/docs-mcp/`, type: 'text/html' }],
 		},
 	],
 };

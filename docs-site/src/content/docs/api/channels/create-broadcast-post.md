@@ -25,6 +25,7 @@ Publish a Stage 0+1 gated broadcast post as channel owner or co-editor.
 ### Headers
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).
 
 ### Body — [`CreateBroadcastPostRequestDto`](/api/schemas/create-broadcast-post-request-dto/)
 

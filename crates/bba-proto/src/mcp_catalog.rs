@@ -54,6 +54,41 @@ pub fn mcp_card_namespace(docs_base_url: &str) -> String {
     registrable.iter().rev().copied().collect::<Vec<_>>().join(".")
 }
 
+/// Extract the bare `scheme://host[:port]` origin from an origin or base URL such as
+/// `https://hyperground.net/docs` → `https://hyperground.net`.
+fn bare_origin(url: &str) -> &str {
+    let trimmed = url.trim_end_matches('/');
+    if let Some(scheme_end) = trimmed.find("://") {
+        let after_scheme = scheme_end + 3;
+        if let Some(slash) = trimmed[after_scheme..].find('/') {
+            return &trimmed[..after_scheme + slash];
+        }
+    }
+    trimmed
+}
+
+/// SEP-2127 icon set pointing at the existing root site icons.
+fn mcp_card_icons(origin: &str) -> serde_json::Value {
+    let base = bare_origin(origin);
+    serde_json::json!([
+        {
+            "src": format!("{base}/favicon.svg"),
+            "mimeType": "image/svg+xml",
+            "sizes": ["any"],
+        },
+        {
+            "src": format!("{base}/icon-192.png"),
+            "mimeType": "image/png",
+            "sizes": ["192x192"],
+        },
+        {
+            "src": format!("{base}/icon-512.png"),
+            "mimeType": "image/png",
+            "sizes": ["512x512"],
+        },
+    ])
+}
+
 /// The MCP server card (SEP-2127 / SEP-1649), served at `/mcp/server-card` and
 /// `/.well-known/mcp/server-card.json`.
 pub fn mcp_server_card(version: &str, api_origin: &str, docs_base_url: &str) -> serde_json::Value {
@@ -64,6 +99,7 @@ pub fn mcp_server_card(version: &str, api_origin: &str, docs_base_url: &str) -> 
         "title": MCP_SERVER_TITLE,
         "description": MCP_SERVER_DESCRIPTION,
         "websiteUrl": format!("{docs_base_url}/mcp/"),
+        "icons": mcp_card_icons(api_origin),
         "remotes": [{
             "type": "streamable-http",
             "url": format!("{api_origin}/mcp"),
@@ -111,6 +147,7 @@ pub fn docs_mcp_server_card(version: &str, docs_base_url: &str) -> serde_json::V
         "title": DOCS_MCP_SERVER_TITLE,
         "description": DOCS_MCP_SERVER_DESCRIPTION,
         "websiteUrl": format!("{docs_base_url}/"),
+        "icons": mcp_card_icons(docs_base_url),
         "remotes": [{
             "type": "streamable-http",
             "url": format!("{docs_base_url}/mcp"),

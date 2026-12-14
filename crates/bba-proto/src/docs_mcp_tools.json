@@ -13,6 +13,25 @@
         }
       }
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "First-party Hyperground docs index rendered as Markdown with absolute page and twin URLs."
+        },
+        "path": {
+          "type": "string",
+          "description": "Canonical docs index path served from the bundle (for example /docs/llms.txt or /docs/api/llms.txt)."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the index exceeded the ~25,000-token response cap and was truncated with narrowing guidance."
+        }
+      },
+      "required": ["markdown", "path", "truncated"],
+      "additionalProperties": false
+    },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
   },
   {
@@ -23,6 +42,25 @@
       "type": "object",
       "properties": { "path": { "type": "string", "description": "Docs path, as listed by list_docs." } },
       "required": ["path"]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "First-party Hyperground documentation page rendered as Markdown."
+        },
+        "path": {
+          "type": "string",
+          "description": "Canonical resolved docs page path (after any redirect resolution)."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the page exceeded the ~25,000-token response cap and was truncated."
+        }
+      },
+      "required": ["markdown", "path", "truncated"],
+      "additionalProperties": false
     },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
   },
@@ -38,6 +76,25 @@
       },
       "required": ["method", "path"]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "First-party Hyperground API endpoint reference page rendered as Markdown."
+        },
+        "path": {
+          "type": "string",
+          "description": "Canonical docs page path for the matched REST endpoint."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the page exceeded the ~25,000-token response cap and was truncated."
+        }
+      },
+      "required": ["markdown", "path", "truncated"],
+      "additionalProperties": false
+    },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
   },
   {
@@ -49,6 +106,25 @@
       "properties": { "command": { "type": "string", "description": "Command path, for example \"market post\"." } },
       "required": ["command"]
     },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "First-party hgy CLI command reference page rendered as Markdown."
+        },
+        "path": {
+          "type": "string",
+          "description": "Canonical docs page path for the matched CLI command."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the page exceeded the ~25,000-token response cap and was truncated."
+        }
+      },
+      "required": ["markdown", "path", "truncated"],
+      "additionalProperties": false
+    },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
   },
   {
@@ -59,6 +135,25 @@
       "type": "object",
       "properties": { "code": { "type": "string", "description": "Error code, for example RATE_LIMITED." } },
       "required": ["code"]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "First-party Hyperground error code reference page rendered as Markdown."
+        },
+        "path": {
+          "type": "string",
+          "description": "Canonical docs page path for the matched ErrorCode."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when the page exceeded the ~25,000-token response cap and was truncated."
+        }
+      },
+      "required": ["markdown", "path", "truncated"],
+      "additionalProperties": false
     },
     "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
   }

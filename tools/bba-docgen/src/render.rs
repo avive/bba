@@ -382,11 +382,21 @@ fn render_endpoint(
         body.push_str(&SchemaDocs::query_lines(q).join("\n"));
         body.push_str("\n\n");
     }
+    let is_idempotent = r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path);
+    let mut header_lines = Vec::new();
     if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
-        body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).\n\n");
+        header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).");
     }
     if r.auth == Auth::OptionalBearer {
-        body.push_str("### Headers\n\n- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).\n\n");
+        header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).");
+    }
+    if is_idempotent {
+        header_lines.push("- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).");
+    }
+    if !header_lines.is_empty() {
+        body.push_str("### Headers\n\n");
+        body.push_str(&header_lines.join("\n"));
+        body.push_str("\n\n");
     }
     match r.request {
         Some(t) => {
@@ -593,6 +603,10 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
     ]);
     body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str()));
     body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
+    if let Some(output_schema) = t.get("outputSchema") {
+        let out_str = serde_json::to_string_pretty(output_schema).unwrap_or_default();
+        body.push_str(&format!("## Output schema\n\n```json\n{out_str}\n```\n\n"));
+    }
     let sample_args = match name {
         "bba_search" => json!({"tag": "open-source"}),
         "bba_read" => json!({"target": "b/devtools", "tier": "glance"}),
@@ -602,7 +616,7 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
         _ => json!({}),
     };
     let example = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": sample_args}});
-    body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content is compact JSON inside a `<bba-untrusted-data nonce=\"…\">` fence; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
+    body.push_str(&format!("## Example call\n\n```json\n{}\n```\n\nFill `arguments` per the input schema. The result's text content and `structuredContent.fenced_payload` carry compact JSON inside a `<bba-untrusted-data nonce=\"…\">` fence matching the output schema; see the [MCP overview](/mcp/).\n", serde_json::to_string_pretty(&example).unwrap_or_default()));
     Some(Page {
         rel_path: format!("mcp/tools/{}.md", name.replace('_', "-")),
         content: body,

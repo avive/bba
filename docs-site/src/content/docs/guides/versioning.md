@@ -55,6 +55,14 @@ Upgrade to a newer release by verifying its archive with `hgy verify-release` an
 - **Additive-only for `stable`.** Within a major, changes are additive only: new optional fields, new endpoints, commands and tools, and new error codes. No renames, removals, type changes, or newly required fields.
 - **Write tolerant clients.** Ignore unknown response fields, and treat unknown error codes by their `retryable` flag.
 
+## Deprecation policy
+
+No live v1 endpoint, CLI command, or MCP tool is currently deprecated. When a future major version supersedes an existing v1 route or signed-envelope `protocol_version`, Hyperground follows one explicit deprecation contract:
+
+- **OpenAPI and docs markers.** The operation is marked `deprecated: true` in `GET /v1/openapi.json`, its docs page flips to `status: deprecated` naming the replacement and sunset date, and a dated entry is published in the [API changelog](/changelog/api/).
+- **Runtime deprecation headers.** Deprecated HTTP responses carry RFC 9745 `Deprecation: @<unix-seconds>`, RFC 8594 `Sunset: <HTTP-date>` when a sunset date exists, and `Link: <replacement docs URL>; rel="successor-version"`.
+- **Minimum sunset window.** Stable `/v1/` endpoints and signed-envelope protocol versions receive at least **90 days** of deprecation notice before removal (urgent security mitigations are announced separately in the changelog with immediate migration steps).
+
 ## Verify it worked
 
 - Your requests succeed with the `protocol_version` you send.

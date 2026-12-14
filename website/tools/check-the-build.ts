@@ -175,7 +175,8 @@ for (const path of walk(DIST)) {
 {
   const ard = read(".well-known/ard.json");
   if (ard !== read(".well-known/ai-catalog.json")) fail(".well-known/ard.json and ai-catalog.json differ");
-  const catalog = JSON.parse(ard) as { entries?: { url?: string; representativeQueries?: string[] }[] };
+  const catalog = JSON.parse(ard) as { specVersion?: string; entries?: { url?: string; representativeQueries?: string[] }[] };
+  if (catalog.specVersion !== "1.0") fail(`ard.json: specVersion is ${catalog.specVersion ?? "missing"} (expected "1.0")`);
   for (const entry of catalog.entries ?? []) {
     const queries = entry.representativeQueries?.length ?? 0;
     if (queries < 2 || queries > 5) fail(`ard.json: ${entry.url} has ${queries} representativeQueries (2–5)`);

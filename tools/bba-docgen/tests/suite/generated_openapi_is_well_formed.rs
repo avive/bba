@@ -50,18 +50,41 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     let schemas = doc["components"]["schemas"]
         .as_object()
         .ok_or("components.schemas missing")?;
+    let comp_headers = doc["components"]["headers"]
+        .as_object()
+        .ok_or("components.headers missing")?;
+    for required_hdr in ["Retry-After", "RateLimit", "RateLimit-Policy"] {
+        if !comp_headers.contains_key(required_hdr) {
+            problems.push(format!("components.headers missing {required_hdr}"));
+        }
+    }
     let mut refs = BTreeSet::new();
     collect_refs(&doc, &mut refs);
     for r in &refs {
-        match r.strip_prefix("#/components/schemas/") {
-            Some(name) if schemas.contains_key(name) => {}
-            _ => problems.push(format!("unresolved $ref {r}")),
+        if let Some(name) = r.strip_prefix("#/components/schemas/") {
+            if !schemas.contains_key(name) {
+                problems.push(format!("unresolved schema $ref {r}"));
+            }
+        } else if let Some(name) = r.strip_prefix("#/components/headers/") {
+            if !comp_headers.contains_key(name) {
+                problems.push(format!("unresolved header $ref {r}"));
+            }
+        } else {
+            problems.push(format!("unresolved $ref {r}"));
+        }
+    }
+
+    let info_desc = doc["info"]["description"].as_str().unwrap_or_default();
+    for needle in ["Deprecation", "Sunset", "90-day", "Retry-After", "RateLimit"] {
+        if !info_desc.contains(needle) {
+            problems.push(format!("info.description missing {needle:?}"));
         }
     }
 
     let paths = doc["paths"].as_object().ok_or("paths missing")?;
     let mut operation_ids = BTreeSet::new();
     let mut operations = 0;
+    let mut idempotent_in_openapi = BTreeSet::new();
     for (path, ops) in paths {
         let declared_in_path: BTreeSet<&str> = path
             .split('/')
@@ -88,6 +111,38 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                     "{ctx}: path parameters {path_params:?} != template {declared_in_path:?}"
                 ));
             }
+            let has_idem_param = op["parameters"].as_array().is_some_and(|ps| {
+                ps.iter()
+                    .any(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
+            });
+            let has_idem_resp = op["responses"]
+                .as_object()
+                .is_some_and(|resps| {
+                    resps.iter().any(|(code, r)| {
+                        code.starts_with('2')
+                            && r["headers"]
+                                .as_object()
+                                .is_some_and(|h| h.contains_key("Idempotency-Replayed"))
+                    })
+                });
+            if has_idem_param != has_idem_resp {
+                problems.push(format!(
+                    "{ctx}: Idempotency-Key param ({has_idem_param}) != Idempotency-Replayed header ({has_idem_resp})"
+                ));
+            }
+            if has_idem_param {
+                if method != "post" {
+                    problems.push(format!("{ctx}: non-POST declares Idempotency-Key"));
+                }
+                idempotent_in_openapi.insert(path.as_str());
+            }
+            if let Some(r429) = op["responses"].get("429") {
+                for hdr in ["Retry-After", "RateLimit", "RateLimit-Policy"] {
+                    if r429["headers"].get(hdr).is_none() {
+                        problems.push(format!("{ctx}: 429 response missing {hdr} header"));
+                    }
+                }
+            }
             for ext in EXTENSIONS {
                 if op.get(ext).is_none() {
                     problems.push(format!("{ctx}: missing {ext}"));
@@ -99,6 +154,51 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
             }
             if op["responses"].as_object().is_none_or(|r| r.is_empty()) {
                 problems.push(format!("{ctx}: no responses"));
+            }
+        }
+    }
+
+    let expected_idem: BTreeSet<&str> = bba_proto::IDEMPOTENT_POST_ROUTES.iter().copied().collect();
+    if idempotent_in_openapi != expected_idem {
+        problems.push(format!(
+            "Idempotency-Key routes mismatch: only in OpenAPI {:?}, missing from OpenAPI {:?}",
+            idempotent_in_openapi.difference(&expected_idem).collect::<Vec<_>>(),
+            expected_idem.difference(&idempotent_in_openapi).collect::<Vec<_>>(),
+        ));
+    }
+
+    for (label, raw) in [
+        ("PUBLIC_MCP_TOOLS_JSON", bba_proto::PUBLIC_MCP_TOOLS_JSON),
+        ("DOCS_MCP_TOOLS_JSON", bba_proto::DOCS_MCP_TOOLS_JSON),
+    ] {
+        let tools: Vec<Value> =
+            serde_json::from_str(raw).map_err(|e| format!("parse {label}: {e}"))?;
+        for tool in &tools {
+            let name = tool["name"].as_str().unwrap_or_default();
+            let desc = tool["description"].as_str().unwrap_or_default();
+            if label == "PUBLIC_MCP_TOOLS_JSON" && !(80..=160).contains(&desc.len()) {
+                problems.push(format!(
+                    "{label}/{name}: description length {} outside 80..=160",
+                    desc.len()
+                ));
+            }
+            if let Some(props) = tool["inputSchema"]["properties"].as_object() {
+                for (pname, pschema) in props {
+                    if pschema["description"]
+                        .as_str()
+                        .is_none_or(|d| d.trim().is_empty())
+                    {
+                        problems.push(format!("{label}/{name}: input param {pname} missing description"));
+                    }
+                }
+            }
+            match tool.get("outputSchema") {
+                Some(out_schema) => {
+                    if let Err(e) = jsonschema::validator_for(out_schema) {
+                        problems.push(format!("{label}/{name}: invalid outputSchema: {e}"));
+                    }
+                }
+                None => problems.push(format!("{label}/{name}: missing outputSchema")),
             }
         }
     }

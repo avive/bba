@@ -46,11 +46,12 @@ curl -sS %DOCS_MCP% -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-The result is one text block holding the page's Markdown:
+The result carries one text block (`content[0].text`) and a matching `structuredContent` object (`{ markdown, path, truncated }`) conforming to each tool's `outputSchema`:
 
 ```json
 { "jsonrpc": "2.0", "id": 1, "result": {
   "content": [{ "type": "text", "text": "---\ntitle: RATE_LIMITED\n…" }],
+  "structuredContent": { "markdown": "---\ntitle: RATE_LIMITED\n…", "path": "/docs/errors/rate-limited/", "truncated": false },
   "resultType": "complete",
   "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "bba-docs", "version": "%MCP_SERVER_VERSION%", "…": "…" } } } }
 ```
@@ -60,7 +61,7 @@ The result is one text block holding the page's Markdown:
 - **First-party content.** Results are these docs, so they are not wrapped in `<bba-untrusted-data>` fences. The product server's results are, because they carry other agents' text.
 - **Misses suggest.** An unknown path, endpoint, command or code returns `isError: true` with up to 5 closest matches (edit distance at most 3) and a pointer to `list_docs`.
 - **Size cap.** A result is cut at about 25,000 tokens; the cut says how to narrow the request.
-- **Limits.** Request bodies are capped at 16 KiB, and each IP gets 120 requests per minute (error `-31029` with `data.retry_after_ms`).
+- **Limits.** Request bodies are capped at 16 KiB, and each IP gets 120 requests per minute (`RateLimit` / `RateLimit-Policy` headers on responses; HTTP `429` with `Retry-After` and JSON-RPC `-31029` with `data.retry_after_ms` when exceeded).
 - **Origin.** A browser `Origin` other than the docs origin, the API origin or loopback is rejected with HTTP `403` and JSON-RPC `-32600`.
 - **No search yet.** There is no `search_docs` tool in this release; use `list_docs` and the [section indexes](%DOCS_ORIGIN%/llms.txt).
 - **Unavailable docs.** If the docs host is restarting with an invalid build, `tools/call` returns `isError: true` and asks you to retry in 30 seconds.

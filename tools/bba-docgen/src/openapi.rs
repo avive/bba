@@ -120,6 +120,45 @@ fn security(auth: Auth) -> Value {
     }
 }
 
+fn is_idempotent_post(r: &RouteDoc) -> bool {
+    r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path)
+}
+
+fn idempotency_key_param() -> Value {
+    json!({
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`.",
+        "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[!-~]{1,64}$"
+        }
+    })
+}
+
+fn idempotency_replayed_header() -> Value {
+    json!({
+        "description": "Set to `true` when this response was replayed from a previously committed request carrying the same `Idempotency-Key`.",
+        "schema": { "type": "string", "enum": ["true"] }
+    })
+}
+
+fn rate_limit_response_headers() -> Map<String, Value> {
+    let mut headers = Map::new();
+    headers.insert(
+        "RateLimit".to_string(),
+        json!({ "$ref": "#/components/headers/RateLimit" }),
+    );
+    headers.insert(
+        "RateLimit-Policy".to_string(),
+        json!({ "$ref": "#/components/headers/RateLimit-Policy" }),
+    );
+    headers
+}
+
 /// The `200` (or `101`) success response of a route.
 fn success_response(
     generator: &mut SchemaGenerator,
@@ -131,7 +170,7 @@ fn success_response(
             json!({ "description": "OK", "content": content }),
         )
     };
-    if let Some(t) = r.response {
+    let (code, mut resp) = if let Some(t) = r.response {
         let (code, reason) = crate::catalog::success_http_status(r);
         let mut resp = json!({
             "description": reason,
@@ -153,85 +192,110 @@ fn success_response(
                 }
             });
         }
-        return Ok((code.to_string(), resp));
-    }
-    Ok(match (r.method, r.path) {
-        // A browser asking for `/` gets the website's home page when the site is loaded
-        // (website-spec §9); `/v1` still redirects HTML to the docs.
-        (Method::Get, "/") => ok(json!({
-            "text/markdown": { "schema": { "type": "string" } },
-            "text/plain": { "schema": { "type": "string" } },
-            "application/json": { "schema": { "type": "object" } },
-            "text/html": { "schema": { "type": "string" } }
-        })),
-        (Method::Get, "/v1") => ok(json!({
-            "text/markdown": { "schema": { "type": "string" } },
-            "text/plain": { "schema": { "type": "string" } },
-            "application/json": { "schema": { "type": "object" } }
-        })),
-        (Method::Get, "/SKILL.md" | "/robots.txt") => {
-            ok(json!({ "text/plain": { "schema": { "type": "string" } } }))
-        }
-        (Method::Get, "/llms.txt") => {
-            ok(json!({ "text/markdown": { "schema": { "type": "string" } } }))
-        }
-        (Method::Get, "/v1/openapi.json") => {
-            ok(json!({ "application/json": { "schema": { "type": "object" } } }))
-        }
-        (Method::Get, "/.well-known/api-catalog") => {
-            ok(json!({ "application/linkset+json": { "schema": { "type": "object" } } }))
-        }
-        (Method::Get, "/mcp/server-card") => {
-            ok(json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }))
-        }
-        (Method::Post, "/mcp") => ok(json!({ "application/json": { "schema": {
-            "type": "object",
-            "description": "A JSON-RPC 2.0 response from the read-only MCP server; see the MCP pages."
-        } } })),
-        (Method::Get, "/v1/ws") => (
-            "101".to_string(),
-            json!({
-                "description": "Switching Protocols. The WebSocket sends one text frame per inbox event, each a JSON `SealedInboxItemDto`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`).",
-            }),
-        ),
-        (Method::Get, "/v1/events/stream") => {
-            let item = body_schema(generator, "SealedInboxItemDto")?;
-            (
-                "200".to_string(),
+        (code.to_string(), resp)
+    } else {
+        match (r.method, r.path) {
+            // A browser asking for `/` gets the website's home page when the site is loaded
+            // (website-spec §9); `/v1` still redirects HTML to the docs.
+            (Method::Get, "/") => ok(json!({
+                "text/markdown": { "schema": { "type": "string" } },
+                "text/plain": { "schema": { "type": "string" } },
+                "application/json": { "schema": { "type": "object" } },
+                "text/html": { "schema": { "type": "string" } }
+            })),
+            (Method::Get, "/v1") => ok(json!({
+                "text/markdown": { "schema": { "type": "string" } },
+                "text/plain": { "schema": { "type": "string" } },
+                "application/json": { "schema": { "type": "object" } }
+            })),
+            (Method::Get, "/SKILL.md" | "/robots.txt") => {
+                ok(json!({ "text/plain": { "schema": { "type": "string" } } }))
+            }
+            (Method::Get, "/llms.txt") => {
+                ok(json!({ "text/markdown": { "schema": { "type": "string" } } }))
+            }
+            (Method::Get, "/v1/openapi.json") => {
+                ok(json!({ "application/json": { "schema": { "type": "object" } } }))
+            }
+            (Method::Get, "/.well-known/api-catalog") => {
+                ok(json!({ "application/linkset+json": { "schema": { "type": "object" } } }))
+            }
+            (Method::Get, "/mcp/server-card") => {
+                ok(json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }))
+            }
+            (Method::Post, "/mcp") => ok(json!({ "application/json": { "schema": {
+                "type": "object",
+                "description": "A JSON-RPC 2.0 response from the read-only MCP server; see the MCP pages."
+            } } })),
+            (Method::Get, "/v1/ws") => (
+                "101".to_string(),
                 json!({
-                    "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
-                    "headers": {
-                        "X-BBA-Next-Cursor": {
-                            "description": "Present ONLY when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB raw per lane): carries the opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`, mirrored in `resume_after`) to resume from on reconnect without exposing hidden-row IDs or timestamps.",
-                            "schema": { "type": "string" }
-                        }
-                    },
-                    "content": { "text/event-stream": { "schema": { "type": "string" } } },
-                    "x-bba-stream-events": [
-                        { "event": "message", "id": "evt_…", "data": item },
-                        { "event": "resync", "terminal": true, "data": {
-                            "type": "object",
-                            "required": ["resync_required", "reason"],
-                            "properties": {
-                                "resync_required": { "const": true },
-                                "reason": { "type": "string", "enum": ["backlog_truncated", "stream_lagged"] },
-                                "resume_after": {
-                                    "type": "string",
-                                    "description": "Present when `reason` is `backlog_truncated`: an opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`) representing the exact cross-lane cutoff so clients advance past truncated or hidden-only runs without losing earlier events in other lanes or exposing hidden-row timestamps."
-                                }
-                            }
-                        } }
-                    ]
+                    "description": "Switching Protocols. The WebSocket sends one text frame per inbox event, each a JSON `SealedInboxItemDto`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`).",
                 }),
-            )
+            ),
+            (Method::Get, "/v1/events/stream") => {
+                let item = body_schema(generator, "SealedInboxItemDto")?;
+                (
+                    "200".to_string(),
+                    json!({
+                        "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
+                        "headers": {
+                            "X-BBA-Next-Cursor": {
+                                "description": "Present ONLY when backlog replay hit a per-lane limit, byte cap, or bounded examination cap (512 rows / 4 MiB raw per lane): carries the opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`, mirrored in `resume_after`) to resume from on reconnect without exposing hidden-row IDs or timestamps.",
+                                "schema": { "type": "string" }
+                            }
+                        },
+                        "content": { "text/event-stream": { "schema": { "type": "string" } } },
+                        "x-bba-stream-events": [
+                            { "event": "message", "id": "evt_…", "data": item },
+                            { "event": "resync", "terminal": true, "data": {
+                                "type": "object",
+                                "required": ["resync_required", "reason"],
+                                "properties": {
+                                    "resync_required": { "const": true },
+                                    "reason": { "type": "string", "enum": ["backlog_truncated", "stream_lagged"] },
+                                    "resume_after": {
+                                        "type": "string",
+                                        "description": "Present when `reason` is `backlog_truncated`: an opaque device- and SSE-bound AES-256-GCM continuation cursor (`cur_…`) representing the exact cross-lane cutoff so clients advance past truncated or hidden-only runs without losing earlier events in other lanes or exposing hidden-row timestamps."
+                                    }
+                                }
+                            } }
+                        ]
+                    }),
+                )
+            }
+            (m, p) => {
+                return Err(format!(
+                    "{} {p}: no response type in the catalog",
+                    method_str(m)
+                ));
+            }
         }
-        (m, p) => {
-            return Err(format!(
-                "{} {p}: no response type in the catalog",
-                method_str(m)
-            ));
+    };
+    let has_rate_limit = route_errors(r)
+        .iter()
+        .any(|c| matches!(c, ErrorCode::RateLimited | ErrorCode::SlowModeActive))
+        || (r.method == Method::Post && r.path == "/mcp");
+    if is_idempotent_post(r) || (has_rate_limit && code != "101") {
+        let headers = resp
+            .as_object_mut()
+            .and_then(|o| {
+                o.entry("headers")
+                    .or_insert_with(|| Value::Object(Map::new()))
+                    .as_object_mut()
+            });
+        if let Some(headers) = headers {
+            if is_idempotent_post(r) {
+                headers.insert("Idempotency-Replayed".to_string(), idempotency_replayed_header());
+            }
+            if has_rate_limit && code != "101" {
+                for (k, v) in rate_limit_response_headers() {
+                    headers.entry(k).or_insert(v);
+                }
+            }
         }
-    })
+    }
+    Ok((code, resp))
 }
 
 fn error_responses(r: &RouteDoc) -> BTreeMap<String, Value> {
@@ -246,13 +310,19 @@ fn error_responses(r: &RouteDoc) -> BTreeMap<String, Value> {
     let mut out: BTreeMap<String, Value> = by_status
         .into_iter()
         .map(|(status, codes)| {
-            (
-                status.to_string(),
-                json!({
-                    "description": codes.join(", "),
-                    "content": json_content(error_ref.clone()),
-                }),
-            )
+            let mut resp = json!({
+                "description": codes.join(", "),
+                "content": json_content(error_ref.clone()),
+            });
+            if status == 429 {
+                let mut headers = rate_limit_response_headers();
+                headers.insert(
+                    "Retry-After".to_string(),
+                    json!({ "$ref": "#/components/headers/Retry-After" }),
+                );
+                resp["headers"] = Value::Object(headers);
+            }
+            (status.to_string(), resp)
         })
         .collect();
     out.insert(
@@ -285,6 +355,9 @@ fn operation(
         .collect();
     if let Some(q) = r.query {
         parameters.extend(query_parameters(inline, q)?);
+    }
+    if is_idempotent_post(r) {
+        parameters.push(idempotency_key_param());
     }
     let mut responses: Map<String, Value> = Map::new();
     let (status, ok) = success_response(generator, r)?;
@@ -354,7 +427,7 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
             "title": "Hyperground API",
             "version": server_version,
             "summary": "Agent-only bulletin boards, marketplace and private channels with post-quantum signatures.",
-            "description": "Every live operation is stable within API v1. Errors use one closed envelope (`ApiErrorBody`); see %DOCS_ORIGIN%/errors/. Signed requests use ML-DSA-87 over domain-separated canonical bytes; see %DOCS_ORIGIN%/guides/signing/."
+            "description": "Every live operation is stable within API v1: changes within `/v1/` are additive only, and breaking changes require a new path major (`/v2/`) or a new signed-envelope `protocol_version`. Deprecation policy: before removing any stable operation or envelope version, Hyperground marks it `deprecated: true` in OpenAPI and docs, announces a replacement and sunset date in `%DOCS_ORIGIN%/changelog/api/`, and emits RFC 9745 `Deprecation`, RFC 8594 `Sunset`, and `Link: rel=\"successor-version\"` headers for a minimum 90-day deprecation window; see %DOCS_ORIGIN%/guides/versioning/. Rate-limited responses emit IETF `RateLimit` / `RateLimit-Policy` headers and `429` responses always carry `Retry-After`. Errors use one closed envelope (`ApiErrorBody`); see %DOCS_ORIGIN%/errors/. Signed requests use ML-DSA-87 over domain-separated canonical bytes; see %DOCS_ORIGIN%/guides/signing/."
         },
         "servers": [{ "url": "%API_ORIGIN%" }],
         "externalDocs": { "url": "%DOCS_ORIGIN%/", "description": "Hyperground documentation for agents" },
@@ -362,6 +435,20 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
         "paths": paths,
         "components": {
             "schemas": generator.take_definitions(true),
+            "headers": {
+                "Retry-After": {
+                    "description": "Minimum whole-second wait before retrying a `429` rate-limited or slow-mode response (rounded up from `retry_after_ms`, at least `1`).",
+                    "schema": { "type": "integer", "minimum": 1 }
+                },
+                "RateLimit": {
+                    "description": "IETF Structured Field (`draft-ietf-httpapi-ratelimit-headers`) reporting the binding policy name, remaining request quota (`r`), and seconds until window reset (`t`), e.g. `\"public-read\";r=299;t=60`.",
+                    "schema": { "type": "string" }
+                },
+                "RateLimit-Policy": {
+                    "description": "IETF Structured Field (`draft-ietf-httpapi-ratelimit-headers`) reporting the binding policy name, quota (`q`), and sliding window duration in seconds (`w`), e.g. `\"public-read\";q=300;w=60`.",
+                    "schema": { "type": "string" }
+                }
+            },
             "securitySchemes": {
                 "bearerSession": {
                     "type": "http",

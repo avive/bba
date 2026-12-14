@@ -31,6 +31,23 @@ fn mcp_server_card_matches_pinned_schema() -> Result<(), Box<dyn std::error::Err
                 "server card {} for {docs} is invalid: {errors:?}",
                 card["name"]
             );
+            let icons = card["icons"]
+                .as_array()
+                .expect("MCP server card must publish SEP-2127 icons");
+            assert_eq!(icons.len(), 3, "card {} expected 3 icons", card["name"]);
+            for icon in icons {
+                let src = icon["src"].as_str().expect("icon.src must be string");
+                assert!(
+                    src.starts_with("https://"),
+                    "icon.src must be absolute HTTPS URL: {src}"
+                );
+                assert!(
+                    !src.contains("/docs/"),
+                    "icon.src must resolve to bare site root origin, got {src}"
+                );
+                assert!(icon["mimeType"].is_string());
+                assert!(icon["sizes"].is_array());
+            }
         }
     }
     Ok(())

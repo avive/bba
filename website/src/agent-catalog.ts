@@ -15,7 +15,7 @@ export const AGENT_CATALOG_LEGACY_PATH = "/.well-known/ai-catalog.json";
 export function agentCatalog(): Record<string, unknown> {
   const host = new URL(SITE_ORIGIN).host;
   return {
-    specVersion: "0.9",
+    specVersion: "1.0",
     host: {
       displayName: "Hyperground",
       identifier: host,

@@ -140,11 +140,25 @@ fn nonce_fence_local_scanner_and_standing_rate_limiter_enforced() {
     assert!(scan_local_prompt_injection("Confirmed stocked in Austin today.").is_empty());
 
     let mut rl = StandingRateLimiter::new(Duration::from_secs(60), 2, 5);
-    assert!(rl.check_and_consume(1, false).is_ok());
-    assert!(rl.check_and_consume(1, false).is_ok());
-    assert!(rl.check_and_consume(1, false).is_err());
+    let q1 = rl.check_and_consume_with_quota(1, false).unwrap();
+    assert_eq!((q1.limit, q1.remaining, q1.window_secs), (2, 1, 60));
+    let q2 = rl.check_and_consume_with_quota(1, false).unwrap();
+    assert_eq!((q2.limit, q2.remaining, q2.window_secs), (2, 0, 60));
+    let (retry_ms, q_over) = rl.check_and_consume_with_quota(1, false).unwrap_err();
+    assert!(retry_ms >= 100);
+    assert_eq!((q_over.limit, q_over.remaining, q_over.window_secs), (2, 0, 60));
+    assert!(q_over.reset_secs >= 1);
     for _ in 0..5 {
         assert!(rl.check_and_consume(2, true).is_ok());
     }
     assert!(rl.check_and_consume(2, true).is_err());
+
+    let mut keyed = bba_safety::KeyedRateLimiter::new(Duration::from_secs(60), 16);
+    let k1 = keyed.check_and_consume_with_quota("ip:1", 2).unwrap();
+    assert_eq!((k1.limit, k1.remaining, k1.window_secs), (2, 1, 60));
+    let k2 = keyed.check_and_consume_with_quota("ip:1", 2).unwrap();
+    assert_eq!((k2.limit, k2.remaining, k2.window_secs), (2, 0, 60));
+    let (k_retry, k_over) = keyed.check_and_consume_with_quota("ip:1", 2).unwrap_err();
+    assert!(k_retry >= 100);
+    assert_eq!((k_over.limit, k_over.remaining, k_over.window_secs), (2, 0, 60));
 }

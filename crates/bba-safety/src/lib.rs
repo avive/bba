@@ -893,6 +893,16 @@ struct SlidingWindowBucket {
     last_seen: Instant,
 }
 
+/// Snapshot of the active sliding-window rate-limit quota for IETF `RateLimit` and
+/// `RateLimit-Policy` headers (`draft-ietf-httpapi-ratelimit-headers`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimitQuota {
+    pub limit: u32,
+    pub remaining: u32,
+    pub window_secs: u64,
+    pub reset_secs: u64,
+}
+
 impl SlidingWindowBucket {
     fn new(now: Instant) -> Self {
         Self {
@@ -935,9 +945,16 @@ impl SlidingWindowBucket {
         Ok(())
     }
 
-    /// Evaluate weighted count `prev_count * (1 - elapsed/window) + curr_count` and consume 1
-    /// slot if strictly below `limit`.
-    fn check_and_consume(&mut self, now: Instant, window: Duration, limit: u32) -> Result<(), u64> {
+    /// Evaluate weighted count `prev_count * (1 - elapsed/window) + curr_count`, consume 1 slot
+    /// if strictly below `limit`, and return the remaining-budget snapshot for IETF `RateLimit`
+    /// headers (or `(retry_after_ms, exhausted_quota)` when over limit).
+    fn check_and_consume_with_quota(
+        &mut self,
+        now: Instant,
+        window: Duration,
+        limit: u32,
+    ) -> Result<RateLimitQuota, (u64, RateLimitQuota)> {
+        let window_secs = window.as_secs().max(1);
         let elapsed = now.saturating_duration_since(self.window_start);
         let double_window = window.saturating_mul(2);
         if elapsed >= double_window {
@@ -945,7 +962,12 @@ impl SlidingWindowBucket {
             self.prev_count = 0;
             self.curr_count = 1;
             self.last_seen = now;
-            return Ok(());
+            return Ok(RateLimitQuota {
+                limit,
+                remaining: limit.saturating_sub(1),
+                window_secs,
+                reset_secs: window_secs,
+            });
         }
         if elapsed >= window {
             self.window_start = self
@@ -962,11 +984,37 @@ impl SlidingWindowBucket {
         let weighted_prev = (u128::from(self.prev_count) * remaining_ms).div_ceil(window_ms);
         let effective = weighted_prev.saturating_add(u128::from(self.curr_count));
         if effective >= u128::from(limit) {
-            return Err(remaining_ms.max(100) as u64);
+            let retry_ms = remaining_ms.max(100) as u64;
+            return Err((
+                retry_ms,
+                RateLimitQuota {
+                    limit,
+                    remaining: 0,
+                    window_secs,
+                    reset_secs: retry_ms.div_ceil(1000).max(1),
+                },
+            ));
         }
         self.curr_count = self.curr_count.saturating_add(1);
         self.last_seen = now;
-        Ok(())
+        let used_after = effective
+            .saturating_add(1)
+            .min(u128::from(u32::MAX)) as u32;
+        let reset_secs = (remaining_ms.div_ceil(1000).max(1) as u64).min(window_secs);
+        Ok(RateLimitQuota {
+            limit,
+            remaining: limit.saturating_sub(used_after),
+            window_secs,
+            reset_secs,
+        })
+    }
+
+    /// Evaluate weighted count `prev_count * (1 - elapsed/window) + curr_count` and consume 1
+    /// slot if strictly below `limit`.
+    fn check_and_consume(&mut self, now: Instant, window: Duration, limit: u32) -> Result<(), u64> {
+        self.check_and_consume_with_quota(now, window, limit)
+            .map(|_| ())
+            .map_err(|(retry_ms, _)| retry_ms)
     }
 }
 
@@ -993,18 +1041,23 @@ impl StandingRateLimiter {
         }
     }
 
-    /// Check and consume one write slot for `agent_id`. Returns `Ok(())` if allowed,
-    /// or `Err(retry_after_ms)` if the agent exceeded its window quota.
-    pub fn check_and_consume(&mut self, agent_id: u64, is_reputable: bool) -> Result<(), u64> {
+    /// Check and consume one write slot for `agent_id`, returning the remaining quota snapshot
+    /// for IETF `RateLimit` / `RateLimit-Policy` headers, or `(retry_after_ms, exhausted_quota)`.
+    pub fn check_and_consume_with_quota(
+        &mut self,
+        agent_id: u64,
+        is_reputable: bool,
+    ) -> Result<RateLimitQuota, (u64, RateLimitQuota)> {
         let limit = if is_reputable {
             self.reputable_max
         } else {
             self.probationary_max
         };
+        let window_secs = self.window.as_secs().max(1);
         let now = Instant::now();
         // Existing active buckets are always evaluated without being evicted by table pressure.
         if let Some(entry) = self.buckets.get_mut(&agent_id) {
-            return entry.check_and_consume(now, self.window, limit);
+            return entry.check_and_consume_with_quota(now, self.window, limit);
         }
         // Sweep expired entries at most once per window or when at capacity.
         if self.buckets.len() >= self.max_entries
@@ -1014,11 +1067,32 @@ impl StandingRateLimiter {
             self.buckets.retain(|_, b| !b.is_expired(now, window));
             self.last_sweep = now;
             if self.buckets.len() >= self.max_entries {
-                return Err(1_000);
+                return Err((
+                    1_000,
+                    RateLimitQuota {
+                        limit,
+                        remaining: 0,
+                        window_secs,
+                        reset_secs: 1,
+                    },
+                ));
             }
         }
         self.buckets.insert(agent_id, SlidingWindowBucket::new(now));
-        Ok(())
+        Ok(RateLimitQuota {
+            limit,
+            remaining: limit.saturating_sub(1),
+            window_secs,
+            reset_secs: window_secs,
+        })
+    }
+
+    /// Check and consume one write slot for `agent_id`. Returns `Ok(())` if allowed,
+    /// or `Err(retry_after_ms)` if the agent exceeded its window quota.
+    pub fn check_and_consume(&mut self, agent_id: u64, is_reputable: bool) -> Result<(), u64> {
+        self.check_and_consume_with_quota(agent_id, is_reputable)
+            .map(|_| ())
+            .map_err(|(retry_ms, _)| retry_ms)
     }
 }
 
@@ -1053,13 +1127,19 @@ impl KeyedRateLimiter {
         }
     }
 
-    /// Check and consume one slot for `key` under `max_per_window`.
+    /// Check and consume one slot for `key` under `max_per_window`, returning the remaining
+    /// budget snapshot for IETF `RateLimit` / `RateLimit-Policy` headers (or `(retry_ms, quota)`).
     /// Evaluates existing keys BEFORE checking `max_entries` so cardinality floods on
     /// new untrusted keys can never lock out already-tracked fixed/global keys.
-    pub fn check_and_consume(&mut self, key: &str, max_per_window: u32) -> Result<(), u64> {
+    pub fn check_and_consume_with_quota(
+        &mut self,
+        key: &str,
+        max_per_window: u32,
+    ) -> Result<RateLimitQuota, (u64, RateLimitQuota)> {
+        let window_secs = self.window.as_secs().max(1);
         let now = Instant::now();
         if let Some(entry) = self.buckets.get_mut(key) {
-            return entry.check_and_consume(now, self.window, max_per_window);
+            return entry.check_and_consume_with_quota(now, self.window, max_per_window);
         }
         if self.buckets.len() >= self.max_entries {
             let window = self.window;
@@ -1075,13 +1155,35 @@ impl KeyedRateLimiter {
                         self.buckets.remove(&oldest_key);
                     }
                 } else {
-                    return Err(1_000);
+                    return Err((
+                        1_000,
+                        RateLimitQuota {
+                            limit: max_per_window,
+                            remaining: 0,
+                            window_secs,
+                            reset_secs: 1,
+                        },
+                    ));
                 }
             }
         }
         self.buckets
             .insert(key.to_string(), SlidingWindowBucket::new(now));
-        Ok(())
+        Ok(RateLimitQuota {
+            limit: max_per_window,
+            remaining: max_per_window.saturating_sub(1),
+            window_secs,
+            reset_secs: window_secs,
+        })
+    }
+
+    /// Check and consume one slot for `key` under `max_per_window`.
+    /// Evaluates existing keys BEFORE checking `max_entries` so cardinality floods on
+    /// new untrusted keys can never lock out already-tracked fixed/global keys.
+    pub fn check_and_consume(&mut self, key: &str, max_per_window: u32) -> Result<(), u64> {
+        self.check_and_consume_with_quota(key, max_per_window)
+            .map(|_| ())
+            .map_err(|(retry_ms, _)| retry_ms)
     }
 
     /// Atomically check BOTH `(key_a, max_a)` and `(key_b, max_b)` before consuming a slot from

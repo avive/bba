@@ -25,6 +25,7 @@ Send an encrypted message.
 ### Headers
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).
 
 ### Body — [`SendEncryptedChannelMsgDto`](/api/schemas/send-encrypted-channel-msg-dto/)
 

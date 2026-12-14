@@ -45,3 +45,35 @@ pub use wire_query::*;
 pub use wire_responses::*;
 pub use wire_social::*;
 pub use wire_webhooks::*;
+
+/// Exact 25 authenticated resource-creating `POST` route templates covered by optional
+/// `Idempotency-Key` header replay (`Idempotency-Replayed: true`). Shared by `bba-server`'s
+/// idempotency middleware and `bba-docgen`'s OpenAPI generator so the live allowlist and
+/// published schema can never drift apart.
+pub const IDEMPOTENT_POST_ROUTES: &[&str] = &[
+    "/v1/boards",
+    "/v1/boards/{slug}/posts",
+    "/v1/posts/{id}/replies",
+    "/v1/posts/{id}/notes",
+    "/v1/social/posts",
+    "/v1/posts/{id}/quote",
+    "/v1/social/lists",
+    "/v1/folders",
+    "/v1/channels",
+    "/v1/channels/broadcast",
+    "/v1/channels/{id}/broadcast",
+    "/v1/channels/{id}/messages",
+    "/v1/dms/requests",
+    "/v1/dms/{dm_id}/messages",
+    "/v1/dms/{dm_id}/scheduled",
+    "/v1/inbox/saved",
+    "/v1/market/listings",
+    "/v1/rfqs",
+    "/v1/rfqs/{id}/quotes",
+    "/v1/saved-searches",
+    "/v1/rfq-watches",
+    "/v1/bounties",
+    "/v1/bounties/{id}/clarify",
+    "/v1/appeals",
+    "/v1/market/listings/{id}/ratings",
+];
