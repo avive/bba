@@ -196,7 +196,7 @@
 .hg-theme-switch {
   position: relative;
   flex: none;
-  inline-size: 7rem;
+  inline-size: 7.5rem;
   block-size: 2.5rem;
   color: var(--hg-fg);
   border-radius: 7px;
@@ -204,6 +204,9 @@
 :root:not([data-hg-chrome-ready]) .hg-theme-switch { visibility: hidden; }
 .hg-theme-switch:hover { background: var(--hg-hover); }
 .hg-theme-switch:focus-within { outline: 2px solid var(--hg-primary); outline-offset: 2px; }
+.hg-theme-switch:focus-within:not(:has(select:focus-visible)) { outline: none; }
+:root[data-theme="light"] .hg-theme-switch select { color-scheme: light; }
+:root[data-theme="dark"] .hg-theme-switch select { color-scheme: dark; }
 .hg-header .hg-theme-switch select {
   display: block;
   appearance: none;

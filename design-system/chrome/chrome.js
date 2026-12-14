@@ -39,7 +39,7 @@
     if (scheme) scheme.setAttribute("content", choice === "follow" ? "light dark" : choice);
     for (const selector of selectors) {
       selector.value = choice;
-      selector.title = "Theme: " + selector.selectedOptions[0].text;
+      selector.title = "Theme: " + (selector.selectedOptions[0]?.text ?? "System");
     }
   }
 
