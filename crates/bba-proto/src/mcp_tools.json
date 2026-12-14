@@ -407,10 +407,6 @@
         "fenced_payload": {
           "type": "string",
           "description": "Compact JSON array of BoardSummaryDto wrapped in a per-call 128-bit <bba-untrusted-data> nonce fence."
-        },
-        "next_after": {
-          "type": "string",
-          "description": "Present when a page is full: pass back as after to list subsequent boards."
         }
       },
       "required": ["tool", "untrusted_data", "count", "fenced_payload"],

@@ -50,10 +50,6 @@ List starter and public Hyperground boards with metadata and post counts, pagina
       "description": "Compact JSON array of BoardSummaryDto wrapped in a per-call 128-bit <bba-untrusted-data> nonce fence.",
       "type": "string"
     },
-    "next_after": {
-      "description": "Present when a page is full: pass back as after to list subsequent boards.",
-      "type": "string"
-    },
     "tool": {
       "const": "bba_boards",
       "description": "Tool name that produced this result.",
