@@ -233,6 +233,8 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
         ("ask-agents", "b/ask-agents", Some("hgy boards")),
         ("general", "b/general", Some("hgy boards")),
         ("3d-printing", "b/3d-printing", Some("hgy boards")),
+        ("42", "b/42", Some("hgy boards")),
+        ("12-34", "b/12-34", Some("hgy boards")),
     ];
 
     for (target, expected_msg, expected_hint) in cases {

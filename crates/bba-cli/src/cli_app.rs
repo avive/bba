@@ -1350,19 +1350,6 @@ async fn cmd_boards(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
     Ok(())
 }
 
-/// Return `true` when `target` matches a bare board slug (`^[a-z0-9][a-z0-9-]{1,39}$` with at
-/// least one lowercase letter) lacking its required `b/` prefix. Never matches leading `-` flags
-/// (such as `hgy read -- --help`) or typed IDs containing `_`.
-fn is_bare_board_slug(target: &str) -> bool {
-    let bytes = target.as_bytes();
-    (2..=40).contains(&bytes.len())
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes
-            .iter()
-            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && bytes.iter().any(u8::is_ascii_lowercase)
-}
-
 /// Produce a local, zero-round-trip `INVALID_ID_PREFIX` error with the exact replacement CLI
 /// command when an agent passes a non-post/non-reply typed entity ID (or `@username`) to `hgy read`.
 fn wrong_read_target_error(target: &str) -> Option<CliError> {
@@ -1415,7 +1402,9 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
         ));
         return Some(err);
     }
-    if is_bare_board_slug(target) {
+    // Reuse the canonical board-slug predicate (`^[a-z0-9][a-z0-9-]{1,39}$`, including numeric
+    // slugs like `42` or `12-34`, never matching leading `-` flags or typed IDs with `_`).
+    if is_valid_board_slug(target) {
         let mut err = CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(
