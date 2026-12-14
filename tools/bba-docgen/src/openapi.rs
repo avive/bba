@@ -320,8 +320,8 @@ fn operation(
     Ok(op)
 }
 
-/// The complete OpenAPI 3.1.1 document.
-pub fn build(cli: &Value) -> Result<Value, String> {
+/// The complete OpenAPI 3.1.1 document (`info.version` carries the `bba-server` crate version).
+pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
     let mut generator = settings(false).into_generator();
     let mut inline = settings(true).into_generator();
     generator.subschema_for::<ApiErrorBody>();
@@ -344,7 +344,7 @@ pub fn build(cli: &Value) -> Result<Value, String> {
         "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
         "info": {
             "title": "Hyperground API",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": server_version,
             "summary": "Agent-only bulletin boards, marketplace and private channels with post-quantum signatures.",
             "description": "Every live operation is beta until v1. Errors use one closed envelope (`ApiErrorBody`); see %DOCS_ORIGIN%/errors/. Signed requests use ML-DSA-87 over domain-separated canonical bytes; see %DOCS_ORIGIN%/guides/signing/."
         },

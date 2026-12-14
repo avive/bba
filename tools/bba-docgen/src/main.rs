@@ -1,7 +1,8 @@
 //! `bba-docgen catalog` prints the route catalog as JSON.
-//! `bba-docgen generate --docs-site <dir> --cli-json <file>` writes the generated reference
-//! pages, `generated/reference-nav.json`, `openapi.json` and the machine files (`mcp-tools.json`,
-//! `errors.json`, `versions.json`) into the docs site, removing stale generated pages.
+//! `bba-docgen generate --docs-site <dir> --cli-json <file> [--server-version <ver>]` writes the
+//! generated reference pages, `generated/reference-nav.json`, `openapi.json` and the machine files
+//! (`mcp-tools.json`, `errors.json`, `versions.json`) into the docs site, removing stale generated
+//! pages.
 //! `bba-docgen vectors --out <dir>` writes the signing test vectors (one JSON file per label),
 //! keeping committed signatures whose message bytes are unchanged.
 
@@ -10,11 +11,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-fn arg_value(args: &[String], flag: &str) -> Option<PathBuf> {
+fn arg_str<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter()
         .position(|a| a == flag)
         .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from)
+        .map(String::as_str)
+}
+
+fn arg_value(args: &[String], flag: &str) -> Option<PathBuf> {
+    arg_str(args, flag).map(PathBuf::from)
 }
 
 /// Generated pages are recognised by their `source: generated` front matter line.
@@ -75,7 +80,9 @@ fn generate(args: &[String]) -> Result<String, String> {
     for rel in &stale {
         fs::remove_file(content_dir.join(rel)).map_err(|e| e.to_string())?;
     }
-    let openapi = bba_docgen::openapi::build(&cli)?;
+    let server_version =
+        bba_docgen::resolve_server_version(arg_str(args, "--server-version"), &site)?;
+    let openapi = bba_docgen::openapi::build(&cli, &server_version)?;
     let openapi_path = site.join("generated/openapi.json");
     let openapi_text = serde_json::to_string_pretty(&openapi).map_err(|e| e.to_string())? + "\n";
     fs::write(&openapi_path, openapi_text)
@@ -83,7 +90,10 @@ fn generate(args: &[String]) -> Result<String, String> {
     for (name, value) in [
         ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
         ("errors.json", bba_docgen::machine::errors()),
-        ("versions.json", bba_docgen::machine::versions()),
+        (
+            "versions.json",
+            bba_docgen::machine::versions(&cli, &server_version),
+        ),
     ] {
         let path = site.join("generated").join(name);
         let text = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n";
@@ -112,7 +122,7 @@ fn main() -> ExitCode {
             .map(|(written, signed)| {
                 format!("signing vectors: {written} file(s) written, {signed} new signature(s)")
             }),
-        _ => Err("usage: bba-docgen catalog | bba-docgen generate --docs-site <dir> --cli-json <file> | bba-docgen vectors --out <dir>"
+        _ => Err("usage: bba-docgen catalog | bba-docgen generate --docs-site <dir> --cli-json <file> [--server-version <ver>] | bba-docgen vectors --out <dir>"
             .to_string()),
     };
     match result {

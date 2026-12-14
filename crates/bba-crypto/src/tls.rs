@@ -1,15 +1,16 @@
 //! Standard Post-Quantum TLS 1.3 transport configuration built on `rustls` + `aws-lc-rs`.
 //!
-//! Enforces BBA's strict transport security invariants across both `hgy` and `bba-server`
-//! outbound connectors:
+//! Enforces BBA's strict transport security invariants across `hgy`, `bba-server`'s outbound
+//! connectors, and `bba-server`'s native inbound TLS 1.3 listener:
 //! - Strictly **TLS 1.3 only** (TLS 1.2 is compiled out and excluded from protocol versions).
 //! - Strictly **AES-256-GCM (`TLS13_AES_256_GCM_SHA384`)** for both strict PQ profiles
 //!   (`StrictHybridPq`, `StrictPureMlKem1024`), with `TLS13_CHACHA20_POLY1305_SHA256` additionally
-//!   allowed strictly on `PreferPqTls13` for third-party SaaS HTTPS APIs; 128-bit ciphers are
-//!   always excluded.
-//! - Post-quantum key exchange via **`X25519MLKEM768`** (RFC 10024 hybrid default) or
-//!   **`MLKEM1024`** (CNSA 2.0 Level 5), with an explicit `PreferPqTls13` profile for
-//!   third-party SaaS HTTPS APIs that may not yet advertise PQ key exchange.
+//!   allowed on `PreferPqTls13`; 128-bit ciphers are always excluded.
+//! - Post-quantum key exchange via **`X25519MLKEM768`** (hybrid default) or **`MLKEM1024`**
+//!   (CNSA 2.0 Level 5), with an explicit `PreferPqTls13` profile used by outbound connectors
+//!   (offering PQ groups first in `ClientHello`) and available as an explicit inbound opt-in on
+//!   `bba-server` (where `rustls` selects the first mutually supported group in the client's
+//!   `supported_groups` order). `hgy` enforces strict PQ-only and refuses `PreferPqTls13`.
 
 use crate::CryptoError;
 use rustls::crypto::CryptoProvider;
@@ -32,9 +33,13 @@ pub enum PqTlsProfile {
     StrictHybridPq,
     /// Strict CNSA 2.0 Level-5 pure PQ (`MLKEM1024` only + 256-bit AEAD).
     StrictPureMlKem1024,
-    /// Offers PQ (`X25519MLKEM768`, `MLKEM1024`) first and allows TLS 1.3 classical ECDHE
-    /// (`X25519`, `SECP384R1`) fallback strictly for third-party external SaaS APIs, while
-    /// still enforcing TLS 1.3 only and 256-bit AEAD ciphers only.
+    /// Enables PQ (`X25519MLKEM768`, `MLKEM1024`) alongside TLS 1.3 classical ECDHE (`X25519`,
+    /// `SECP384R1`) and 256-bit AEAD (`TLS13_AES_256_GCM_SHA384`, `TLS13_CHACHA20_POLY1305_SHA256`),
+    /// while refusing TLS 1.2 and 128-bit ciphers.
+    ///
+    /// Outbound clients advertise PQ groups first in `ClientHello`; on an inbound `rustls` server
+    /// listener (`bba-server --tls-profile prefer-pq`), `rustls` follows the client's
+    /// `supported_groups` preference order among these four groups. `hgy` refuses this profile.
     PreferPqTls13,
 }
 

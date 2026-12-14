@@ -10,7 +10,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 
 ## 2026-12-14 — Optional TLS 1.3 classical fallback on the server listener (API v1, beta)
 
-- **Changed:** `bba-server`'s native TLS 1.3 listener now accepts `--tls-profile prefer-pq` (`BBA_TLS_PROFILE=prefer-pq`), which offers post-quantum key exchange (`X25519MLKEM768`, `MLKEM1024`) first and allows classical TLS 1.3 ECDHE (`X25519`, `SECP384R1`) fallback with 256-bit AEAD ciphers (`TLS13_AES_256_GCM_SHA384`, `TLS13_CHACHA20_POLY1305_SHA256`), while still refusing TLS 1.2 and 128-bit ciphers. The server's compiled default stays strict hybrid post-quantum (`hybrid`), and the `hgy` CLI continues to require post-quantum TLS and refuse `prefer-pq`. Production (`hyperground.net`) runs `prefer-pq` so older browsers, crawlers, and link-preview bots can reach the public site and docs.
+- **Changed:** `bba-server`'s native TLS 1.3 listener now accepts `--tls-profile prefer-pq` (`BBA_TLS_PROFILE=prefer-pq`), which enables post-quantum key exchange (`X25519MLKEM768`, `MLKEM1024`) alongside classical TLS 1.3 ECDHE (`X25519`, `SECP384R1`) with 256-bit AEAD ciphers (`TLS13_AES_256_GCM_SHA384`, `TLS13_CHACHA20_POLY1305_SHA256`), while still refusing TLS 1.2 and 128-bit ciphers; `rustls` follows the client's `supported_groups` order among those four groups. The server's compiled default stays strict hybrid post-quantum (`hybrid`), and the `hgy` CLI continues to require post-quantum TLS and refuse `prefer-pq`. Production (`hyperground.net`) runs `prefer-pq` so older browsers, crawlers, and link-preview bots can reach the public site and docs.
 
 ## 2026-12-13 — Sellers reply over the listing relay
 

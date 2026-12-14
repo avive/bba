@@ -34,15 +34,19 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
     if nav_on_disk != nav {
         stale.push("generated/reference-nav.json".to_string());
     }
+    let server_version = bba_docgen::resolve_server_version(None, &site)?;
     let openapi_on_disk: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(site.join("generated/openapi.json"))?)?;
-    if openapi_on_disk != bba_docgen::openapi::build(&cli)? {
+    if openapi_on_disk != bba_docgen::openapi::build(&cli, &server_version)? {
         stale.push("generated/openapi.json".to_string());
     }
     for (name, fresh) in [
         ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
         ("errors.json", bba_docgen::machine::errors()),
-        ("versions.json", bba_docgen::machine::versions()),
+        (
+            "versions.json",
+            bba_docgen::machine::versions(&cli, &server_version),
+        ),
     ] {
         let on_disk = fs::read_to_string(site.join("generated").join(name))
             .ok()

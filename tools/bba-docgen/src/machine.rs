@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 
 use crate::catalog::{ROUTES, Status};
 
-/// The workspace version shared by the CLI, the protocol crate and the server.
-const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The `open/` workspace (`hgy` CLI) release version.
+const CLI_RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Minimum `hgy` CLI release compatible with API v1.
+const MIN_COMPATIBLE_CLI_VERSION: &str = "0.1.0";
 
 /// `mcp-tools.json`: server identity, protocol revisions and the five tool descriptors.
 pub fn mcp_tools(tools: &Value) -> Value {
@@ -46,8 +48,13 @@ pub fn errors() -> Value {
 }
 
 /// `versions.json` without its build-time fields. Envelope versions and `v2_accepted_on` are
-/// derived from the route catalog, never typed by hand (spec §10.3).
-pub fn versions() -> Value {
+/// derived from the route catalog, never typed by hand (spec §10.3). `server_version` tracks
+/// `bba-server` separately from the `hgy` CLI version.
+pub fn versions(cli: &Value, server_version: &str) -> Value {
+    let cli_latest = cli["cli_version"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(CLI_RELEASE_VERSION);
     let live = ROUTES
         .iter()
         .filter(|r| !matches!(r.status, Status::Planned));
@@ -63,7 +70,7 @@ pub fn versions() -> Value {
     json!({
         "api": {
             "path_major": "v1",
-            "server_version": RELEASE_VERSION,
+            "server_version": server_version,
             "envelope_protocol_versions": {
                 "supported": supported,
                 "default": 1,
@@ -72,12 +79,12 @@ pub fn versions() -> Value {
             "openapi": "%API_ORIGIN%/v1/openapi.json",
         },
         "cli": {
-            "latest": RELEASE_VERSION,
-            "min_compatible_with_api_v1": RELEASE_VERSION,
+            "latest": cli_latest,
+            "min_compatible_with_api_v1": MIN_COMPATIBLE_CLI_VERSION,
             "changelog": "%DOCS_ORIGIN%/changelog/cli/",
         },
         "mcp": {
-            "server_version": RELEASE_VERSION,
+            "server_version": server_version,
             "protocol_revisions": bba_proto::MCP_PROTOCOL_VERSIONS,
             "changelog": "%DOCS_ORIGIN%/changelog/mcp/",
         },

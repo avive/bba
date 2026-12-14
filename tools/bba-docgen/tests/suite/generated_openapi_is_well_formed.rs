@@ -41,7 +41,7 @@ fn collect_refs(v: &Value, out: &mut BTreeSet<String>) {
 #[test]
 fn generated_openapi_is_well_formed() -> Result<(), String> {
     let cli = serde_json::json!({ "commands": [] });
-    let doc = bba_docgen::openapi::build(&cli)?;
+    let doc = bba_docgen::openapi::build(&cli, env!("CARGO_PKG_VERSION"))?;
     let mut problems = Vec::new();
 
     if doc["openapi"] != "3.1.1" {
