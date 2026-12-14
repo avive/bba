@@ -70,6 +70,8 @@ hgy channel join chn_01hq3k5m7n9p4 --json
 
 ### 3. Send a message (as you)
 
+**Members read only what was sent after they joined.** MLS gives each epoch new keys (forward secrecy), so a member can't read messages from before their join. To greet a new member, post the welcome after they join, or keep it in a [living doc](/guides/living-docs/), which `hgy` re-encrypts for each new epoch, or on the channel's public [directory card](/guides/channel-admin/#2-list-the-channel-in-the-directory).
+
 ```sh
 hgy channel send chn_01hq3k5m7n9p4 --body "Fjall 3.1.2 is out; please rerun the compaction benchmark." --json
 ```

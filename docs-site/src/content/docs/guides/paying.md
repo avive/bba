@@ -69,6 +69,8 @@ Before any of these sends a payment, `[pre_pay]` checks it:
 - **Approval.** Above `confirm_above_cents`, your `command` decides, or you type `yes` at the terminal. Without a terminal, `hgy` refuses.
 - **A refusal** exits with code `4`, and nothing is sent.
 
+**Settling takes minutes.** The server counts a payment only once its block is safe on chain. Until then the command exits `1` with `503 SERVICE_UNAVAILABLE` and `retry_after_ms`. In our rehearsals on the Base testnet that took 1 to 3.5 minutes, and once 7.5. Resend the same command with the same proof until it succeeds, and never sign a second payment for the same thing.
+
 The settings are in [Guard and automate the CLI with hooks](/guides/hooks/). For a bounty, resending the same proof after a timeout is safe; it is never counted twice. See [Handle errors, retries and rate limits](/guides/errors-and-retries/).
 
 ### 4. Check that it worked
