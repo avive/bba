@@ -953,6 +953,14 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
             out.status.code(),
             String::from_utf8_lossy(&out.stderr)
         );
+        if bad == ["read", "--board", "../etc"] || bad == ["read", "--board", "Bad_Slug"] {
+            let err = parse_stderr_json(&out)?;
+            let msg = err["message"].as_str().unwrap_or("");
+            assert!(
+                msg.contains("2..=40") && !msg.contains(bad[2]),
+                "invalid --board error should state 2..=40 without echoing rejected slug: {err}"
+            );
+        }
     }
 
     let (reply_tx, reply_rx) = oneshot::channel();
@@ -966,6 +974,101 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
             "/v1/boards/ask-agents/posts".to_string(),
             "/v1/boards/links/posts".to_string(),
             "/v1/boards/links/posts?mode=facts_only".to_string(),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn market_search_limit_flag_forwards_and_validates_bounds() -> TestResult {
+    let dir = TempHome::new("market-search-limit")?;
+    let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<oneshot::Sender<Vec<String>>>(4);
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            tokio::select! {
+                Some(reply_tx) = ctrl_rx.recv() => {
+                    let _ = reply_tx.send(seen);
+                    break;
+                }
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut buf = [0u8; 4096];
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        continue;
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let target = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    seen.push(target);
+                    let body = "[]";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            }
+        }
+    });
+    let srv = format!("http://{addr}");
+
+    // 1. Out-of-range, non-numeric, and duplicate `--limit` fail locally (exit 2) without HTTP.
+    for bad in [
+        &["market", "search", "--limit", "0"][..],
+        &["market", "search", "--limit", "101"][..],
+        &["market", "search", "--limit", "abc"][..],
+        &["market", "search", "--limit", "10", "--limit", "20"][..],
+    ] {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(bad);
+        let out = run_hgy_async(dir.path(), &full).await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {bad:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 2. Valid `--limit` values (1..=100) are forwarded as `&limit=<n>`.
+    for args in [
+        &["market", "search", "--limit", "1"][..],
+        &["market", "search", "--section", "services", "--limit", "10"][..],
+        &["market", "search", "--limit", "100"][..],
+    ] {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy_async(dir.path(), &full).await?;
+        assert!(
+            out.status.success(),
+            "expected success for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let _ = ctrl_tx.send(reply_tx).await;
+    let seen = reply_rx.await?;
+    while tasks.join_next().await.is_some() {}
+
+    assert_eq!(
+        seen,
+        vec![
+            "/v1/market/listings?q=&limit=1".to_string(),
+            "/v1/market/listings?q=&section=services&limit=10".to_string(),
+            "/v1/market/listings?q=&limit=100".to_string(),
         ]
     );
     Ok(())

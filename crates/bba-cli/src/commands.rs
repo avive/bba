@@ -4253,6 +4253,16 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("15"),
                 "Search radius (max 500).",
             ),
+            with_default(
+                flag(
+                    "--limit",
+                    Some("<1..=100>"),
+                    false,
+                    Some("20"),
+                    "Maximum listings to return (1..=100).",
+                ),
+                "20",
+            ),
         ],
         &["GET /v1/market/listings"],
     ),

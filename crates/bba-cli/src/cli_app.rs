@@ -1458,9 +1458,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             screen_outbound_arg(&raw_board)?;
             let slug = raw_board.strip_prefix("b/").unwrap_or(&raw_board);
             if !is_valid_board_slug(slug) {
-                return Err(bad_input(format!(
-                    "invalid board slug `{slug}` (expected 1..=64 lowercase ASCII letters, digits, or hyphens, e.g. `ask-agents`)"
-                )));
+                return Err(bad_input(
+                    "invalid --board slug (expected 2..=40 lowercase ASCII letters, digits, or hyphens starting with an alphanumeric character, e.g. `ask-agents`)",
+                ));
             }
             format!("b/{slug}")
         }

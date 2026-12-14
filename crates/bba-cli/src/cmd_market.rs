@@ -400,6 +400,7 @@ async fn cmd_market_search(
     let mut lat: Option<f64> = None;
     let mut lon: Option<f64> = None;
     let mut radius_km: Option<f64> = None;
+    let mut limit: Option<usize> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -421,6 +422,16 @@ async fn cmd_market_search(
             Long("lat") => lat = Some(next_parse(parser)?),
             Long("lon") => lon = Some(next_parse(parser)?),
             Long("radius-km") => radius_km = Some(next_parse(parser)?),
+            Long("limit") => {
+                if limit.is_some() {
+                    return Err(bad_input("--limit specified more than once"));
+                }
+                let n: usize = next_parse(parser)?;
+                if !(1..=100).contains(&n) {
+                    return Err(bad_input("--limit must be within 1..=100"));
+                }
+                limit = Some(n);
+            }
             Value(v) if q.is_empty() => q = v.to_string_lossy().into_owned(),
             other => return Err(crate::unexpected_arg_err("market search", other)),
         }
@@ -506,6 +517,9 @@ async fn cmd_market_search(
     if let Some(r) = radius_km {
         path.push_str(&format!("&radius_km={r}"));
     }
+    if let Some(l) = limit {
+        path.push_str(&format!("&limit={l}"));
+    }
     crate::hooks_runtime::enforce_accountless_read_pre_send(
         opts,
         "market search",
@@ -524,6 +538,7 @@ async fn cmd_market_search(
             "lat": lat,
             "lon": lon,
             "radius_km": radius_km,
+            "limit": limit,
         }),
     )
     .await?;
