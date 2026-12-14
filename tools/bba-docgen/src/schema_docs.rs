@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::catalog::LIVE;
 use bba_proto::ApiErrorBody;
 use schemars::generate::{Contract, SchemaSettings};
 use serde_json::{Map, Value, json};
@@ -339,9 +340,10 @@ impl SchemaDocs {
             d + "."
         };
         let mut body = format!(
-            "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: beta\nsince: \"api v1\"\nsource: generated\n---\n\n",
+            "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\n",
             serde_json::to_string(name).unwrap_or_default(),
             serde_json::to_string(&page_desc).unwrap_or_default(),
+            LIVE.as_str(),
         );
         body.push_str(&format!(
             "`{name}` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.{}\n\n",
@@ -351,7 +353,7 @@ impl SchemaDocs {
                 format!(" {description}")
             }
         ));
-        body.push_str("**Status:** beta · **Since:** api v1\n\n");
+        body.push_str(&format!("**Status:** {} · **Since:** api v1\n\n", LIVE.as_str()));
         let values = value_lines(&schema);
         if !values.is_empty() {
             body.push_str("## Values\n\nSent as a JSON string, one of:\n\n");
@@ -421,8 +423,9 @@ impl SchemaDocs {
         let names = self.names();
         let mut pages = Vec::new();
         let mut nav = vec![json!({"label": "All schemas", "path": "/api/schemas/"})];
-        let mut index = String::from(
-            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it.\"\nkind: index\nstatus: beta\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the Hyperground REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Schema | Description |\n|---|---|\n",
+        let mut index = format!(
+            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it.\"\nkind: index\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the Hyperground REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Schema | Description |\n|---|---|\n",
+            LIVE.as_str()
         );
         for name in &names {
             let page = self.render_page(name);

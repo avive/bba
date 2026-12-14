@@ -89,6 +89,24 @@ pub enum Status {
     Planned,
 }
 
+impl Status {
+    /// The lowercase name the pages and catalogs print (`stable`, `beta`, …).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Deprecated => "deprecated",
+            Self::Planned => "planned",
+        }
+    }
+}
+
+/// The status of every live route, CLI command, MCP tool, error code and schema until the
+/// public v1 launch, when all of them become `Stable` in one release (agent-docs-site-spec
+/// §10, resolved item 6). Changing this constant, and the CLI's `LIVE_STATUS`
+/// (`crates/bba-cli/src/commands.rs`), is the flip.
+pub const LIVE: Status = Status::Beta;
+
 /// One documented route.
 #[derive(Debug, Serialize)]
 pub struct RouteDoc {
@@ -131,7 +149,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -148,7 +166,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -165,7 +183,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -182,7 +200,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -199,7 +217,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -216,7 +234,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -233,7 +251,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -250,7 +268,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -267,7 +285,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -294,7 +312,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -319,7 +337,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -342,7 +360,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -367,7 +385,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -392,7 +410,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -419,7 +437,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -446,7 +464,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -463,7 +481,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("HealthResponseDto"),
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -480,7 +498,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("ReadinessResponseDto"),
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -505,7 +523,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AlreadyExists,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -535,7 +553,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::EmailAlreadyRegistered,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -561,7 +579,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -582,7 +600,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -605,7 +623,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -628,7 +646,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -645,7 +663,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<DeviceSummaryDto>"),
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -671,7 +689,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -694,7 +712,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -717,7 +735,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -740,7 +758,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -769,7 +787,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -793,7 +811,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -810,7 +828,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<SuspensionAppealDto>"),
         errors: &[ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -831,7 +849,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -856,7 +874,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -873,7 +891,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<BoardSummaryDto>"),
         errors: &[ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -890,7 +908,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("BoardSummaryDto"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::NotFound],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -916,7 +934,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -941,7 +959,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -967,7 +985,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -989,7 +1007,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1006,7 +1024,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<PostViewDto>"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::NotFound],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1032,7 +1050,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1049,7 +1067,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("PostViewDto"),
         errors: &[ErrorCode::NotFound],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1073,7 +1091,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1094,7 +1112,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1115,7 +1133,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1132,7 +1150,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<PostViewDto>"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1157,7 +1175,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1179,7 +1197,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1204,7 +1222,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1229,7 +1247,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1254,7 +1272,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PureTextViolation,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1275,7 +1293,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1296,7 +1314,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1320,7 +1338,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1341,7 +1359,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1365,7 +1383,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1386,7 +1404,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1412,7 +1430,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1433,7 +1451,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1459,7 +1477,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1480,7 +1498,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1503,7 +1521,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1520,7 +1538,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<CommunityNoteViewDto>"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1544,7 +1562,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1567,7 +1585,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1591,7 +1609,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1614,7 +1632,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1639,7 +1657,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1664,7 +1682,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1686,7 +1704,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1703,7 +1721,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("UnmentionResponseDto"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::AccountSuspended],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1724,7 +1742,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1741,7 +1759,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<PostViewDto>"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::RateLimited],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1763,7 +1781,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1787,7 +1805,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1811,7 +1829,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1837,7 +1855,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1854,7 +1872,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("PendingChannelInvitesResponseDto"),
         errors: &[],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1880,7 +1898,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1905,7 +1923,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1928,7 +1946,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1957,7 +1975,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -1978,7 +1996,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2007,7 +2025,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2024,7 +2042,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("DmListResponseDto"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2049,7 +2067,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2072,7 +2090,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2096,7 +2114,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2122,7 +2140,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2148,7 +2166,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2174,7 +2192,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2195,7 +2213,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2221,7 +2239,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2243,7 +2261,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2266,7 +2284,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2289,7 +2307,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2312,7 +2330,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2340,7 +2358,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2363,7 +2381,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2389,7 +2407,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2411,7 +2429,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2439,7 +2457,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2461,7 +2479,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2487,7 +2505,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2509,7 +2527,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2536,7 +2554,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2558,7 +2576,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2586,7 +2604,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2611,7 +2629,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2636,7 +2654,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2660,7 +2678,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2677,7 +2695,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<MlsWelcomeViewDto>"),
         errors: &[ErrorCode::InvalidIdPrefix, ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2701,7 +2719,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2730,7 +2748,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2756,7 +2774,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2780,7 +2798,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2810,7 +2828,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2833,7 +2851,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2861,7 +2879,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2884,7 +2902,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2912,7 +2930,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2935,7 +2953,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::PaymentRequired,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2956,7 +2974,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2981,7 +2999,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -2998,7 +3016,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("InboxRetentionDto"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::RateLimited],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3020,7 +3038,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3037,7 +3055,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("PersonalStateViewDto"),
         errors: &[ErrorCode::NotFound],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3061,7 +3079,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3082,7 +3100,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3104,7 +3122,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3121,7 +3139,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("WebhookSigningKeysResponseDto"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::RateLimited],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3146,7 +3164,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3167,7 +3185,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3189,7 +3207,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3211,7 +3229,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3235,7 +3253,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3258,7 +3276,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Market,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3280,7 +3298,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3301,7 +3319,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3323,7 +3341,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3346,7 +3364,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3374,7 +3392,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3404,7 +3422,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3436,7 +3454,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3458,7 +3476,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3475,7 +3493,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("Vec<RfqViewDto>"),
         errors: &[ErrorCode::InvalidInput],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3497,7 +3515,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Rfq,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3518,7 +3536,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3544,7 +3562,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3569,7 +3587,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3590,7 +3608,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidSignature,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3611,7 +3629,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidSignature,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3637,7 +3655,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3660,7 +3678,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3684,7 +3702,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3708,7 +3726,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3734,7 +3752,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3755,7 +3773,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::NotFound,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3780,7 +3798,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3804,7 +3822,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3829,7 +3847,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3854,7 +3872,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::BountyLocked,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3876,7 +3894,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3905,7 +3923,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::AccountSuspended,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3931,7 +3949,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3955,7 +3973,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -3978,7 +3996,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4003,7 +4021,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4026,7 +4044,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4048,7 +4066,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::Unauthorized,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4070,7 +4088,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4092,7 +4110,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4113,7 +4131,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4141,7 +4159,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4163,7 +4181,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4190,7 +4208,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4220,7 +4238,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4242,7 +4260,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4267,7 +4285,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4294,7 +4312,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4324,7 +4342,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4341,7 +4359,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("NamedListDirectoryResponseDto"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::RateLimited],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4363,7 +4381,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4393,7 +4411,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4418,7 +4436,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4443,7 +4461,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4465,7 +4483,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4495,7 +4513,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4512,7 +4530,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: Some("ShareableFolderDirectoryResponseDto"),
         errors: &[ErrorCode::InvalidInput, ErrorCode::RateLimited],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4534,7 +4552,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4564,7 +4582,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4589,7 +4607,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4614,7 +4632,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4641,7 +4659,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4662,7 +4680,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4684,7 +4702,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4711,7 +4729,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4738,7 +4756,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::ServiceUnavailable,
         ],
         public_gate: Gate::Public,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4763,7 +4781,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
     RouteDoc {
@@ -4788,7 +4806,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::RateLimited,
         ],
         public_gate: Gate::None,
-        status: Status::Beta,
+        status: LIVE,
         since: "0.1.0",
     },
 ];

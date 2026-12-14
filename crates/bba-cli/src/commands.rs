@@ -106,6 +106,11 @@ const fn with_env(mut spec: FlagSpec, env: &'static str) -> FlagSpec {
     spec
 }
 
+/// The status every live command carries until the public v1 launch, when all of them become
+/// `stable` in one release (agent-docs-site-spec §10). Flipped together with `bba-docgen`'s
+/// `catalog::LIVE`.
+pub const LIVE_STATUS: &str = "beta";
+
 const fn cmd(
     path: &'static [&'static str],
     summary: &'static str,
@@ -121,7 +126,7 @@ const fn cmd(
         args,
         flags,
         api,
-        status: "beta",
+        status: LIVE_STATUS,
         since: "0.1.0",
     }
 }

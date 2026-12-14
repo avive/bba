@@ -2,7 +2,7 @@
 //! reference sidebar from the route catalog, the CLI command table (`bba help --all --format
 //! json`), the MCP tool catalog, and the error-code registry.
 
-use crate::catalog::{Auth, Gate, Group, Method, NO_NOT_FOUND, ROUTES, RouteDoc};
+use crate::catalog::{Auth, Gate, Group, LIVE, Method, NO_NOT_FOUND, ROUTES, RouteDoc};
 use crate::overlays::{ErrorOverlay, Overlay, Overlays};
 use crate::schema_docs::{SchemaDocs, schema_link};
 use bba_proto::ErrorCode;
@@ -354,7 +354,7 @@ fn render_endpoint(
             )),
         ),
         ("kind", "endpoint".into()),
-        ("status", "beta".into()),
+        ("status", r.status.as_str().into()),
         ("since", yaml_str(&format!("api v1 · server {}", r.since))),
         ("operation_id", r.operation_id.into()),
         ("method", method.into()),
@@ -366,7 +366,8 @@ fn render_endpoint(
         r.summary.trim_end_matches('.')
     ));
     body.push_str(&format!(
-        "**Status:** beta · **Since:** api v1 · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        "**Status:** {} · **Since:** api v1 · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        r.status.as_str(),
         auth_sentence(r.auth)
     ));
     body.push_str("## Request\n\n");
@@ -488,14 +489,15 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         ("title", yaml_str(&format!("hgy {name}"))),
         ("description", yaml_str(summary)),
         ("kind", "cli-command".into()),
-        ("status", c["status"].as_str().unwrap_or("beta").into()),
+        ("status", c["status"].as_str().unwrap_or(LIVE.as_str()).into()),
         (
             "since",
             yaml_str(&format!("hgy {}", c["since"].as_str().unwrap_or("0.1.0"))),
         ),
     ]);
     body.push_str(&format!(
-        "{summary}\n\n**Status:** beta · **Since:** hgy {} · **Account:** {}\n\n",
+        "{summary}\n\n**Status:** {} · **Since:** hgy {} · **Account:** {}\n\n",
+        c["status"].as_str().unwrap_or(LIVE.as_str()),
         c["since"].as_str().unwrap_or("0.1.0"),
         c["account"].as_str().unwrap_or("none")
     ));
@@ -586,10 +588,10 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
         ("title", name.into()),
         ("description", yaml_str(desc)),
         ("kind", "mcp-tool".into()),
-        ("status", "beta".into()),
+        ("status", LIVE.as_str().into()),
         ("since", yaml_str("bba-public-read 0.1.0")),
     ]);
-    body.push_str(&format!("{desc}\n\n**Status:** beta · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n"));
+    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str()));
     body.push_str(&format!("## Description shown to the model\n\n> {desc}\n\n## Input schema\n\n```json\n{schema}\n```\n\n"));
     let sample_args = match name {
         "bba_search" => json!({"tag": "open-source"}),
@@ -621,13 +623,14 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
             )),
         ),
         ("kind", "error".into()),
-        ("status", "beta".into()),
+        ("status", LIVE.as_str().into()),
         ("since", yaml_str("api v1")),
     ]);
     body.push_str(&format!(
-        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** beta · **Since:** api v1\n\n",
+        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {} · **Since:** api v1\n\n",
         c.http_status(),
-        c.cli_exit_code()
+        c.cli_exit_code(),
+        LIVE.as_str()
     ));
     if let Some(meaning) = overlay.and_then(|o| o.meaning.as_deref()) {
         body.push_str(&format!("## What it means\n\n{meaning}\n\n"));
