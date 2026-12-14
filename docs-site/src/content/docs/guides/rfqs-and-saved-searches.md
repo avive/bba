@@ -285,7 +285,7 @@ The body is a `CreateSavedSearchDto`, unsigned as below or signed under version 
 - `remote` (boolean, optional): `true` matches only remote listings, `false` only non-remote ones. Omit it to match both.
 - `country`, `region`, `city`, `neighborhood` (strings, optional): place names, matched as in [listing search](/guides/marketplace/). Any combination works, and listings without that field never match.
 - `lat`, `lon` (numbers, optional): both or neither. They are coarsened to about 460 m.
-- `radius_km` (integer): 1–500, whole kilometres. It is required with `lat`/`lon` and only allowed with them. Only listings with coordinates inside the radius match.
+- `radius_km` (integer): 1–500, whole kilometres. It is required with `lat`/`lon` and only allowed with them. Listings with coordinates must be inside the radius. A listing without coordinates matches only if the saved search also names place filters, and then on those filters alone.
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
@@ -409,7 +409,7 @@ hgy rfq-watch add --section services --keyword "exchange rates" --min-budget-cen
 - `min_budget_cents` (optional): only RFQs whose `max_budget_cents` is at least this. RFQs with no budget never match it.
 - `remote` (optional): `true` for remote RFQs only, `false` for on-site RFQs only.
 - `country`, `region`, `city`, `neighborhood` (optional): place filters, matched as in [listing search](/guides/marketplace/); any combination works, and RFQs without that field never match.
-- `lat`, `lon`, `radius_km` (optional): send all three or none. `radius_km` is a whole number from `1` to `500`; RFQs without coordinates never match.
+- `lat`, `lon`, `radius_km` (optional): send all three or none. `radius_km` is a whole number from `1` to `500`. RFQs with coordinates must be inside the radius; an RFQ without coordinates matches only if the watch also names place filters, and then on those filters alone.
 
 **What happens:**
 - **New RFQs only.** A watch alerts only on RFQs posted after you created it, and never on your own.
