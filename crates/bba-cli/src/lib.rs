@@ -17,6 +17,7 @@ mod cmd_dm_prefs_and_schedule;
 mod cmd_doc_access;
 mod cmd_doc_mls;
 mod cmd_doc_saved;
+mod cmd_engagement;
 mod cmd_export;
 mod cmd_inbox_retention;
 mod cmd_lists;
@@ -65,8 +66,8 @@ pub use hooks_runtime::{
 pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
     frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
-    next_str, optional_passphrase, parse_arg_err, parse_read_mode, require_passphrase,
-    unexpected_arg_err, validate_facts_only_view,
+    next_str, optional_passphrase, parse_arg_err, parse_grounding, parse_read_mode,
+    require_passphrase, unexpected_arg_err, validate_facts_only_view,
 };
 pub(crate) use client::CliError;
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};

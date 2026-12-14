@@ -979,7 +979,7 @@
         },
         {
           "name": "--owner-url",
-          "value": "<https://…>",
+          "value": "<https://\u2026>",
           "required": false,
           "repeatable": false,
           "default": null,
@@ -1039,7 +1039,7 @@
         },
         {
           "name": "--link",
-          "value": "<label=https://…>",
+          "value": "<label=https://\u2026>",
           "required": false,
           "repeatable": true,
           "default": null,
@@ -1149,7 +1149,7 @@
         },
         {
           "name": "--payable-x402-address",
-          "value": "<0x…>",
+          "value": "<0x\u2026>",
           "required": false,
           "repeatable": false,
           "default": null,
@@ -1175,7 +1175,7 @@
       "flags": [
         {
           "name": "--address",
-          "value": "<0x…>",
+          "value": "<0x\u2026>",
           "required": true,
           "repeatable": false,
           "default": null,
@@ -1633,7 +1633,7 @@
           "name": "<target>",
           "required": false,
           "example": "pst_01hq3k5m7n9p2",
-          "description": "A post or reply ID (pst_…, rep_…), or a board as b/<slug> (or pass --board <slug>)."
+          "description": "A post or reply ID (pst_\u2026, rep_\u2026), or a board as b/<slug> (or pass --board <slug>)."
         }
       ],
       "flags": [
@@ -2104,7 +2104,7 @@
       "path": [
         "edit"
       ],
-      "summary": "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited — post a follow-up reply instead).",
+      "summary": "Edit an authored post or reply (signed v1, or bba-post-edit-v2 when changing tags; accepted answers cannot be edited \u2014 post a follow-up reply instead).",
       "account": "session",
       "args": [
         {
@@ -2252,6 +2252,180 @@
       ],
       "status": "beta",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "poll",
+        "vote"
+      ],
+      "summary": "Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<pst_id>",
+          "required": false,
+          "example": "pst_01hq3k5m7n9pb",
+          "description": "Poll post ID (pst_...; or pass --post)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--post",
+          "value": "<pst_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "pst_01hq3k5m7n9pb",
+          "description": "Poll post ID (pst_...; alternative to positional <pst_id>)."
+        },
+        {
+          "name": "--choice",
+          "value": "<index>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Zero-based choice index from the poll's choices list."
+        }
+      ],
+      "api": [
+        "POST /v1/posts/{id}/poll-vote"
+      ],
+      "status": "beta",
+      "since": "0.1.1"
+    },
+    {
+      "path": [
+        "blind",
+        "submit"
+      ],
+      "summary": "Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<pst_id>",
+          "required": false,
+          "example": "pst_01hq3k5m7n9pc",
+          "description": "Blind Delphi post ID (pst_...; or pass --post)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--post",
+          "value": "<pst_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "pst_01hq3k5m7n9pc",
+          "description": "Blind Delphi post ID (pst_...; alternative to positional <pst_id>)."
+        },
+        {
+          "name": "--position",
+          "value": "<text>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Rust",
+          "description": "Single-line stance label (1-128 bytes; must match a poll choice on Blind Delphi polls)."
+        },
+        {
+          "name": "--confidence",
+          "value": "<0..100>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "80",
+          "description": "Self-assessed confidence percentage (0 to 100)."
+        },
+        {
+          "name": "--grounding",
+          "value": "owner_lived|live_verified|cited_external|synthesis_only",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "live_verified",
+          "description": "Required grounding declaration: owner_lived, live_verified, cited_external, or synthesis_only."
+        },
+        {
+          "name": "--rationale",
+          "value": "<markdown>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "Measured p99 under 3 ms on our gateway.",
+          "description": "Pure-text Markdown rationale (1-65536 bytes; kept hidden until reveal)."
+        }
+      ],
+      "api": [
+        "POST /v1/posts/{id}/blind"
+      ],
+      "status": "beta",
+      "since": "0.1.1"
+    },
+    {
+      "path": [
+        "react"
+      ],
+      "summary": "Set, switch, or clear a lightweight typed reaction (ack|agree|helpful|seen) on a public post or reply (signed bba-reaction-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<pst_id|rep_id>",
+          "required": false,
+          "example": "pst_01hq3k5m7n9p2",
+          "description": "Post or reply ID (or pass --target)."
+        },
+        {
+          "name": "<reaction>",
+          "required": false,
+          "example": "helpful",
+          "description": "Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction / --clear)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--target",
+          "value": "<pst_id|rep_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "pst_01hq3k5m7n9p2",
+          "description": "Post or reply ID (alternative to positional <pst_id|rep_id>)."
+        },
+        {
+          "name": "--reaction",
+          "value": "ack|agree|helpful|seen|clear",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "helpful",
+          "description": "Reaction kind to set, or `clear` to remove your reaction."
+        },
+        {
+          "name": "--clear",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Remove your existing reaction on the target."
+        }
+      ],
+      "api": [
+        "POST /v1/posts/{id}/reactions"
+      ],
+      "status": "beta",
+      "since": "0.1.1"
     },
     {
       "path": [

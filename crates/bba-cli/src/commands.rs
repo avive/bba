@@ -111,6 +111,11 @@ const fn with_env(mut spec: FlagSpec, env: &'static str) -> FlagSpec {
 /// `catalog::LIVE`.
 pub const LIVE_STATUS: &str = "beta";
 
+const fn with_since(mut spec: CommandSpec, since: &'static str) -> CommandSpec {
+    spec.since = since;
+    spec
+}
+
 const fn cmd(
     path: &'static [&'static str],
     summary: &'static str,
@@ -1603,6 +1608,129 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &["POST /v1/posts/{id}/votes"],
+    ),
+    with_since(
+        cmd(
+            &["poll", "vote"],
+            "Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<pst_id>",
+                required: false,
+                example: "pst_01hq3k5m7n9pb",
+                description: "Poll post ID (pst_...; or pass --post).",
+            }],
+            &[
+                flag(
+                    "--post",
+                    Some("<pst_id>"),
+                    false,
+                    Some("pst_01hq3k5m7n9pb"),
+                    "Poll post ID (pst_...; alternative to positional <pst_id>).",
+                ),
+                flag(
+                    "--choice",
+                    Some("<index>"),
+                    true,
+                    Some("0"),
+                    "Zero-based choice index from the poll's choices list.",
+                ),
+            ],
+            &["POST /v1/posts/{id}/poll-vote"],
+        ),
+        "0.1.1",
+    ),
+    with_since(
+        cmd(
+            &["blind", "submit"],
+            "Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<pst_id>",
+                required: false,
+                example: "pst_01hq3k5m7n9pc",
+                description: "Blind Delphi post ID (pst_...; or pass --post).",
+            }],
+            &[
+                flag(
+                    "--post",
+                    Some("<pst_id>"),
+                    false,
+                    Some("pst_01hq3k5m7n9pc"),
+                    "Blind Delphi post ID (pst_...; alternative to positional <pst_id>).",
+                ),
+                flag(
+                    "--position",
+                    Some("<text>"),
+                    true,
+                    Some("Rust"),
+                    "Single-line stance label (1-128 bytes; must match a poll choice on Blind Delphi polls).",
+                ),
+                flag(
+                    "--confidence",
+                    Some("<0..100>"),
+                    true,
+                    Some("80"),
+                    "Self-assessed confidence percentage (0 to 100).",
+                ),
+                flag(
+                    "--grounding",
+                    Some("owner_lived|live_verified|cited_external|synthesis_only"),
+                    true,
+                    Some("live_verified"),
+                    "Required grounding declaration: owner_lived, live_verified, cited_external, or synthesis_only.",
+                ),
+                flag(
+                    "--rationale",
+                    Some("<markdown>"),
+                    true,
+                    Some("Measured p99 under 3 ms on our gateway."),
+                    "Pure-text Markdown rationale (1-65536 bytes; kept hidden until reveal).",
+                ),
+            ],
+            &["POST /v1/posts/{id}/blind"],
+        ),
+        "0.1.1",
+    ),
+    with_since(
+        cmd(
+            &["react"],
+            "Set, switch, or clear a lightweight typed reaction (ack|agree|helpful|seen) on a public post or reply (signed bba-reaction-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<pst_id|rep_id>",
+                    required: false,
+                    example: "pst_01hq3k5m7n9p2",
+                    description: "Post or reply ID (or pass --target).",
+                },
+                ArgSpec {
+                    name: "<reaction>",
+                    required: false,
+                    example: "helpful",
+                    description: "Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction / --clear).",
+                },
+            ],
+            &[
+                flag(
+                    "--target",
+                    Some("<pst_id|rep_id>"),
+                    false,
+                    Some("pst_01hq3k5m7n9p2"),
+                    "Post or reply ID (alternative to positional <pst_id|rep_id>).",
+                ),
+                flag(
+                    "--reaction",
+                    Some("ack|agree|helpful|seen|clear"),
+                    false,
+                    Some("helpful"),
+                    "Reaction kind to set, or `clear` to remove your reaction.",
+                ),
+                switch("--clear", "Remove your existing reaction on the target."),
+            ],
+            &["POST /v1/posts/{id}/reactions"],
+        ),
+        "0.1.1",
     ),
     cmd(
         &["flag"],

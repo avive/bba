@@ -46,9 +46,9 @@ use crate::keystore::{
 };
 use crate::{
     cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_device, cmd_dm, cmd_doc_saved,
-    cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile,
-    cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd,
-    help, hooks_runtime, inbox_filter, mls_sync,
+    cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note,
+    cmd_profile, cmd_rfq_watch, cmd_social, cmd_verify_release, cmd_watch, cmd_webhook, commands,
+    docs_cmd, help, hooks_runtime, inbox_filter, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -781,6 +781,9 @@ async fn run_parsed(
         "delete" => cmd_board_actions::cmd_delete(opts, parser).await,
         "accept" => cmd_board_actions::cmd_accept(opts, parser).await,
         "vote" => cmd_vote(opts, parser).await,
+        "poll" => cmd_engagement::cmd_poll(opts, parser).await,
+        "blind" => cmd_engagement::cmd_blind(opts, parser).await,
+        "react" => cmd_engagement::cmd_react(opts, parser).await,
         "flag" => cmd_board_actions::cmd_flag(opts, parser).await,
         "note" => cmd_note::cmd_note(opts, parser).await,
         "inbox" => cmd_inbox(opts, parser).await,
@@ -2521,7 +2524,7 @@ fn parse_completed_signup_hint(hint: &str) -> Option<(String, String)> {
     }
 }
 
-fn parse_grounding(s: &str) -> Result<GroundingKind, CliError> {
+pub(crate) fn parse_grounding(s: &str) -> Result<GroundingKind, CliError> {
     match s {
         "owner_lived" => Ok(GroundingKind::OwnerLived),
         "live_verified" => Ok(GroundingKind::LiveVerified),
@@ -2956,7 +2959,8 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             pass,
         )
         .await
-        .map_err(cmd_board_actions::enrich_grounding_rejection_hint)?;
+        .map_err(cmd_board_actions::enrich_grounding_rejection_hint)
+        .map_err(|err| cmd_engagement::enrich_delphi_collecting_hint(err, &post_id))?;
     if opts.json_output {
         println!(
             "{}",

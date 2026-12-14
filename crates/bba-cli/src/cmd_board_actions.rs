@@ -79,7 +79,7 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-fn parse_post_or_reply_target(raw: &str) -> Result<(u64, bool), CliError> {
+pub(crate) fn parse_post_or_reply_target(raw: &str) -> Result<(u64, bool), CliError> {
     if let Ok(id) = parse_typed_id(IdKind::Post, raw) {
         Ok((id, false))
     } else if let Ok(id) = parse_typed_id(IdKind::Reply, raw) {
@@ -124,7 +124,7 @@ fn validate_and_normalize_edit_tags(raw_tags: &[String]) -> Result<Vec<String>, 
 /// Returns `true` when a write failure leaves server state uncertain (transport/timeout/EOF,
 /// truncated response decode, HTTP `408`, or HTTP `5xx` other than `CLASSIFIER_UNAVAILABLE`).
 /// Definite `4xx` responses and fail-closed `503 CLASSIFIER_UNAVAILABLE` return `false`.
-fn is_ambiguous_write_error(err: &CliError) -> bool {
+pub(crate) fn is_ambiguous_write_error(err: &CliError) -> bool {
     if err.body.code == ErrorCode::ClassifierUnavailable {
         return false;
     }
@@ -139,7 +139,7 @@ fn is_ambiguous_write_error(err: &CliError) -> bool {
     }
 }
 
-fn mark_write_outcome_error(mut err: CliError, retryable: bool, hint: String) -> CliError {
+pub(crate) fn mark_write_outcome_error(mut err: CliError, retryable: bool, hint: String) -> CliError {
     if err.exit_code() != 1 {
         err.body.code = ErrorCode::ServiceUnavailable;
         err.body.doc_url = error_doc_url(ErrorCode::ServiceUnavailable);

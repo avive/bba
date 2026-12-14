@@ -14,7 +14,7 @@ source: generated
 
 Submit a blind first-round Delphi entry.
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy blind submit`](/cli/blind/submit/)
 
 ## Request
 

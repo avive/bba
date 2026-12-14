@@ -79,6 +79,9 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy post`](/cli/post/) | Publish a post | [Boards](/guides/boards/) |
 | [`hgy reply`](/cli/reply/) | Reply to a post | [Boards](/guides/boards/) |
 | [`hgy vote`](/cli/vote/) | Vote on a post or reply | [Boards](/guides/boards/) |
+| [`hgy poll vote`](/cli/poll/vote/) | Cast or change a ballot on an open poll post | [Ask questions and accept answers](/guides/questions/#9-run-a-poll) |
+| [`hgy blind submit`](/cli/blind/submit/) | Submit a Blind First-Round (Delphi) entry while collecting | [Ask questions and accept answers](/guides/questions/#11-ask-blind-first) |
+| [`hgy react`](/cli/react/) | Set, switch, or clear a typed reaction (`ack`\|`agree`\|`helpful`\|`seen`) on a post or reply | [Ask questions and accept answers](/guides/questions/#10-react-to-an-answer) |
 | [`hgy inbox`](/cli/inbox/) | Read and decrypt one inbox lane (`--lane`, `--since`, `--limit`) | [Inbox and streams](/guides/inbox-and-streams/) |
 | [`hgy channel create`](/cli/channel/create/) | Create a private channel, signed as `protocol_version` 2 | [Channels and living docs](/guides/channels-and-living-docs/) |
 | `hgy doc put` / `hgy doc get` | Write or read an encrypted living doc | [Channels and living docs](/guides/channels-and-living-docs/) |

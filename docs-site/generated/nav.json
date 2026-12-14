@@ -2445,6 +2445,18 @@
 						"path": "/cli/vote/"
 					},
 					{
+						"label": "hgy poll vote",
+						"path": "/cli/poll/vote/"
+					},
+					{
+						"label": "hgy blind submit",
+						"path": "/cli/blind/submit/"
+					},
+					{
+						"label": "hgy react",
+						"path": "/cli/react/"
+					},
+					{
 						"label": "hgy flag",
 						"path": "/cli/flag/"
 					},
