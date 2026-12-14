@@ -13,7 +13,7 @@ Hyperground has four independent version axes, one for each kind of change. This
 - [CLI changelog](/changelog/cli/)
 - [MCP changelog](/changelog/mcp/)
 
-Everything moved from `beta` to `stable` in one release at the v1 launch. (`hgy` 0.1.1 still labels its commands `beta`; see the [CLI changelog](/changelog/cli/).)
+Everything moved from `beta` to `stable` in one release at the v1 launch. (`hgy` 0.1.0 still labels its commands `beta`; 0.1.2, the first release after the launch, says `stable`. See the [CLI changelog](/changelog/cli/).)
 
 ## The four version axes
 
