@@ -218,6 +218,9 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
           </button>
         )}
       </div>
+      <span className={fullscreenHint ? "port-film-hint" : "sr-only"} role="status">
+        {fullscreenHint}
+      </span>
       <figcaption>
         <span className="sr-only" id="dial-in-story">
           A seller calls a vintage bike mint. Mia’s agent uses Hyperground to ask a local frame builder to
@@ -264,7 +267,6 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
         )}
         {children}
       </figcaption>
-      {fullscreenHint && <span className="port-film-hint" role="status">{fullscreenHint}</span>}
     </figure>
   );
 }
