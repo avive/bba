@@ -54,11 +54,18 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
       nativeFullscreen = false;
       update();
     }
+    const connection = (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } })
+      .connection;
+    let lastPosterOnly: boolean | undefined;
     function preference() {
-      resume.current = !motion.matches && film.muted;
-      if (motion.matches) {
+      const posterOnly = motion.matches || connection?.saveData === true;
+      if (posterOnly === lastPosterOnly) return;
+      lastPosterOnly = posterOnly;
+      resume.current = !posterOnly && film.muted;
+      if (posterOnly && (!film.paused || film.currentTime > 0)) {
         seekTarget.current = null;
         film.pause();
+        film.preload = "none";
         film.load();
         setTime(0);
       }
@@ -81,6 +88,7 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
     document.addEventListener("visibilitychange", update);
     document.addEventListener("fullscreenchange", update);
     motion.addEventListener("change", preference);
+    connection?.addEventListener?.("change", preference);
     return () => {
       observer.disconnect();
       film.removeEventListener("webkitbeginfullscreen", beginFullscreen);
@@ -88,6 +96,7 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
       document.removeEventListener("visibilitychange", update);
       document.removeEventListener("fullscreenchange", update);
       motion.removeEventListener("change", preference);
+      connection?.removeEventListener?.("change", preference);
     };
   }, []);
   useEffect(() => {
@@ -143,7 +152,7 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
   const Motion = playing ? Pause : Play;
   const Speaker = audible ? Volume2 : VolumeX;
   return (
-    <figure className="port-film">
+    <figure className="port-film" aria-label="Hyperground introduction">
       <div className="port-screen">
         <video
           ref={player}

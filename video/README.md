@@ -1,6 +1,6 @@
 # Dial in to Hyperground
 
-The homepage now uses the interactive Apple II-style harbor in [the website](../website/README.md#home-page-animation) and a centered 36-second trailer. The trailer combines an original instrumental generated with Google Lyria 3.5 with separately synthesized keys, modem and transition effects. The earlier cut has its own procedural score. This project renders the earlier version for comparison. Its publication command replaces the website’s media selection, so use `bun run render` alone to review that version.
+The homepage now uses the interactive Apple II-style harbor in [the website](../website/README.md#home-page-animation) and a centered 36-second trailer. The trailer combines an original instrumental generated with Google Lyria 3.5 with separately synthesized keys, modem and transition effects. The earlier cut has its own procedural score. This project renders the earlier version for comparison. Its encodes stay in the ignored `out/` directory.
 
 ## Original cuts
 
@@ -14,13 +14,12 @@ Run these commands here with Bun, FFmpeg (libx264, AAC, libsvtav1 and libopus), 
 bun install --frozen-lockfile
 bun run typecheck
 bun run render
-bun run put-it-on-the-website
+bun run encode-comparison
 ```
 
 - `bun run studio` opens the two silent compositions for frame editing. Choose `home-film` for the site or `dial-in` for the extended cut. `bun run still --frame=1083 out/ride.png` captures one frame.
 - `bun run render` generates the sound, review stills for the terminal, glass break, 3D exchange, network, wheel and wordmark, a WebP poster and two 1440 × 1080 masters with sound. The home page edit is `out/home.mp4`. The extended edition is `out/hyperground.mp4`. The stills use the extended clock. Review those files locally. All are ignored by Git.
-- `bun run put-it-on-the-website` encodes `out/home.mp4` at 960 × 720. It makes a two-pass fast-start H.264/AAC MP4 and compares it with an AV1/Opus WebM. It writes the MP4, the smaller alternate when worthwhile, and the poster to `../website/public/`. It also writes their content hashes, size and duration to `../website/src/dial-in-assets.ts` for the player and JSON-LD. Check the first publication date in `../website/src/structured-data.ts` when replacing the movie.
-- After changing a shot, run both commands again. Run `npm run build:site` from the parent directory and check the result with motion allowed and reduced. Play from the poster, pause, and try **Hear the modem** after the connection has passed. Test both media URLs on the target server with a range request.
+- `bun run encode-comparison` encodes `out/home.mp4` at 960 × 720. It makes a two-pass fast-start H.264/AAC MP4 and compares it with an AV1/Opus WebM. It leaves both versions in `out/` as `site.mp4` and `site.webm`. The active homepage movie and its metadata are managed separately in the [website](../website/README.md#home-page-animation).
 
 ## Edit the picture and sound
 

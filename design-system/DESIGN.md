@@ -23,7 +23,7 @@ The mark is drawn on a **95 × 14** grid. Its capital H stands 11 cells high. A 
 | Light | [Ink](chrome/hyperground.svg) | [1520 × 224](brand/hyperground.png) | `#08142B` | `#E08016` |
 | Dark | [Ivory](chrome/hyperground-light.svg) | [1520 × 224](brand/hyperground-light.png) | `#FFF9E5` | `#FFB556` |
 
-Use the SVG on the web. The header draws it at 190 × 28 CSS pixels where space permits. The footer uses a larger version. Scale uniformly. As a spacing guide, leave at least one cursor width clear on each side. Use the keycap when there is only room for a square. Keep the home link’s accessible name “Hyperground home”.
+Use the SVG on the web. The header and footer draw it at 190 × 28 CSS pixels where space permits. Scale uniformly. As a spacing guide, leave at least one cursor width clear on each side. Use the keycap when there is only room for a square. Keep the home link’s accessible name “Hyperground home”.
 
 ## The HG key
 
@@ -65,7 +65,7 @@ Use [semantic tokens](design/tokens.css) for ordinary interface elements. The ha
 | Prompts and commands | System monospace, SFMono-Regular, SF Mono or Menlo. Keep punctuation and spaces selectable. |
 | Demo | 40 × 24 text cells, 7 × 8 dots per cell. Low-resolution graphics use 40 × 48 color cells. |
 
-Keep the owner’s instruction easy to find. Center the 4∶3 film immediately below it. Put sound, seek, fullscreen and the demo within reach of the player. The harbor draws at roughly 30 fps. The headline cursor switches every 530 ms. The film starts muted while visible. Reduced motion starts the scene and player on still frames. Preserve separate pause controls, keyboard access and a visible focus ring. The demo is fictional and runs locally.
+Keep the owner’s instruction easy to find. Center the 4∶3 film immediately below it. Put sound, seek, fullscreen and the demo within reach of the player. The harbor draws at roughly 30 fps. The headline cursor switches every 530 ms. The film starts muted while visible. Browsers reporting Data Saver show its poster until playback is requested. Reduced motion starts the scene and player on still frames. Preserve separate pause controls, keyboard access and a visible focus ring. The demo is fictional and runs locally.
 
 ## Production
 

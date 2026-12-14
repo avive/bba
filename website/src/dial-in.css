@@ -143,6 +143,7 @@
   }
   .port-motion {
     position: absolute;
+    z-index: 1;
     top: 0.65rem;
     right: 0.8rem;
     color: #e9f2fa;
@@ -500,6 +501,42 @@
   }
   .port-terminal-bottom button {
     font-size: 0.74rem;
+  }
+}
+/* On a short landscape screen the keys fit alongside a larger display. */
+@media (min-width: 30rem) and (max-height: 31rem) and (orientation: landscape) {
+  .port-terminal {
+    width: min(96vw, calc((94dvh - 5rem) * 4 / 3 + 13rem));
+    min-width: 0;
+  }
+  .port-terminal > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 10.5rem;
+    column-gap: 0.875rem;
+    padding: 0 0.875rem 0.875rem;
+  }
+  .port-terminal-top {
+    grid-column: 1 / -1;
+  }
+  .port .port-glass {
+    grid-row: 2 / 4;
+    align-self: center;
+  }
+  .port-keys,
+  .port-terminal-bottom {
+    display: grid;
+    grid-template-columns: 1fr;
+    align-content: center;
+    gap: 0.3rem;
+    margin: 0;
+  }
+  .port-keys button {
+    flex-direction: row;
+    gap: 0.55rem;
+    font-size: 0.85rem;
+  }
+  .port-terminal-bottom {
+    padding-top: 0.3rem;
   }
 }
 @media (max-width: 45rem) and (max-height: 46rem) {

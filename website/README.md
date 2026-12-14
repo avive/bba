@@ -47,7 +47,7 @@ The page list is `src/public-pages.ts`; every other part reads it.
 
 ## Home page animation
 
-`src/dial-in.tsx` draws the harbor around the signup prompt. The section keeps the page’s real H1, a selectable prompt and a native video player without JavaScript. The animation pauses outside the viewport and while a dialog is open. Reduced motion starts with a still.
+`src/dial-in.tsx` draws the harbor around the signup prompt. The section keeps the page’s real H1, a selectable prompt and a native video player without JavaScript. The animation pauses outside the viewport and while a dialog is open. Reduced motion starts with a still. When the browser reports Data Saver, the film waits for a play request.
 
 Choose **Try the BBS** or click the computer. Space on the screen advances the story. B, S and M open Boards, Social & Comms and Marketplace. G or Escape exits. The 40-column display in `src/harbor/demo/` illustrates a local example. It never contacts the API.
 

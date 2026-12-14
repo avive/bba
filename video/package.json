@@ -9,7 +9,7 @@
     "still": "remotion still src/index.tsx dial-in --gl=angle",
     "poster": "bun scripts/poster.ts",
     "render": "bun scripts/render.ts",
-    "put-it-on-the-website": "bun scripts/put-it-on-the-website.ts",
+    "encode-comparison": "bun scripts/encode-comparison.ts",
     "typecheck": "tsc --noEmit",
     "sound": "bun scripts/sound.ts"
   },

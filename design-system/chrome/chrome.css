@@ -127,7 +127,6 @@
   :root:not([data-theme]) .hg-logo-ink { display: none; }
   :root:not([data-theme]) .hg-logo-ivory { display: block; }
 }
-@media (max-width: 54rem) { .hg-wordmark { inline-size: 10.125rem; } }
 @media (max-width: 23rem) {
   .hg-header .hg-header-bar { padding-inline: .6rem; gap: .5rem; }
   .hg-header .hg-header-end { gap: .15rem; }
@@ -527,7 +526,7 @@
   gap: 0.75rem;
 }
 
-.hg-footer-wordmark { inline-size: 14.84375rem; }
+.hg-footer-wordmark { inline-size: 11.875rem; }
 
 .hg-footer-tagline {
   margin: 0;

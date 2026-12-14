@@ -61,6 +61,16 @@ export function DialIn({ prompt }: { prompt: string }) {
           if (animation.current?.atMonitor(event.clientX, event.clientY)) setDemo(true);
         }}
       />
+      {ready && (
+        <button
+          type="button"
+          aria-label={running ? "Pause animation" : "Play animation"}
+          className="port-motion"
+          onClick={() => setRunning(!running)}
+        >
+          <Motion aria-hidden="true" fill="currentColor" />
+        </button>
+      )}
       <div className="port-copy">
         <Masthead />
         <p className="port-intro">
@@ -98,16 +108,6 @@ export function DialIn({ prompt }: { prompt: string }) {
           )}
         </HarborFilm>
       </div>
-      {ready && (
-        <button
-          type="button"
-          aria-label={running ? "Pause animation" : "Play animation"}
-          className="port-motion"
-          onClick={() => setRunning(!running)}
-        >
-          <Motion aria-hidden="true" fill="currentColor" />
-        </button>
-      )}
       {demo && (
         <Terminal
           auto={running}
