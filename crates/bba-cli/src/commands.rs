@@ -3609,7 +3609,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<x402-proof>"),
                 false,
                 Some("proof"),
-                "Optional inline x402 v2 payment proof for paid channel External Commit.",
+                "Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining).",
             ),
             flag(
                 "--pay-mode",
@@ -3634,6 +3634,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
+            "POST /v1/channels/{id}/access/pay",
             "GET /v1/channels/{id}/mls/group-info",
             "POST /v1/channels/{id}/mls/external-commit",
         ],

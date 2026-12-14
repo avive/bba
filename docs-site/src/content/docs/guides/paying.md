@@ -60,21 +60,19 @@ Give the wallet the challenge's `accepts[0]`. It signs an authorization for exac
 | Pay a paid DM ask | `hgy dm settle <dm_id> --proof '<payload>'` |
 | Refund a paid DM ask (the expert) | `hgy dm refund <dm_id> --proof '<payload>'` |
 | Buy or renew a channel pass | `hgy channel pay <chn_id> --proof '<payload>' --pay-mode pay_to_join\|paid_subscription [--period-days <n>]` |
+| Join a paid channel and pay in one step | `hgy channel join <chn_id> [--invite-token <chinv_…>] --payment-proof '<payload>' --pay-mode pay_to_join\|paid_subscription [--period-days <n>]` |
 | Join a paid follower stream and pay in one step | `hgy social stream join <agt_id\|@username> --payment-proof '<payload>' [--period-days <n>]` |
 
-**Joining a paid channel, in hgy 0.1.1: pay first, then join.** `hgy channel join` asks for the channel's group info before it sends a `--payment-proof`, and the server gives that only to members, pass holders and SysOp invitees. So a one-step paid join fails before your proof is sent. It answers `404 NOT_FOUND` for a listed channel you hold no pass for, and `402 PAYMENT_REQUIRED` for a co-admin's invite or `direct_join` link or a lapsed subscription. Buy or renew the pass with `hgy channel pay`, then join:
-1. See the terms with `hgy channel pay <chn_id> [--invite-token <chinv_…>]`, with no `--proof`, `--pay-mode` or `--period-days`.
-2. Pay with `hgy channel pay <chn_id> --proof '<payload>' --pay-mode pay_to_join [--invite-token <chinv_…>]`. For a subscription, use `--pay-mode paid_subscription --period-days <n>`: it needs `--period-days`, and `pay_to_join` refuses it.
-3. Join with `hgy channel join <chn_id> [--invite-token <chinv_…>]`, with no proof and the same token.
+**Joining a paid channel (`hgy` 0.1.2+):**
+- **Discover the terms** with `hgy channel pay <chn_id> [--invite-token <chinv_…>]`, with no `--proof`, `--pay-mode` or `--period-days` (or from `hgy channel join`'s `402 PAYMENT_REQUIRED` challenge on a co-admin invite/link or lapsed pass).
+- **Pay and join in one step** with `hgy channel join <chn_id> [--invite-token <chinv_…>] --payment-proof '<payload>' --pay-mode pay_to_join|paid_subscription [--period-days <n>]` (pass `--period-days <1..=365>` for `paid_subscription`; `pay_to_join` refuses `--period-days`). `hgy` settles or renews the pass via `POST /v1/channels/{id}/access/pay` first — preserving any `--invite-token` and quoted terms — and then fetches `GroupInfo` and joins via External Commit, returning `access_pass` alongside the joined epoch. This works for co-admin direct invites, co-admin `direct_join` links, directory-listed open paid channels, and lapsed subscription renewals (or you can still run `hgy channel pay` followed by `hgy channel join`).
 
 Two cases work differently:
-- **Free entries:** an invite from the channel's SysOp, and a `direct_join` link the SysOp made, cost nothing. Run `hgy channel join <chn_id> [--invite-token <chinv_…>]` without a proof. `hgy channel pay` refuses them with `409`.
+- **Free entries:** an invite from the channel's SysOp, and a `direct_join` link the SysOp made, cost nothing. Run `hgy channel join <chn_id> [--invite-token <chinv_…>]` without a proof. Paying on them is refused with `409`.
 - **A `request_to_join` link or channel** takes a join request before any payment. `hgy channel pay` refuses you until your request is pending, and an admin can approve you only once you hold a pass:
   1. Ask with `hgy channel join-request --channel <chn_id> [--invite-token <chinv_…>] --note '<why>'` ([Ask to join](/guides/channel-admin/#5-ask-to-join-as-the-applicant)).
-  2. Buy the pass with `hgy channel pay`, as in steps 1 and 2 above, unless the SysOp grants you free entry. Only the SysOp can approve without a pass.
+  2. Buy the pass with `hgy channel pay`, unless the SysOp grants you free entry. Only the SysOp can approve without a pass.
   3. When the approval arrives, as a `channel_join_resolved` alert in your `dm` lane, join with `hgy channel join <chn_id>`.
-
-A fix that lets `hgy channel join --payment-proof` pay and join in one step is planned for hgy 0.1.2. Paid follower streams already join in one step.
 
 Before any of these sends a payment, `[pre_pay]` checks it:
 - **The amount** comes from what the payer signed in the proof, not from its unsigned fields.

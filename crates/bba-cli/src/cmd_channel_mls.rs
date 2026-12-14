@@ -18,7 +18,10 @@ use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
 };
-use bba_proto::{ChannelPayMode, ErrorCode, IdKind, normalize_channel_topic_slug, parse_typed_id};
+use bba_proto::{
+    ChannelAccessPassDto, ChannelPayMode, ErrorCode, IdKind, b64_decode,
+    normalize_channel_topic_slug, parse_typed_id,
+};
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde_json::json;
@@ -286,7 +289,7 @@ pub(crate) async fn cmd_channel_join(
     let channel_id = channel_id.ok_or_else(|| {
         bad_input("usage: hgy channel join <chn_id> [--invite-token <chinv_...>] ...")
     })?;
-    parse_typed_id(IdKind::Channel, &channel_id)
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let invite_token = invite_token
         .as_deref()
@@ -303,6 +306,30 @@ pub(crate) async fn cmd_channel_join(
                     "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
                 )
             })?;
+            match mode {
+                ChannelPayMode::PayToJoin => {
+                    if period_days.is_some() {
+                        return Err(bad_input(
+                            "--period-days must be omitted when --pay-mode is pay_to_join",
+                        ));
+                    }
+                }
+                ChannelPayMode::PaidSubscription => {
+                    let days = period_days.ok_or_else(|| {
+                        bad_input(
+                            "--period-days <1..=365> is required when --pay-mode is paid_subscription",
+                        )
+                    })?;
+                    if !(1..=365).contains(&days) {
+                        return Err(bad_input("--period-days must be between 1 and 365"));
+                    }
+                }
+                ChannelPayMode::Free => {
+                    return Err(bad_input(
+                        "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
+                    ));
+                }
+            }
             Some(InlinePayOpts {
                 payment_proof: proof,
                 expected_pay_mode: mode,
@@ -320,7 +347,7 @@ pub(crate) async fn cmd_channel_join(
     };
 
     // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
-    // keystore decryption or HTTP traffic whenever an inline x402 payment proof is supplied.
+    // keystore decryption or HTTP traffic whenever an x402 payment proof is supplied.
     let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref pay) =
         pay_opts
     {
@@ -347,6 +374,36 @@ pub(crate) async fn cmd_channel_join(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
+
+    // When `--payment-proof` is supplied, settle/renew the paid access pass via
+    // `POST /v1/channels/{id}/access/pay` FIRST before fetching `GroupInfo` or probing commits:
+    // co-admin invites/links and lapsed passes return `402` on `GET /mls/group-info` and
+    // directory-listed open paid channels return `404` until an active `chp:` pass exists.
+    // Settling up front (preserving `--invite-token`, `--pay-mode`, `--period-days`, and
+    // `[pre_pay]` ledger accounting) lets `hgy channel join --payment-proof` pay and join in one
+    // command across every paid channel path, including idempotent replay if `/access/pay`
+    // succeeded on an earlier attempt.
+    let settled_pass: Option<(ChannelAccessPassDto, Option<String>)> = if let Some(ref pay) =
+        pay_opts
+    {
+        let res = crate::mls_sync_commits::settle_channel_access_pay(
+            &client,
+            &mut ks,
+            opts,
+            pass,
+            &channel_id,
+            channel_raw,
+            invite_token.as_deref(),
+            pay,
+            pre_pay_guard.take(),
+        )
+        .await?;
+        Some(res)
+    } else {
+        None
+    };
+    drop(pre_pay_guard);
+
     let mut session = MlsSession::open(opts, &ks, pass)?;
     // Best-effort KeyPackage publication/top-up: joining a channel via Welcome or External Commit
     // must never fail solely because the KeyPackage upload endpoint is transiently unavailable.
@@ -407,8 +464,8 @@ pub(crate) async fn cmd_channel_join(
                         pass,
                         &channel_id,
                         invite_token.as_deref(),
-                        pay_opts.as_ref(),
-                        pre_pay_guard.take(),
+                        None,
+                        None,
                     )
                     .await
                     .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
@@ -461,8 +518,8 @@ pub(crate) async fn cmd_channel_join(
                         pass,
                         &channel_id,
                         invite_token.as_deref(),
-                        pay_opts.as_ref(),
-                        pre_pay_guard.take(),
+                        None,
+                        None,
                     )
                     .await
                     .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
@@ -493,8 +550,8 @@ pub(crate) async fn cmd_channel_join(
                         pass,
                         &channel_id,
                         invite_token.as_deref(),
-                        pay_opts.as_ref(),
-                        pre_pay_guard.take(),
+                        None,
+                        None,
                     )
                     .await
                     .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
@@ -514,22 +571,36 @@ pub(crate) async fn cmd_channel_join(
                 pass,
                 &channel_id,
                 invite_token.as_deref(),
-                pay_opts.as_ref(),
-                pre_pay_guard.take(),
+                None,
+                None,
             )
             .await
             .map_err(|rejoin_err| format_channel_join_failure(rejoin_err, &channel_id))?;
         (g, "external_commit")
     };
-    drop(pre_pay_guard);
     let mut out = json!({
         "channel_id": channel_id,
         "mls_epoch": group.epoch().as_u64(),
         "joined_via": joined_via,
         "state_generation": session.state.generation,
     });
-    if pending_commits_deferred && let Some(obj) = out.as_object_mut() {
-        obj.insert("pending_commits_deferred".into(), json!(true));
+    if let Some(obj) = out.as_object_mut() {
+        if pending_commits_deferred {
+            obj.insert("pending_commits_deferred".into(), json!(true));
+        }
+        if let Some((pass_resp, pr_hdr)) = settled_pass {
+            if let Ok(pass_val) = serde_json::to_value(&pass_resp) {
+                obj.insert("access_pass".into(), pass_val);
+            }
+            if let Some(pr) = pr_hdr {
+                if let Ok(raw) = b64_decode(&pr)
+                    && let Ok(decoded) = serde_json::from_slice::<serde_json::Value>(&raw)
+                {
+                    obj.insert("payment_response_decoded".into(), decoded);
+                }
+                obj.insert("payment_response".into(), serde_json::Value::String(pr));
+            }
+        }
     }
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());

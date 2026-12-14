@@ -11,16 +11,17 @@ use crate::mls_sync::{
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, MlsCommitExtV2SignInput,
-    MlsDeviceBindingCredential, MlsGroup, WelcomeSignItem,
+    MlsDeviceBindingCredential, MlsGroup, WelcomeSignItem, canonical_channel_pay_v2_bytes,
     canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_external_commit_v2_bytes, canonical_mls_external_commit_with_pay_v2_bytes,
     canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
-    CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto, ErrorCode,
-    ExternalCommitRequestDto, IdKind, MlsCommitRequestDto, MlsWelcomeUploadDto, PrivateChannelDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ChannelAccessPassDto, CipherSuiteId, ClaimKeyPackagesRequestDto, ClaimKeyPackagesResponseDto,
+    ErrorCode, ExternalCommitRequestDto, IdKind, MlsCommitRequestDto, MlsWelcomeUploadDto,
+    PayChannelAccessRequestDto, PrivateChannelDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::HashSet;
 
@@ -50,6 +51,94 @@ fn reconciled_channel_dto(
         public_directory_title: None,
         public_directory_description: None,
     }
+}
+
+/// Settle or renew a paid-channel access pass via `POST /v1/channels/{id}/access/pay` prior to
+/// fetching `GroupInfo` or submitting an MLS External Commit, preserving any `X-BBA-Invite-Token`
+/// header, quoted payment terms (`expected_pay_mode` / `expected_period_days`), and the local
+/// `[pre_pay]` spend-ledger reservation.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settles paid-channel access pass with optional invite token, quoted terms, and pre_pay ledger receipt"
+)]
+pub(crate) async fn settle_channel_access_pay(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    passphrase: &[u8],
+    channel_id: &str,
+    channel_raw: u64,
+    invite_token: Option<&str>,
+    pay: &InlinePayOpts,
+    pre_pay_receipt: Option<PrePayLedgerReceipt>,
+) -> Result<(ChannelAccessPassDto, Option<String>), CliError> {
+    let mut guard = crate::hooks_state::PrePayDispatchGuard::new(pre_pay_receipt);
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_channel_pay_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        channel_raw,
+        &pay.payment_proof,
+        Some(pay.expected_pay_mode),
+        pay.expected_period_days,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let pay_req = PayChannelAccessRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        payment_proof: Some(pay.payment_proof.clone()),
+        expected_pay_mode: Some(pay.expected_pay_mode),
+        expected_period_days: pay.expected_period_days,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let mut extra_headers: Vec<(&str, &str)> = Vec::new();
+    if let Some(tok) = invite_token {
+        extra_headers.push(("x-bba-invite-token", tok));
+    }
+    let dispatched_receipt = guard.take();
+    let (pass_resp, resp_headers): (ChannelAccessPassDto, _) = match client
+        .authed_post_json_with_headers_and_response(
+            &format!("/v1/channels/{}/access/pay", percent_encode(channel_id)),
+            &pay_req,
+            &extra_headers,
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(ref receipt) = dispatched_receipt {
+                receipt.release_if_definite_rejection(&e);
+            }
+            return Err(e);
+        }
+    };
+    let pass_val = serde_json::to_value(&pass_resp).unwrap_or_else(|_| serde_json::json!({}));
+    let pr_hdr = resp_headers
+        .get("payment-response")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref receipt) = dispatched_receipt {
+        let tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash(
+            pr_hdr.as_deref(),
+            &pass_val,
+            &pay.payment_proof,
+        );
+        receipt.record_confirmed_tx(&tx_hash)?;
+    }
+    Ok((pass_resp, pr_hdr))
 }
 
 impl MlsSession {
@@ -87,6 +176,8 @@ impl MlsSession {
             }
         };
         let mut saw_conflict_after_dispatch = false;
+        let mut paid_via_access_endpoint = false;
+        let mut effective_pay_opts = pay_opts;
         let finalize_non_dispatch_err =
             |receipt: &mut Option<PrePayLedgerReceipt>, saw_conflict: bool| {
                 if let Some(r) = receipt.take() {
@@ -111,6 +202,44 @@ impl MlsSession {
                 .await
             {
                 Ok(v) => v,
+                Err(e)
+                    if !paid_via_access_endpoint
+                        && e.parsed_from_api_error
+                        && (e.server_http_status == Some(402)
+                            || e.body.code == ErrorCode::PaymentRequired
+                            || e.server_http_status == Some(404)
+                            || e.body.code == ErrorCode::NotFound)
+                        && let Some(pay) = effective_pay_opts =>
+                {
+                    // Co-admin invites/links and lapsed passes return `402 PAYMENT_REQUIRED` on
+                    // `GET /mls/group-info`, and directory-listed open paid channels return `404`
+                    // before an active `chp:` pass exists. Settle via `/access/pay` first while
+                    // preserving `invite_token` and quoted terms, then re-fetch `GroupInfo`.
+                    settle_channel_access_pay(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        channel_id,
+                        chn_raw,
+                        invite_token,
+                        pay,
+                        pre_pay_receipt.take(),
+                    )
+                    .await?;
+                    paid_via_access_endpoint = true;
+                    effective_pay_opts = None;
+                    self.fetch_and_verify_group_info(
+                        client,
+                        ks,
+                        opts,
+                        passphrase,
+                        channel_id,
+                        None,
+                        invite_token,
+                    )
+                    .await?
+                }
                 Err(e) => {
                     finalize_non_dispatch_err(&mut pre_pay_receipt, saw_conflict_after_dispatch);
                     return Err(e);
@@ -157,7 +286,7 @@ impl MlsSession {
                     signed_at_ms: ts,
                     client_nonce: &nonce,
                 };
-                let outer_sign = if let Some(pay) = pay_opts {
+                let outer_sign = if let Some(pay) = effective_pay_opts {
                     canonical_mls_external_commit_with_pay_v2_bytes(
                         &ext_input,
                         &pay.payment_proof,
@@ -215,9 +344,9 @@ impl MlsSession {
                     new_group_info_b64: b64_encode(&staged.group_info_bytes),
                     new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
                     invite_token: invite_token.map(str::to_string),
-                    payment_proof: pay_opts.map(|p| p.payment_proof.clone()),
-                    expected_pay_mode: pay_opts.map(|p| p.expected_pay_mode),
-                    expected_period_days: pay_opts.and_then(|p| p.expected_period_days),
+                    payment_proof: effective_pay_opts.map(|p| p.payment_proof.clone()),
+                    expected_pay_mode: effective_pay_opts.map(|p| p.expected_pay_mode),
+                    expected_period_days: effective_pay_opts.and_then(|p| p.expected_period_days),
                     signed_at_ms: ts,
                     client_nonce_b64: b64_encode(&nonce),
                     signature_b64: b64_encode(&outer_sig),
@@ -236,7 +365,7 @@ impl MlsSession {
             if let Some(tok) = invite_token {
                 extra_hdrs.push(("x-bba-invite-token", tok));
             }
-            if let Some(pay) = pay_opts {
+            if let Some(pay) = effective_pay_opts {
                 extra_hdrs.push(("payment-signature", pay.payment_proof.as_str()));
             }
             let res: Result<(PrivateChannelDto, http::HeaderMap), CliError> = client
@@ -254,7 +383,9 @@ impl MlsSession {
                 .await;
             match res {
                 Ok((chan_dto, resp_headers)) => {
-                    if let (Some(receipt), Some(pay)) = (pre_pay_receipt.take(), pay_opts) {
+                    if let (Some(receipt), Some(pay)) =
+                        (pre_pay_receipt.take(), effective_pay_opts)
+                    {
                         let out_val =
                             serde_json::to_value(&chan_dto).unwrap_or_else(|_| serde_json::json!({}));
                         let pr_hdr = resp_headers
@@ -284,7 +415,7 @@ impl MlsSession {
                     if err.body.code == ErrorCode::Conflict
                         && attempt < MAX_MLS_CONFLICT_RETRIES =>
                 {
-                    if pay_opts.is_some() {
+                    if effective_pay_opts.is_some() {
                         saw_conflict_after_dispatch = true;
                     }
                     drop(staged);

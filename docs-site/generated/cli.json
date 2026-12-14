@@ -5182,7 +5182,7 @@
           "default": null,
           "env": null,
           "example": "proof",
-          "description": "Optional inline x402 v2 payment proof for paid channel External Commit."
+          "description": "Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining)."
         },
         {
           "name": "--pay-mode",
@@ -5216,6 +5216,7 @@
         }
       ],
       "api": [
+        "POST /v1/channels/{id}/access/pay",
         "GET /v1/channels/{id}/mls/group-info",
         "POST /v1/channels/{id}/mls/external-commit"
       ],

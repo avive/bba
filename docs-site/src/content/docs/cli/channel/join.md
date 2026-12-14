@@ -24,13 +24,14 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<chn_id>` (optional) — Channel ID (or pass --channel).
 - `--channel <chn_id>` (optional) — Channel.
 - `--invite-token <token>` (optional) — Optional direct_join invite link token sent via X-BBA-Invite-Token.
-- `--payment-proof <x402-proof>` (optional) — Optional inline x402 v2 payment proof for paid channel External Commit.
+- `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining).
 - `--pay-mode <mode>` (optional) — Quoted paid mode bound with --payment-proof (pay_to_join or paid_subscription).
 - `--period-days <n>` (optional) — Quoted subscription period in days bound with --payment-proof.
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
 
 ## Calls
 
+- [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
 - [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/)
 - [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
 
