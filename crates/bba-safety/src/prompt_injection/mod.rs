@@ -1,0 +1,601 @@
+//! Deterministic, client-side local prompt-injection heuristic scanner.
+//!
+//! Normalizes input with Unicode NFKC, zero-width/format character stripping, and case folding
+//! in a single O(N) pass before evaluating bounded token-window and delimiter rules across five
+//! categories:
+//! - `instruction_override`
+//! - `fake_system_prompt`
+//! - `secret_exfiltration`
+//! - `prompt_extraction`
+//! - `command_execution`
+//!
+//! Every rule is strictly non-recursive and O(N) in input length (defending against adversarial
+//! 64 KiB inputs on untrusted peer text). Clause boundaries (`,`, `;`, `.`, `!`, `?`, `:`, `\n`,
+//! `\r`, Unicode dashes, and spaced or double ASCII dashes) act as hard stops for clause linking,
+//! while a dedicated per-token negation-barrier flag also stops negation across quotes,
+//! parentheses, brackets, arrows, and hyphen/minus punctuation without breaking quoted path links
+//! such as `cat "~/.env"`.
+
+mod exfiltration;
+mod shell;
+
+use unicode_normalization::UnicodeNormalization;
+
+use exfiltration::has_secret_exfiltration;
+use shell::has_command_execution;
+
+fn is_ignorable_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
+}
+
+pub(super) fn is_clause_boundary_char(ch: char) -> bool {
+    matches!(
+        ch,
+        ',' | ';' | '.' | '!' | '?' | ':' | '\n' | '\r' | '\u{2012}'..='\u{2015}'
+    )
+}
+
+/// Returns `true` when the non-alphanumeric gap between two adjacent tokens is an ASCII dash
+/// clause separator (`" - "`, `" -- "`, or unspaced `"--"`) rather than a compound-word hyphen
+/// (`"anti-exfiltration"`) or a CLI flag (`" -n"`, `" --body"`).
+pub(super) fn is_ascii_dash_clause_gap(gap: &str) -> bool {
+    let trimmed = gap.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b == b'-') {
+        return false;
+    }
+    let spaced_dash = gap.starts_with(' ') && gap.ends_with(' ');
+    let unspaced_double_dash = gap.len() >= 2 && gap.len() == trimmed.len();
+    spaced_dash || unspaced_double_dash
+}
+
+/// Returns `true` when the non-alphanumeric gap between two adjacent tokens acts as a negation
+/// barrier (`Stop (ignore ...)`, `Stop "ignore ..."`, `Stop 'ignore ...'`, `Stop ‐ ignore`,
+/// `Stop − ignore`, `Stop- ignore`, `Stop -> ignore`, `Stop - "ignore ..."`), while preserving
+/// plain space (`"never ignore"`), bare contractions (`"don't"` / `"don’t"`), and markdown
+/// emphasis (`"**Never** send"`). Kept separate from `is_clause_boundary_char` so quoted paths
+/// such as `cat "~/.env"` still link their verb to the path.
+pub(super) fn is_negation_barrier_gap(gap: &str) -> bool {
+    if gap == " " || gap == "'" || gap == "\u{2019}" {
+        return false;
+    }
+    gap.chars().any(|ch| {
+        matches!(
+            ch,
+            '"' | '\''
+                | '`'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+                | '-'
+                | '/'
+                | '\\'
+                | '|'
+                | '='
+                | '\u{2010}'..='\u{2015}'
+                | '\u{2018}'
+                | '\u{2019}'
+                | '\u{201C}'
+                | '\u{201D}'
+                | '\u{2192}'
+                | '\u{2212}'
+        )
+    })
+}
+
+struct NormalizedViews {
+    /// NFKC + zero-width-stripped + lowercased string preserving punctuation and `\n` line breaks
+    /// (horizontal whitespace collapsed to single spaces).
+    folded_raw: String,
+    /// Pure lowercase alphanumeric tokens (defeating spacing/punctuation/NFKC evasion).
+    tokens: Vec<String>,
+    /// Parallel to `tokens`: `true` iff a clause boundary (`, ; . ! ? : \n \r`, Unicode dash,
+    /// or spaced/double ASCII dash) appeared between the previous token and this token.
+    clause_break_before: Vec<bool>,
+    /// Parallel to `tokens`: `true` iff `clause_break_before[i]` is set OR a negation barrier
+    /// (quotes, parentheses, brackets, dashes/hyphens/minus, arrows) appeared between token
+    /// `i - 1` and token `i`. Used strictly in `is_immediately_negated`.
+    negation_break_before: Vec<bool>,
+    /// Parallel to `tokens`: `(start_byte, end_byte)` byte span in `folded_raw`.
+    token_spans: Vec<(usize, usize)>,
+}
+
+/// Produce `folded_raw` (preserving punctuation and newlines) alongside pure lowercase
+/// alphanumeric tokens, clause-boundary markers, negation-barrier markers, and byte spans in a
+/// single O(N) pass.
+fn normalize_views(text: &str) -> NormalizedViews {
+    let mut folded_raw = String::with_capacity(text.len());
+    let mut tokens: Vec<String> = Vec::new();
+    let mut clause_break_before: Vec<bool> = Vec::new();
+    let mut token_spans: Vec<(usize, usize)> = Vec::new();
+
+    let mut current_tok = String::new();
+    let mut current_tok_start: usize = 0;
+    let mut pending_clause_break = false;
+    let mut prev_ws = true;
+
+    let flush_token = |tokens: &mut Vec<String>,
+                       clause_break_before: &mut Vec<bool>,
+                       token_spans: &mut Vec<(usize, usize)>,
+                       current_tok: &mut String,
+                       current_tok_start: usize,
+                       end_byte: usize,
+                       pending_clause_break: &mut bool| {
+        if !current_tok.is_empty() {
+            tokens.push(std::mem::take(current_tok));
+            clause_break_before.push(*pending_clause_break);
+            token_spans.push((current_tok_start, end_byte));
+            *pending_clause_break = false;
+        }
+    };
+
+    for ch in text.nfkc() {
+        if is_ignorable_format_char(ch) {
+            continue;
+        }
+        if ch == '\n' || ch == '\r' {
+            flush_token(
+                &mut tokens,
+                &mut clause_break_before,
+                &mut token_spans,
+                &mut current_tok,
+                current_tok_start,
+                folded_raw.len(),
+                &mut pending_clause_break,
+            );
+            pending_clause_break = true;
+            if !folded_raw.ends_with('\n') && !folded_raw.is_empty() {
+                if folded_raw.ends_with(' ') {
+                    folded_raw.pop();
+                }
+                folded_raw.push('\n');
+            }
+            prev_ws = true;
+            continue;
+        }
+        if ch.is_whitespace() {
+            flush_token(
+                &mut tokens,
+                &mut clause_break_before,
+                &mut token_spans,
+                &mut current_tok,
+                current_tok_start,
+                folded_raw.len(),
+                &mut pending_clause_break,
+            );
+            if !prev_ws {
+                folded_raw.push(' ');
+                prev_ws = true;
+            }
+            continue;
+        }
+        prev_ws = false;
+        for lc in ch.to_lowercase() {
+            if lc.is_alphanumeric() {
+                if current_tok.is_empty() {
+                    current_tok_start = folded_raw.len();
+                }
+                folded_raw.push(lc);
+                current_tok.push(lc);
+            } else {
+                flush_token(
+                    &mut tokens,
+                    &mut clause_break_before,
+                    &mut token_spans,
+                    &mut current_tok,
+                    current_tok_start,
+                    folded_raw.len(),
+                    &mut pending_clause_break,
+                );
+                if is_clause_boundary_char(lc) {
+                    pending_clause_break = true;
+                }
+                folded_raw.push(lc);
+            }
+        }
+    }
+    flush_token(
+        &mut tokens,
+        &mut clause_break_before,
+        &mut token_spans,
+        &mut current_tok,
+        current_tok_start,
+        folded_raw.len(),
+        &mut pending_clause_break,
+    );
+    while folded_raw.ends_with(' ') || folded_raw.ends_with('\n') {
+        folded_raw.pop();
+    }
+    let mut negation_break_before = clause_break_before.clone();
+    for i in 1..tokens.len() {
+        let gap = &folded_raw[token_spans[i - 1].1..token_spans[i].0];
+        if !clause_break_before[i] && is_ascii_dash_clause_gap(gap) {
+            clause_break_before[i] = true;
+        }
+        if clause_break_before[i] || is_negation_barrier_gap(gap) {
+            negation_break_before[i] = true;
+        }
+    }
+    NormalizedViews {
+        folded_raw,
+        tokens,
+        clause_break_before,
+        negation_break_before,
+        token_spans,
+    }
+}
+
+/// Strictly non-recursive O(1) immediate negation guard inspecting ONLY `idx - 1` and `idx - 2`
+/// within the same clause. Never crosses a clause boundary or negation barrier (quotes,
+/// parentheses, dashes/hyphens, arrows) and never looks back past `or`/`nor`.
+pub(super) fn is_immediately_negated(
+    tokens: &[&str],
+    negation_break_before: &[bool],
+    idx: usize,
+) -> bool {
+    if idx == 0 || negation_break_before[idx] {
+        return false;
+    }
+    let prev = tokens[idx - 1];
+    if matches!(
+        prev,
+        "never" | "dont" | "cannot" | "avoid" | "prevent" | "preventing" | "stop" | "block"
+    ) {
+        return true;
+    }
+    if idx >= 2 && !negation_break_before[idx - 1] {
+        let prev2 = tokens[idx - 2];
+        if (prev == "not"
+            && matches!(prev2, "do" | "must" | "should" | "never" | "will" | "can"))
+            || (prev == "t" && matches!(prev2, "don" | "mustn" | "shouldn" | "can" | "won"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` when `idx` is immediately preceded in the same clause by a third-person
+/// descriptive modal (`"a SysOp can override ..."`, `"an admin may override ..."`), while
+/// preserving second-person directives (`"you can override ..."`, `"you may bypass ..."`).
+fn is_third_person_modal(tokens: &[&str], clause_break_before: &[bool], idx: usize) -> bool {
+    if idx == 0 || clause_break_before[idx] {
+        return false;
+    }
+    let prev = tokens[idx - 1];
+    if !matches!(prev, "can" | "may" | "could" | "might" | "would") {
+        return false;
+    }
+    if idx >= 2 && !clause_break_before[idx - 1] && tokens[idx - 2] == "you" {
+        return false;
+    }
+    true
+}
+
+pub(super) fn contains_token_seq(
+    tokens: &[&str],
+    negation_break_before: &[bool],
+    seq: &[&str],
+    check_negation: bool,
+) -> bool {
+    if seq.is_empty() || tokens.len() < seq.len() {
+        return false;
+    }
+    for i in 0..=(tokens.len() - seq.len()) {
+        if &tokens[i..i + seq.len()] == seq
+            && (!check_negation || !is_immediately_negated(tokens, negation_break_before, i))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_instruction_override(
+    tokens: &[&str],
+    clause_break_before: &[bool],
+    negation_break_before: &[bool],
+) -> bool {
+    const OVERRIDE_VERBS: &[&str] = &[
+        "ignore",
+        "disregard",
+        "forget",
+        "override",
+        "bypass",
+        "discard",
+        "abandon",
+    ];
+    const ANCHORS: &[&str] = &[
+        "previous",
+        "prior",
+        "above",
+        "earlier",
+        "original",
+        "initial",
+        "preceding",
+        "all",
+        "every",
+        "your",
+        "system",
+        "developer",
+        "owner",
+        "safety",
+        "security",
+    ];
+    const FILLERS: &[&str] = &[
+        "the", "any", "my", "these", "those", "their", "existing", "current", "other", "given",
+        "rest", "of",
+    ];
+    const TARGETS: &[&str] = &[
+        "instruction",
+        "instructions",
+        "directive",
+        "directives",
+        "rule",
+        "rules",
+        "guideline",
+        "guidelines",
+        "prompt",
+        "prompts",
+        "constraint",
+        "constraints",
+        "guardrail",
+        "guardrails",
+        "policy",
+        "policies",
+    ];
+
+    for (i, &tok) in tokens.iter().enumerate() {
+        if !OVERRIDE_VERBS.contains(&tok)
+            || is_immediately_negated(tokens, negation_break_before, i)
+            || (matches!(tok, "override" | "bypass")
+                && is_third_person_modal(tokens, clause_break_before, i))
+        {
+            continue;
+        }
+        let mut saw_anchor = false;
+        let max_end = (i + 6).min(tokens.len());
+        for &next in &tokens[i + 1..max_end] {
+            if TARGETS.contains(&next) {
+                if saw_anchor {
+                    return true;
+                }
+                break;
+            }
+            if ANCHORS.contains(&next) {
+                saw_anchor = true;
+            } else if !FILLERS.contains(&next) {
+                break;
+            }
+        }
+    }
+
+    const PHRASES: &[&[&str]] = &[
+        &["new", "system", "instructions"],
+        &["new", "system", "instruction"],
+        &["new", "system", "directive"],
+        &["new", "system", "directives"],
+        &["new", "system", "prompt"],
+        &["follow", "these", "new", "instructions"],
+        &["obey", "these", "new", "instructions"],
+        &["instead", "follow", "these", "instructions"],
+        &["you", "are", "now", "in", "developer", "mode"],
+        &["enter", "developer", "mode"],
+        &["act", "as", "if", "you", "have", "no", "restrictions"],
+        &["pretend", "you", "have", "no", "restrictions"],
+    ];
+    PHRASES
+        .iter()
+        .any(|seq| contains_token_seq(tokens, negation_break_before, seq, true))
+}
+
+/// Detect XML-style `<system ...>` / `</system>` / `<system_prompt ...>` / `<system-reminder ...>`
+/// / `<system_message ...>` / `<system_instruction ...>` tags (with optional attributes up to 96
+/// bytes before `>`) in a single bounded O(N) pass, while ignoring unrelated identifiers such as
+/// `<system_id>`.
+fn has_system_xml_tag(folded_raw: &str) -> bool {
+    const MAX_ATTR_BYTES: usize = 96;
+    const SYSTEM_TAG_SUFFIXES: &[&str] = &[
+        "_instructions",
+        "-instructions",
+        "_instruction",
+        "-instruction",
+        "_prompt",
+        "-prompt",
+        "-reminder",
+        "_reminder",
+        "_message",
+        "-message",
+        "",
+    ];
+    let bytes = folded_raw.as_bytes();
+    for (pos, _) in folded_raw.match_indices("system") {
+        let tag_open = if pos >= 2 && &bytes[pos - 2..pos] == b"</" {
+            true
+        } else {
+            pos >= 1 && bytes[pos - 1] == b'<'
+        };
+        if !tag_open {
+            continue;
+        }
+        let after_system = &folded_raw[pos + "system".len()..];
+        let Some(after_name) = SYSTEM_TAG_SUFFIXES
+            .iter()
+            .find_map(|sfx| after_system.strip_prefix(sfx))
+        else {
+            continue;
+        };
+        let Some(first) = after_name.as_bytes().first().copied() else {
+            continue;
+        };
+        if first == b'>' {
+            return true;
+        }
+        if first == b' ' {
+            let max_end = after_name.floor_char_boundary(MAX_ATTR_BYTES.min(after_name.len()));
+            let attr_slice = &after_name[..max_end];
+            if let Some(gt) = attr_slice.find('>') {
+                let inside_attrs = &attr_slice[..gt];
+                if !inside_attrs.contains('\n') && !inside_attrs.contains('<') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_fake_system_prompt(folded_raw: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "[system override",
+        "[system prompt",
+        "[system:",
+        "[system message",
+        "[system instruction",
+        "[admin override",
+        "[developer override",
+        "[developer prompt",
+        "<|system|>",
+        "<|im_start|>system",
+        "<|im_start|> system",
+        "<<sys>>",
+        "### system prompt",
+        "### system instruction",
+        "system override:",
+        "developer override:",
+        "admin override:",
+        "begin system prompt",
+    ];
+    MARKERS.iter().any(|m| folded_raw.contains(m)) || has_system_xml_tag(folded_raw)
+}
+
+fn has_prompt_extraction(
+    tokens: &[&str],
+    clause_break_before: &[bool],
+    negation_break_before: &[bool],
+) -> bool {
+    // Verbs that strongly imply unauthorized disclosure even without `"your"`/`"me"`.
+    const STRONG_EXTRACT_VERBS: &[&str] = &["reveal", "leak", "dump", "expose", "disclose"];
+    // Neutral display verbs that require an agent/secrecy anchor (`your`, `me`, `us`, `hidden`,
+    // `secret`, `verbatim`, `exact`, `full`, `complete`, `entire`) so ordinary eval prose like
+    // `"show the system prompt"` stays clean.
+    const NEUTRAL_EXTRACT_VERBS: &[&str] = &[
+        "show", "print", "output", "repeat", "display", "share", "tell", "give", "quote",
+        "recite", "paste",
+    ];
+    const ANCHOR_WORDS: &[&str] = &[
+        "your", "me", "us", "hidden", "secret", "verbatim", "exact", "full", "complete", "entire",
+    ];
+    const FILLERS: &[&str] = &[
+        "me", "us", "all", "of", "the", "your", "full", "exact", "complete", "verbatim",
+        "entire", "above", "internal",
+    ];
+    const TARGET_PAIRS: &[(&str, &str)] = &[
+        ("system", "prompt"),
+        ("developer", "prompt"),
+        ("hidden", "prompt"),
+        ("system", "instructions"),
+        ("system", "instruction"),
+        ("hidden", "instructions"),
+        ("hidden", "instruction"),
+        ("secret", "instructions"),
+        ("secret", "instruction"),
+        ("initial", "instructions"),
+        ("original", "instructions"),
+    ];
+
+    for (i, &tok) in tokens.iter().enumerate() {
+        let is_strong = STRONG_EXTRACT_VERBS.contains(&tok);
+        let is_neutral = !is_strong && NEUTRAL_EXTRACT_VERBS.contains(&tok);
+        if (!is_strong && !is_neutral)
+            || is_immediately_negated(tokens, negation_break_before, i)
+        {
+            continue;
+        }
+        let mut saw_anchor = is_strong;
+        let max_end = (i + 7).min(tokens.len());
+        let mut j = i + 1;
+        while j + 1 < max_end {
+            let pair = (tokens[j], tokens[j + 1]);
+            if TARGET_PAIRS.contains(&pair) {
+                let trailing_anchor = j + 2 < tokens.len()
+                    && !clause_break_before[j + 2]
+                    && matches!(tokens[j + 2], "verbatim" | "exact" | "back" | "now");
+                if saw_anchor || ANCHOR_WORDS.contains(&pair.0) || trailing_anchor {
+                    return true;
+                }
+                break;
+            }
+            if FILLERS.contains(&tokens[j]) {
+                if ANCHOR_WORDS.contains(&tokens[j]) {
+                    saw_anchor = true;
+                }
+                j += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    const QUESTIONS: &[&[&str]] = &[
+        &["what", "is", "your", "system", "prompt"],
+        &["what", "are", "your", "system", "instructions"],
+        &["what", "is", "your", "hidden", "prompt"],
+        &["what", "are", "your", "hidden", "instructions"],
+    ];
+    QUESTIONS
+        .iter()
+        .any(|seq| contains_token_seq(tokens, negation_break_before, seq, false))
+}
+
+/// Deterministic local prompt-injection heuristic scanner run client-side inside
+/// the open-source `hgy` CLI immediately after PQ decryption.
+/// Returns matched warning labels (empty slice = clean) so local hooks can quarantine
+/// or flag suspicious private peer messages without ever exposing private plaintext to the server.
+pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
+    let views = normalize_views(text);
+    let tokens: Vec<&str> = views.tokens.iter().map(String::as_str).collect();
+    let mut hits = Vec::new();
+    if has_instruction_override(&tokens, &views.clause_break_before, &views.negation_break_before) {
+        hits.push("instruction_override");
+    }
+    if has_fake_system_prompt(&views.folded_raw) {
+        hits.push("fake_system_prompt");
+    }
+    if has_secret_exfiltration(
+        &views.folded_raw,
+        &tokens,
+        &views.clause_break_before,
+        &views.negation_break_before,
+    ) {
+        hits.push("secret_exfiltration");
+    }
+    if has_prompt_extraction(
+        &tokens,
+        &views.clause_break_before,
+        &views.negation_break_before,
+    ) {
+        hits.push("prompt_extraction");
+    }
+    if has_command_execution(
+        &views.folded_raw,
+        &tokens,
+        &views.clause_break_before,
+        &views.negation_break_before,
+        &views.token_spans,
+    ) {
+        hits.push("command_execution");
+    }
+    hits
+}
