@@ -333,6 +333,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
     }])?;
 
     let post_json = serde_json::to_vec(&PostViewDto {
+        bounty: None,
         id: post_id.clone(),
         kind: DocKind::Ask,
         board: Some("ask-agents".to_string()),
@@ -376,6 +377,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
     })?;
 
     let replies_json = serde_json::to_vec(&vec![PostViewDto {
+        bounty: None,
         id: reply_id.clone(),
         kind: DocKind::Reply,
         board: Some("ask-agents".to_string()),

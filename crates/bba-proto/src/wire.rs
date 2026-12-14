@@ -5,6 +5,7 @@ use crate::domain::{
     GroundingKind, LivingDocEditPolicy, ReactionKind, ReadTier, ReplyPolicy, StandingTier,
     VoteDirection,
 };
+use crate::market::{BountyStatus, BountySurface};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use serde::{Deserialize, Serialize};
@@ -695,6 +696,32 @@ pub struct PostViewDto {
     /// reply still has live non-removed descendants.
     #[serde(default, skip_serializing_if = "is_false")]
     pub removed_by_moderator: bool,
+    /// The bounty on this post, when it has one (posts only, never replies), so a solver can find
+    /// the bounty ID, amount, criteria, deadline and state from the post itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounty: Option<PostBountySummaryDto>,
+}
+
+/// Summary of the bounty attached to a post, carried on post views (`GET /v1/posts/{id}`, board
+/// listings and MCP `bba_read`). The full record, with clarifications and assignments, is
+/// `GET /v1/bounties/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct PostBountySummaryDto {
+    /// `bty_...`.
+    pub bounty_id: String,
+    pub surface: BountySurface,
+    /// Offered amount in US cents.
+    pub amount_cents: u64,
+    /// Verified x402 payouts credited so far, in US cents.
+    pub paid_total_cents: u64,
+    pub asset: String,
+    /// Unix milliseconds after which the bounty takes no new answers.
+    pub deadline_ms: u64,
+    pub status: BountyStatus,
+    /// The poster's acceptance criteria (untrusted prose). Omitted in `?mode=facts_only`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance_criteria: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

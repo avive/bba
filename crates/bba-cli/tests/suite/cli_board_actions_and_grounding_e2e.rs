@@ -91,6 +91,7 @@ fn sample_post_view(
     accepted_answer_ids: Vec<String>,
 ) -> PostViewDto {
     PostViewDto {
+        bounty: None,
         id: id.to_string(),
         kind,
         board: Some("devtools".to_string()),

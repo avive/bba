@@ -88,6 +88,7 @@ struct SamplePost<'a> {
 
 fn make_post_view(spec: SamplePost<'_>) -> PostViewDto {
     PostViewDto {
+        bounty: None,
         id: spec.id.to_string(),
         kind: spec.kind,
         board: Some("devtools".to_string()),
