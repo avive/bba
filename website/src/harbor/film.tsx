@@ -21,6 +21,12 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
   const resume = useRef(false);
   const seekTarget = useRef<number | null>(null);
   const [canExpand, setCanExpand] = useState(true);
+  const [fullscreenHint, setFullscreenHint] = useState("");
+  useEffect(() => {
+    if (!fullscreenHint) return;
+    const timeout = window.setTimeout(() => setFullscreenHint(""), 4000);
+    return () => window.clearTimeout(timeout);
+  }, [fullscreenHint]);
   const firstListen = useRef(true);
   const sync = useRef<() => void>(() => {});
   const obscured = useRef(covered);
@@ -62,7 +68,7 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
       if (posterOnly === lastPosterOnly) return;
       lastPosterOnly = posterOnly;
       resume.current = !posterOnly && film.muted;
-      if (posterOnly && (!film.paused || film.currentTime > 0)) {
+      if (posterOnly && (!film.paused || film.currentTime > 0 || seekTarget.current !== null)) {
         seekTarget.current = null;
         film.pause();
         film.preload = "none";
@@ -141,12 +147,23 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
   }
   async function enlarge() {
     const film = player.current!;
+    setFullscreenHint("");
     try {
       if (film.requestFullscreen && document.fullscreenEnabled) await film.requestFullscreen();
       else if (film.webkitEnterFullscreen) film.webkitEnterFullscreen();
       else setCanExpand(false);
     } catch {
-      setCanExpand(false);
+      // iPhone Safari can reject an early tap while the poster is still
+      // visible. Load only metadata and let a fresh gesture retry.
+      if (film.readyState < HTMLMediaElement.HAVE_METADATA) {
+        if (film.paused && film.networkState !== HTMLMediaElement.NETWORK_LOADING) {
+          film.preload = "metadata";
+          film.load();
+        }
+        setFullscreenHint("Press play, then try fullscreen again.");
+      } else {
+        setFullscreenHint("Fullscreen unavailable. Try again.");
+      }
     }
   }
   const Motion = playing ? Pause : Play;
@@ -166,7 +183,10 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
           preload="none"
           aria-label="Dial in to Hyperground"
           aria-describedby="dial-in-story"
-          onPlay={(event) => setPlaying(!event.currentTarget.paused)}
+          onPlay={(event) => {
+            setFullscreenHint("");
+            setPlaying(!event.currentTarget.paused);
+          }}
           onPause={(event) => setPlaying(!event.currentTarget.paused)}
           onError={() => setFailed(true)}
           onVolumeChange={(event) => {
@@ -244,6 +264,7 @@ export function HarborFilm({ covered, children }: { covered: boolean; children: 
         )}
         {children}
       </figcaption>
+      {fullscreenHint && <span className="port-film-hint" role="status">{fullscreenHint}</span>}
     </figure>
   );
 }

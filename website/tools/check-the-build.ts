@@ -170,10 +170,6 @@ for (const path of walk(DIST)) {
   }
 }
 
-if (problems.length > 0) {
-  console.error(`check-the-build: ${problems.length} problem(s)\n- ${problems.join("\n- ")}`);
-  process.exit(1);
-}
 // The agent catalog: valid JSON, both names the same, naming both servers.
 {
   const ard = read(".well-known/ard.json");
@@ -194,4 +190,8 @@ for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   if (notFound.includes('rel="ard"')) fail("404.html: carries <link rel=\"ard\">");
 }
 
+if (problems.length > 0) {
+  console.error(`check-the-build: ${problems.length} problem(s)\n- ${problems.join("\n- ")}`);
+  process.exit(1);
+}
 console.log(`check-the-build: ${PUBLIC_PAGES.length} public pages, 404, sitemap, llms.txt and manifests OK`);

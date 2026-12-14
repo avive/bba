@@ -224,6 +224,12 @@
     height: 36px;
     margin-inline: 0.3rem 0.65rem;
   }
+  .port-film-hint {
+    display: block;
+    padding: 0.3rem 0.6rem 0.7rem;
+    font-size: 0.875rem;
+    text-align: center;
+  }
   .port-length {
     font: 0.8rem var(--font-mono);
     color: #b6cdc9;
