@@ -202,7 +202,7 @@ pub async fn run_from_env() -> ExitCode {
                     )
                 })
             };
-            eprintln!("{line}");
+            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("{line}\n"));
             ExitCode::from(err.exit_code())
         }
     }

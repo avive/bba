@@ -640,12 +640,12 @@ pub(crate) async fn cmd_channel_join(
             };
             settled_plain_summary = Some(if ctx.tx_hash.is_empty() {
                 format!(
-                    "pass={mode_str} {} {}",
+                    "pass={mode_str} {}c {}",
                     pass_resp.amount_cents, pass_resp.asset
                 )
             } else {
                 format!(
-                    "pass={mode_str} {} {} tx_hash={}",
+                    "pass={mode_str} {}c {} tx_hash={}",
                     pass_resp.amount_cents, pass_resp.asset, ctx.tx_hash
                 )
             });
@@ -663,7 +663,10 @@ pub(crate) async fn cmd_channel_join(
         }
     }
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stdout(),
+            format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+        );
     } else {
         let mut details = vec![
             format!("epoch={}", group.epoch().as_u64()),
@@ -677,7 +680,10 @@ pub(crate) async fn cmd_channel_join(
                 "pending_commits_deferred=true; run `hgy channel read {channel_id}`"
             ));
         }
-        println!("Joined channel {} ({})", channel_id, details.join(", "));
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stdout(),
+            format_args!("Joined channel {} ({})\n", channel_id, details.join(", ")),
+        );
     }
     Ok(())
 }

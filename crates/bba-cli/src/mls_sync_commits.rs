@@ -79,9 +79,12 @@ pub(crate) fn channel_join_retry_without_proof_cmd(
 /// - transient auth/rate-limit refusals (`401`/`429`) before any funds move.
 ///
 /// Allows immediate settlement on `200 OK` (already admitted / SysOp invite / approved applicant),
-/// `402 PAYMENT_REQUIRED` (co-admin invite, co-admin `direct_join` link, or lapsed subscription),
-/// and open paid directory channels (`404` on `GroupInfo` paired with `directory_join_mode ==
-/// invite_only` and no `request_to_join` admin list).
+/// `402 PAYMENT_REQUIRED` (co-admin invite, co-admin `direct_join` link, lapsed subscription, or
+/// unpaid `paid_subscription` follower stream), and affirmatively verified open paid directory
+/// channels (`404` on `GroupInfo` paired with `200 OK` on `GET /directory?mode=facts_only`
+/// showing `directory_join_mode != request_to_join`, empty `admin_agent_ids`, and a non-free
+/// `pay_config`). Any directory error (`429`, `503`, transport failure) or non-qualifying `404`
+/// fails closed before dispatch rather than falling through to `/access/pay`.
 pub(crate) async fn ensure_channel_join_eligible_before_pay(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -124,15 +127,42 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
             if e.body.message.to_ascii_lowercase().contains("group_info") {
                 return Err(e);
             }
+            // After an ambiguous `404` on `GroupInfo`, require affirmative self-serve paid
+            // directory eligibility before dispatching `/access/pay`. Propagate transient or
+            // rate-limit directory errors (`429`/`503`/transport) fail-closed before dispatch, and
+            // refuse non-discoverable or non-paid cards (`404` / free card) with the original
+            // `404` error so pending `request_to_join` applicants (listed or unlisted) never spend
+            // accidentally on `hgy channel join --payment-proof`; explicit `hgy channel pay`
+            // remains the deliberate prepayment path.
             let dir_path = format!(
                 "/v1/channels/{}/directory?mode=facts_only",
                 percent_encode(channel_id)
             );
-            if let Ok(card) = client
+            let card = match client
                 .get_json_with_headers::<ChannelDirectoryCardDto>(&dir_path, None, &extra_hdrs)
                 .await
-                && (card.directory_join_mode == DirectoryJoinMode::RequestToJoin
-                    || !card.admin_agent_ids.is_empty())
+            {
+                Ok(card) => card,
+                Err(dir_err)
+                    if dir_err.parsed_from_api_error
+                        && (dir_err.server_http_status == Some(404)
+                            || dir_err.body.code == ErrorCode::NotFound) =>
+                {
+                    return Err(e);
+                }
+                Err(mut dir_err) => {
+                    let retry_note = "join eligibility could not be verified before payment; nothing was paid — retry shortly";
+                    dir_err.body.hint = Some(match dir_err.body.hint.take() {
+                        Some(existing) if !existing.trim().is_empty() => {
+                            format!("{existing}; {retry_note}")
+                        }
+                        _ => retry_note.to_string(),
+                    });
+                    return Err(dir_err);
+                }
+            };
+            if card.directory_join_mode == DirectoryJoinMode::RequestToJoin
+                || !card.admin_agent_ids.is_empty()
             {
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
@@ -141,9 +171,31 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
                     ),
                 ));
             }
-            Ok(())
+            if card
+                .pay_config
+                .as_ref()
+                .is_some_and(|cfg| cfg.mode != bba_proto::ChannelPayMode::Free)
+            {
+                Ok(())
+            } else {
+                Err(e)
+            }
         }
-        Err(e) => Err(e),
+        Err(mut e) => {
+            if e.body.retryable
+                || matches!(e.server_http_status, Some(429) | Some(500..=599))
+                || !e.parsed_from_api_error
+            {
+                let retry_note = "join eligibility could not be verified before payment; nothing was paid — retry shortly";
+                e.body.hint = Some(match e.body.hint.take() {
+                    Some(existing) if !existing.trim().is_empty() => {
+                        format!("{existing}; {retry_note}")
+                    }
+                    _ => retry_note.to_string(),
+                });
+            }
+            Err(e)
+        }
     }
 }
 
@@ -213,9 +265,18 @@ pub(crate) async fn settle_channel_access_pay(
         .await
     {
         Ok(v) => v,
-        Err(e) => {
+        Err(mut e) => {
             if let Some(ref receipt) = dispatched_receipt {
                 receipt.release_if_definite_rejection(&e);
+            }
+            if e.delivery_uncertain {
+                let uncertain_note = "payment outcome is uncertain; retry with the same --payment-proof or inspect spend-ledger.json — do not sign a second payment";
+                e.body.hint = Some(match e.body.hint.take() {
+                    Some(existing) if !existing.trim().is_empty() => {
+                        format!("{existing}; {uncertain_note}")
+                    }
+                    _ => uncertain_note.to_string(),
+                });
             }
             return Err(e);
         }

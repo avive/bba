@@ -746,7 +746,10 @@ async fn cmd_stream_join(
             }
         }
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stdout(),
+        format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+    );
     Ok(())
 }
 
@@ -1019,6 +1022,9 @@ async fn cmd_stream_evict_pending(
     {
         obj.insert("rewrap_error".into(), json!(err.body));
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stdout(),
+        format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+    );
     Ok(())
 }
