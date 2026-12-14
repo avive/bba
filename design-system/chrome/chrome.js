@@ -22,7 +22,7 @@
   }
   const root = document.documentElement;
   const KEY = "starlight-theme";
-  const selectors = document.querySelectorAll(".hg-theme-switch select");
+  const choices = document.querySelectorAll(".hg-theme-switch input");
   const systemLight = window.matchMedia("(prefers-color-scheme: light)");
 
   function choiceNow() {
@@ -37,10 +37,7 @@
     if (choice !== "follow") root.classList.add(choice);
     const scheme = document.querySelector('meta[name="color-scheme"]');
     if (scheme) scheme.setAttribute("content", choice === "follow" ? "light dark" : choice);
-    for (const selector of selectors) {
-      selector.value = choice;
-      selector.title = "Theme: " + (selector.selectedOptions[0]?.text ?? "System");
-    }
+    for (const radio of choices) radio.checked = radio.value === choice;
   }
 
   function keep(choice) {
@@ -53,10 +50,10 @@
   }
 
   show(choiceNow());
-  for (const selector of selectors) {
-    selector.addEventListener("change", () => {
-      keep(selector.value);
-      show(selector.value);
+  for (const radio of choices) {
+    radio.addEventListener("change", () => {
+      keep(radio.value);
+      show(radio.value);
     });
   }
   systemLight.addEventListener("change", () => {

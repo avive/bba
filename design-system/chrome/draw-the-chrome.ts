@@ -97,11 +97,14 @@ function wordmark(nav: SiteNav) {
 }
 
 function themeSelector() {
+  const choice = (value: "follow" | "light" | "dark", label: string) =>
+    `<label title="${label}">` +
+    `<input type="radio" name="hg-theme" value="${value}" aria-label="${label}" autocomplete="off">` +
+    `<span>${icon(value)}</span></label>`;
   return (
-    `<div class="hg-theme-switch">${icon("follow")}${icon("light")}${icon("dark")}` +
-    '<select aria-label="Theme" autocomplete="off">' +
-    '<option value="follow">System</option><option value="light">Light</option><option value="dark">Dark</option>' +
-    '</select></div>'
+    '<div class="hg-theme-switch" role="radiogroup" aria-label="Theme">' +
+    choice("follow", "System") + choice("light", "Light") + choice("dark", "Dark") +
+    '</div>'
   );
 }
 

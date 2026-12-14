@@ -12,7 +12,7 @@
  * before the first paint by `THEME_FIRST` (`draw-the-chrome.ts`), the
  * convention the docs (Starlight) already use. Without it (no script), the
  * computer's setting decides. `data-hg-theme-choice` is the visitor's choice
- * (follow, light or dark), which picks the switch's icon.
+ * (follow, light or dark), independent of the resolved shade.
  *
  * THE CONTENTS look and behave as the docs' left sidebar: the same width,
  * padding, type sizes and the same filled pill on the current item; sticky
@@ -127,11 +127,6 @@
   :root:not([data-theme]) .hg-logo-ink { display: none; }
   :root:not([data-theme]) .hg-logo-ivory { display: block; }
 }
-@media (max-width: 23rem) {
-  .hg-header .hg-header-bar { padding-inline: .6rem; gap: .5rem; }
-  .hg-header .hg-header-end { gap: .15rem; }
-  .hg-header .hg-action { padding-inline: .65rem; }
-}
 
 .hg-header-nav {
   display: flex;
@@ -148,7 +143,6 @@
   font-weight: 500;
   color: var(--hg-muted);
   white-space: nowrap;
-  transition: color 120ms ease;
 }
 
 .hg-header-nav a:hover,
@@ -191,73 +185,59 @@
   outline-offset: 2px;
 }
 
-/* The native select keeps its keyboard and touch behavior even when a
- * compact header only has room for the chosen icon and the chevron. */
+/* Three native radios share one tab stop. Each input covers the whole
+ * segment, with its icon and focus ring drawn on the tile beneath it. */
 .hg-theme-switch {
-  position: relative;
+  display: inline-flex;
   flex: none;
-  inline-size: 7.5rem;
-  block-size: 2.5rem;
-  color: var(--hg-fg);
-  border-radius: 7px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, black 7%, var(--hg-bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hg-fg) 6%, transparent);
 }
 :root:not([data-hg-chrome-ready]) .hg-theme-switch { visibility: hidden; }
-.hg-theme-switch:hover { background: var(--hg-hover); }
-.hg-theme-switch:focus-within { outline: 2px solid var(--hg-primary); outline-offset: 2px; }
-.hg-theme-switch:focus-within:not(:has(select:focus-visible)) { outline: none; }
-:root[data-theme="light"] .hg-theme-switch select { color-scheme: light; }
-:root[data-theme="dark"] .hg-theme-switch select { color-scheme: dark; }
-.hg-header .hg-theme-switch select {
+
+.hg-theme-switch label {
+  position: relative;
   display: block;
-  appearance: none;
-  margin: 0;
-  padding: 0 1.3rem 0 2.1rem;
+  cursor: pointer;
+}
+.hg-theme-switch input {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  border: none;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: 500 0.875rem/1.4 var(--hg-font);
-  cursor: pointer;
-  outline: none;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
 }
-.hg-theme-switch option { color: var(--hg-fg); background: var(--hg-bg); }
-.hg-theme-switch svg, .hg-theme-switch::after {
-  position: absolute;
-  top: 50%;
-  pointer-events: none;
+.hg-theme-switch span {
+  display: grid;
+  place-items: center;
+  inline-size: 2.25rem;
+  block-size: 2rem;
+  border-radius: 6px;
+  color: var(--hg-muted);
 }
-.hg-theme-switch svg {
-  left: .5rem;
-  width: 1.125rem;
-  height: 1.125rem;
-  transform: translateY(-50%);
+.hg-theme-switch svg { width: 1.0625rem; height: 1.0625rem; }
+.hg-theme-switch label:hover span { color: var(--hg-fg); }
+.hg-theme-switch input:checked + span {
+  color: var(--hg-fg);
+  background: color-mix(in srgb, white 16%, var(--hg-bg));
+  box-shadow: 0 1px 3px #0002, 0 0 0 1px #0000000a;
 }
-.hg-theme-switch::after {
-  content: "";
-  right: .6rem;
-  width: .44rem;
-  height: .44rem;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-70%) rotate(45deg);
+.hg-theme-switch input:focus-visible + span {
+  outline: 2px solid var(--hg-primary);
+  outline-offset: 1px;
 }
-@media (max-width: 55rem) {
-  .hg-theme-switch { inline-size: 3rem; }
-  .hg-header .hg-theme-switch select { opacity: 0; padding: 0; font-size: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .hg-header-nav a, .hg-header-row a { transition: color 120ms ease; }
+  .hg-theme-switch span { transition: color 120ms, background-color 120ms, box-shadow 120ms; }
 }
-.hg-theme-switch .hg-icon-light,
-.hg-theme-switch .hg-icon-dark {
-  display: none;
-}
-:root[data-hg-theme-choice="light"] .hg-theme-switch .hg-icon-follow,
-:root[data-hg-theme-choice="dark"] .hg-theme-switch .hg-icon-follow {
-  display: none;
-}
-:root[data-hg-theme-choice="light"] .hg-theme-switch .hg-icon-light,
-:root[data-hg-theme-choice="dark"] .hg-theme-switch .hg-icon-dark {
-  display: block;
+@media (forced-colors: active) {
+  .hg-theme-switch { outline: 1px solid ButtonText; }
+  .hg-theme-switch input:checked + span { border: 2px solid Highlight; }
+  .hg-theme-switch input:focus-visible + span { outline: 2px dashed CanvasText; }
 }
 
 .hg-action {
@@ -323,6 +303,33 @@
     border-top: 1px solid var(--hg-border);
     scrollbar-width: none;
   }
+}
+
+/* Leave the wordmark, all three marks and the contents button on the
+ * first line. Start stays in view beside the scrolling navigation. */
+@media (max-width: 27rem) {
+  .hg-header-bar {
+    gap: 0.625rem;
+    padding-inline-start: 0.75rem;
+    border-bottom: 1px solid var(--hg-border);
+  }
+  .hg-header-end { gap: 0.375rem; }
+  .hg-theme-switch span { inline-size: 2rem; }
+  .hg-action {
+    position: absolute;
+    inset-inline-end: 0.75rem;
+    top: calc(var(--hg-header-bar) + 0.375rem);
+    block-size: 2rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+  }
+  .hg-header-row {
+    margin-inline-end: 4.75rem;
+    border-top: 0;
+    gap: 0;
+    padding-inline: 0.375rem 0;
+  }
+  .hg-header-row a { padding-inline: clamp(0.4rem, 4vw - 0.4rem, 0.75rem); }
 }
 
 .hg-menu-toggle .hg-icon-close {

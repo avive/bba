@@ -51,7 +51,7 @@ A cream keyboard key carries the two capitals and an orange square on their base
 | Page, light | `#1C1C1E` on `#FBFBFA` | Light reading surface, primary action `#007AFF` |
 | Page, dark | `#ECEFF4` on `#17181C` | Dark reading surface, primary action `#0A84FF` |
 
-The header’s **Theme** selector defaults to **System** and follows the device live. **Light** and **Dark** keep a fixed appearance across the website, docs and explainers. The narrow header shows the current icon and a chevron.
+The header’s **Theme** selector defaults to **System** and follows the device live. **Light** and **Dark** keep a fixed appearance across the website, docs and explainers. Keep all three marks visible together on every screen. A raised tile marks the chosen monitor, sun or moon. On narrow phones, Start sits beside the second row of links to leave room for the wordmark.
 
 Use [semantic tokens](design/tokens.css) for ordinary interface elements. The harbor stays dark in both themes. The [16-color demo palette](../website/src/harbor/demo/screen.ts) is a separate palette for the simulated display. The [visual guide](brand/index.html) includes all 16 colors.
 
