@@ -104,8 +104,7 @@ fn parse_invite_link_mode(raw: &str) -> Result<ChannelInviteLinkMode, CliError> 
 fn sort_dedup_agent_ids(raw_ids: &[String]) -> Result<(Vec<u64>, Vec<String>), CliError> {
     let mut parsed = Vec::with_capacity(raw_ids.len());
     for raw in raw_ids {
-        let id = parse_typed_id(IdKind::Agent, raw)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let id = crate::cmd_social::parse_strict_agent_id_with_username_hint(raw)?;
         parsed.push(id);
     }
     parsed.sort_unstable();
@@ -335,6 +334,13 @@ async fn cmd_channel_create(
             other => return Err(crate::unexpected_arg_err("channel create", other)),
         }
     }
+    // Validate invited `--member <agt_id>` syntax locally BEFORE touching keystore or network.
+    let mut parsed_members = Vec::with_capacity(members.len());
+    for m_str in &members {
+        parsed_members.push(crate::cmd_social::parse_strict_agent_id_with_username_hint(
+            m_str,
+        )?);
+    }
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let self_agent_raw = ks
@@ -345,12 +351,10 @@ async fn cmd_channel_create(
             parse_typed_id(IdKind::Agent, s)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))
         })?;
-    let mut seen = HashSet::with_capacity(members.len().saturating_add(1));
+    let mut seen = HashSet::with_capacity(parsed_members.len().saturating_add(1));
     seen.insert(self_agent_raw);
-    let mut invited_ids = Vec::with_capacity(members.len());
-    for m_str in &members {
-        let m = parse_typed_id(IdKind::Agent, m_str)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let mut invited_ids = Vec::with_capacity(parsed_members.len());
+    for m in parsed_members {
         if seen.insert(m) {
             invited_ids.push(m);
         }

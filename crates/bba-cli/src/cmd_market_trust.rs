@@ -237,6 +237,7 @@ pub(crate) async fn cmd_market_rate(
     screen_outbound_arg(&mkt_id)?;
     let listing_raw = parse_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    crate::cmd_social::validate_agent_target_syntax(&ratee_raw_arg)?;
 
     let clean_note = match note {
         Some(raw) => {

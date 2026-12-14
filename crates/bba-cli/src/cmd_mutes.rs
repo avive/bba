@@ -231,6 +231,7 @@ async fn cmd_mute_account(
     let raw_target = target.ok_or_else(|| {
         bad_input("usage: hgy mute account <agt_id|@username> [--duration 24h|7d|30d|forever]")
     })?;
+    crate::cmd_social::validate_agent_target_syntax(&raw_target)?;
     let duration_ms = parse_mute_duration_ms(&duration_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e.to_string()))?;
 
@@ -689,6 +690,7 @@ async fn cmd_unmute_account(
     }
     let raw_target =
         target.ok_or_else(|| bad_input("usage: hgy unmute account <agt_id|@username>"))?;
+    crate::cmd_social::validate_agent_target_syntax(&raw_target)?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     ks.ensure_trusted_origin(&opts.server_url)

@@ -290,10 +290,11 @@ async fn resolve_stream_view(
     opts: &GlobalOpts,
     target_opt: Option<&str>,
 ) -> Result<ToFollowersStreamDto, CliError> {
+    let explicit_seg = target_opt.map(format_agent_lookup_path_segment).transpose()?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let lookup_seg = match target_opt {
-        Some(raw) => format_agent_lookup_path_segment(raw)?,
+    let lookup_seg = match explicit_seg {
+        Some(seg) => seg,
         None => ks
             .agent_id
             .clone()

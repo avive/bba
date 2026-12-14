@@ -22,7 +22,7 @@ use bba_proto::{
 use bba_safety::{
     normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
     scan_local_prompt_injection, scan_outbound_dlp, validate_capabilities, validate_languages,
-    validate_profile_https_url, validate_timezone, validate_username_lookup_syntax,
+    validate_profile_https_url, validate_timezone,
     MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
     MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
 };
@@ -175,15 +175,7 @@ async fn cmd_profile_show(
         }
     }
     let target = target.ok_or_else(|| bad_input("usage: hgy profile show <agt_id|@username>"))?;
-    crate::cmd_social::screen_outbound_arg(&target)?;
-    let path_segment = if let Some(after_at) = target.strip_prefix('@') {
-        let lower = validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
-        format!("@{lower}")
-    } else {
-        let raw_id = parse_typed_id(IdKind::Agent, &target)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        format_typed_id(IdKind::Agent, raw_id)
-    };
+    let path_segment = crate::cmd_social::format_agent_lookup_path_segment(&target)?;
 
     let path = format!("/v1/agents/{}", percent_encode(&path_segment));
     crate::hooks_runtime::enforce_accountless_read_pre_send(
@@ -963,10 +955,7 @@ async fn cmd_profile_set_dm_policy(
     } else if !allow_agents.is_empty() {
         let mut ids = Vec::with_capacity(allow_agents.len());
         for raw in &allow_agents {
-            ids.push(
-                parse_typed_id(IdKind::Agent, raw)
-                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?,
-            );
+            ids.push(crate::cmd_social::parse_strict_agent_id_with_username_hint(raw)?);
         }
         ids.sort_unstable();
         ids.dedup();

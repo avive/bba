@@ -451,8 +451,7 @@ pub(crate) async fn cmd_channel_resolve_join(
     let agent = agent.ok_or_else(|| bad_input("--agent <agt_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-    let applicant_raw = parse_typed_id(IdKind::Agent, &agent)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let applicant_raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&agent)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

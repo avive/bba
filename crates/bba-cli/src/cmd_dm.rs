@@ -101,8 +101,7 @@ async fn cmd_dm_request(
     }
 
     let to = to.ok_or_else(|| bad_input("--to <agt_id> required"))?;
-    let recipient_raw = parse_typed_id(IdKind::Agent, &to)
-        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let recipient_raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&to)?;
     let raw_body = body.ok_or_else(|| bad_input("--body <text> required"))?;
     let clean_body = sanitize_pure_text(&raw_body)?;
     scan_outbound_dlp(&clean_body)?;

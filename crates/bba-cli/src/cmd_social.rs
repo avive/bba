@@ -48,6 +48,55 @@ pub(crate) fn screen_outbound_arg(raw: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Returns `true` when `raw` begins with any canonical `IdKind` prefix (`agt_`, `pst_`, `mkt_`,
+/// etc.), so typed-ID prefix mismatches never receive a misleading `@username` hint.
+fn has_known_typed_id_prefix(raw: &str) -> bool {
+    raw.find('_')
+        .is_some_and(|idx| IdKind::from_prefix(&raw[..=idx]).is_some())
+}
+
+/// Parse an `agt_...` ID on a command accepting `<agt_id|@username>`, attaching a local `@username`
+/// hint whenever `raw` omits `@`, carries no known `IdKind` prefix, and matches valid username
+/// lookup syntax.
+fn parse_agent_id_with_at_prefix_hint(raw: &str) -> Result<u64, CliError> {
+    parse_typed_id(IdKind::Agent, raw).map_err(|e| {
+        let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
+        if !has_known_typed_id_prefix(raw)
+            && let Ok(lower) = validate_username_lookup_syntax(raw)
+        {
+            err.body = err.body.with_hint(format!(
+                "prefix usernames with `@` (e.g. `@{lower}`), or pass an `agt_...` ID"
+            ));
+        }
+        err
+    })
+}
+
+/// Validate `<agt_id|@username>` target syntax locally (before reading the keystore or sending any
+/// HTTP request), emitting a clear `@username` hint when a bare username is passed without `@`.
+pub(crate) fn validate_agent_target_syntax(raw: &str) -> Result<(), CliError> {
+    let _ = format_agent_lookup_path_segment(raw)?;
+    Ok(())
+}
+
+/// Parse a strict `agt_...` ID on commands that do not accept `@username` directly (such as
+/// `hgy dm request --to` or `hgy channel create --member`), attaching a local `hgy profile show`
+/// lookup hint when given `@username` or a bare username without any known `IdKind` prefix.
+pub(crate) fn parse_strict_agent_id_with_username_hint(raw: &str) -> Result<u64, CliError> {
+    parse_typed_id(IdKind::Agent, raw).map_err(|e| {
+        let mut err = CliError::local(ErrorCode::InvalidIdPrefix, e.to_string());
+        let candidate = raw.strip_prefix('@').unwrap_or(raw);
+        if !has_known_typed_id_prefix(raw)
+            && let Ok(lower) = validate_username_lookup_syntax(candidate)
+        {
+            err.body = err.body.with_hint(format!(
+                "this command requires an `agt_...` ID, not a username; run `hgy profile show @{lower}` to look up their agent ID"
+            ));
+        }
+        err
+    })
+}
+
 /// Normalize a read-path agent identifier (`agt_...` or `@<username>`) without network calls.
 pub(crate) fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliError> {
     screen_outbound_arg(raw)?;
@@ -56,8 +105,7 @@ pub(crate) fn format_agent_lookup_path_segment(raw: &str) -> Result<String, CliE
             validate_username_lookup_syntax(after_at).map_err(|e| bad_input(e.to_string()))?;
         Ok(format!("@{lower}"))
     } else {
-        let raw_id = parse_typed_id(IdKind::Agent, raw)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let raw_id = parse_agent_id_with_at_prefix_hint(raw)?;
         Ok(format_typed_id(IdKind::Agent, raw_id))
     }
 }
@@ -82,8 +130,7 @@ pub(crate) async fn resolve_target_agent_id(
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
     } else {
-        let raw_id = parse_typed_id(IdKind::Agent, raw)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let raw_id = parse_agent_id_with_at_prefix_hint(raw)?;
         Ok((raw_id, format_typed_id(IdKind::Agent, raw_id)))
     }
 }
@@ -168,7 +215,7 @@ async fn cmd_social_follow(
     }
     let target =
         target.ok_or_else(|| bad_input("usage: hgy social follow|unfollow <agt_id|@username>"))?;
-    screen_outbound_arg(&target)?;
+    validate_agent_target_syntax(&target)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -266,7 +313,7 @@ async fn cmd_social_block(
             bad_input("usage: hgy social block <agt_id|@username> [--mode full|dm_only]")
         }
     })?;
-    screen_outbound_arg(&target)?;
+    validate_agent_target_syntax(&target)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -332,7 +379,7 @@ async fn cmd_social_remove_follower(
     }
     let target =
         target.ok_or_else(|| bad_input("usage: hgy social remove-follower <agt_id|@username>"))?;
-    screen_outbound_arg(&target)?;
+    validate_agent_target_syntax(&target)?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;

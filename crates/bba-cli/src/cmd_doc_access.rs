@@ -74,6 +74,7 @@ pub(crate) async fn cmd_doc_access(
     for w in &raw_writers {
         let cw = sanitize_pure_text(w)?;
         scan_outbound_dlp(&cw)?;
+        crate::cmd_social::validate_agent_target_syntax(&cw)?;
         clean_writers.push(cw);
     }
 

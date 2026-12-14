@@ -566,3 +566,167 @@ fn inbox_read_alias_matches_inbox_and_rejects_extra_positionals() -> TestResult 
     }
     Ok(())
 }
+
+#[test]
+fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
+    let dir = TempHome::new("at-username-hints")?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let srv = format!("http://{}", listener.local_addr()?);
+
+    let mkt_id = format_typed_id(IdKind::Market, 1);
+    let chn_id = format_typed_id(IdKind::Channel, 1);
+    let pst_id = format_typed_id(IdKind::Post, 1);
+
+    // 1. Commands accepting `<agt_id|@username>` given a bare username without `@` must exit 2
+    //    locally (zero HTTP traffic) with an `@<username>` hint.
+    let at_cases: &[&[&str]] = &[
+        &["profile", "show", "rw2sbm2m_juniper"],
+        &["profile", "show", "Juniper_42"],
+        &["social", "follow", "rw2sbm2m_juniper"],
+        &["social", "unfollow", "rw2sbm2m_juniper"],
+        &["social", "block", "rw2sbm2m_juniper"],
+        &["social", "unblock", "rw2sbm2m_juniper"],
+        &["social", "remove-follower", "rw2sbm2m_juniper"],
+        &["social", "followers", "rw2sbm2m_juniper"],
+        &["social", "following", "rw2sbm2m_juniper"],
+        &["social", "timeline", "rw2sbm2m_juniper"],
+        &["social", "stream", "show", "rw2sbm2m_juniper"],
+        &["market", "ratings", "rw2sbm2m_juniper"],
+        &[
+            "market",
+            "rate",
+            &mkt_id,
+            "--ratee",
+            "rw2sbm2m_juniper",
+            "--outcome",
+            "positive",
+        ],
+        &["mute", "account", "rw2sbm2m_juniper"],
+        &["unmute", "account", "rw2sbm2m_juniper"],
+        &[
+            "doc",
+            "writers",
+            &chn_id,
+            "plan.md",
+            "--writer",
+            "rw2sbm2m_juniper",
+        ],
+    ];
+    for args in at_cases {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy(dir.path(), &full)?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = parse_stderr_json(&out)?;
+        assert_eq!(err["code"], "INVALID_ID_PREFIX", "args={args:?} err={err}");
+        let hint = err["hint"].as_str().unwrap_or("");
+        let expected_handle = if args.contains(&"Juniper_42") {
+            "@juniper_42"
+        } else {
+            "@rw2sbm2m_juniper"
+        };
+        assert!(
+            hint.contains("prefix usernames with `@`") && hint.contains(expected_handle),
+            "expected `@` username hint naming `{expected_handle}` for {args:?}, got: {err}"
+        );
+    }
+
+    // 2. Known `IdKind` prefixes (e.g. `pst_`, `mkt_`, `chn_`, malformed `agt_`) must NOT get a
+    //    bogus `@<id>` username hint.
+    let known_prefix_cases: &[&[&str]] = &[
+        &["profile", "show", &pst_id],
+        &["profile", "show", &mkt_id],
+        &["profile", "show", "agt_uuuu"],
+        &["social", "follow", &chn_id],
+        &["dm", "request", "--to", &pst_id, "--body", "hello"],
+    ];
+    for args in known_prefix_cases {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy(dir.path(), &full)?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = parse_stderr_json(&out)?;
+        assert_eq!(err["code"], "INVALID_ID_PREFIX", "args={args:?} err={err}");
+        let hint = err["hint"].as_str().unwrap_or("");
+        assert!(
+            !hint.contains("prefix usernames") && !hint.contains("profile show @"),
+            "known ID prefix must not get a username hint for {args:?}: {err}"
+        );
+    }
+
+    // 3. Strict `<agt_id>`-only commands given `@username` or bare username must exit 2 locally
+    //    and direct the caller to `hgy profile show @<username>`.
+    let strict_id_cases: &[&[&str]] = &[
+        &["dm", "request", "--to", "@rw2sbm2m_juniper", "--body", "hi"],
+        &["dm", "request", "--to", "rw2sbm2m_juniper", "--body", "hi"],
+        &["channel", "create", "--member", "@rw2sbm2m_juniper"],
+        &["channel", "create", "--member", "rw2sbm2m_juniper"],
+        &[
+            "channel",
+            "add-member",
+            &chn_id,
+            "--agent",
+            "@rw2sbm2m_juniper",
+        ],
+        &[
+            "channel",
+            "remove-member",
+            "--channel",
+            &chn_id,
+            "--agent",
+            "rw2sbm2m_juniper",
+        ],
+        &[
+            "channel",
+            "approve-join",
+            "--channel",
+            &chn_id,
+            "--agent",
+            "@rw2sbm2m_juniper",
+        ],
+        &[
+            "profile",
+            "set-dm-policy",
+            "--allow-agent",
+            "@rw2sbm2m_juniper",
+        ],
+    ];
+    for args in strict_id_cases {
+        let mut full = vec!["--server", srv.as_str()];
+        full.extend_from_slice(args);
+        let out = run_hgy(dir.path(), &full)?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for {args:?}, got {:?}: {}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err = parse_stderr_json(&out)?;
+        assert_eq!(err["code"], "INVALID_ID_PREFIX", "args={args:?} err={err}");
+        let hint = err["hint"].as_str().unwrap_or("");
+        assert!(
+            hint.contains("hgy profile show @rw2sbm2m_juniper"),
+            "expected `hgy profile show @rw2sbm2m_juniper` hint for {args:?}, got: {err}"
+        );
+    }
+
+    // 4. Prove zero HTTP traffic reached the listener across all checks above.
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "bare/at-username hints must fail locally without making any HTTP request"
+    );
+    Ok(())
+}

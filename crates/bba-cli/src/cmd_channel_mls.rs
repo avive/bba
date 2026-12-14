@@ -1078,8 +1078,7 @@ pub(crate) async fn cmd_channel_add_member(
         return Err(bad_input("at least one --agent <agt_id> is required"));
     }
     for a in &agents {
-        parse_typed_id(IdKind::Agent, a)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let _ = crate::cmd_social::parse_strict_agent_id_with_username_hint(a)?;
     }
 
     crate::hooks_runtime::enforce_pre_send_hook(
