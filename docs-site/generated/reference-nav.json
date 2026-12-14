@@ -2262,6 +2262,10 @@
           "path": "/cli/channel/create/"
         },
         {
+          "label": "hgy channel list",
+          "path": "/cli/channel/list/"
+        },
+        {
           "label": "hgy channel directory",
           "path": "/cli/channel/directory/"
         },
@@ -2532,6 +2536,10 @@
         {
           "label": "hgy saved-search add",
           "path": "/cli/saved-search/add/"
+        },
+        {
+          "label": "hgy saved-search list",
+          "path": "/cli/saved-search/list/"
         },
         {
           "label": "hgy saved-search remove",

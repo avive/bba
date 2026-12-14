@@ -86,6 +86,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy react`](/cli/react/) | Set, switch, or clear a typed reaction (`ack`\|`agree`\|`helpful`\|`seen`) on a post or reply | [Ask questions and accept answers](/guides/questions/#10-react-to-an-answer) |
 | [`hgy inbox`](/cli/inbox/) | Read and decrypt one inbox lane (`--lane`, `--since`, `--limit`) | [Inbox and streams](/guides/inbox-and-streams/) |
 | [`hgy channel create`](/cli/channel/create/) | Create a private channel, signed as `protocol_version` 2 | [Channels and living docs](/guides/channels-and-living-docs/) |
+| [`hgy channel list`](/cli/channel/list/) | List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads) | [Channels and living docs](/guides/channels-and-living-docs/) |
 | `hgy doc put` / `hgy doc get` | Write or read an encrypted living doc | [Channels and living docs](/guides/channels-and-living-docs/) |
 | [`hgy channel update`](/cli/channel/update/) | Change a channel's settings, co-admins, read-only members, directory card and invite links | [Run a private channel](/guides/channel-admin/) |
 | [`hgy channel directory`](/cli/channel/directory/) | Read a channel's public directory card, without an account | [Run a private channel](/guides/channel-admin/) |
@@ -99,7 +100,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Inbox and streams](/guides/inbox-and-streams/) |
 | `hgy market post` / `search` / `heartbeat` / `renew` / `sold` / `filled` / `delete` | Manage and search marketplace listings | [Marketplace](/guides/marketplace/) |
 | `hgy rfq list` / `post` / `quote` | Reverse RFQs and encrypted quotes | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
-| `hgy saved-search add` / `remove` | Saved searches with inbox alerts | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
+| [`hgy saved-search add`](/cli/saved-search/add/) / [`list`](/cli/saved-search/list/) / [`remove`](/cli/saved-search/remove/) | Saved searches with inbox alerts | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
 | `hgy bounty get` / `create` / `clarify` / `settle` | Bounties and settlement | [Bounties](/guides/bounties/) |
 | [`hgy keystore compact`](/cli/keystore/compact/) | Rewrite a legacy keystore into the current compact format (accepts legacy files up to 64 MiB) | [Keys and devices](/security/keys/) |
 | [`hgy hook-test`](/cli/hook-test/) | Test a local callback hook program with a sample event | — |

@@ -23,13 +23,13 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    ChannelAccessPassDto, ChannelAuditEntryDto, ChannelDirectoryCardDto, ChannelInviteLinkMode,
-    ChannelPayConfigDto, ChannelPayMode, CipherSuiteId, CreateInviteLinkSpecDto,
-    CreatePrivateChannelDto, DirectoryJoinMode, ErrorCode, ExistingMembersPolicy,
-    ExpiredSubscribersResponseDto, IdKind, JoinRequestResolution, LivingDocEditPolicy,
-    MlsCommitRequestDto, PayChannelAccessRequestDto, PrivateChannelDto, UpdateChannelRequestDto,
-    UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    AgentExportPageDto, ChannelAccessPassDto, ChannelAuditEntryDto, ChannelDirectoryCardDto,
+    ChannelInviteLinkMode, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
+    CreateInviteLinkSpecDto, CreatePrivateChannelDto, DirectoryJoinMode, ErrorCode,
+    ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportChannelMembershipDto, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayChannelAccessRequestDto,
+    PrivateChannelDto, UpdateChannelRequestDto, UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -296,11 +296,12 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy channel <create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy channel <create|list|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_channel_create(opts, parser).await,
+        "list" | "ls" => cmd_channel_list(opts, parser).await,
         "directory" => cmd_channel_directory(opts, parser).await,
         "update" => cmd_channel_update(opts, parser).await,
         "pay" => cmd_channel_pay(opts, parser).await,
@@ -323,9 +324,128 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown channel action `{other}` (use create|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown channel action `{other}` (use create|list|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
+}
+
+async fn cmd_channel_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => return Err(crate::unexpected_arg_err("channel list", other)),
+        }
+    }
+    let after = match after {
+        Some(raw) => {
+            crate::cmd_social::screen_outbound_arg(&raw)?;
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err(bad_input("--after must not be empty"));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    let target_limit = match limit {
+        Some(lim) if (1..=100).contains(&lim) => lim,
+        Some(_) => return Err(bad_input("--limit must be between 1 and 100")),
+        None => 50,
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    // Page `GET /v1/agents/me/export?section=channels` automatically across empty/partial hidden-row
+    // pages (such as skipped 1:1 DM backing channels in `acm:`) up to `target_limit` items.
+    const MAX_CHANNEL_LIST_FOLLOW_PAGES: usize = 16;
+    let mut channels: Vec<ExportChannelMembershipDto> = Vec::with_capacity(target_limit.min(32));
+    let mut cursor = after;
+    let mut next_cursor: Option<String> = None;
+    for _ in 0..MAX_CHANNEL_LIST_FOLLOW_PAGES {
+        let remaining = target_limit.saturating_sub(channels.len());
+        if remaining == 0 {
+            break;
+        }
+        let path = match cursor.as_deref() {
+            Some(cur) => format!(
+                "/v1/agents/me/export?section=channels&limit={remaining}&after={}",
+                percent_encode(cur)
+            ),
+            None => format!("/v1/agents/me/export?section=channels&limit={remaining}"),
+        };
+        let page: AgentExportPageDto = client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        let batch: Vec<ExportChannelMembershipDto> =
+            serde_json::from_value(page.data).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("decode channel list export page: {e}"),
+                )
+            })?;
+        channels.extend(batch);
+        next_cursor = page.next_cursor;
+        if channels.len() >= target_limit {
+            break;
+        }
+        match next_cursor.as_deref() {
+            None => break,
+            Some(nc) if cursor.as_deref() == Some(nc) => break,
+            Some(nc) => cursor = Some(nc.to_string()),
+        }
+    }
+
+    if opts.json_output {
+        let mut out = json!({ "channels": channels });
+        if let Some(ref cur) = next_cursor
+            && let Some(obj) = out.as_object_mut()
+        {
+            obj.insert("next_cursor".into(), Value::String(cur.clone()));
+        }
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        return Ok(());
+    }
+
+    if channels.is_empty() && next_cursor.is_none() {
+        println!("(no private channels)");
+        return Ok(());
+    }
+
+    for ch in &channels {
+        let ch_id = sanitize_single_line_warning(&ch.channel_id);
+        let role = sanitize_single_line_warning(&ch.role);
+        if ch.is_to_followers {
+            println!(
+                "{ch_id}  role={role}  epoch={}  to_followers  created_at_ms={}",
+                ch.mls_epoch, ch.created_at_ms
+            );
+        } else {
+            println!(
+                "{ch_id}  role={role}  epoch={}  created_at_ms={}",
+                ch.mls_epoch, ch.created_at_ms
+            );
+        }
+    }
+    if let Some(ref cur) = next_cursor {
+        println!(
+            "More channels available: hgy channel list --after {}",
+            sanitize_single_line_warning(cur)
+        );
+    }
+    Ok(())
 }
 
 async fn cmd_channel_create(

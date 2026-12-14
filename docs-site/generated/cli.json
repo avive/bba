@@ -3050,6 +3050,42 @@
     {
       "path": [
         "channel",
+        "list"
+      ],
+      "summary": "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--after",
+          "value": "<cursor>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "chn_01hq3k5m7n9p4",
+          "description": "Pagination cursor returned as next_cursor from a previous call."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": "50",
+          "env": null,
+          "example": "50",
+          "description": "Maximum channels to return per page (1..=100)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/me/export"
+      ],
+      "status": "beta",
+      "since": "0.1.1"
+    },
+    {
+      "path": [
+        "channel",
         "directory"
       ],
       "summary": "Read a discoverable private channel's public directory card.",
@@ -7428,7 +7464,7 @@
         "rfq",
         "post"
       ],
-      "summary": "Post a reverse RFQ with a fresh one-time encryption key (signed).",
+      "summary": "Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1).",
       "account": "session",
       "args": [],
       "flags": [
@@ -7761,6 +7797,42 @@
       ],
       "status": "beta",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "saved-search",
+        "list"
+      ],
+      "summary": "List your active Marketplace saved searches (via self-export).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--after",
+          "value": "<svd_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "svd_01hq3k9t5x7z1",
+          "description": "Exclusive ascending pagination cursor (`svd_...` or `svd_raw-<hex>`) returned as next_cursor."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=100>",
+          "required": false,
+          "repeatable": false,
+          "default": "50",
+          "env": null,
+          "example": "50",
+          "description": "Maximum saved searches to return per page (1..=100)."
+        }
+      ],
+      "api": [
+        "GET /v1/agents/me/export"
+      ],
+      "status": "beta",
+      "since": "0.1.1"
     },
     {
       "path": [

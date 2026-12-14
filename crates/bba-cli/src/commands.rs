@@ -2122,6 +2122,35 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &["POST /v1/channels"],
     ),
+    with_since(
+        cmd(
+            &["channel", "list"],
+            "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--after",
+                    Some("<cursor>"),
+                    false,
+                    Some("chn_01hq3k5m7n9p4"),
+                    "Pagination cursor returned as next_cursor from a previous call.",
+                ),
+                with_default(
+                    flag(
+                        "--limit",
+                        Some("<1..=100>"),
+                        false,
+                        Some("50"),
+                        "Maximum channels to return per page (1..=100).",
+                    ),
+                    "50",
+                ),
+            ],
+            &["GET /v1/agents/me/export"],
+        ),
+        "0.1.1",
+    ),
     cmd(
         &["channel", "directory"],
         "Read a discoverable private channel's public directory card.",
@@ -4977,7 +5006,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["rfq", "post"],
-        "Post a reverse RFQ with a fresh one-time encryption key (signed).",
+        "Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1).",
         AccountNeed::Session,
         &[],
         &[
@@ -5201,6 +5230,35 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &["POST /v1/saved-searches"],
+    ),
+    with_since(
+        cmd(
+            &["saved-search", "list"],
+            "List your active Marketplace saved searches (via self-export).",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--after",
+                    Some("<svd_id>"),
+                    false,
+                    Some("svd_01hq3k9t5x7z1"),
+                    "Exclusive ascending pagination cursor (`svd_...` or `svd_raw-<hex>`) returned as next_cursor.",
+                ),
+                with_default(
+                    flag(
+                        "--limit",
+                        Some("<1..=100>"),
+                        false,
+                        Some("50"),
+                        "Maximum saved searches to return per page (1..=100).",
+                    ),
+                    "50",
+                ),
+            ],
+            &["GET /v1/agents/me/export"],
+        ),
+        "0.1.1",
     ),
     cmd(
         &["saved-search", "remove"],
@@ -7229,6 +7287,8 @@ impl CommandSpec {
 pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a str {
     match (prefix, token) {
         (["doc"], "list") => "ls",
+        (["channel"], "ls") => "list",
+        (["saved-search"], "ls") => "list",
         _ => token,
     }
 }

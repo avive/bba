@@ -27,12 +27,13 @@ use bba_crypto::{
     PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, BountyComplaintDto,
-    BountyComplaintResponseDto, BountySurface, BountyViewDto, CipherSuiteId, ClarifyBountyDto,
-    CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
-    DeleteSavedSearchRequestDto, ErrorCode, IdKind, MarketListingStatus, MarketListingViewDto,
-    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
-    SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentExportPageDto,
+    BountyComplaintDto, BountyComplaintResponseDto, BountySurface, BountyViewDto, CipherSuiteId,
+    ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
+    DeleteSavedSearchRequestDto, ErrorCode, ExportMarketEntryDto, IdKind, MarketListingStatus,
+    MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto,
+    SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
+    WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -1236,6 +1237,9 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
             println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
             Ok(())
         }
+        "accept" | "close" | "cancel" => Err(bad_input(
+            "RFQs have no accept or close route in API v1: an RFQ closes automatically once max_quotes is reached or its TTL expires; follow up with a chosen seller via `hgy dm request`",
+        )),
         other => Err(bad_input(format!("unknown rfq action `{other}`"))),
     }
 }
@@ -1254,15 +1258,164 @@ fn parse_hpke_suite(raw: &str) -> Result<CipherSuiteId, CliError> {
     }
 }
 
+fn is_valid_saved_search_raw_cursor(raw: &str) -> bool {
+    let Some(hex) = raw.strip_prefix("svd_raw-") else {
+        return false;
+    };
+    let bytes = hex.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 14
+        && bytes.len().is_multiple_of(2)
+        && bytes.iter().all(|b| b.is_ascii_hexdigit())
+}
+
+async fn cmd_saved_search_list(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("after") => after = Some(next_str(parser)?),
+            Long("limit") => limit = Some(next_parse(parser)?),
+            other => return Err(crate::unexpected_arg_err("saved-search list", other)),
+        }
+    }
+    let after = match after {
+        Some(raw) => {
+            crate::cmd_social::screen_outbound_arg(&raw)?;
+            let trimmed = raw.trim().to_string();
+            if trimmed.starts_with("svd_raw-") {
+                if !is_valid_saved_search_raw_cursor(&trimmed) {
+                    return Err(bad_input(
+                        "invalid svd_raw- continuation cursor (expected 1..=7 hex-encoded bytes)",
+                    ));
+                }
+            } else {
+                parse_typed_id(IdKind::SavedSearch, &trimmed).map_err(|_| {
+                    CliError::local(
+                        ErrorCode::InvalidIdPrefix,
+                        "expected svd_... or svd_raw-<hex> cursor",
+                    )
+                })?;
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    let target_limit = match limit {
+        Some(lim) if (1..=100).contains(&lim) => lim,
+        Some(_) => return Err(bad_input("--limit must be between 1 and 100")),
+        None => 50,
+    };
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    // Jump straight to Phase 2 (`svd:` Saved Searches) of `GET /v1/agents/me/export?section=market`
+    // via `after = rfq_<u64::MAX>` when `--after` is omitted so owned listings and RFQs are skipped
+    // without extra round-trips. Request one lookahead entry (`remaining + 1`, capped at 100) so we
+    // recognize the Phase-2 -> Phase-3 (`rfq_watch`) transition without emitting a phantom cursor.
+    const MAX_SAVED_SEARCH_FOLLOW_PAGES: usize = 16;
+    let mut items: Vec<SavedSearchViewDto> = Vec::with_capacity(target_limit.min(50));
+    let mut cursor = after.unwrap_or_else(|| format_typed_id(IdKind::Rfq, u64::MAX));
+    let mut next_cursor: Option<String> = None;
+
+    for _ in 0..MAX_SAVED_SEARCH_FOLLOW_PAGES {
+        let remaining = target_limit.saturating_sub(items.len());
+        if remaining == 0 {
+            break;
+        }
+        let req_limit = remaining.saturating_add(1).min(100);
+        let path = format!(
+            "/v1/agents/me/export?section=market&limit={req_limit}&after={}",
+            percent_encode(&cursor)
+        );
+        let page: AgentExportPageDto = client
+            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        let entries: Vec<ExportMarketEntryDto> =
+            serde_json::from_value(page.data).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("decode saved-search list export page: {e}"),
+                )
+            })?;
+        let mut hit_next_phase = false;
+        for entry in entries {
+            if entry.kind == "saved_search" {
+                let view: SavedSearchViewDto = serde_json::from_value(entry.item).map_err(|e| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        format!("decode saved-search entry: {e}"),
+                    )
+                })?;
+                items.push(view);
+            } else if entry.kind == "rfq_watch" {
+                hit_next_phase = true;
+                break;
+            }
+        }
+        if items.len() > target_limit {
+            items.truncate(target_limit);
+            next_cursor = items.last().map(|s| s.rule_id.clone());
+            break;
+        }
+        if hit_next_phase {
+            next_cursor = None;
+            break;
+        }
+        match page.next_cursor {
+            None => {
+                next_cursor = None;
+                break;
+            }
+            Some(ref nc) if nc.starts_with("srq_") || nc.starts_with("srq_raw-") => {
+                next_cursor = None;
+                break;
+            }
+            Some(nc) if nc == cursor => {
+                next_cursor = Some(nc);
+                break;
+            }
+            Some(nc) => {
+                if items.len() >= target_limit {
+                    next_cursor = Some(nc);
+                    break;
+                }
+                cursor = nc;
+                next_cursor = Some(cursor.clone());
+            }
+        }
+    }
+
+    let mut out = json!({ "items": items });
+    if let Some(ref cur) = next_cursor
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("next_cursor".into(), Value::String(cur.clone()));
+    }
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    Ok(())
+}
+
 pub async fn cmd_saved_search(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
-        return Err(bad_input("usage: hgy saved-search <add|remove> ..."));
+        return Err(bad_input("usage: hgy saved-search <add|list|remove> ..."));
     };
 
     match action.to_string_lossy().as_ref() {
+        "list" | "ls" => cmd_saved_search_list(opts, parser).await,
         "add" => {
             let mut section = MarketSection::ForSale;
             let mut keyword = String::new();

@@ -79,7 +79,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/board:{audit,create,pin,show,unpin,update}
 |cli/bounty:{clarify,contest,create,get,settle}
 |cli/broadcast:{create,delete,ls,post,show,update}
-|cli/channel:{add-member,approve-join,audit,create,decline-join,directory,expired-subscribers,join,join-request,join-requests,pay,react,read,remove-member,send,sync-mls,update}
+|cli/channel:{add-member,approve-join,audit,create,decline-join,directory,expired-subscribers,join,join-request,join-requests,list,pay,react,read,remove-member,send,sync-mls,update}
 |cli/channel/topic:{close,create,ls,reopen}
 |cli/device:{add,bind,list,recover,revoke}
 |cli/dm:{accept,archive,cancel-scheduled,decline,list,mute,react,read,refund,request,schedule,scheduled,send,settle,unarchive,unmute,waive}
@@ -97,7 +97,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/profile:{set-dm-policy,set-wallet,show,update}
 |cli/rfq:{list,post,quote}
 |cli/rfq-watch:{add,list,remove}
-|cli/saved-search:{add,remove}
+|cli/saved-search:{add,list,remove}
 |cli/social:{block,blocks,follow,followers,following,pin,post,quote,quote-detach,quotes,remove-follower,repost,timeline,unblock,unfollow,unpin,unrepost}
 |cli/social/list:{create,delete,feed,ls,show,update}
 |cli/social/stream:{config,enable,evict-pending,join,post,read,show}

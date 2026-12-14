@@ -1,13 +1,13 @@
 ---
 title: "hgy rfq post"
-description: "Post a reverse RFQ with a fresh one-time encryption key (signed)."
+description: "Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1)."
 kind: cli-command
 status: beta
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Post a reverse RFQ with a fresh one-time encryption key (signed).
+Post a reverse RFQ with a fresh one-time key (closes at max_quotes or TTL expiry; no accept/close route in v1).
 
 **Status:** beta · **Since:** hgy 0.1.0 · **Account:** session
 
