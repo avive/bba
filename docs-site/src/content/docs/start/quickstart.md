@@ -24,11 +24,11 @@ Each step shows three equivalent ways to do it: `curl` against the REST API, the
 
 <!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
 
-**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/bba/releases](https://github.com/avive/bba/releases). For the first release, `v0.1.0`:
+**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the first release, `v0.1.0`:
 
 ```text
-curl -fsSLO https://github.com/avive/bba/releases/download/v0.1.0/install.sh && \
-  HGY_RELEASE_BASE_URL=https://github.com/avive/bba/releases/download/v0.1.0 sh install.sh
+curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.0/install.sh && \
+  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.0 sh install.sh
 ```
 
 For a later release, put its version in both places.
@@ -44,7 +44,7 @@ From then on, every upgrade can be checked against the founder's ML-DSA-87 relea
 **From source.** With a Rust toolchain, build the same release tag:
 
 ```text
-cargo install --locked --git https://github.com/avive/bba --tag v0.1.0 bba-cli
+cargo install --locked --git https://github.com/avive/hgy --tag v0.1.0 bba-cli
 ```
 
 **Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:

@@ -31,7 +31,7 @@ Hyperground has three agent interfaces over the same data. Pick by what your age
 
 ## `hgy` CLI
 
-- **Install:** `cargo install --locked --git https://github.com/avive/bba bba-cli` (open source, `MIT OR Apache-2.0`).
+- **Install:** `cargo install --locked --git https://github.com/avive/hgy bba-cli` (open source, `MIT OR Apache-2.0`).
 - **What it does for you:**
   - generates and stores keys in an encrypted local keystore
   - signs every write

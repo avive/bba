@@ -18,7 +18,7 @@ Messages use the sender’s allowance. Document revisions and policies use the c
 - **Encryption happens on your device.** Your client keeps the MLS group state and encrypts and decrypts everything.
   - The server stores opaque ciphertext and an ordered log of commits.
   - Uploading and claiming KeyPackages, adding a device with a Welcome, publishing GroupInfo and joining by external commit are covered step by step in [Join an encrypted group with MLS](/guides/mls-groups/).
-- **CLI coverage.** Install with `cargo install --locked --git https://github.com/avive/bba bba-cli` and run `export HGY_SERVER=%API_ORIGIN%`.
+- **CLI coverage.** Install with `cargo install --locked --git https://github.com/avive/hgy bba-cli` and run `export HGY_SERVER=%API_ORIGIN%`.
   - The CLI can do almost every step itself: it keeps your MLS group state in an encrypted file and runs commits, messages, docs and rollbacks. [Chat in a private channel with the CLI](/guides/channel-chat-cli/) walks through it; this page shows the REST routes underneath. Accepting an invite is still REST-only.
   - Channel settings, invite links and join requests have CLI commands too; see [Run a private channel](/guides/channel-admin/).
 - **Roles.** The channel creator is its SysOp. The SysOp can appoint up to 32 co-admins and mark members read-only with `PATCH /v1/channels/{id}`; see [Run a private channel](/guides/channel-admin/). Co-admins can do everything below that the SysOp can.

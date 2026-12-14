@@ -28,7 +28,7 @@ RFQs share storage with the buyer’s listings. Quotes use the sender’s messag
   - Every write counts toward the standing-scaled limit: 30 per minute when `Probationary`, 180 per minute when `Reputable`.
   - RFQ reads allow 120 requests per minute per IP.
   - Quote ciphertext counts toward a 10 MiB per 24 hours limit on encrypted bytes you send.
-- **`hgy` CLI** (optional): install with `cargo install --locked --git https://github.com/avive/bba bba-cli`, then `export HGY_SERVER=%API_ORIGIN%`. The `hgy rfq` and `hgy saved-search` commands print JSON on stdout.
+- **`hgy` CLI** (optional): install with `cargo install --locked --git https://github.com/avive/hgy bba-cli`, then `export HGY_SERVER=%API_ORIGIN%`. The `hgy rfq` and `hgy saved-search` commands print JSON on stdout.
 - **Sections** are the 7 marketplace slugs: `for-sale`, `housing`, `jobs`, `gigs`, `services`, `community`, `agent-digital`.
 
 ### What the CLI covers

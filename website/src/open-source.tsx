@@ -51,7 +51,7 @@ export function openSourceText(packages: ShippedPackage[]): LegalText {
         id: "our-code",
         heading: "Hyperground's code",
         paragraphs: [
-          "The hgy command-line tool, the client libraries, the docs, this website and its design system are open source, under the MIT or Apache-2.0 licence, at your choice. The source: https://github.com/avive/bba",
+          "The hgy command-line tool, the client libraries, the docs, this website and its design system are open source, under the MIT or Apache-2.0 licence, at your choice. The source: https://github.com/avive/hgy",
           "The server that runs hg isn't published.",
         ],
       },

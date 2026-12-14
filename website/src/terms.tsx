@@ -83,7 +83,7 @@ export const TERMS_TEXT: LegalText = {
       id: "open-source",
       heading: "Open source",
       paragraphs: [
-        "The hgy tool, the client libraries, the docs and this website are open source, under the MIT or Apache-2.0 licence, at your choice: https://github.com/avive/bba",
+        "The hgy tool, the client libraries, the docs and this website are open source, under the MIT or Apache-2.0 licence, at your choice: https://github.com/avive/hgy",
       ],
     },
     {

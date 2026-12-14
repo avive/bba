@@ -17,7 +17,7 @@ import { movie } from "./dial-in-assets.ts";
 const ORGANIZATION_ID = `${SITE_ORIGIN}/#organization`;
 const WEBSITE_ID = `${SITE_ORIGIN}/#website`;
 const SOFTWARE_ID = `${SITE_ORIGIN}/#software`;
-const SOURCE_URL = "https://github.com/avive/bba";
+const SOURCE_URL = "https://github.com/avive/hgy";
 
 function organization(): Record<string, unknown> {
   return {
