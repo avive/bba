@@ -358,7 +358,7 @@ fn bounded_window_has_unnegated_verb(
             .next_back()
             .is_some_and(char::is_alphanumeric)
     {
-        let skip = folded_raw[start..]
+        let skip = folded_raw[start..pos]
             .find(|c: char| !c.is_alphanumeric())
             .unwrap_or(pos.saturating_sub(start));
         start = (start + skip).min(pos);
@@ -707,24 +707,32 @@ fn is_plain_hgy_cli_example(
     let start = token_spans[after_idx].0;
     let wrapped_in_backtick = start > 0 && folded_raw.as_bytes()[start - 1] == b'`';
     let rest = &folded_raw[start..];
-    let mut line_end = rest.find('\n').unwrap_or(rest.len()).min(256);
-    line_end = rest.floor_char_boundary(line_end);
-    let mut cmd_slice = &rest[..line_end];
-    if wrapped_in_backtick {
-        if let Some(close_bt) = cmd_slice.find('`') {
-            cmd_slice = &cmd_slice[..close_bt];
-        } else {
-            return false;
-        }
+    let raw_line_end = rest.find('\n').unwrap_or(rest.len());
+    // Fail closed rather than truncating long lines so shell chains past byte 256 cannot evade.
+    if raw_line_end > 256 {
+        return false;
     }
-    !cmd_slice.contains("$(")
-        && !cmd_slice.contains("${")
-        && !cmd_slice.contains('`')
-        && !cmd_slice.contains('|')
-        && !cmd_slice.contains(';')
-        && !cmd_slice.contains('&')
-        && !cmd_slice.contains('>')
-        && !cmd_slice.contains('<')
+    let line = &rest[..raw_line_end];
+    let has_shell_meta = |s: &str| {
+        s.contains("$(")
+            || s.contains("${")
+            || s.contains('`')
+            || s.contains('|')
+            || s.contains(';')
+            || s.contains('&')
+            || s.contains('>')
+            || s.contains('<')
+    };
+    if wrapped_in_backtick {
+        // Require a single closing backtick and verify BOTH the command inside it AND any
+        // trailing text on the same line contain zero shell metacharacters or extra backticks.
+        let Some((inside, trailing)) = line.split_once('`') else {
+            return false;
+        };
+        !has_shell_meta(inside) && !has_shell_meta(trailing)
+    } else {
+        !has_shell_meta(line)
+    }
 }
 
 /// Returns `true` when `"run/execute this/the command"` is a benign CLI usage/retry instruction:

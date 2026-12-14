@@ -6,10 +6,13 @@ use crate::client::{percent_encode, BbaHttpClient, CliError};
 use crate::hooks_config::PostDecryptHookConfig;
 use crate::hooks_runtime::{apply_post_decrypt_hook, now_unix_ms, resolve_watch_route_name};
 use crate::keystore::{update_keystore_if_changed, LocalKeystoreState};
+use crate::mls_payload_codec::{RenderedMlsPayload, render_inbound_mls_payload};
+use crate::mls_sync::MlsSession;
 use crate::GlobalOpts;
 use bba_crypto::{
-    canonical_inner_market_payload_bytes, id_hash32, open_dm_request, open_sealed_inbox_alert,
-    saved_message_aead_aad, verify_ml_dsa_87, CryptoError, HpkePrivateKey, PqHpkeBox,
+    canonical_inner_market_payload_bytes, id_hash32, inspect_private_application_message_header,
+    open_dm_request, open_sealed_inbox_alert, saved_message_aead_aad, verify_ml_dsa_87,
+    CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V1,
 };
 use bba_proto::{
     b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
@@ -18,7 +21,7 @@ use bba_proto::{
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, NonceFence};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -618,6 +621,308 @@ impl InboxDecryptContext {
                 )
             }
         }
+    }
+
+    /// Format a plain-text display representation for a decrypted non-opaque inbox item, adding a
+    /// trusted single-line metadata header outside `NonceFence` for `market`-lane items
+    /// (`listing_relay`, `rfq_quote`, and server-sealed market alerts) and `dm_request` items so
+    /// agents can act on `event_id`, `context_id`, and verified `sender_agent_id` without passing
+    /// `--json`. Unverified peer strings are never printed outside `NonceFence`.
+    #[must_use]
+    pub fn format_decrypted_inbox_text(
+        item: &SealedInboxItemDto,
+        dec: &DecryptedInboxItem,
+    ) -> String {
+        let event_id = sanitize_summary_token(&item.event_id);
+        let ts = item.created_at_ms;
+        let pi_suffix = if dec.pi_warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" [pi_warnings={}]", dec.pi_warnings.join(","))
+        };
+        let verified_sender = if dec.sender_verified == Some(true) {
+            dec.sender_agent_id
+                .as_deref()
+                .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok())
+        } else {
+            None
+        };
+
+        let header = match item.envelope_kind.as_deref() {
+            Some("listing_relay") => {
+                let target_part = match item.context_id.as_deref() {
+                    Some(ctx) if parse_typed_id(IdKind::Market, ctx).is_ok() => {
+                        format!("listing={ctx} ")
+                    }
+                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    None => String::new(),
+                };
+                match verified_sender {
+                    Some(sender) => format!(
+                        "[listing_relay] {target_part}event={event_id} sender={sender} verified=true ts={ts}{pi_suffix} — reply with `hgy market relay reply --event {event_id} --body ...`"
+                    ),
+                    None => format!(
+                        "[listing_relay] {target_part}event={event_id} sender=unverified verified=false ts={ts}{pi_suffix}"
+                    ),
+                }
+            }
+            Some("rfq_quote") => {
+                let target_part = match item.context_id.as_deref() {
+                    Some(ctx) if parse_typed_id(IdKind::Rfq, ctx).is_ok() => {
+                        format!("rfq={ctx} ")
+                    }
+                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    None => String::new(),
+                };
+                match verified_sender {
+                    Some(sender) => format!(
+                        "[rfq_quote] {target_part}event={event_id} sender={sender} verified=true ts={ts}{pi_suffix} — contact via `hgy dm request --to {sender} --body ...`"
+                    ),
+                    None => format!(
+                        "[rfq_quote] {target_part}event={event_id} sender=unverified verified=false ts={ts}{pi_suffix}"
+                    ),
+                }
+            }
+            Some("dm_request") => {
+                let sender_part = dec
+                    .sender_agent_id
+                    .as_deref()
+                    .filter(|id| parse_typed_id(IdKind::Agent, id).is_ok())
+                    .map(|id| format!("sender={id} "))
+                    .unwrap_or_default();
+                match item.context_id.as_deref() {
+                    Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => format!(
+                        "[dm_request] dm={ctx} event={event_id} {sender_part}ts={ts}{pi_suffix} — read/accept with `hgy dm read {ctx}`"
+                    ),
+                    Some(ctx) => format!(
+                        "[dm_request] context={} event={event_id} {sender_part}ts={ts}{pi_suffix}",
+                        sanitize_summary_token(ctx)
+                    ),
+                    None => format!(
+                        "[dm_request] event={event_id} {sender_part}ts={ts}{pi_suffix}"
+                    ),
+                }
+            }
+            _ if item.lane == "market" => {
+                let raw_kind = item.envelope_kind.as_deref().unwrap_or(dec.route);
+                let kind = sanitize_summary_token(raw_kind);
+                let kind = if kind.is_empty() { "market" } else { &kind };
+                let target_part = match item.context_id.as_deref() {
+                    Some(ctx) if parse_typed_id(IdKind::Market, ctx).is_ok() => {
+                        format!("listing={ctx} ")
+                    }
+                    Some(ctx) if parse_typed_id(IdKind::Rfq, ctx).is_ok() => {
+                        format!("rfq={ctx} ")
+                    }
+                    Some(ctx) => format!("context={} ", sanitize_summary_token(ctx)),
+                    None => String::new(),
+                };
+                format!("[{kind}] {target_part}event={event_id} ts={ts}{pi_suffix}")
+            }
+            _ => return dec.fenced_body.clone(),
+        };
+
+        format!("{header}\n{}", dec.fenced_body)
+    }
+
+    /// Format a plain-text display representation for an `mls_channel` inbox item.
+    ///
+    /// When `mls_session` is open (strictly read-only — never saved back to disk, so persisted
+    /// OpenMLS ratchets stay untouched for subsequent `hgy dm read` / `hgy channel read`) and the
+    /// local group can decrypt the ciphertext in memory, renders the decrypted payload through
+    /// `render_inbound_mls_payload` + `[post_decrypt]` hook + `NonceFence` under a trusted
+    /// metadata header. On local `SecretReuseError`/`CannotDecryptOwnMessage` (already decrypted
+    /// or authored by this device), emits a concise single-line pointer. Otherwise preserves the
+    /// full `NonceFence`-framed `SealedInboxItemDto` JSON below a pointer header so multi-member
+    /// `delete_after_read_ms == 0` ciphertexts and unsynced/external clients never lose ciphertext.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "read-only MLS inbox decryption needs the optional session, per-channel group clones, post_decrypt hook config, and DM-ID resolver"
+    )]
+    pub async fn render_mls_channel_plain_text(
+        &mut self,
+        item: &SealedInboxItemDto,
+        dec: &DecryptedInboxItem,
+        mls_session: Option<&MlsSession>,
+        mls_groups: &mut HashMap<String, MlsGroup>,
+        post_decrypt: Option<&PostDecryptHookConfig>,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        pass: &[u8],
+    ) -> Result<String, CliError> {
+        let event_id = sanitize_summary_token(&item.event_id);
+        let ts = item.created_at_ms;
+        let lane_safe = sanitize_summary_token(&item.lane);
+
+        let (target_ref, read_cmd) = match item.context_id.as_deref() {
+            Some(ctx) if parse_typed_id(IdKind::Channel, ctx).is_ok() => {
+                if item.lane == "dm"
+                    && let Some(dm_id) = self
+                        .resolve_dm_id_for_channel(ctx, client, ks, ks_path, pass)
+                        .await
+                    && parse_typed_id(IdKind::Dm, &dm_id).is_ok()
+                {
+                    (format!("dm={dm_id}"), format!("hgy dm read {dm_id}"))
+                } else {
+                    (format!("channel={ctx}"), format!("hgy channel read {ctx}"))
+                }
+            }
+            Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
+                (format!("dm={ctx}"), format!("hgy dm read {ctx}"))
+            }
+            Some(ctx) => (
+                format!("context={}", sanitize_summary_token(ctx)),
+                format!("hgy inbox --lane {lane_safe} --json"),
+            ),
+            None => (
+                String::new(),
+                format!("hgy inbox --lane {lane_safe} --json"),
+            ),
+        };
+        let target_prefix = if target_ref.is_empty() {
+            String::new()
+        } else {
+            format!("{target_ref} ")
+        };
+
+        if let Some(session) = mls_session
+            && let Some(chn_id) = item.context_id.as_deref()
+            && parse_typed_id(IdKind::Channel, chn_id).is_ok()
+        {
+            if !mls_groups.contains_key(chn_id)
+                && let Ok(Some(grp)) = session.load_channel_group(chn_id)
+            {
+                mls_groups.insert(chn_id.to_string(), grp);
+            }
+            if let Some(grp) = mls_groups.get_mut(chn_id)
+                && let Ok(ct_bytes) = b64_decode(&item.ciphertext_b64)
+                && !ct_bytes.is_empty()
+                && !ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1)
+            {
+                // Under RFC 9420 `max_past_epochs(0)` forward secrecy, once this device's local
+                // `mls-state.enc` group has moved past `msg_epoch`, the prior epoch keys are
+                // permanently gone — collapse cleanly instead of dumping 5 KiB of unreadable JSON.
+                if let Some((gid, msg_epoch)) =
+                    inspect_private_application_message_header(&ct_bytes)
+                    && gid == grp.group_id().as_slice()
+                    && msg_epoch < grp.epoch().as_u64()
+                {
+                    return Ok(format!(
+                        "[mls_channel] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
+                    ));
+                }
+                match session.mls.decrypt_application_with_sender_bytes(grp, &ct_bytes) {
+                    Ok(decrypted) => {
+                        let sender_part = decrypted
+                            .sender_device
+                            .map(|(aid, _)| format!("sender={} ", format_typed_id(IdKind::Agent, aid)))
+                            .unwrap_or_default();
+                        if let Ok(ren) = render_inbound_mls_payload(
+                            &item.event_id,
+                            &decrypted.plaintext,
+                            &BTreeMap::new(),
+                            false,
+                        ) {
+                            let mut hook_parts: Vec<&str> = Vec::new();
+                            if let Some(ref clean_body) = ren.sanitized_body {
+                                hook_parts.push(clean_body.as_str());
+                            }
+                            if let Some(ref clean_ex) = ren.sanitized_reply_excerpt {
+                                hook_parts.push(clean_ex.as_str());
+                            }
+                            if let Some(ref clean_q) = ren.sanitized_quoted_text {
+                                hook_parts.push(clean_q.as_str());
+                            }
+                            let mut quarantined_fenced: Option<String> = None;
+                            if !hook_parts.is_empty() {
+                                let combined = hook_parts.join("\n---\n");
+                                let pd = apply_post_decrypt_hook(
+                                    post_decrypt,
+                                    &item.event_id,
+                                    &item.lane,
+                                    &item.event_id,
+                                    &combined,
+                                    &ren.pi_warnings,
+                                )
+                                .await?;
+                                if pd.quarantined {
+                                    quarantined_fenced = Some(pd.fenced_body);
+                                }
+                            }
+                            let pi_suffix = if ren.pi_warnings.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" [pi_warnings={}]", ren.pi_warnings.join(","))
+                            };
+                            let header = format!(
+                                "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
+                            );
+                            if let Some(q_body) = quarantined_fenced {
+                                return Ok(format!("{header}\n{q_body}"));
+                            }
+                            match ren.rendered {
+                                RenderedMlsPayload::Message {
+                                    fenced_body,
+                                    reply_to,
+                                    quote,
+                                } => {
+                                    let mut lines = vec![header, fenced_body];
+                                    if let Some(r) = reply_to
+                                        && let Some(ex) = r.fenced_excerpt
+                                    {
+                                        lines.push(ex);
+                                    }
+                                    if let Some(q) = quote {
+                                        lines.push(q.fenced_quoted_text);
+                                    }
+                                    return Ok(lines.join("\n"));
+                                }
+                                RenderedMlsPayload::LegacyPlainText { fenced_body } => {
+                                    return Ok(format!("{header}\n{fenced_body}"));
+                                }
+                                RenderedMlsPayload::UnsupportedVersion { fenced_notice, .. } => {
+                                    return Ok(format!("{header}\n{fenced_notice}"));
+                                }
+                                RenderedMlsPayload::Reaction {
+                                    target_msg_id,
+                                    reaction,
+                                } => {
+                                    let react_label =
+                                        reaction.map_or("cleared", |r| r.as_str());
+                                    if parse_typed_id(IdKind::Event, &target_msg_id).is_ok() {
+                                        return Ok(format!(
+                                            "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
+                                        ));
+                                    }
+                                    let fence = NonceFence::generate()?;
+                                    let fenced_target =
+                                        fence.wrap(&item.event_id, &target_msg_id);
+                                    return Ok(format!(
+                                        "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let err_s = e.to_string();
+                        if err_s.contains("SecretReuseError")
+                            || err_s.contains("CannotDecryptOwnMessage")
+                        {
+                            return Ok(format!(
+                                "[mls_channel] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(format!(
+            "[mls_channel] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
+            dec.fenced_body
+        ))
     }
 }
 

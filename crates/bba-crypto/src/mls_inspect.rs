@@ -472,6 +472,15 @@ pub(crate) struct ParsedPrivateMessageRef<'a> {
     pub(crate) epoch: u64,
 }
 
+/// Zero-copy inspect of an RFC 9420 §6.3 `PrivateMessage(Application)` wire header, returning
+/// `Some((group_id, epoch))` when valid and `None` otherwise.
+#[must_use]
+pub fn inspect_private_application_message_header(raw: &[u8]) -> Option<(&[u8], u64)> {
+    validate_private_message_envelope(raw, 1)
+        .ok()
+        .map(|parsed| (parsed.group_id, parsed.epoch))
+}
+
 /// Zero-allocation RFC 9420 §6.3 `PrivateMessage` wire envelope parser validating exact wire
 /// version (`0x0001`), wire format (`0x0002`), visible `content_type` (`1` Application, `3` Commit),
 /// canonical TLS vector bounds, and zero trailing bytes before any OpenMLS deserialization.

@@ -3248,97 +3248,141 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
 
-    for item in &items {
-        let dec = decrypt_ctx
-            .decrypt_and_frame(
-                item,
-                &client,
-                &mut ks,
-                &opts.keystore_path,
-                pass,
-                post_decrypt_cfg,
-                false,
-            )
-            .await?;
-        let decision = if let Some(ref mut engine) = filter_engine {
-            engine
-                .evaluate(
-                    &dec,
+    let is_mls_item = |item: &SealedInboxItemDto| {
+        item.envelope_kind.as_deref() == Some("mls_channel")
+            || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
+            || item
+                .device_seals
+                .iter()
+                .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5)
+    };
+
+    // Open `mls-state.enc` lazily and strictly read-only for plain-text `mls_channel` rendering,
+    // scoped to this block so `.bba-mls-state.lock` is always released before the KeyPackage and
+    // auto-reseal hooks below (and never calling `.save()` so persisted ratchets stay untouched).
+    {
+        let read_only_mls = if !opts.json_output && items.iter().any(is_mls_item) {
+            mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let mut mls_groups: std::collections::HashMap<String, bba_crypto::MlsGroup> =
+            std::collections::HashMap::new();
+
+        for item in &items {
+            let dec = decrypt_ctx
+                .decrypt_and_frame(
                     item,
                     &client,
                     &mut ks,
                     &opts.keystore_path,
                     pass,
-                    eval_now_ms,
+                    post_decrypt_cfg,
+                    false,
                 )
-                .await
-        } else {
-            inbox_filter::FilterDecision::Pass {
-                quality_filter_status: None,
-            }
-        };
-
-        // Build plain-text display representation only when emitting non-JSON stdout.
-        // Non-MLS opaque envelopes collapse to a concise 1-line summary instead of flooding stdout
-        // with base64 ciphertext. MLS envelopes (`mls_channel` / `MlsPqCnsa2Level5`) MUST preserve
-        // their full `NonceFence`-framed `SealedInboxItemDto` JSON until the server carries an
-        // explicit per-item disappearing marker: in a multi-member channel with
-        // `delete_after_read_ms == 0`, an early reader's `GET /v1/inbox` records their read receipt
-        // while still returning the long hard expiry, and the last member's read then purges both
-        // channel storage and every inbox copy; summarizing by wall-clock expiry would drop the
-        // early reader's only ciphertext copy (and fail under >5 s client clock skew).
-        let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
-                                      ks: &mut crate::keystore::LocalKeystoreState| {
-            let is_mls_envelope = item.envelope_kind.as_deref() == Some("mls_channel")
-                || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
-                || item
-                    .device_seals
-                    .iter()
-                    .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5);
-            if !opts.json_output && dec.is_opaque && !is_mls_envelope {
-                decrypt_ctx
-                    .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
+                .await?;
+            let decision = if let Some(ref mut engine) = filter_engine {
+                engine
+                    .evaluate(
+                        &dec,
+                        item,
+                        &client,
+                        &mut ks,
+                        &opts.keystore_path,
+                        pass,
+                        eval_now_ms,
+                    )
                     .await
             } else {
-                dec.fenced_body.clone()
-            }
-        };
+                inbox_filter::FilterDecision::Pass {
+                    quality_filter_status: None,
+                }
+            };
 
-        match decision {
-            inbox_filter::FilterDecision::Pass {
-                quality_filter_status,
-            } => {
-                let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
-                if let Some(status) = quality_filter_status
-                    && let Some(obj) = view.as_object_mut()
-                {
-                    obj.insert("quality_filter_status".into(), json!(status));
+            // Build plain-text display representation only when emitting non-JSON stdout:
+            // - Non-MLS opaque envelopes collapse to a concise 1-line summary.
+            // - MLS envelopes (`mls_channel` / `MlsPqCnsa2Level5`) decrypt read-only in memory when
+            //   local `mls-state.enc` holds the group at the message's epoch, summarize on local
+            //   `SecretReuseError`/`CannotDecryptOwnMessage`, and otherwise preserve full
+            //   `NonceFence`-framed `SealedInboxItemDto` JSON below a pointer header so multi-member
+            //   `delete_after_read_ms == 0` ciphertexts and unsynced clients never lose ciphertext.
+            // - Decrypted `market`-lane items (`listing_relay`, `rfq_quote`, alerts) and
+            //   `dm_request` items carry a trusted metadata header (`event`, context, verified
+            //   `sender`) outside `NonceFence` above the fenced payload.
+            let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
+                                          ks: &mut crate::keystore::LocalKeystoreState,
+                                          mls_groups: &mut std::collections::HashMap<
+                String,
+                bba_crypto::MlsGroup,
+            >|
+                   -> Result<String, CliError> {
+                if opts.json_output {
+                    return Ok(dec.fenced_body.clone());
                 }
-                decoded_views.push(view);
-                let text_repr = render_text_item(&mut decrypt_ctx, &mut ks).await;
-                visible_text_items.push((None, text_repr));
-                hook_eligible_items.push(dec);
-            }
-            inbox_filter::FilterDecision::Suppress { reason } => {
-                if reason == "quality_filter" {
-                    suppressed_quality += 1;
+                let is_mls_envelope = is_mls_item(item);
+                if dec.is_opaque && is_mls_envelope {
+                    decrypt_ctx
+                        .render_mls_channel_plain_text(
+                            item,
+                            &dec,
+                            read_only_mls.as_ref(),
+                            mls_groups,
+                            post_decrypt_cfg,
+                            &client,
+                            ks,
+                            &opts.keystore_path,
+                            pass,
+                        )
+                        .await
+                } else if dec.is_opaque {
+                    Ok(decrypt_ctx
+                        .format_opaque_inbox_summary(item, &client, ks, &opts.keystore_path, pass)
+                        .await)
                 } else {
-                    suppressed_muted += 1;
+                    Ok(InboxDecryptContext::format_decrypted_inbox_text(item, &dec))
                 }
-                if include_filtered {
+            };
+
+            match decision {
+                inbox_filter::FilterDecision::Pass {
+                    quality_filter_status,
+                } => {
                     let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
-                    if let Some(obj) = view.as_object_mut() {
-                        obj.insert(
-                            "filtered".into(),
-                            json!({
-                                "suppressed": true,
-                                "reason": reason,
-                            }),
-                        );
+                    if let Some(status) = quality_filter_status
+                        && let Some(obj) = view.as_object_mut()
+                    {
+                        obj.insert("quality_filter_status".into(), json!(status));
                     }
                     decoded_views.push(view);
-                    let text_repr = render_text_item(&mut decrypt_ctx, &mut ks).await;
-                    visible_text_items.push((Some(reason), text_repr));
+                    let text_repr =
+                        render_text_item(&mut decrypt_ctx, &mut ks, &mut mls_groups).await?;
+                    visible_text_items.push((None, text_repr));
+                    hook_eligible_items.push(dec);
+                }
+                inbox_filter::FilterDecision::Suppress { reason } => {
+                    if reason == "quality_filter" {
+                        suppressed_quality += 1;
+                    } else {
+                        suppressed_muted += 1;
+                    }
+                    if include_filtered {
+                        let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                        if let Some(obj) = view.as_object_mut() {
+                            obj.insert(
+                                "filtered".into(),
+                                json!({
+                                    "suppressed": true,
+                                    "reason": reason,
+                                }),
+                            );
+                        }
+                        decoded_views.push(view);
+                        let text_repr =
+                            render_text_item(&mut decrypt_ctx, &mut ks, &mut mls_groups).await?;
+                        visible_text_items.push((Some(reason), text_repr));
+                    }
                 }
             }
         }

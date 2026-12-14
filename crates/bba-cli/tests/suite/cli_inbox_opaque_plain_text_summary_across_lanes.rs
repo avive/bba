@@ -10,10 +10,14 @@
 //!   lossless across all items, and renders `hgy channel pay` concisely in plain-text mode.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
-use bba_crypto::seal_ephemeral_inbox_alert;
+use bba_crypto::{
+    HpkePublicKey, PqHpkeBox, RootIdentity, canonical_inner_market_payload_bytes,
+    seal_ephemeral_inbox_alert,
+};
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayMode, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
-    IdKind, SealedInboxItemDto, UploadKeyPackagesResponseDto, b64_encode, format_typed_id,
+    AgentDeviceKeysDto, ChannelAccessPassDto, ChannelPayMode, CipherSuiteId, DmListResponseDto,
+    DmStatus, DmViewDto, IdKind, PublicDeviceKeyDto, SealedInboxItemDto,
+    UploadKeyPackagesResponseDto, b64_encode, format_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -82,6 +86,7 @@ struct MockInboxFixtures {
     admin_items: Vec<SealedInboxItemDto>,
     market_items: Vec<SealedInboxItemDto>,
     saved_items: Vec<SealedInboxItemDto>,
+    peer_keys: AgentDeviceKeysDto,
     dms_response: DmListResponseDto,
     pay_channel_id: String,
     pay_pass: ChannelAccessPassDto,
@@ -151,8 +156,13 @@ async fn spawn_mock(
             }
 
             let pay_path = format!("/v1/channels/{}/access/pay", cfg.pay_channel_id);
+            let peer_keys_path = format!("/v1/agents/{}/keys", cfg.peer_keys.agent_id);
             let mut extra_headers = String::new();
             let (status, resp_body) = match (method.as_str(), path) {
+                ("GET", p) if p == peer_keys_path => (
+                    StatusCode::OK,
+                    serde_json::to_vec(&cfg.peer_keys).unwrap_or_default(),
+                ),
                 ("GET", "/v1/inbox") => {
                     let lane = query
                         .split('&')
@@ -248,6 +258,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let social_chn = format_typed_id(IdKind::Channel, 710_004);
     let admin_dm = format_typed_id(IdKind::Dm, 710_005);
     let market_id = format_typed_id(IdKind::Market, 710_006);
+    let rfq_id = format_typed_id(IdKind::Rfq, 710_007);
+    let peer_device_id = format_typed_id(IdKind::Device, 910_002);
 
     let evt_mls_long_exp = format_typed_id(IdKind::Event, 610_001);
     let evt_non_mls_dm = format_typed_id(IdKind::Event, 610_002);
@@ -257,8 +269,79 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let evt_admin = format_typed_id(IdKind::Event, 610_006);
     let evt_market = format_typed_id(IdKind::Event, 610_007);
     let evt_saved = format_typed_id(IdKind::Event, 610_008);
+    let evt_market_relay_verified = format_typed_id(IdKind::Event, 610_009);
+    let evt_market_relay_unverified = format_typed_id(IdKind::Event, 610_010);
+    let evt_rfq_quote_verified = format_typed_id(IdKind::Event, 610_011);
 
     let ks_loaded = load_keystore(&ks_path, pass_str.as_bytes())?;
+    let peer_signer = RootIdentity::generate()?;
+    let peer_keys = AgentDeviceKeysDto {
+        agent_id: peer_agent_id.clone(),
+        root_pubkey_b64: b64_encode(peer_signer.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: peer_device_id.clone(),
+            signing_pubkey_b64: b64_encode(peer_signer.public_key_bytes()),
+            hpke_suite: ks_loaded.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&ks_loaded.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    };
+    let mut hpke = PqHpkeBox::for_suite(ks_loaded.device.hpke_suite)?;
+    let self_hpke_pk = HpkePublicKey::new(ks_loaded.device.hpke_public_key.clone());
+
+    let seal_signed_market = |hpke: &mut PqHpkeBox,
+                              context_kind: &str,
+                              target_raw: u64,
+                              aad: &str,
+                              info: &[u8],
+                              body: &str|
+     -> Result<(Vec<u8>, Vec<u8>), Box<dyn std::error::Error>> {
+        let sign_bytes = canonical_inner_market_payload_bytes(
+            context_kind,
+            target_raw,
+            &ks_loaded.device.hpke_public_key,
+            810_002,
+            910_002,
+            body,
+        );
+        let sig = peer_signer.sign_bytes(&sign_bytes)?;
+        let inner = json!({
+            "v": 1,
+            "sender_agent_id": peer_agent_id,
+            "sender_device_id": peer_device_id,
+            "body": body,
+            "inner_sig_b64": b64_encode(&sig),
+        });
+        let (enc, ct) = hpke.seal_oneshot(
+            &self_hpke_pk,
+            info,
+            aad.as_bytes(),
+            &serde_json::to_vec(&inner)?,
+        )?;
+        Ok((enc, ct))
+    };
+    let (relay_ver_enc, relay_ver_ct) = seal_signed_market(
+        &mut hpke,
+        "listing_relay",
+        710_006,
+        &format!("mkt:{market_id}"),
+        b"bba-listing-relay-v1",
+        "Can pick up keyboard at $40 today.",
+    )?;
+    let (relay_unver_enc, relay_unver_ct) = hpke.seal_oneshot(
+        &self_hpke_pk,
+        b"bba-listing-relay-v1",
+        format!("mkt:{market_id}").as_bytes(),
+        b"Unsigned legacy market inquiry text.",
+    )?;
+    let (quote_ver_enc, quote_ver_ct) = seal_signed_market(
+        &mut hpke,
+        "rfq_quote",
+        710_007,
+        &format!("rfq:{rfq_id}"),
+        b"bba-rfq-quote-v1",
+        "Quote: 45 USD turnaround 24h.",
+    )?;
     let invite_plain = json!({
         "event": "channel_invite",
         "channel_id": room_chn,
@@ -360,12 +443,59 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         Some("opaque_admin_blob"),
         Some(&admin_dm),
     )];
-    let market_items = vec![make_non_mls_opaque(
-        &evt_market,
-        "market",
-        Some("opaque_market"),
-        Some(&market_id),
-    )];
+    let market_items = vec![
+        make_non_mls_opaque(
+            &evt_market,
+            "market",
+            Some("opaque_market"),
+            Some(&market_id),
+        ),
+        SealedInboxItemDto {
+            event_id: evt_market_relay_verified.clone(),
+            lane: "market".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&relay_ver_enc),
+            ciphertext_b64: b64_encode(&relay_ver_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("listing_relay".to_string()),
+            context_id: Some(market_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+        },
+        SealedInboxItemDto {
+            event_id: evt_market_relay_unverified.clone(),
+            lane: "market".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&relay_unver_enc),
+            ciphertext_b64: b64_encode(&relay_unver_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("listing_relay".to_string()),
+            context_id: Some(market_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+        },
+        SealedInboxItemDto {
+            event_id: evt_rfq_quote_verified.clone(),
+            lane: "market".to_string(),
+            silent: false,
+            created_at_ms: ts_val,
+            expires_at_ms: future_exp,
+            cipher_suite: ks_loaded.device.hpke_suite,
+            encapsulated_key_b64: b64_encode(&quote_ver_enc),
+            ciphertext_b64: b64_encode(&quote_ver_ct),
+            device_seals: Vec::new(),
+            envelope_kind: Some("rfq_quote".to_string()),
+            context_id: Some(rfq_id.clone()),
+            dm_initiator_agent_id: None,
+            dm_recipient_agent_id: None,
+        },
+    ];
     let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
 
     let dms_response = DmListResponseDto {
@@ -412,6 +542,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         admin_items,
         market_items,
         saved_items,
+        peer_keys,
         dms_response,
         pay_channel_id: room_chn.clone(),
         pay_pass,
@@ -451,9 +582,16 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         String::from_utf8_lossy(&dm_plain.stderr)
     );
     let dm_stdout = String::from_utf8(dm_plain.stdout)?;
+    let expected_mls_ptr = format!(
+        "[mls_channel] channel={room_chn} event={evt_mls_long_exp} ts={ts_val} (encrypted; read with `hgy channel read {room_chn}`)"
+    );
+    assert!(
+        dm_stdout.lines().any(|l| l == expected_mls_ptr),
+        "missing expected unsynced MLS pointer line `{expected_mls_ptr}` in:\n{dm_stdout}"
+    );
     assert!(
         dm_stdout.contains(&mls_ct_b64) && dm_stdout.contains(&evt_mls_long_exp),
-        "plain-text dm inbox must preserve full MLS ciphertext even with long hard expiry:\n{dm_stdout}"
+        "plain-text dm inbox must preserve full MLS ciphertext when unsynced locally:\n{dm_stdout}"
     );
     assert!(
         !dm_stdout.contains(&non_mls_ct_b64),
@@ -507,8 +645,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         Some(non_mls_ct_b64.as_str())
     );
 
-    // 3. Remaining 4 lanes (`social`, `admin`, `market`, `saved`): every single lane collapses
-    //    non-MLS opaque envelopes to a single concise line (< 250 bytes, zero base64).
+    // 3. Remaining non-market lanes (`social`, `admin`, `saved`): collapse non-MLS opaque
+    //    envelopes to a single concise line (< 250 bytes, zero base64).
     let lane_cases = [
         (
             "social",
@@ -520,12 +658,6 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             "admin",
             format!(
                 "[opaque_admin_blob] dm={admin_dm} event={evt_admin} ts={ts_val} — read with `hgy dm read {admin_dm}`"
-            ),
-        ),
-        (
-            "market",
-            format!(
-                "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `hgy inbox --lane market --json`"
             ),
         ),
         (
@@ -573,6 +705,71 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             Some(non_mls_ct_b64.as_str())
         );
     }
+
+    // 3b. Market lane plain-text (B-F8): summarizes non-MLS opaque items AND emits trusted
+    //     single-line metadata headers (event_id, listing/rfq, verified sender, actionable next
+    //     command) outside NonceFence before decrypted `listing_relay` and `rfq_quote` payloads.
+    let mkt_plain = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["inbox", "--lane", "market", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(
+        mkt_plain.status.code(),
+        Some(0),
+        "inbox --lane market failed: {}",
+        String::from_utf8_lossy(&mkt_plain.stderr)
+    );
+    let mkt_stdout = String::from_utf8(mkt_plain.stdout)?;
+    assert!(!mkt_stdout.contains(&non_mls_ct_b64));
+    let expected_opaque_mkt = format!(
+        "[opaque_market] context={market_id} event={evt_market} ts={ts_val} — inspect with `hgy inbox --lane market --json`"
+    );
+    let expected_relay_verified = format!(
+        "[listing_relay] listing={market_id} event={evt_market_relay_verified} sender={peer_agent_id} verified=true ts={ts_val} — reply with `hgy market relay reply --event {evt_market_relay_verified} --body ...`"
+    );
+    let expected_relay_unverified = format!(
+        "[listing_relay] listing={market_id} event={evt_market_relay_unverified} sender=unverified verified=false ts={ts_val}"
+    );
+    let expected_quote_verified = format!(
+        "[rfq_quote] rfq={rfq_id} event={evt_rfq_quote_verified} sender={peer_agent_id} verified=true ts={ts_val} — contact via `hgy dm request --to {peer_agent_id} --body ...`"
+    );
+    for (label, line) in [
+        ("opaque market", &expected_opaque_mkt),
+        ("verified listing_relay", &expected_relay_verified),
+        ("unverified listing_relay", &expected_relay_unverified),
+        ("verified rfq_quote", &expected_quote_verified),
+    ] {
+        assert!(
+            mkt_stdout.lines().any(|l| l == line),
+            "missing expected {label} header `{line}` in:\n{mkt_stdout}"
+        );
+    }
+    assert!(
+        mkt_stdout.contains("Can pick up keyboard at $40 today.")
+            && mkt_stdout.contains("Unsigned legacy market inquiry text.")
+            && mkt_stdout.contains("Quote: 45 USD turnaround 24h."),
+        "decrypted market payloads must appear inside NonceFence blocks:\n{mkt_stdout}"
+    );
+    let mkt_json_out = run_bba(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "inbox", "--lane", "market", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(mkt_json_out.status.code(), Some(0));
+    let mkt_json: Vec<Value> = serde_json::from_slice(&mkt_json_out.stdout)?;
+    assert_eq!(mkt_json.len(), 4);
+    assert_eq!(mkt_json[0]["ciphertext_b64"].as_str(), Some(non_mls_ct_b64.as_str()));
+    assert_eq!(mkt_json[1]["sender_verified"], json!(true));
+    assert_eq!(mkt_json[1]["sender_agent_id"], json!(peer_agent_id));
+    assert_eq!(mkt_json[2]["sender_verified"], json!(false));
+    assert_eq!(mkt_json[3]["sender_verified"], json!(true));
 
     // 4. `hgy channel pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
     let pay_plain = run_bba(
