@@ -9526,7 +9526,7 @@
           "default": null,
           "env": null,
           "example": "x402-proof-sample",
-          "description": "Optional inline x402 payment proof for paid_subscription streams."
+          "description": "Optional x402 payment proof for paid_subscription streams (settles via /access/pay before joining)."
         },
         {
           "name": "--period-days",
@@ -9551,6 +9551,8 @@
       ],
       "api": [
         "GET /v1/agents/{id}/to-followers",
+        "POST /v1/channels/{id}/access/pay",
+        "GET /v1/channels/{id}/mls/group-info",
         "POST /v1/channels/{id}/mls/external-commit"
       ],
       "status": "beta",

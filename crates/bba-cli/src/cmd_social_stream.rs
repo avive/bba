@@ -7,21 +7,22 @@ use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
 use crate::mls_sync::{
-    InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce,
-    is_client_upgrade_required_error, now_unix_ms,
+    JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce, is_client_upgrade_required_error,
+    now_unix_ms,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    ChannelPayConfigSignInput, ToFollowersConfigV2SignInput,
+    ChannelPayConfigSignInput, ToFollowersConfigV2SignInput, canonical_channel_pay_v2_bytes,
     canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
 };
 use bba_proto::{
-    ChannelPayConfigDto, ChannelPayMode, CipherSuiteId, ConfigureToFollowersStreamDto, ErrorCode,
-    ExistingMembersPolicy, IdKind, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
-    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    ChannelAccessPassDto, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
+    ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy, IdKind,
+    PayChannelAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -336,6 +337,62 @@ async fn cmd_stream_show(
     Ok(())
 }
 
+/// Send a signed empty-proof `POST /v1/channels/{id}/access/pay` discovery request so a bare
+/// `402 PAYMENT_REQUIRED` error (for example from `/mls/commits` on a lapsed subscription or from
+/// an older server's `/mls/group-info`) is enriched with the full `PAYMENT-REQUIRED` challenge and
+/// structured `hint`.
+async fn discover_stream_pay_challenge(
+    client: &BbaHttpClient,
+    ks: &mut crate::keystore::LocalKeystoreState,
+    opts: &GlobalOpts,
+    pass: &[u8],
+    channel_id: &str,
+) -> Option<CliError> {
+    let channel_raw = parse_typed_id(IdKind::Channel, channel_id).ok()?;
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce().ok()?;
+    let sign_bytes = canonical_channel_pay_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        channel_raw,
+        "",
+        None,
+        None,
+        signed_at_ms,
+        &client_nonce,
+    );
+    let sig = ks.device_signer().ok()?.sign_bytes(&sign_bytes).ok()?;
+    let req = PayChannelAccessRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        payment_proof: None,
+        expected_pay_mode: None,
+        expected_period_days: None,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    match client
+        .authed_post_json_with_headers_and_response::<_, ChannelAccessPassDto>(
+            &format!("/v1/channels/{}/access/pay", percent_encode(channel_id)),
+            &req,
+            &[],
+            ks,
+            &opts.keystore_path,
+            pass,
+        )
+        .await
+    {
+        Err(disc_err)
+            if disc_err.parsed_from_api_error
+                && disc_err.body.code == ErrorCode::PaymentRequired
+                && disc_err.payment_required.is_some() =>
+        {
+            Some(disc_err)
+        }
+        _ => None,
+    }
+}
+
 async fn cmd_stream_join(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -409,16 +466,119 @@ async fn cmd_stream_join(
     });
 
     let view = resolve_stream_view(opts, Some(&target)).await?;
-    let pay_opts = payment_proof.map(|proof| InlinePayOpts {
-        payment_proof: proof,
-        expected_pay_mode: ChannelPayMode::PaidSubscription,
-        expected_period_days: period_days
-            .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days)),
-    });
-
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
+
+    // When `--payment-proof` is supplied, settle/renew the subscription pass via
+    // `POST /v1/channels/{id}/access/pay` FIRST before fetching `GroupInfo` or probing commits:
+    // unpaid/lapsed followers are refused `402` on `GET /mls/group-info` until an active pass is
+    // recorded, so settling first lets `hgy social stream join <owner> --payment-proof <proof>`
+    // pay and join (or renew and sync) in one command.
+    let settled_pass: Option<(ChannelAccessPassDto, Option<String>)> = if let Some(proof) =
+        payment_proof
+    {
+        let channel_raw = parse_typed_id(IdKind::Channel, &view.channel_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        let expected_pay_mode = view
+            .pay_config
+            .as_ref()
+            .map(|cfg| cfg.mode)
+            .filter(|m| *m != ChannelPayMode::Free)
+            .unwrap_or(ChannelPayMode::PaidSubscription);
+        let expected_period_days = match expected_pay_mode {
+            ChannelPayMode::PaidSubscription => {
+                let days = period_days
+                    .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days))
+                    .ok_or_else(|| {
+                        bad_input(
+                            "--period-days <1..=365> is required when stream pay_config does not advertise period_days",
+                        )
+                    })?;
+                if !(1..=365).contains(&days) {
+                    return Err(bad_input("--period-days must be between 1 and 365"));
+                }
+                Some(days)
+            }
+            ChannelPayMode::PayToJoin | ChannelPayMode::Free => {
+                if period_days.is_some() {
+                    return Err(bad_input(
+                        "--period-days is only valid for paid_subscription streams",
+                    ));
+                }
+                None
+            }
+        };
+        let signed_at_ms = now_unix_ms();
+        let client_nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_channel_pay_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            channel_raw,
+            &proof,
+            Some(expected_pay_mode),
+            expected_period_days,
+            signed_at_ms,
+            &client_nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let pay_req = PayChannelAccessRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            payment_proof: Some(proof.clone()),
+            expected_pay_mode: Some(expected_pay_mode),
+            expected_period_days,
+            signed_at_ms,
+            client_nonce_b64: b64_encode(&client_nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        let pre_pay_receipt = pre_pay_guard.take();
+        let (pass_resp, resp_headers): (ChannelAccessPassDto, _) = match client
+            .authed_post_json_with_headers_and_response(
+                &format!(
+                    "/v1/channels/{}/access/pay",
+                    percent_encode(&view.channel_id)
+                ),
+                &pay_req,
+                &[],
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                if let Some(ref receipt) = pre_pay_receipt {
+                    receipt.release_if_definite_rejection(&e);
+                }
+                return Err(e);
+            }
+        };
+        let pass_val = serde_json::to_value(&pass_resp).unwrap_or_else(|_| json!({}));
+        let pr_hdr = resp_headers
+            .get("payment-response")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref receipt) = pre_pay_receipt {
+            let tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash(
+                pr_hdr.as_deref(),
+                &pass_val,
+                &proof,
+            );
+            receipt.record_confirmed_tx(&tx_hash)?;
+        }
+        Some((pass_resp, pr_hdr))
+    } else {
+        None
+    };
+    drop(pre_pay_guard);
+
     let mut session = MlsSession::open(opts, &ks, pass)?;
     // Best-effort KeyPackage publication/top-up: joining a stream via Welcome or External Commit
     // must never fail solely because the KeyPackage upload endpoint is transiently unavailable.
@@ -430,8 +590,9 @@ async fn cmd_stream_join(
         .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))
         .await?;
     let mut pending_commits_deferred = false;
-    let (group, joined_via) = if adopted > 0
-        || (view.is_member && session.channel_group_ids.contains_key(&view.channel_id))
+    let join_res: Result<(_, &'static str), CliError> = if adopted > 0
+        || ((view.is_member || settled_pass.is_some())
+            && session.channel_group_ids.contains_key(&view.channel_id))
     {
         // Preserve unread Welcome-epoch or current-epoch stream broadcasts under
         // `.max_past_epochs(0)` by probing `/mls/commits?limit=1` read-only instead of eagerly
@@ -440,14 +601,14 @@ async fn cmd_stream_join(
             .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &view.channel_id)
             .await
         {
-            Ok(JoinCommitProbeOutcome::UpToDate { .. }) => {
-                let g = session
-                    .load_channel_group(&view.channel_id)?
-                    .ok_or_else(|| {
+            Ok(JoinCommitProbeOutcome::UpToDate { .. }) => session
+                .load_channel_group(&view.channel_id)
+                .and_then(|opt| {
+                    opt.ok_or_else(|| {
                         CliError::local(ErrorCode::InternalError, "missing joined group")
-                    })?;
-                (g, "welcome")
-            }
+                    })
+                })
+                .map(|g| (g, "welcome")),
             Ok(JoinCommitProbeOutcome::DeferredForUnread {
                 local_epoch,
                 next_server_epoch,
@@ -457,12 +618,14 @@ async fn cmd_stream_join(
                     "hgy mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `hgy social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `hgy channel sync-mls {} --skip-unread` to advance without reading)",
                     target, view.channel_id, view.channel_id
                 );
-                let g = session
-                    .load_channel_group(&view.channel_id)?
-                    .ok_or_else(|| {
-                        CliError::local(ErrorCode::InternalError, "missing joined group")
-                    })?;
-                (g, "welcome")
+                session
+                    .load_channel_group(&view.channel_id)
+                    .and_then(|opt| {
+                        opt.ok_or_else(|| {
+                            CliError::local(ErrorCode::InternalError, "missing joined group")
+                        })
+                    })
+                    .map(|g| (g, "welcome"))
             }
             Ok(JoinCommitProbeOutcome::NeedsExternalResync(reason)) => {
                 let staged_doc_marks = session
@@ -478,7 +641,7 @@ async fn cmd_stream_join(
                     "hgy mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
                     target, view.channel_id
                 );
-                let g = session
+                session
                     .join_via_external_commit(
                         &client,
                         &mut ks,
@@ -486,14 +649,18 @@ async fn cmd_stream_join(
                         pass,
                         &view.channel_id,
                         None,
-                        pay_opts.as_ref(),
-                        pre_pay_guard.take(),
+                        None,
+                        None,
                     )
-                    .await?;
-                if session.apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks) {
-                    let _ = session.save(pass);
-                }
-                (g, "external_commit")
+                    .await
+                    .map(|g| {
+                        if session
+                            .apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks)
+                        {
+                            let _ = session.save(pass);
+                        }
+                        (g, "external_commit")
+                    })
             }
             Err(err)
                 if adopted == 0
@@ -510,7 +677,7 @@ async fn cmd_stream_join(
                         &view.channel_id,
                     )
                     .await?;
-                let g = session
+                session
                     .join_via_external_commit(
                         &client,
                         &mut ks,
@@ -518,19 +685,23 @@ async fn cmd_stream_join(
                         pass,
                         &view.channel_id,
                         None,
-                        pay_opts.as_ref(),
-                        pre_pay_guard.take(),
+                        None,
+                        None,
                     )
-                    .await?;
-                if session.apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks) {
-                    let _ = session.save(pass);
-                }
-                (g, "external_commit")
+                    .await
+                    .map(|g| {
+                        if session
+                            .apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks)
+                        {
+                            let _ = session.save(pass);
+                        }
+                        (g, "external_commit")
+                    })
             }
-            Err(err) => return Err(err),
+            Err(err) => Err(err),
         }
     } else {
-        let g = session
+        session
             .join_via_external_commit(
                 &client,
                 &mut ks,
@@ -538,13 +709,29 @@ async fn cmd_stream_join(
                 pass,
                 &view.channel_id,
                 None,
-                pay_opts.as_ref(),
-                pre_pay_guard.take(),
+                None,
+                None,
             )
-            .await?;
-        (g, "external_commit")
+            .await
+            .map(|g| (g, "external_commit"))
     };
-    drop(pre_pay_guard);
+    let (group, joined_via) = match join_res {
+        Ok(ok) => ok,
+        Err(err)
+            if settled_pass.is_none()
+                && err.parsed_from_api_error
+                && err.body.code == ErrorCode::PaymentRequired
+                && err.payment_required.is_none() =>
+        {
+            if let Some(disc_err) =
+                discover_stream_pay_challenge(&client, &mut ks, opts, pass, &view.channel_id).await
+            {
+                return Err(disc_err);
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
 
     let mut out = json!({
         "owner_agent_id": view.owner_agent_id,
@@ -552,8 +739,23 @@ async fn cmd_stream_join(
         "mls_epoch": group.epoch().as_u64(),
         "joined_via": joined_via,
     });
-    if pending_commits_deferred && let Some(obj) = out.as_object_mut() {
-        obj.insert("pending_commits_deferred".into(), json!(true));
+    if let Some(obj) = out.as_object_mut() {
+        if pending_commits_deferred {
+            obj.insert("pending_commits_deferred".into(), json!(true));
+        }
+        if let Some((pass_resp, pr_hdr)) = settled_pass {
+            if let Ok(pass_val) = serde_json::to_value(&pass_resp) {
+                obj.insert("access_pass".into(), pass_val);
+            }
+            if let Some(pr) = pr_hdr {
+                if let Ok(raw) = b64_decode(&pr)
+                    && let Ok(decoded) = serde_json::from_slice::<serde_json::Value>(&raw)
+                {
+                    obj.insert("payment_response_decoded".into(), decoded);
+                }
+                obj.insert("payment_response".into(), serde_json::Value::String(pr));
+            }
+        }
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())

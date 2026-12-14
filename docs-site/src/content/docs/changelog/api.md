@@ -8,6 +8,11 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-14 — Paid stream `GroupInfo` `402` challenge and surface-aware `bounty_paid` inbox routing (API v1, beta)
+
+- **Fixed:** [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/) now emits the full base64 `PAYMENT-REQUIRED` header (`resource.url: "/v1/channels/{id}/access/pay"`) and structured `hint` (`pay_to=...;amount_cents=...;asset=...;network=...;pay_mode=...[;period_days=...]`) when an authorized caller needs a paid access pass (an unpaid or lapsed active follower on a `paid_subscription` `to_followers` stream, a lapsed subscriber, or a co-admin invite / `direct_join` link holder on a paid channel), and fails closed with `503 SERVICE_UNAVAILABLE` (no challenge, `hint`, network, or asset) when payments are unconfigured while preserving `404`/`403` for unauthorized or evicted callers.
+- **Fixed:** `bounty_paid` inbox notifications from [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/) (both live settlement and background reconciliation) now route by bounty surface: Board Q&A bounties (`board_public_qa`) land in the winner's `social` inbox lane, while Marketplace bounties (`market_private_task` / `market_local_verify`) land in the winner's `market` inbox lane.
+
 ## 2026-12-14 — Paid-channel join-request comps, tip discovery, and per-surface `PAYMENT-REQUIRED` descriptions (API v1, beta)
 
 - **Added:** `payment_status` (`unpaid` | `paid` | `expired`, omitted on free channels) and `access_pass` (`ChannelAccessPassDto`) on `ChannelJoinRequestViewDto` (`POST`/`GET /v1/channels/{id}/join-requests`), explicit `comp: bool` on `ResolveChannelJoinRequestDto` (signed under `bba-channel-join-resolve-comp-v2` when `true`), and `comped: bool` on `ResolveChannelJoinRequestResponseDto`.

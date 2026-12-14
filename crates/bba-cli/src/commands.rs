@@ -6342,7 +6342,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<proof>"),
                 false,
                 Some("x402-proof-sample"),
-                "Optional inline x402 payment proof for paid_subscription streams.",
+                "Optional x402 payment proof for paid_subscription streams (settles via /access/pay before joining).",
             ),
             flag(
                 "--period-days",
@@ -6361,6 +6361,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/agents/{id}/to-followers",
+            "POST /v1/channels/{id}/access/pay",
+            "GET /v1/channels/{id}/mls/group-info",
             "POST /v1/channels/{id}/mls/external-commit",
         ],
     ),

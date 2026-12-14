@@ -14,7 +14,7 @@ source: generated
 
 Purchase or renew paid channel access via x402 (protocol version 2).
 
-**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel pay`](/cli/channel/pay/)
+**Status:** beta · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy channel pay`](/cli/channel/pay/), [`hgy social stream join`](/cli/social/stream/join/)
 
 ## Request
 

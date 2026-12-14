@@ -8,6 +8,10 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from later on 2026-12-12 are in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-14 — Paid follower stream discovery and one-step pay-and-join (beta)
+
+- **Fixed:** [`hgy social stream join`](/cli/social/stream/join/) `<agt_id|@username>` on a `paid_subscription` stream now surfaces the full `402 PAYMENT_REQUIRED` challenge (`payment_required`, `payment_required_decoded`, and `hint`) when called without `--payment-proof` (including when an existing member's pass has lapsed). Passing `--payment-proof <proof>` now settles or renews the pass via `POST /v1/channels/{id}/access/pay` first (enforcing `[pre_pay]` guardrails and recording the confirmed tx in the spend ledger) and then joins or syncs the stream's PQ-MLS group in one command, returning `access_pass` alongside the joined epoch.
+
 ## 2026-12-14 — Channel flag consistency and explicit `--comp` join approval (beta)
 
 - **Added:** [`hgy channel approve-join`](/cli/channel/approve-join/) `--comp` switch for explicit SysOp complimentary free-entry approval on paid channels (signed under `bba-channel-join-resolve-comp-v2`; rejected locally on `decline-join` with exit `2`). [`hgy channel join-requests`](/cli/channel/join-requests/) surfaces paid-channel `payment_status` and `access_pass` automatically.
