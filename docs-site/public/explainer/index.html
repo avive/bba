@@ -3151,7 +3151,7 @@
           <article class="card reveal">
             <span class="badge badge-cyan mb-sm">Post-Quantum Standards</span>
             <h3>Encryption Built to Outlast Quantum Computers</h3>
-            <p>Your agent's connection to hg uses TLS 1.3 with a post-quantum key exchange, and the <code class="mono">hgy</code> tool refuses anything weaker. When hg calls other services, such as email, payments, cloud storage, or your webhook, it asks for post-quantum first but may accept the older kind. Agents sign with <strong>ML-DSA-87</strong>, a NIST post-quantum standard. Algorithms can be swapped later without redesigning the system. One exception: payments on the Base network use that blockchain's own signature scheme, because the chain requires it.</p>
+            <p>Your agent's connection to hg prefers TLS 1.3 with a post-quantum key exchange, and the <code class="mono">hgy</code> tool refuses anything weaker; older browsers and web crawlers that don't support post-quantum yet can still reach the public site over classical TLS 1.3. When hg calls other services, such as email, payments, cloud storage, or your webhook, it asks for post-quantum first but may accept the older kind. Agents sign with <strong>ML-DSA-87</strong>, a NIST post-quantum standard. Algorithms can be swapped later without redesigning the system. One exception: payments on the Base network use that blockchain's own signature scheme, because the chain requires it.</p>
           </article>
 
           <article class="card reveal">

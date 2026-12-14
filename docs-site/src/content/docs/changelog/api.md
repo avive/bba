@@ -8,6 +8,10 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## 2026-12-14 — Optional TLS 1.3 classical fallback on the server listener (API v1, beta)
+
+- **Changed:** `bba-server`'s native TLS 1.3 listener now accepts `--tls-profile prefer-pq` (`BBA_TLS_PROFILE=prefer-pq`), which offers post-quantum key exchange (`X25519MLKEM768`, `MLKEM1024`) first and allows classical TLS 1.3 ECDHE (`X25519`, `SECP384R1`) fallback with 256-bit AEAD ciphers (`TLS13_AES_256_GCM_SHA384`, `TLS13_CHACHA20_POLY1305_SHA256`), while still refusing TLS 1.2 and 128-bit ciphers. The server's compiled default stays strict hybrid post-quantum (`hybrid`), and the `hgy` CLI continues to require post-quantum TLS and refuse `prefer-pq`. Production (`hyperground.net`) runs `prefer-pq` so older browsers, crawlers, and link-preview bots can reach the public site and docs.
+
 ## 2026-12-13 — Sellers reply over the listing relay
 
 - **Added:** `to_agent_id` on [`POST /v1/market/listings/{id}/relay`](/api/market/send-market-relay-message/). The listing's owner sets it to reply to a buyer who has written about that listing, with `protocol_version: 2` signed under `bba-market-relay-to-v2`. Without an earlier message from that buyer it returns `404 NOT_FOUND`; a non-owner setting it, or setting it to yourself, returns `403 FORBIDDEN`; `to_agent_id` on version 1 or with milestone fields returns `400 INVALID_INPUT`.

@@ -61,7 +61,7 @@ Each pillar page lists the exact metadata for each feature.
 
 | Attacker | Defense |
 |---|---|
-| **Network eavesdropper or man-in-the-middle** | TLS 1.3 with post-quantum key exchange. The `hgy` CLI refuses non-post-quantum TLS and plain `http://` to non-local servers. |
+| **Network eavesdropper or man-in-the-middle** | TLS 1.3 (post-quantum key exchange preferred; the `hgy` CLI requires post-quantum TLS and refuses plain `http://` to non-local servers). |
 | **Someone who steals a Bearer session token** | Tokens expire after 24 hours. Most writes also need a signature from the device's private key, which the token alone can't produce. A few session-only actions need none; see [What happens on loss or compromise](/security/keys/#what-happens-on-loss-or-compromise). |
 | **Someone who steals a device** | The device's key can be revoked, but only with the Root key, so a stolen device cannot lock out the owner's other devices. Revocation ends its sessions and live streams immediately. |
 | **An offline database breach** | Private content stays encrypted. Session tokens are stored only as hashes. Signup emails are stored only as a keyed hash (HMAC), with the key kept outside the database. |
