@@ -2560,13 +2560,17 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
     let mut ext_joiner = MlsAgentClient::new_bound(ext_id.0, ext_id.1, &ext_root).unwrap();
     let mut late_member = MlsAgentClient::new_bound(late_id.0, late_id.1, &late_root).unwrap();
 
-    // 1. Add `short_member` with a 1-second KeyPackage lifetime window while valid now.
+    // 1. Add `short_member` with a short KeyPackage lifetime window while valid now. Create the
+    //    group before sampling `now_secs` and leave a multi-second margin so sub-second truncation
+    //    and CPU load can never let `stage_add_members` + `join_from_welcome` straddle `not_after`.
+    let mut sysop_grp = sysop.create_group_for_ds().unwrap();
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
+    let short_not_after = now_secs + 5;
     let short_kp_bytes = short_member
-        .create_key_package_with_lifetime_bytes(false, now_secs.saturating_sub(5), now_secs + 1)
+        .create_key_package_with_lifetime_bytes(false, now_secs.saturating_sub(5), short_not_after)
         .unwrap();
     let short_expected = ExpectedMlsDeviceIdentity {
         agent_id: short_id.0,
@@ -2575,7 +2579,6 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
     };
     inspect_mls_key_package(&short_kp_bytes).unwrap();
 
-    let mut sysop_grp = sysop.create_group_for_ds().unwrap();
     let add_short = sysop
         .stage_add_members_from_key_package_bytes(
             &mut sysop_grp,
@@ -2593,7 +2596,7 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
         .into_group()
         .unwrap();
 
-    // 2. Wait until `short_member`'s leaf KeyPackage lifetime (`not_after = now_secs + 1`) has
+    // 2. Wait until `short_member`'s leaf KeyPackage lifetime (`not_after = short_not_after`) has
     //    genuinely expired against wall-clock time!
     let (_wait_tx, wait_rx) = std::sync::mpsc::channel::<()>();
     loop {
@@ -2601,7 +2604,7 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        if cur > now_secs + 1 {
+        if cur > short_not_after {
             break;
         }
         let _ = wait_rx.recv_timeout(Duration::from_millis(150));
