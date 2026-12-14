@@ -749,8 +749,8 @@ pub(crate) async fn run_mls_read(
         .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
     let is_default_filtered_mls = !args.include_filtered && !args.no_filter;
     // Preflight encrypted local recovery **before** any consuming `GET /messages` request leaves
-    // the machine so permission/tamper/wrong-device errors or full Tier-1 irreplaceable capacity
-    // fail closed without burning waiting `delete_after_read_ms = 0` messages on the server.
+    // the machine so permission/tamper/wrong-device errors or unwritable local paths fail closed
+    // without burning waiting `delete_after_read_ms = 0` messages on the server.
     let mls_rec_preflight = if !mls_rec_agent_id.is_empty() && !mls_rec_device_id.is_empty() {
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
@@ -772,26 +772,16 @@ pub(crate) async fn run_mls_read(
         None
     };
 
-    let mls_rec_slot_cap = if is_default_filtered_mls {
-        mls_rec_preflight
-            .as_ref()
-            .map(|p| p.remaining_irreplaceable_items)
-            .unwrap_or(usize::MAX)
-    } else {
-        usize::MAX
-    };
     let limit = if drain_local_pending_only {
         1
     } else if legacy_unwatermarked_probe {
         requested_limit
             .clamp(1, crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT)
-            .min(mls_rec_slot_cap)
             .max(1)
     } else {
         requested_limit
             .min(eff_slots)
             .min(max_safe_msgs_for_bytes)
-            .min(mls_rec_slot_cap)
             .max(1)
     };
     let base_path = match target {
@@ -2016,6 +2006,11 @@ pub(crate) async fn run_mls_read(
             continue;
         }
 
+        if let Some(rec) = recovered_mls_by_id.get(&entry.wire.msg_id)
+            && now_unix_ms() > crate::inbox_recovery::mls_entry_retain_until_ms(rec)
+        {
+            continue;
+        }
         let mut obj = serde_json::Map::new();
         obj.insert("msg_id".into(), json!(entry.wire.msg_id));
         obj.insert("mls_epoch".into(), json!(entry.wire.mls_epoch));
@@ -2214,17 +2209,12 @@ pub(crate) async fn run_mls_read(
         match crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
-                    let dropped_set: std::collections::HashSet<&str> = outcome
-                        .capacity_dropped_ids
+                    let sender_list: Vec<&str> = outcome
+                        .capacity_dropped_sources
                         .iter()
                         .map(String::as_str)
+                        .take(8)
                         .collect();
-                    let senders: BTreeSet<&str> = newly_suppressed_mls
-                        .iter()
-                        .filter(|e| dropped_set.contains(e.wire.msg_id.as_str()))
-                        .map(|e| e.wire.sender_agent_id.as_str())
-                        .collect();
-                    let sender_list: Vec<&str> = senders.into_iter().take(8).collect();
                     eprintln!(
                         "filtered {} additional disappearing message(s) on {channel_id} not retained (local recovery tier full; senders: {}); pass --include-filtered to inspect & drain retained items",
                         outcome.capacity_dropped_ids.len(),
@@ -2257,6 +2247,7 @@ pub(crate) async fn run_mls_read(
         );
     }
 
+    let mut stdout_ok = true;
     if opts.json_output {
         let mut out = json!({
             "channel_id": channel_id,
@@ -2328,21 +2319,38 @@ pub(crate) async fn run_mls_read(
                 .collect();
             map.insert("orphan_reactions".into(), Value::Array(orphans));
         }
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let stdout_write_ok = {
+            use std::io::Write as _;
+            let mut out_stream = std::io::stdout().lock();
+            writeln!(
+                out_stream,
+                "{}",
+                serde_json::to_string_pretty(&out).unwrap_or_default()
+            )
+            .is_ok()
+                && out_stream.flush().is_ok()
+        };
+        stdout_ok = stdout_write_ok;
     } else if output_items.is_empty() && opening_item.is_none() {
         if sync_error.is_none() && first_key_lookup_error.is_none() && save_error.is_none() {
-            if !server_page_empty
+            use std::io::Write as _;
+            let mut out_stream = std::io::stdout().lock();
+            let line = if !server_page_empty
                 && let Some(ref last_id) = effective_next_since
             {
-                println!("(no visible messages on this page; continue with `--since {last_id}`)");
+                format!("(no visible messages on this page; continue with `--since {last_id}`)")
             } else {
-                println!("(no messages)");
-            }
+                "(no messages)".to_string()
+            };
+            stdout_ok = writeln!(out_stream, "{line}").is_ok() && out_stream.flush().is_ok();
         }
     } else {
         if let Some(ref opening) = opening_item {
             crate::cmd_dm_opening::print_dm_opening_text(opening, None);
         }
+        use std::io::Write as _;
+        let mut out_stream = std::io::stdout().lock();
+        let mut write_ok = true;
         for item in &output_items {
             let mid = item["msg_id"].as_str().unwrap_or("?");
             let sender = item["sender_agent_id"].as_str().unwrap_or("?");
@@ -2383,8 +2391,17 @@ pub(crate) async fn run_mls_read(
                     format!(" [reactions: {}]", parts.join(", "))
                 })
                 .unwrap_or_default();
-            println!("{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n");
+            if writeln!(
+                out_stream,
+                "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n"
+            )
+            .is_err()
+            {
+                write_ok = false;
+                break;
+            }
         }
+        stdout_ok = write_ok && out_stream.flush().is_ok();
     }
     if let Some(err) = recovery_save_err {
         return Err(err);
@@ -2398,8 +2415,8 @@ pub(crate) async fn run_mls_read(
     if let Some(err) = save_error {
         return Err(err);
     }
-    let _ = std::io::Write::flush(&mut std::io::stdout());
-    if (args.include_filtered || args.no_filter)
+    if stdout_ok
+        && (args.include_filtered || args.no_filter)
         && !recovered_displayed_msg_ids.is_empty()
         && !mls_rec_agent_id.is_empty()
         && !mls_rec_device_id.is_empty()

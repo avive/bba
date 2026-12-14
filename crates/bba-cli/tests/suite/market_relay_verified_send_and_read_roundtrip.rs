@@ -200,6 +200,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                     context_id: Some(format_typed_id(IdKind::Rfq, 900)),
                     dm_initiator_agent_id: None,
                     dm_recipient_agent_id: None,
+                burned_on_read: None,
                 },
             )
             .await;
@@ -264,6 +265,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                 context_id: Some(listing_id.clone()),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;

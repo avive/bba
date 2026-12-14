@@ -1147,6 +1147,7 @@ fn handle_http_request(
             context_id: Some(mkt_id.to_string()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
+            burned_on_read: None,
         };
         st.inboxes
             .entry(recipient_agent_id)

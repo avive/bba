@@ -109,6 +109,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
                 context_id: Some(format_typed_id(IdKind::Rfq, 40)),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;
@@ -155,6 +156,7 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
                 context_id: Some(listing_id.clone()),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;

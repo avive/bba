@@ -91,6 +91,7 @@ async fn market_relay_unverified_legacy_item_and_uncertain_delivery()
                 context_id: Some(listing_id.clone()),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;
@@ -126,6 +127,7 @@ async fn market_relay_unverified_legacy_item_and_uncertain_delivery()
                 context_id: Some(listing_id.clone()),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;

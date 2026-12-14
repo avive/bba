@@ -1104,6 +1104,12 @@ pub struct SealedInboxItemDto {
     /// PQ-HPKE AAD reconstruction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_recipient_agent_id: Option<String>,
+    /// Authoritative `true` strictly when this delivery was immediately burned on read by a
+    /// zero-delay disappearing timer (`delete_after_read_ms == Some(0)`). Omitted on ordinary and
+    /// positive-delay timed messages so clients never confuse short timers (`<= 5 s`) with
+    /// zero-delay burn-on-read recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burned_on_read: Option<bool>,
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`).

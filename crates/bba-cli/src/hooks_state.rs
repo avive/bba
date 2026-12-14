@@ -888,11 +888,50 @@ pub struct WatchDlqEntry {
     pub failed_at_ms: u64,
 }
 
+/// Error prefix emitted by pre-upgrade `hgy watch` builds when writing untyped local recovery
+/// save failure fallbacks to `watch-dlq.jsonl`. Used during decode normalization so legacy rows
+/// are never dispatched to callbacks and legacy decrypted plaintext is scrubbed immediately.
+pub const LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX: &str =
+    "suppressed disappearing item recovery save failed";
+
 fn dlq_now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+impl WatchDlqEntry {
+    /// Return `true` when this DLQ record is a legacy untyped recovery-save fallback written by
+    /// an earlier CLI build carrying decrypted `fenced_body` rather than a wire-only envelope.
+    #[must_use]
+    pub fn is_legacy_untyped_recovery_fallback(&self) -> bool {
+        self.entry_kind == WatchDlqEntryKind::CallbackFailure
+            && self
+                .error
+                .starts_with(LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX)
+    }
+
+    /// Normalize legacy recovery-only markers at decode time before expiry or replay matching.
+    /// Returns `true` if the row was a legacy untyped plaintext fallback that must be scrubbed
+    /// immediately rather than dispatched or carried forward on disk.
+    pub fn normalize_legacy_recovery_row(&mut self) -> bool {
+        if self.is_legacy_untyped_recovery_fallback() {
+            self.entry_kind = WatchDlqEntryKind::SuppressedRecoveryOnly;
+            self.fenced_body.clear();
+            if self.retain_until_ms.is_none() {
+                self.retain_until_ms = Some(
+                    self.failed_at_ms
+                        .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
+                );
+            }
+            return true;
+        }
+        if self.route == "suppressed_recovery_only" {
+            self.entry_kind = WatchDlqEntryKind::SuppressedRecoveryOnly;
+        }
+        false
+    }
 }
 
 fn is_expired_recovery_only_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
@@ -907,34 +946,53 @@ fn is_expired_recovery_only_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> boo
     now_ms > deadline
 }
 
-fn read_watch_dlq_unlocked(path: &Path) -> Result<Vec<WatchDlqEntry>, String> {
+fn read_watch_dlq_unlocked(path: &Path) -> Result<(Vec<WatchDlqEntry>, usize), String> {
     let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     };
     let text = String::from_utf8(raw)
         .map_err(|e| format!("decode DLQ file {} as UTF-8: {e}", path.display()))?;
     let mut out = Vec::new();
+    let mut scrubbed_legacy = 0usize;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
+        if let Ok(mut entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
+            if entry.normalize_legacy_recovery_row() {
+                // Never dispatch or carry forward pre-upgrade plaintext recovery rows.
+                scrubbed_legacy += 1;
+                continue;
+            }
             out.push(entry);
         }
     }
-    Ok(out)
+    Ok((out, scrubbed_legacy))
+}
+
+/// Remove one oldest `SuppressedRecoveryOnly` entry if any exist; otherwise remove index 0
+/// (`CallbackFailure`) so large recovery-only records never evict real callback failures first.
+fn evict_one_dlq_entry_fairly(entries: &mut Vec<WatchDlqEntry>) {
+    if let Some(pos) = entries
+        .iter()
+        .position(|e| e.entry_kind == WatchDlqEntryKind::SuppressedRecoveryOnly)
+    {
+        entries.remove(pos);
+    } else if !entries.is_empty() {
+        entries.remove(0);
+    }
 }
 
 fn write_watch_dlq_bounded_unlocked(
     path: &Path,
     mut entries: Vec<WatchDlqEntry>,
 ) -> Result<(), String> {
-    if entries.len() > MAX_WATCH_DLQ_LINES {
-        let drop_n = entries.len() - MAX_WATCH_DLQ_LINES;
-        entries.drain(0..drop_n);
+    while entries.len() > MAX_WATCH_DLQ_LINES {
+        evict_one_dlq_entry_fairly(&mut entries);
     }
-    // Trim oldest entries if total serialized size would exceed 10 MiB.
+    // Trim oldest entries if total serialized size would exceed 10 MiB, shedding subordinate
+    // recovery-only fallback records before real callback failures.
     loop {
         let mut buf = Vec::new();
         let mut overflow = false;
@@ -948,13 +1006,49 @@ fn write_watch_dlq_bounded_unlocked(
             buf.push(b'\n');
         }
         if !overflow {
+            if entries.is_empty() {
+                let _ = fs::remove_file(path);
+                return Ok(());
+            }
             return write_atomic_private_file(path, &buf);
         }
         if entries.len() <= 1 {
             return Err("single DLQ entry exceeds MAX_WATCH_DLQ_BYTES".into());
         }
-        entries.remove(0);
+        evict_one_dlq_entry_fairly(&mut entries);
     }
+}
+
+/// Prune expired `SuppressedRecoveryOnly` records (and scrub any legacy untyped plaintext
+/// recovery-failure rows) under the interprocess DLQ file lock on ordinary `hgy watch` startup,
+/// including idle watches that neither append nor replay.
+pub fn prune_expired_watch_dlq_recovery_entries(path: &Path) -> Result<usize, String> {
+    prune_expired_watch_dlq_recovery_entries_at(path, dlq_now_unix_ms())
+}
+
+/// Deterministic-clock variant of [`prune_expired_watch_dlq_recovery_entries`] for testing.
+pub fn prune_expired_watch_dlq_recovery_entries_at(
+    path: &Path,
+    now_ms: u64,
+) -> Result<usize, String> {
+    if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(0);
+    }
+    with_private_file_lock(path, || {
+        let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
+        let before = all_raw.len();
+        let kept: Vec<WatchDlqEntry> = all_raw
+            .into_iter()
+            .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
+            .collect();
+        let pruned_expired = before.saturating_sub(kept.len());
+        let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
+        if total_removed > 0 {
+            write_watch_dlq_bounded_unlocked(path, kept)?;
+        }
+        Ok(total_removed)
+    })
 }
 
 /// Append one strictly fenced DLQ entry under an interprocess file lock while enforcing `0o600`,
@@ -970,7 +1064,8 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
     }
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
-        let mut existing: Vec<WatchDlqEntry> = read_watch_dlq_unlocked(path)?
+        let (existing_raw, _scrubbed) = read_watch_dlq_unlocked(path)?;
+        let mut existing: Vec<WatchDlqEntry> = existing_raw
             .into_iter()
             .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
             .collect();
@@ -1017,14 +1112,14 @@ pub fn claim_watch_dlq_batch_at(
 ) -> Result<WatchDlqReplayClaim, String> {
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
-        let all_raw = read_watch_dlq_unlocked(path)?;
+        let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
         let mut kept = Vec::with_capacity(all_raw.len());
         let mut matched = Vec::new();
         let mut skipped_foreign = 0usize;
         let mut skipped_unbound = 0usize;
         let mut skipped_recovery_only = 0usize;
-        let mut pruned_expired_recovery_only = 0usize;
-        let mut needs_rewrite = false;
+        let mut pruned_expired_recovery_only = scrubbed_legacy;
+        let mut needs_rewrite = scrubbed_legacy > 0;
         for mut entry in all_raw {
             if is_expired_recovery_only_dlq_entry(&entry, now_ms) {
                 pruned_expired_recovery_only += 1;
@@ -1082,7 +1177,7 @@ pub fn commit_watch_dlq_replay(
         return Ok(());
     }
     with_private_file_lock(path, || {
-        let existing = read_watch_dlq_unlocked(path)?;
+        let (existing, _scrubbed) = read_watch_dlq_unlocked(path)?;
         let mut merged = Vec::with_capacity(existing.len());
         for mut entry in existing {
             if !entry.entry_id.is_empty() && succeeded_ids.contains(&entry.entry_id) {

@@ -15,6 +15,7 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
+- `burned_on_read` (boolean or null, may be omitted) — Authoritative `true` strictly when this delivery was immediately burned on read by a zero-delay disappearing timer (`delete_after_read_ms == Some(0)`). Omitted on ordinary and positive-delay timed messages so clients never confuse short timers (`<= 5 s`) with zero-delay burn-on-read recovery.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `ciphertext_b64` (string, always present)
 - `context_id` (string or null, may be omitted)

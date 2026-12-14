@@ -3290,21 +3290,25 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err())
         .map(str::to_string);
 
-    for _page in 0..MAX_INBOX_FOLLOW_PAGES {
-        let cap_remaining_items = if is_default_filtered {
-            preflight
+    for page in 0..MAX_INBOX_FOLLOW_PAGES {
+        // Always fetch page 0 even when local encrypted recovery is already at its 256-item
+        // Tier-1 cap so default `hgy inbox` never silently returns empty with no cursor; only
+        // pause follow-up pages (`page >= 1`) behind an explicit `--since <cursor>`.
+        let remaining_for_target = target_limit.saturating_sub(items.len());
+        let remaining = if page == 0 {
+            remaining_for_target
+        } else if is_default_filtered {
+            let cap_remaining_items = preflight
                 .as_ref()
                 .map(|p| {
                     p.remaining_irreplaceable_items
                         .saturating_sub(fetched_irreplaceable_items)
                 })
-                .unwrap_or(usize::MAX)
+                .unwrap_or(usize::MAX);
+            remaining_for_target.min(cap_remaining_items)
         } else {
-            usize::MAX
+            remaining_for_target
         };
-        let remaining = target_limit
-            .saturating_sub(items.len())
-            .min(cap_remaining_items);
         if remaining == 0 {
             break;
         }
@@ -3437,7 +3441,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // preflighted locally retained suppressed envelopes for this lane BEFORE opening
     // `mls-state.enc` so zero-delay disappearing messages already purged by the server on first
     // delivery still decrypt read-only (in plain text) or emit losslessly (in `--json`).
+    // Record `recovered_reasons` for EVERY matching recovered ID (even when still live on the
+    // server and deduplicated against `seen_ids`) so `--no-filter --run-hooks` never dispatches
+    // locally suppressed items to callbacks and explicit inspection always drains them.
     let mut recovered_reasons: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut recovered_only_deadlines: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
     if let Some(pf) = preflight
         && !pf.recovered_for_lane.is_empty()
@@ -3445,11 +3454,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         let mut seen_ids: std::collections::HashSet<String> =
             items.iter().map(|i| i.event_id.clone()).collect();
         let mut added_any = false;
+        let display_check_now = hooks_runtime::now_unix_ms();
         for entry in pf.recovered_for_lane {
+            let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
+            recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
             if seen_ids.insert(entry.item.event_id.clone()) {
-                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
-                items.push(entry.item);
-                added_any = true;
+                // Recheck timed expiry at display time so a short-TTL item whose deadline passed
+                // while HTTP requests were in flight is never displayed past its server expiry.
+                if display_check_now <= retain_until {
+                    recovered_only_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                    items.push(entry.item);
+                    added_any = true;
+                }
             }
         }
         if added_any {
@@ -3497,6 +3513,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             std::collections::HashMap::new();
 
         for item in &items {
+            if let Some(&deadline) = recovered_only_deadlines.get(&item.event_id)
+                && hooks_runtime::now_unix_ms() > deadline
+            {
+                continue;
+            }
             let dec = decrypt_ctx
                 .decrypt_and_frame(
                     item,
@@ -3726,22 +3747,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
-                    let dropped_set: std::collections::HashSet<&str> = outcome
-                        .capacity_dropped_ids
+                    let src_list: Vec<&str> = outcome
+                        .capacity_dropped_sources
                         .iter()
                         .map(String::as_str)
+                        .take(8)
                         .collect();
-                    let sources: std::collections::BTreeSet<&str> = newly_suppressed
-                        .iter()
-                        .filter(|(item, _)| dropped_set.contains(item.event_id.as_str()))
-                        .map(|(item, _)| {
-                            item.dm_initiator_agent_id
-                                .as_deref()
-                                .or(item.context_id.as_deref())
-                                .unwrap_or(item.lane.as_str())
-                        })
-                        .collect();
-                    let src_list: Vec<&str> = sources.into_iter().take(8).collect();
                     eprintln!(
                         "filtered {} additional disappearing inbox item(s) not retained (local recovery tier full; sources: {}); pass --include-filtered to inspect & drain retained items",
                         outcome.capacity_dropped_ids.len(),
@@ -3802,21 +3813,31 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let _ = mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
         .await;
 
-    if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
-        );
-    } else {
-        for (filtered_reason, fenced_body) in &visible_text_items {
-            if let Some(reason) = filtered_reason {
-                println!("[filtered: {reason}]");
-            }
-            println!("{fenced_body}");
-        }
-    }
-    let _ = std::io::Write::flush(&mut std::io::stdout());
-    if (include_filtered || no_filter)
+    let stdout_ok = {
+        use std::io::Write as _;
+        let mut out = std::io::stdout().lock();
+        let write_ok = if opts.json_output {
+            writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&decoded_views).unwrap_or_default()
+            )
+            .is_ok()
+        } else {
+            visible_text_items
+                .iter()
+                .try_for_each(|(filtered_reason, fenced_body)| {
+                    if let Some(reason) = filtered_reason {
+                        writeln!(out, "[filtered: {reason}]")?;
+                    }
+                    writeln!(out, "{fenced_body}")
+                })
+                .is_ok()
+        };
+        write_ok && out.flush().is_ok()
+    };
+    if stdout_ok
+        && (include_filtered || no_filter)
         && !recovered_displayed_ids.is_empty()
         && !self_device_id.is_empty()
     {

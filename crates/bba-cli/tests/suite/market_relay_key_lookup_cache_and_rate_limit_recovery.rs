@@ -311,6 +311,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
                 context_id: Some(listing_id.clone()),
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
+                burned_on_read: None,
             },
         )
         .await;

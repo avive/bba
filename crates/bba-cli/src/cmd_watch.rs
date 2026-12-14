@@ -580,8 +580,20 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
 
+    // Prune any expired recovery-only DLQ records (and scrub legacy untyped plaintext recovery
+    // rows) under the DLQ lock on every ordinary `hgy watch` startup — including idle watches
+    // that never append or run `--replay-dlq`.
+    if let Err(err) =
+        crate::hooks_state::prune_expired_watch_dlq_recovery_entries(&watch_cfg.dead_letter_path)
+    {
+        eprintln!(
+            "hgy watch: warning: failed pruning expired recovery-only DLQ entries in {}: {err}",
+            watch_cfg.dead_letter_path.display()
+        );
+    }
+
     // Preflight encrypted local inbox recovery BEFORE opening the consuming SSE stream so bad
-    // permissions, wrong-device state, or full Tier-1 capacity fail closed without burning
+    // permissions, wrong-device state, or unwritable local paths fail closed without burning
     // waiting zero-delay disappearing messages on the server.
     let recovery_origin = ks
         .trusted_origin_str()
@@ -1126,13 +1138,23 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     match save_res {
                         Ok(outcome) => {
                             if !outcome.capacity_dropped_ids.is_empty() {
-                                let source_meta = item
-                                    .dm_initiator_agent_id
-                                    .as_deref()
-                                    .or(item.context_id.as_deref())
-                                    .unwrap_or(&item.lane);
+                                let src_summary = if outcome.capacity_dropped_sources.is_empty() {
+                                    item.dm_initiator_agent_id
+                                        .as_deref()
+                                        .or(item.context_id.as_deref())
+                                        .unwrap_or(&item.lane)
+                                        .to_string()
+                                } else {
+                                    outcome
+                                        .capacity_dropped_sources
+                                        .iter()
+                                        .take(8)
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                };
                                 eprintln!(
-                                    "hgy watch: filtered {} disappearing item(s) ({}, source={source_meta}) not retained because local recovery tier is full; run `hgy inbox --lane {} --include-filtered` to inspect & drain retained items",
+                                    "hgy watch: filtered {} disappearing item(s) ({}, sources={src_summary}) not retained because local recovery tier is full; run `hgy inbox --lane {} --include-filtered` to inspect & drain retained items",
                                     outcome.capacity_dropped_ids.len(),
                                     item.lane,
                                     item.lane

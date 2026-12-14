@@ -74,11 +74,33 @@ fn sample_item_for_channel(
         device_seals: Vec::new(),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
+        burned_on_read: None,
     }
+}
+
+fn sample_burned_item_for_channel(
+    seq: u64,
+    lane: &str,
+    channel_raw: u64,
+    expires_at_ms: u64,
+    ct_payload: &str,
+) -> SealedInboxItemDto {
+    let mut item = sample_item_for_channel(seq, lane, channel_raw, expires_at_ms, ct_payload);
+    item.burned_on_read = Some(true);
+    item
 }
 
 fn sample_item(seq: u64, lane: &str, expires_at_ms: u64, ct_payload: &str) -> SealedInboxItemDto {
     sample_item_for_channel(seq, lane, 42, expires_at_ms, ct_payload)
+}
+
+fn sample_burned_item(
+    seq: u64,
+    lane: &str,
+    expires_at_ms: u64,
+    ct_payload: &str,
+) -> SealedInboxItemDto {
+    sample_burned_item_for_channel(seq, lane, 42, expires_at_ms, ct_payload)
 }
 
 #[test]
@@ -137,7 +159,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
     //    subordinate Tier-0 items!
     let mut mixed_65 = Vec::with_capacity(66);
     mixed_65.push((
-        sample_item(1, "dm", base_now, "irreplaceable-burned-dm-1"),
+        sample_burned_item(1, "dm", base_now, "irreplaceable-burned-dm-1"),
         "muted_keyword".to_string(),
     ));
     for i in 2..=65u64 {
@@ -170,7 +192,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
 
     // Oversized irreplaceable item must fail closed loudly rather than silently dropping.
     let oversized_burn = vec![(
-        sample_item(
+        sample_burned_item(
             998,
             "dm",
             base_now,
@@ -256,7 +278,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
     );
 
     let cursor_burn = vec![(
-        sample_item(200, "dm", base_now + 3_000, "opaque-cursor-burned-dm"),
+        sample_burned_item(200, "dm", base_now + 3_000, "opaque-cursor-burned-dm"),
         "muted_dm".to_string(),
         vec!["cur_opaque_token_42".to_string()],
     )];
@@ -483,12 +505,12 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
     //    unrelated source (`chn_99`) untouched, and MUST NEVER cause default preflight to refuse!
     let mut spam_40 = Vec::with_capacity(41);
     spam_40.push((
-        sample_item_for_channel(1, "dm", 99, base_now, "important-other-thread"),
+        sample_burned_item_for_channel(1, "dm", 99, base_now, "important-other-thread"),
         "muted_keyword".to_string(),
     ));
     for i in 2..=41u64 {
         spam_40.push((
-            sample_item_for_channel(i, "dm", 42, base_now, &format!("spam-burn-{i}")),
+            sample_burned_item_for_channel(i, "dm", 42, base_now, &format!("spam-burn-{i}")),
             "muted_dm".to_string(),
         ));
     }
@@ -528,6 +550,57 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         "draining all inspected items must unlink empty recovery file"
     );
 
+    // 1b. Sequential single-item saves 1..=33 for one source MUST report displaced live item #1
+    //     (not only rejected incoming items) in `capacity_dropped_ids` & `capacity_dropped_sources`.
+    let seq_chn = format_typed_id(IdKind::Channel, 777);
+    let first_seq_id = format_typed_id(IdKind::Event, 10_000 + 5_001);
+    for step in 0..=MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE as u64 {
+        let step_ctx = InboxRecoveryContext {
+            now_ms: base_now + step,
+            ..ctx_old
+        };
+        let one = vec![(
+            sample_burned_item_for_channel(
+                5_001 + step,
+                "dm",
+                777,
+                base_now + step,
+                &format!("seq-burn-{step}"),
+            ),
+            "muted_dm".to_string(),
+        )];
+        let res = save_suppressed_inbox_items(&step_ctx, &one).expect("sequential save");
+        if step < MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE as u64 {
+            assert!(res.capacity_dropped_ids.is_empty());
+        } else {
+            assert_eq!(
+                res.capacity_dropped_ids,
+                vec![first_seq_id.clone()],
+                "33rd sequential save must report displaced live #1 in capacity_dropped_ids"
+            );
+            assert_eq!(
+                res.capacity_dropped_sources,
+                vec![seq_chn.clone()],
+                "displaced #1 source metadata must be reported"
+            );
+        }
+    }
+    let orphan_tmp = dir.join(".bba-inbox-recovery-orphan-deadbeef.tmp");
+    fs::write(&orphan_tmp, b"partial-killed-write").expect("plant orphan tmp");
+    let seq_pf = preflight_inbox_recovery(&ctx_old, "dm", None, true, true)
+        .expect("preflight sweeps orphan tmp");
+    assert!(
+        !orphan_tmp.exists(),
+        "locked preflight must sweep stale .bba-inbox-recovery-*.tmp orphan files"
+    );
+    let seq_ids: Vec<String> = seq_pf
+        .recovered_for_lane
+        .iter()
+        .map(|e| e.item.event_id.clone())
+        .collect();
+    let _ = drain_recovered_inbox_items(&ctx_old, &seq_ids).expect("drain seq items");
+    assert!(!rec_path.exists());
+
     // 2. Multi-source Tier-1 fill across 8 distinct sources (8 × 1.5 MiB > 12 MiB): global 12 MiB
     //    Tier-1 byte cap retains 7 Tier-1 entries (reporting the 1 overflow Tier-1 ID in
     //    `capacity_dropped_ids`), retains the small Tier-0 entry in remaining headroom, and STILL
@@ -536,7 +609,7 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
     let mut multi_big = Vec::with_capacity(9);
     for src in 1..=8u64 {
         multi_big.push((
-            sample_item_for_channel(100 + src, "dm", 100 + src, base_now, &chunk_1_5_mib),
+            sample_burned_item_for_channel(100 + src, "dm", 100 + src, base_now, &chunk_1_5_mib),
             "muted_dm".to_string(),
         ));
     }
@@ -611,7 +684,13 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
     for src in 1..=8u64 {
         for _ in 0..MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE {
             full_256.push((
-                sample_item_for_channel(seq, "dm", 300 + src, base_now + 600, &format!("tiny-{seq}")),
+                sample_burned_item_for_channel(
+                    seq,
+                    "dm",
+                    300 + src,
+                    base_now + 600,
+                    &format!("tiny-{seq}"),
+                ),
                 "muted_dm".to_string(),
             ));
             seq += 1;
@@ -626,12 +705,16 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         ..ctx_new
     };
     let ninth_src = vec![(
-        sample_item_for_channel(9_001, "dm", 999, base_now + 700, "ninth-source-rank0"),
+        sample_burned_item_for_channel(9_001, "dm", 999, base_now + 700, "ninth-source-rank0"),
         "muted_keyword".to_string(),
     )];
     let saved_9th = save_suppressed_inbox_items(&ctx_9th, &ninth_src).expect("save 9th source");
     assert_eq!(saved_9th.retained_total, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
-    assert!(saved_9th.capacity_dropped_ids.is_empty());
+    assert_eq!(
+        saved_9th.capacity_dropped_ids.len(),
+        1,
+        "saving 9th source into full 256-item store must report the 1 displaced live item"
+    );
     let inspect_256 = preflight_inbox_recovery(&ctx_9th, "dm", None, true, true)
         .expect("healthy 256-item Tier-1 must stay unblocked and retain 9th source rank-0 item");
     assert_eq!(
@@ -752,18 +835,22 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o700)).expect("restore dir 0700");
     }
 
-    // 2. Timed expiry clamping: save BOTH a 1-minute timed inbox DM + a 1-minute timed direct-read
-    //    MLS DM alongside a zero-delay (`dar = 0`) inbox DM and a zero-delay direct-read MLS DM.
+    // 2. Authoritative timed expiry clamping: save a +3-second timed inbox DM (`burned_on_read:
+    //    None`, `expires_at_ms = base_now + 3_000`), a 1-minute timed inbox DM, a 1-minute timed
+    //    direct-read MLS DM, an authoritative zero-delay (`burned_on_read: Some(true)`) inbox DM,
+    //    and a zero-delay (`dar = 0`) direct-read MLS DM.
+    let timed_3s_inbox = sample_item(3, "dm", base_now + 3_000, "timed-3s-inbox-dm");
     let timed_inbox = sample_item(1, "dm", base_now + one_min_ms, "timed-1m-inbox-dm");
-    let burn_inbox = sample_item(2, "dm", base_now, "zero-delay-inbox-dm");
+    let burn_inbox = sample_burned_item(2, "dm", base_now, "zero-delay-inbox-dm");
     save_suppressed_inbox_items(
         &ctx_0,
         &[
+            (timed_3s_inbox, "muted_dm".to_string()),
             (timed_inbox, "muted_dm".to_string()),
             (burn_inbox, "muted_dm".to_string()),
         ],
     )
-    .expect("save timed + burn inbox items");
+    .expect("save timed-3s + timed-1m + burn inbox items");
 
     let chn_id = format_typed_id(IdKind::Channel, 77);
     let timed_mls = RecoveredSuppressedMlsMessage {
@@ -823,7 +910,37 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     save_suppressed_mls_messages(&ctx_0, &[timed_mls.clone(), burn_mls])
         .expect("save timed + burn mls items");
 
-    // At +59s: all 4 items are still recoverable.
+    // At +2.9s: all 3 inbox items (including the +3s timed DM) are still recoverable.
+    let ctx_2900ms = InboxRecoveryContext {
+        now_ms: base_now + 2_900,
+        ..ctx_0
+    };
+    assert_eq!(
+        preflight_inbox_recovery(&ctx_2900ms, "dm", None, true, false)
+            .expect("load 2.9s inbox")
+            .recovered_for_lane
+            .len(),
+        3
+    );
+
+    // At +3s+1ms: the +3s timed DM MUST be gone (NEVER misclassified as zero-delay for 15 min!),
+    // while the 1-minute timed DM and zero-delay burned DM remain recoverable.
+    let ctx_3001ms = InboxRecoveryContext {
+        now_ms: base_now + 3_001,
+        ..ctx_0
+    };
+    let inbox_3s = preflight_inbox_recovery(&ctx_3001ms, "dm", None, true, false)
+        .expect("load 3.001s inbox")
+        .recovered_for_lane;
+    assert_eq!(inbox_3s.len(), 2);
+    assert!(
+        !inbox_3s
+            .iter()
+            .any(|e| e.item.ciphertext_b64 == "timed-3s-inbox-dm"),
+        "+3s timed DM must expire at +3s and NEVER receive 15-minute zero-delay retention"
+    );
+
+    // At +59s: 1-minute timed + zero-delay items are still recoverable.
     let ctx_59s = InboxRecoveryContext {
         now_ms: base_now + 59_000,
         ..ctx_0
@@ -1125,8 +1242,21 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         fs::set_permissions(&hooks_toml_path, fs::Permissions::from_mode(0o600))
             .expect("chmod hooks.toml");
 
+        let legacy_untyped_json = serde_json::json!({
+            "entry_id": "dlq_legacy_untyped_recovery",
+            "server_url": "http://127.0.0.1:9",
+            "agent_id": agent,
+            "device_id": device,
+            "event_id": format_typed_id(IdKind::Event, 40_004),
+            "route": "default",
+            "lane": "dm",
+            "prompt_injection_warnings": [],
+            "fenced_body": "LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN",
+            "error": "suppressed disappearing item recovery save failed: ENOSPC",
+            "failed_at_ms": now_real_ms
+        });
         let live_lines = format!(
-            "{}\n{}\n{}\n",
+            "{}\n{}\n{}\n{}\n",
             serde_json::to_string(&bba_cli::hooks_state::WatchDlqEntry {
                 entry_id: "dlq_cb_sub".to_string(),
                 entry_kind: bba_cli::hooks_state::WatchDlqEntryKind::CallbackFailure,
@@ -1178,6 +1308,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
                 failed_at_ms: now_real_ms.saturating_sub(60_000),
             })
             .expect("ser rec exp sub"),
+            serde_json::to_string(&legacy_untyped_json).expect("ser legacy untyped"),
         );
         fs::write(&sub_dlq, live_lines.as_bytes()).expect("write sub dlq");
         fs::set_permissions(&sub_dlq, fs::Permissions::from_mode(0o600)).expect("chmod sub dlq");
@@ -1210,21 +1341,28 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         assert_eq!(replay_json["replayed"].as_u64(), Some(1));
         assert_eq!(replay_json["succeeded"].as_u64(), Some(1));
         assert_eq!(replay_json["skipped_recovery_only"].as_u64(), Some(1));
-        assert_eq!(replay_json["pruned_expired_recovery_only"].as_u64(), Some(1));
+        assert_eq!(
+            replay_json["pruned_expired_recovery_only"].as_u64(),
+            Some(2),
+            "both expired SuppressedRecoveryOnly AND legacy untyped plaintext row must be pruned"
+        );
 
         let cb_seen = fs::read_to_string(&cb_log).expect("read callback log");
         assert!(
             cb_seen.contains("CALLBACK_SHOULD_RECEIVE_ONLY_THIS")
                 && !cb_seen.contains("MUST_NEVER_DISPATCH_LIVE_MUTED")
-                && !cb_seen.contains("MUST_NEVER_DISPATCH_EXPIRED_MUTED"),
-            "callback MUST receive ONLY CallbackFailure, NEVER SuppressedRecoveryOnly:\n{cb_seen}"
+                && !cb_seen.contains("MUST_NEVER_DISPATCH_EXPIRED_MUTED")
+                && !cb_seen.contains("LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN"),
+            "callback MUST receive ONLY CallbackFailure, NEVER SuppressedRecoveryOnly or legacy rows:\n{cb_seen}"
         );
         let remaining_dlq = fs::read_to_string(&sub_dlq).expect("read sub dlq after replay");
         assert!(
             remaining_dlq.contains("dlq_rec_sub_live")
                 && !remaining_dlq.contains("dlq_rec_sub_expired")
+                && !remaining_dlq.contains("dlq_legacy_untyped_recovery")
+                && !remaining_dlq.contains("LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN")
                 && !remaining_dlq.contains("dlq_cb_sub"),
-            "only unexpired SuppressedRecoveryOnly may remain on disk:\n{remaining_dlq}"
+            "only unexpired typed SuppressedRecoveryOnly may remain on disk:\n{remaining_dlq}"
         );
     }
 
@@ -1286,4 +1424,390 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_and_idle_watch_prunes_dlq()
+-> Result<(), Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+    use tokio::process::Command;
+    use tokio::task::JoinSet;
+
+    let dir = temp_dir("cli-full256-live-inspect-idle-watch")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let ks_path = home.join("keystore.json");
+    let pass = "cli-full256-recovery-pass";
+    let pass_file = dir.join("pass.txt");
+    fs::write(&pass_file, pass.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&pass_file, fs::Permissions::from_mode(0o600))?;
+    }
+
+    let agent = format_typed_id(IdKind::Agent, 8_001);
+    let device = format_typed_id(IdKind::Device, 8_002);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let base_url = format!("http://{addr}");
+
+    let mut ks = bba_cli::keystore::LocalKeystoreState::generate("full256-dev")
+        .map_err(std::io::Error::other)?;
+    ks.agent_id = Some(agent.clone());
+    ks.device_id = Some(device.clone());
+    ks.bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "c".repeat(64)),
+        now_ms + 3_600_000,
+    );
+    bba_cli::keystore::save_keystore(&ks_path, pass.as_bytes(), &ks)
+        .map_err(std::io::Error::other)?;
+
+    let (rec_path, _) = resolve_inbox_recovery_paths(&ks_path);
+    let rec_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass.as_bytes(),
+        agent_id: &agent,
+        device_id: &device,
+        trusted_origin: &base_url,
+        now_ms,
+    };
+
+    // 1. Seed 256 burned Tier-1 items across 8 distinct sources so remaining_irreplaceable_items == 0.
+    let mut full_256 = Vec::with_capacity(MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
+    let mut seq = 1u64;
+    for src in 1..=8u64 {
+        for _ in 0..MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE {
+            full_256.push((
+                sample_burned_item_for_channel(seq, "dm", 600 + src, now_ms, &format!("fill-{seq}")),
+                "muted_dm".to_string(),
+            ));
+            seq += 1;
+        }
+    }
+    let saved_256 = save_suppressed_inbox_items(&rec_ctx, &full_256)
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+    assert_eq!(saved_256.retained_total, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
+
+    // Prepare 1 fresh unmuted DM envelope (`fresh_evt`) and 1 still-live non-MLS item (`live_dup_evt`)
+    // that will exist simultaneously on the mock server AND in `inbox-filtered-recovery.enc`.
+    let fresh_evt_id = format_typed_id(IdKind::Event, 90_001);
+    let fresh_item = SealedInboxItemDto {
+        event_id: fresh_evt_id.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        envelope_kind: Some("inbox_alert".to_string()),
+        context_id: Some(format_typed_id(IdKind::Dm, 901)),
+        created_at_ms: now_ms,
+        expires_at_ms: now_ms + 3_600_000,
+        cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: "FRESH_UNMUTED_ITEM_AT_256".to_string(),
+        device_seals: Vec::new(),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: None,
+    };
+    let live_dup_evt_id = format_typed_id(IdKind::Event, 90_002);
+    let live_dup_item = SealedInboxItemDto {
+        event_id: live_dup_evt_id.clone(),
+        lane: "dm".to_string(),
+        silent: false,
+        envelope_kind: Some("inbox_alert".to_string()),
+        context_id: Some(format_typed_id(IdKind::Dm, 902)),
+        created_at_ms: now_ms,
+        expires_at_ms: now_ms + 3_600_000,
+        cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: "STILL_LIVE_MUTED_SERVER_ITEM".to_string(),
+        device_seals: Vec::new(),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read: None,
+    };
+    let page_fresh = serde_json::to_vec(&vec![fresh_item])?;
+    let page_live_dup = serde_json::to_vec(&vec![live_dup_item.clone()])?;
+    let not_found_body = serde_json::to_vec(&serde_json::json!({
+        "code": "NOT_FOUND",
+        "message": "not found",
+        "retryable": false
+    }))?;
+    let kp_status_body = serde_json::to_vec(&serde_json::json!({
+        "available": 32,
+        "has_last_resort": true
+    }))?;
+
+    let serve_live_dup = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let serve_live_dup_srv = serve_live_dup.clone();
+    let (inbox_req_tx, mut inbox_req_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut srv = JoinSet::new();
+    srv.spawn(async move {
+        for _ in 0..32 {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let mut expected_total: Option<usize> = None;
+            while let Ok(n) = stream.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&chunk[..n]);
+                if expected_total.is_none()
+                    && let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    let hdr = String::from_utf8_lossy(&req_buf[..pos]);
+                    let cl = hdr
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    expected_total = Some(pos + 4 + cl);
+                }
+                if expected_total.is_some_and(|tot| req_buf.len() >= tot) {
+                    break;
+                }
+            }
+            let head = String::from_utf8_lossy(&req_buf);
+            let req_line = head.lines().next().unwrap_or("");
+            let parts: Vec<&str> = req_line.split_whitespace().collect();
+            let method = parts.first().copied().unwrap_or("");
+            let path = parts.get(1).copied().unwrap_or("");
+
+            if method == "GET" && path.starts_with("/v1/events/stream") {
+                let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: keepalive\n\n";
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+                continue;
+            }
+            let (status, body) = if method == "GET" && path.starts_with("/v1/inbox") {
+                let _ = inbox_req_tx.send(path.to_string());
+                if serve_live_dup_srv.load(std::sync::atomic::Ordering::SeqCst) {
+                    ("200 OK", page_live_dup.clone())
+                } else {
+                    ("200 OK", page_fresh.clone())
+                }
+            } else if method == "GET" && path.starts_with("/v1/mls/key-packages/status") {
+                ("200 OK", kp_status_body.clone())
+            } else {
+                ("404 Not Found", not_found_body.clone())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    // Run real default `hgy --json inbox --lane dm` while recovery store has 256 Tier-1 items!
+    let full_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", &home)
+        .env("HGY_SERVER", &base_url)
+        .env_remove("HGY_PASSPHRASE")
+        .env_remove("HGY_PASSPHRASE_FILE")
+        .args([
+            "--keystore",
+            ks_path.to_str().expect("ks"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass"),
+            "--json",
+            "inbox",
+            "--lane",
+            "dm",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        full_out.status.code(),
+        Some(0),
+        "default inbox at 256 items failed: {}",
+        String::from_utf8_lossy(&full_out.stderr)
+    );
+    let full_json: serde_json::Value = serde_json::from_slice(&full_out.stdout)?;
+    let full_arr = full_json.as_array().expect("inbox JSON array");
+    assert_eq!(
+        full_arr.len(),
+        1,
+        "default hgy inbox at 256 recovery items MUST still fetch page 1 and return new unmuted item: {full_json}"
+    );
+    assert_eq!(full_arr[0]["event_id"].as_str(), Some(fresh_evt_id.as_str()));
+    assert!(
+        inbox_req_rx.try_recv().is_ok(),
+        "default hgy inbox at 256 items must issue GET /v1/inbox page 1"
+    );
+
+    // 2. Live-server item inspection: put the SAME still-live `live_dup_evt_id` on BOTH the mock
+    //    server AND in `inbox-filtered-recovery.enc`. Both `--include-filtered --run-hooks` and
+    //    `--no-filter --run-hooks` MUST emit it once (zero duplicates), keep `[watch]` callbacks
+    //    strictly muted, AND drain `inbox-filtered-recovery.enc` after stdout flush!
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let cb_log = dir.join("live-inspect-cb.log");
+        let cb_script = dir.join("live-inspect-cb.sh");
+        fs::write(
+            &cb_script,
+            format!("#!/bin/sh\necho FIRED >> \"{}\"\n", cb_log.display()),
+        )?;
+        fs::set_permissions(&cb_script, fs::Permissions::from_mode(0o700))?;
+        let dlq_path = dir.join("idle-watch-dlq.jsonl");
+        let cursor_path = dir.join("idle-watch-cursor.json");
+        let hooks_path = dir.join("hooks.toml");
+        fs::write(
+            &hooks_path,
+            format!(
+                "[watch]\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                cursor_path.display(),
+                dlq_path.display(),
+                cb_script.display(),
+            ),
+        )?;
+        fs::set_permissions(&hooks_path, fs::Permissions::from_mode(0o600))?;
+
+        serve_live_dup.store(true, std::sync::atomic::Ordering::SeqCst);
+        for flag in ["--include-filtered", "--no-filter"] {
+            let _ = fs::remove_file(&rec_path);
+            let _ = fs::remove_file(&cb_log);
+            save_suppressed_inbox_items(
+                &rec_ctx,
+                &[(live_dup_item.clone(), "muted_dm".to_string())],
+            )
+            .map_err(|e| std::io::Error::other(e.body.message))?;
+            assert!(rec_path.exists());
+
+            let out = Command::new(env!("CARGO_BIN_EXE_hgy"))
+                .env("HOME", &home)
+                .env("HGY_SERVER", &base_url)
+                .env_remove("HGY_PASSPHRASE")
+                .env_remove("HGY_PASSPHRASE_FILE")
+                .args([
+                    "--keystore",
+                    ks_path.to_str().expect("ks"),
+                    "--passphrase-file",
+                    pass_file.to_str().expect("pass"),
+                    "--hooks-config",
+                    hooks_path.to_str().expect("hooks"),
+                    "--json",
+                    "inbox",
+                    "--lane",
+                    "dm",
+                    flag,
+                    "--run-hooks",
+                ])
+                .output()
+                .await?;
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "inbox {flag} --run-hooks failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let arr: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout)?;
+            assert_eq!(
+                arr.len(),
+                1,
+                "live server + recovery duplicate must emit exactly once under {flag}: {arr:?}"
+            );
+            assert_eq!(arr[0]["event_id"].as_str(), Some(live_dup_evt_id.as_str()));
+            assert!(
+                !cb_log.exists(),
+                "[watch] callback MUST stay muted on still-live recovered item under {flag} --run-hooks"
+            );
+            assert!(
+                !rec_path.exists(),
+                "inspection under {flag} MUST drain still-live recovered item and unlink empty recovery file"
+            );
+        }
+
+        // 3. Ordinary idle `hgy watch --once` startup prunes expired `SuppressedRecoveryOnly` AND
+        //    scrubs legacy untyped plaintext recovery-failure rows under lock (without appending
+        //    or running `--replay-dlq`)!
+        let expired_typed = bba_cli::hooks_state::WatchDlqEntry {
+            entry_id: "dlq_idle_exp".to_string(),
+            entry_kind: bba_cli::hooks_state::WatchDlqEntryKind::SuppressedRecoveryOnly,
+            server_url: base_url.clone(),
+            agent_id: agent.clone(),
+            device_id: device.clone(),
+            event_id: format_typed_id(IdKind::Event, 95_001),
+            route: "suppressed_recovery_only".to_string(),
+            lane: "dm".to_string(),
+            prompt_injection_warnings: Vec::new(),
+            fenced_body: "EXPIRED_IDLE_WATCH_REC".to_string(),
+            filter_reason: Some("muted_dm".to_string()),
+            retain_until_ms: Some(now_ms.saturating_sub(1_000)),
+            error: "recovery save failed".to_string(),
+            failed_at_ms: now_ms.saturating_sub(60_000),
+        };
+        let legacy_plain = serde_json::json!({
+            "entry_id": "dlq_idle_legacy",
+            "server_url": base_url,
+            "agent_id": agent,
+            "device_id": device,
+            "event_id": format_typed_id(IdKind::Event, 95_002),
+            "route": "default",
+            "lane": "dm",
+            "prompt_injection_warnings": [],
+            "fenced_body": "LEGACY_IDLE_PLAINTEXT",
+            "error": "suppressed disappearing item recovery save failed: ENOSPC",
+            "failed_at_ms": now_ms
+        });
+        fs::write(
+            &dlq_path,
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&expired_typed)?,
+                serde_json::to_string(&legacy_plain)?,
+            ),
+        )?;
+        fs::set_permissions(&dlq_path, fs::Permissions::from_mode(0o600))?;
+
+        let idle_watch = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env("HOME", &home)
+            .env("HGY_SERVER", &base_url)
+            .env_remove("HGY_PASSPHRASE")
+            .env_remove("HGY_PASSPHRASE_FILE")
+            .args([
+                "--keystore",
+                ks_path.to_str().expect("ks"),
+                "--passphrase-file",
+                pass_file.to_str().expect("pass"),
+                "--hooks-config",
+                hooks_path.to_str().expect("hooks"),
+                "watch",
+                "--once",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            idle_watch.status.code(),
+            Some(0),
+            "idle watch --once failed: {}",
+            String::from_utf8_lossy(&idle_watch.stderr)
+        );
+        assert!(
+            !dlq_path.exists(),
+            "ordinary idle watch startup must prune expired recovery-only and legacy plaintext DLQ rows and unlink empty DLQ"
+        );
+    }
+
+    srv.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
 }
