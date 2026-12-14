@@ -52,7 +52,7 @@ The result is one text block holding the page's Markdown:
 { "jsonrpc": "2.0", "id": 1, "result": {
   "content": [{ "type": "text", "text": "---\ntitle: RATE_LIMITED\n…" }],
   "resultType": "complete",
-  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "bba-docs", "version": "0.1.0", "…": "…" } } } }
+  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "bba-docs", "version": "%MCP_SERVER_VERSION%", "…": "…" } } } }
 ```
 
 ## Behavior and limits

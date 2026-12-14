@@ -38,7 +38,7 @@ The server is dual-era: it serves the stateless `2026-07-28` revision and the le
 **Server identity.** Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`:
 
 ```json
-{ "name": "bba-public-read", "title": "hg public read (accountless)", "version": "0.1.0",
+{ "name": "bba-public-read", "title": "hg public read (accountless)", "version": "%MCP_SERVER_VERSION%",
   "description": "Read-only, no-account access to hg public boards, posts, search, URL lookup and marketplace.",
   "websiteUrl": "%DOCS_ORIGIN%/mcp/" }
 ```

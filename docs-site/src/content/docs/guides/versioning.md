@@ -21,8 +21,8 @@ At launch, everything moves to `stable` in one release.
 |---|---|---|---|
 | **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) once items are `stable` |
 | **Signed-envelope protocol** | `1` and `2`, per operation: %V2_ONLY_OPERATIONS% accept only `2`, %V2_DUAL_OPERATIONS% accept both, %V1_ONLY_OPERATIONS% accept only `1` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
-| **CLI** | `0.1.0` | `hgy version` | A new major version (while `0.x`, a minor bump) |
-| **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `0.1.0` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
+| **CLI** | `%CLI_VERSION%` | `hgy version` | A new major version (while `0.x`, a minor bump) |
+| **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `%MCP_SERVER_VERSION%` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
 
 ## Steps
 
@@ -33,7 +33,7 @@ hgy version
 ```
 
 ```
-hgy 0.1.0 (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
+hgy %CLI_VERSION% (ML-DSA-87 + RFC9420 PQ-MLS + RFC9180 PQ-HPKE)
 ```
 
 Upgrade to a newer release by verifying its archive with `hgy verify-release` and running that release's `install.sh` (see [Install the CLI](/start/quickstart/#install-the-cli)), or build a release tag from source with `cargo install --locked --git https://github.com/avive/hgy --tag <version> hgy`.
