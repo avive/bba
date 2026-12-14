@@ -828,10 +828,21 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
 async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResult {
     let dir = TempHome::new("id-flag-sweep")?;
     let mkt_id = format_typed_id(IdKind::Market, 301);
+    let mkt_id_b = format_typed_id(IdKind::Market, 401);
     let bty_id = format_typed_id(IdKind::Bounty, 302);
+    let bty_id_b = format_typed_id(IdKind::Bounty, 402);
     let lst_id = format_typed_id(IdKind::List, 303);
+    let lst_id_b = format_typed_id(IdKind::List, 403);
     let fld_id = format_typed_id(IdKind::Folder, 304);
+    let fld_id_b = format_typed_id(IdKind::Folder, 404);
     let chn_id = format_typed_id(IdKind::Channel, 305);
+    let chn_id_b = format_typed_id(IdKind::Channel, 405);
+    let mkt_eq = format!("--id={mkt_id}");
+    let mkt_eq_b = format!("--id={mkt_id_b}");
+    let bty_eq = format!("--id={bty_id}");
+    let lst_eq = format!("--id={lst_id}");
+    let fld_eq = format!("--id={fld_id}");
+    let chn_eq = format!("--id={chn_id}");
 
     let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -874,24 +885,35 @@ async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResu
     });
     let srv = format!("http://{addr}");
 
-    // 1. Missing ID, conflicting positional + `--id`, and duplicate `--id` all fail locally (exit 2)
-    //    without issuing any HTTP request.
+    // 1. Missing ID, conflicting positional + `--id` (both orders, distinct IDs, and `--id=...`),
+    //    and duplicate `--id` all fail locally (exit 2) without issuing any HTTP request.
     let bad_cases: &[&[&str]] = &[
         &["market", "get"],
         &["market", "get", &mkt_id, "--id", &mkt_id],
-        &["market", "get", "--id", &mkt_id, "--id", &mkt_id],
+        &["market", "get", &mkt_id, "--id", &mkt_id_b],
+        &["market", "get", "--id", &mkt_id_b, &mkt_id],
+        &["market", "get", &mkt_eq_b, &mkt_id],
+        &["market", "get", "--id", &mkt_id, "--id", &mkt_id_b],
         &["bounty", "get"],
-        &["bounty", "get", &bty_id, "--id", &bty_id],
-        &["bounty", "get", "--id", &bty_id, "--id", &bty_id],
+        &["bounty", "get", &bty_id, "--id", &bty_id_b],
+        &["bounty", "get", "--id", &bty_id_b, &bty_id],
+        &["bounty", "get", &bty_eq, &bty_id_b],
+        &["bounty", "get", "--id", &bty_id, "--id", &bty_id_b],
         &["social", "list", "show"],
-        &["social", "list", "show", &lst_id, "--id", &lst_id],
-        &["social", "list", "show", "--id", &lst_id, "--id", &lst_id],
+        &["social", "list", "show", &lst_id, "--id", &lst_id_b],
+        &["social", "list", "show", "--id", &lst_id_b, &lst_id],
+        &["social", "list", "show", &lst_eq, &lst_id_b],
+        &["social", "list", "show", "--id", &lst_id, "--id", &lst_id_b],
         &["folder", "show"],
-        &["folder", "show", &fld_id, "--id", &fld_id],
-        &["folder", "show", "--id", &fld_id, "--id", &fld_id],
+        &["folder", "show", &fld_id, "--id", &fld_id_b],
+        &["folder", "show", "--id", &fld_id_b, &fld_id],
+        &["folder", "show", &fld_eq, &fld_id_b],
+        &["folder", "show", "--id", &fld_id, "--id", &fld_id_b],
         &["broadcast", "show"],
-        &["broadcast", "show", &chn_id, "--id", &chn_id],
-        &["broadcast", "show", "--id", &chn_id, "--id", &chn_id],
+        &["broadcast", "show", &chn_id, "--id", &chn_id_b],
+        &["broadcast", "show", "--id", &chn_id_b, &chn_id],
+        &["broadcast", "show", &chn_eq, &chn_id_b],
+        &["broadcast", "show", "--id", &chn_id, "--id", &chn_id_b],
     ];
     for args in bad_cases {
         let mut full = vec!["--server", srv.as_str()];
@@ -910,6 +932,10 @@ async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResu
     let route_cases: &[(&[&str], String)] = &[
         (
             &["market", "get", "--id", &mkt_id],
+            format!("/v1/market/listings/{mkt_id}"),
+        ),
+        (
+            &["market", "get", &mkt_eq],
             format!("/v1/market/listings/{mkt_id}"),
         ),
         (
