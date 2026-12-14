@@ -49,6 +49,17 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
     }
     let index = bba(&["docs"])?;
     assert!(stdout(&index).contains(&format!("{DOCS}/llms.txt")));
+    let index_explicit = bba(&["docs", "index"])?;
+    assert!(
+        index_explicit.status.success(),
+        "hgy docs index failed: {}",
+        String::from_utf8_lossy(&index_explicit.stderr)
+    );
+    assert_eq!(stdout(&index_explicit), stdout(&index));
+    let index_json = bba(&["docs", "--json"])?;
+    let index_explicit_json = bba(&["docs", "INDEX", "--json"])?;
+    assert!(index_explicit_json.status.success());
+    assert_eq!(stdout(&index_explicit_json), stdout(&index_json));
 
     // Command-group prefixes list their leaf commands and docs URLs (text + `--json`).
     let relay_group = bba(&["docs", "market", "relay"])?;

@@ -137,6 +137,7 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
     for (n, _) in SECTIONS {
         push_candidate(n.to_string());
     }
+    push_candidate("index".to_string());
     for code in ErrorCode::ALL {
         push_candidate(code.wire_name().to_string());
     }
@@ -232,7 +233,7 @@ pub(crate) fn cmd_docs(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             other => return Err(crate::unexpected_arg_err("docs", other)),
         }
     }
-    if words.is_empty() {
+    if words.is_empty() || (words.len() == 1 && words[0].eq_ignore_ascii_case("index")) {
         let index: Vec<(String, String)> = std::iter::once(("docs".to_string(), docs_url("/")))
             .chain(std::iter::once((
                 "llms.txt".to_string(),
