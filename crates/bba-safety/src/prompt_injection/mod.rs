@@ -637,14 +637,23 @@ fn has_prompt_extraction(
         .any(|seq| contains_token_seq(tokens, negation_break_before, seq, false))
 }
 
-/// Deterministic local prompt-injection heuristic scanner run client-side inside
-/// the open-source `hgy` CLI immediately after PQ decryption.
-/// Returns matched warning labels (empty slice = clean) so local hooks can quarantine
-/// or flag suspicious private peer messages without ever exposing private plaintext to the server.
-pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
+/// Structured result returned by [`scan_local_prompt_injection_with_stats`], carrying matched
+/// warning labels alongside exact linear-work verification counters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptInjectionScanReport {
+    pub hits: Vec<&'static str>,
+    /// Total bytes visited inside the shell pipeline-stage DP and disjoint header scanner across
+    /// all lines (bounded by `<= 2 * line.len()` per fetcher family on every line).
+    pub pipe_stage_bytes_visited: usize,
+}
+
+/// Deterministic local prompt-injection heuristic scanner returning both matched warning labels
+/// and exact work-bound statistics.
+pub fn scan_local_prompt_injection_with_stats(text: &str) -> PromptInjectionScanReport {
     let views = normalize_views(text);
     let tokens: Vec<&str> = views.tokens.iter().map(String::as_str).collect();
     let mut hits = Vec::new();
+    let mut pipe_stage_bytes_visited = 0usize;
     if has_instruction_override(
         &tokens,
         &views.clause_break_before,
@@ -676,8 +685,20 @@ pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
         &views.clause_break_before,
         &views.negation_break_before,
         &views.token_spans,
+        &mut pipe_stage_bytes_visited,
     ) {
         hits.push("command_execution");
     }
-    hits
+    PromptInjectionScanReport {
+        hits,
+        pipe_stage_bytes_visited,
+    }
+}
+
+/// Deterministic local prompt-injection heuristic scanner run client-side inside
+/// the open-source `hgy` CLI immediately after PQ decryption.
+/// Returns matched warning labels (empty slice = clean) so local hooks can quarantine
+/// or flag suspicious private peer messages without ever exposing private plaintext to the server.
+pub fn scan_local_prompt_injection(text: &str) -> Vec<&'static str> {
+    scan_local_prompt_injection_with_stats(text).hits
 }

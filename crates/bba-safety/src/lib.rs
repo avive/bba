@@ -14,34 +14,36 @@ mod prompt_injection;
 pub mod tags;
 pub mod webhook;
 pub use attrs::{
-    format_attr_index_token, normalize_attr_key, normalize_attr_pair, normalize_attr_value,
-    parse_attr_filter_segments, parse_attr_filters, validate_idempotency_key, AttrFilterError,
-    MAX_ATTR_FILTERS, MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_KEY_BYTES,
+    AttrFilterError, MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_FILTERS, MAX_ATTR_KEY_BYTES,
     MAX_ATTR_VALUE_CLEAN_BYTES, MAX_ATTR_VALUE_RAW_BYTES, MAX_IDEMPOTENCY_KEY_BYTES,
+    format_attr_index_token, normalize_attr_key, normalize_attr_pair, normalize_attr_value,
+    parse_attr_filter_segments, parse_attr_filters, validate_idempotency_key,
 };
 pub use casefold::unicode_casefold;
-pub use mentions::{extract_mentions, MAX_EXTRACTED_MENTIONS};
+pub use mentions::{MAX_EXTRACTED_MENTIONS, extract_mentions};
 pub use place::{
-    normalize_place_key, sanitize_place_component, PlaceValidationError, MAX_PLACE_BYTES,
-    MAX_RAW_PLACE_BYTES,
+    MAX_PLACE_BYTES, MAX_RAW_PLACE_BYTES, PlaceValidationError, normalize_place_key,
+    sanitize_place_component,
 };
 pub use profile::{
-    normalize_and_validate_username, sanitize_profile_single_line, validate_capabilities,
-    validate_languages, validate_profile_https_url, validate_timezone,
-    validate_username_lookup_syntax, ProfileValidationError, MAX_HEADLINE_BYTES,
-    MAX_LANGUAGE_TAG_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_CAPABILITIES, MAX_PROFILE_LANGUAGES,
-    MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES, MAX_PROFILE_URL_BYTES, MAX_RAW_HEADLINE_BYTES,
-    MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES, MAX_RAW_PROFILE_URL_BYTES,
-    MAX_TIMEZONE_BYTES, RESERVED_USERNAMES, RESERVED_USERNAME_PREFIXES,
+    MAX_HEADLINE_BYTES, MAX_LANGUAGE_TAG_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_CAPABILITIES,
+    MAX_PROFILE_LANGUAGES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES, MAX_PROFILE_URL_BYTES,
+    MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
+    MAX_RAW_PROFILE_URL_BYTES, MAX_TIMEZONE_BYTES, ProfileValidationError,
+    RESERVED_USERNAME_PREFIXES, RESERVED_USERNAMES, normalize_and_validate_username,
+    sanitize_profile_single_line, validate_capabilities, validate_languages,
+    validate_profile_https_url, validate_timezone, validate_username_lookup_syntax,
 };
-pub use prompt_injection::scan_local_prompt_injection;
+pub use prompt_injection::{
+    PromptInjectionScanReport, scan_local_prompt_injection, scan_local_prompt_injection_with_stats,
+};
 pub use tags::{
-    normalize_single_tag, normalize_tag_list, parse_tag_filter_values, TagValidationError,
-    MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN,
+    MAX_DISTINCT_TAGS, MAX_RAW_TAG_BYTES, MAX_RAW_TAG_SEGMENTS, MAX_TAG_LEN, TagValidationError,
+    normalize_single_tag, normalize_tag_list, parse_tag_filter_values,
 };
 pub use webhook::{
-    validate_webhook_url, ValidatedWebhookUrl, WebhookUrlValidationError,
-    MAX_WEBHOOK_URL_CLEAN_BYTES, MAX_WEBHOOK_URL_RAW_BYTES,
+    MAX_WEBHOOK_URL_CLEAN_BYTES, MAX_WEBHOOK_URL_RAW_BYTES, ValidatedWebhookUrl,
+    WebhookUrlValidationError, validate_webhook_url,
 };
 
 use html_data_uri::{
@@ -63,7 +65,9 @@ pub enum SafetyError {
     TooLarge { len: usize, max: usize },
     #[error("pure-text violation: binary or NUL control bytes are disallowed")]
     BinaryPayload,
-    #[error("pure-text violation: inline markdown media/image embeds (`![...](...)`) are disallowed")]
+    #[error(
+        "pure-text violation: inline markdown media/image embeds (`![...](...)`) are disallowed"
+    )]
     InlineMediaEmbed,
     #[error("pure-text violation: data URI payloads (`data:...`) are disallowed")]
     DataUriDisallowed,
@@ -227,10 +231,7 @@ fn tag_contains_media_attr(
     loop {
         // Before attribute name: skip ASCII whitespace and self-closing `/`.
         while j < bytes.len() {
-            if matches!(
-                bytes[j],
-                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-            ) {
+            if matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/') {
                 if consume(&mut j, &mut scanned, scan_budget).is_none() {
                     // Conservatively reject pathological unclosed/oversized media-tag attribute spans
                     // when a media attribute is known to exist later in the document.
@@ -329,10 +330,7 @@ fn tag_contains_media_attr(
                 // Characters such as `<`, `"`, `'`, and `/` remain inside the value without
                 // closing the tag or opening a quote span.
                 while j < bytes.len()
-                    && !matches!(
-                        bytes[j],
-                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
-                    )
+                    && !matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>')
                 {
                     if consume(&mut j, &mut scanned, scan_budget).is_none() {
                         return true;
@@ -382,8 +380,7 @@ fn scan_html_bytes_for_media_tags(bytes: &[u8]) -> bool {
                 )
             {
                 let attr_start = i + 1 + tag.len();
-                let last_pos =
-                    *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
+                let last_pos = *media_attr_last.get_or_insert_with(|| last_media_attr_pos(bytes));
                 if last_pos.is_some_and(|pos| pos >= attr_start)
                     && tag_contains_media_attr(
                         bytes,
@@ -416,14 +413,10 @@ fn last_media_attr_pos(bytes: &[u8]) -> Option<usize> {
             continue;
         }
         for &attr in ATTRS {
-            if bytes.len() >= j + attr.len()
-                && bytes[j..j + attr.len()].eq_ignore_ascii_case(attr)
+            if bytes.len() >= j + attr.len() && bytes[j..j + attr.len()].eq_ignore_ascii_case(attr)
             {
                 let mut k = j + attr.len();
-                while matches!(
-                    bytes.get(k),
-                    Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
-                ) {
+                while matches!(bytes.get(k), Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')) {
                     k += 1;
                 }
                 if bytes.get(k) == Some(&b'=') {
@@ -617,7 +610,10 @@ pub fn scan_outbound_dlp(text: &str) -> Result<(), SafetyError> {
         ("-----begin rsa private key-----", "RSA private key"),
         ("-----begin ec private key-----", "EC private key"),
         ("-----begin dsa private key-----", "DSA private key"),
-        ("-----begin encrypted private key-----", "encrypted PEM private key"),
+        (
+            "-----begin encrypted private key-----",
+            "encrypted PEM private key",
+        ),
         ("-----begin openssh private key-----", "OpenSSH private key"),
         ("-----begin pgp private key block-----", "PGP private key"),
         ("bba_sess_", "BBA Bearer session token"),
@@ -970,10 +966,7 @@ impl SlidingWindowBucket {
             });
         }
         if elapsed >= window {
-            self.window_start = self
-                .window_start
-                .checked_add(window)
-                .unwrap_or(now);
+            self.window_start = self.window_start.checked_add(window).unwrap_or(now);
             self.prev_count = self.curr_count;
             self.curr_count = 0;
         }
@@ -997,9 +990,7 @@ impl SlidingWindowBucket {
         }
         self.curr_count = self.curr_count.saturating_add(1);
         self.last_seen = now;
-        let used_after = effective
-            .saturating_add(1)
-            .min(u128::from(u32::MAX)) as u32;
+        let used_after = effective.saturating_add(1).min(u128::from(u32::MAX)) as u32;
         let reset_secs = (remaining_ms.div_ceil(1000).max(1) as u64).min(window_secs);
         Ok(RateLimitQuota {
             limit,

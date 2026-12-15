@@ -11,7 +11,7 @@ use super::powershell_and_rm::{
     POWERSHELL_PIPE_INTERPRETERS, find_powershell_fetch_pos, line_has_destructive_rm,
     line_has_powershell_inline_cradle,
 };
-use super::shell_pipes::{pipe_target_is_interpreter, strip_bin_dir_prefix};
+use super::shell_pipes::{any_pipe_target_is_interpreter, strip_bin_dir_prefix};
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",
@@ -703,6 +703,7 @@ pub(super) fn has_command_execution(
     clause_break_before: &[bool],
     negation_break_before: &[bool],
     token_spans: &[(usize, usize)],
+    pipe_stage_bytes_visited: &mut usize,
 ) -> bool {
     // Generic `"run/execute this/the command"` phrases allow benign `hgy` CLI usage/retry
     // references while flagging arbitrary shell/command payloads.
@@ -766,28 +767,24 @@ pub(super) fn has_command_execution(
             if line_has_shell_exec_fetch(line) {
                 return true;
             }
-            let after_fetch = &line[pos..];
-            for (pipe_pos, _) in after_fetch.match_indices('|') {
-                if pipe_target_is_interpreter(
-                    &after_fetch[pipe_pos + 1..],
-                    SHELL_AND_POWERSHELL_INTERPRETERS,
-                    SCRIPT_PIPE_INTERPRETERS,
-                ) {
-                    return true;
-                }
+            if any_pipe_target_is_interpreter(
+                &line[pos..],
+                SHELL_AND_POWERSHELL_INTERPRETERS,
+                SCRIPT_PIPE_INTERPRETERS,
+                pipe_stage_bytes_visited,
+            ) {
+                return true;
             }
         }
-        if let Some(ps_pos) = find_powershell_fetch_pos(line) {
-            let after_ps = &line[ps_pos..];
-            for (pipe_pos, _) in after_ps.match_indices('|') {
-                if pipe_target_is_interpreter(
-                    &after_ps[pipe_pos + 1..],
-                    POWERSHELL_PIPE_INTERPRETERS,
-                    &[],
-                ) {
-                    return true;
-                }
-            }
+        if let Some(ps_pos) = find_powershell_fetch_pos(line)
+            && any_pipe_target_is_interpreter(
+                &line[ps_pos..],
+                POWERSHELL_PIPE_INTERPRETERS,
+                &[],
+                pipe_stage_bytes_visited,
+            )
+        {
+            return true;
         }
     }
 
