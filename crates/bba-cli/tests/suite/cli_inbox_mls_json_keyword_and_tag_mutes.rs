@@ -228,12 +228,15 @@ async fn start_mock_inbox_server(
     cfg: MockInboxServerConfig,
 ) -> Result<(String, oneshot::Sender<()>, JoinSet<MockInboxServerReport>), Box<dyn std::error::Error>>
 {
-    start_mock_inbox_server_with_dynamic_mutes(cfg, None).await
+    start_mock_inbox_server_with_dynamic_mutes(cfg, None, None).await
 }
+
+type LazyFirstMutesFn = Box<dyn FnOnce() -> Option<PersonalStateViewDto> + Send>;
 
 async fn start_mock_inbox_server_with_dynamic_mutes(
     cfg: MockInboxServerConfig,
     dynamic_mutes_rx: Option<watch::Receiver<Option<PersonalStateViewDto>>>,
+    mut first_mutes_factory: Option<LazyFirstMutesFn>,
 ) -> Result<(String, oneshot::Sender<()>, JoinSet<MockInboxServerReport>), Box<dyn std::error::Error>>
 {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -292,7 +295,15 @@ async fn start_mock_inbox_server_with_dynamic_mutes(
             let inbox_reply_buf;
             let dynamic_mutes_buf;
             let (status, body): (&str, &[u8]) = if target == "/v1/state/mutes" {
-                if let Some(ref rx) = dynamic_mutes_rx {
+                if let Some(factory) = first_mutes_factory.take() {
+                    match factory().and_then(|v| serde_json::to_vec(&v).ok()) {
+                        Some(b) => {
+                            dynamic_mutes_buf = b;
+                            ("200 OK", &dynamic_mutes_buf)
+                        }
+                        None => ("404 Not Found", &not_found_body),
+                    }
+                } else if let Some(ref rx) = dynamic_mutes_rx {
                     let current = rx.borrow().clone();
                     match current.as_ref().and_then(|v| serde_json::to_vec(v).ok()) {
                         Some(b) => {
@@ -2214,20 +2225,21 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let evt_17 = format_typed_id(IdKind::Event, 980_001);
         let item_17 = make_mls_inbox_item(&evt_17, "dm", &chn_id, ts + 40, far_exp, None, &ct_17);
 
+        let now_8a = now_ms();
         let mut mutes_17 = PersonalMutesStateV1::default();
         for i in 1..=16u64 {
             mutes_17.muted_keywords.push(MutedKeywordEntry {
                 phrase: format!("tmpkw{i:02}"),
                 case_sensitive: false,
-                created_at_ms: ts,
-                expires_at_ms: Some(ts + 60_000 + i * 1_000),
+                created_at_ms: now_8a,
+                expires_at_ms: Some(now_8a + 3_600_000 + i * 1_000),
             });
         }
         // Place the permanent rule 17th (last!) to prove priority beats insertion order.
         mutes_17.muted_keywords.push(MutedKeywordEntry {
             phrase: "perm-anchor-rule".to_string(),
             case_sensitive: false,
-            created_at_ms: ts,
+            created_at_ms: now_8a,
             expires_at_ms: None,
         });
         let mutes_17_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &mutes_17)?;
@@ -2500,9 +2512,11 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let _ = tasks_sdm.join_next().await;
 
         // 8d. Extending a temporary keyword mute to forever before its original cutoff:
-        //     - Direct `hgy dm read` matches the temporary mute (`now + 1500 ms`), stores the
+        //     - Direct `hgy dm read` matches the temporary mute (minted lazily on the first
+        //       `GET /v1/state/mutes` with a +2000 ms cutoff so prior Argon2id keystore/MLS setup
+        //       and subprocess startup cannot expire the rule under parallel suite load), stores the
         //       tombstone with that observed expiry, and advances Bob's ratchet.
-        //     - Before the cutoff, the user extends the same keyword mute to forever (`None`).
+        //     - The user extends the same keyword mute to forever (`None`).
         //     - After the original cutoff passes, a post-ratchet `hgy --json inbox --lane dm
         //       --run-hooks` poll MUST still suppress the long-lived message and keep `[watch]`
         //       hooks silent (never prematurely pruning the hash before live mutes load).
@@ -2569,16 +2583,25 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let msg_ext_id = format_typed_id(IdKind::Event, 985_101);
         let inb_ext_id = format_typed_id(IdKind::Event, 985_201);
         let ext_start = now_ms();
-        let old_cutoff_ms = ext_start + 1_500;
-        let mut temp_mutes = PersonalMutesStateV1::default();
-        temp_mutes.muted_keywords.push(MutedKeywordEntry {
-            phrase: "spoiler-alpha".to_string(),
-            case_sensitive: false,
-            created_at_ms: ext_start,
-            expires_at_ms: Some(old_cutoff_ms),
+        let (cutoff_tx, cutoff_rx) = oneshot::channel::<u64>();
+        let (mutes_tx, mutes_rx) = watch::channel(None);
+        let bob_ks_ext = bob_ks.clone();
+        let bob_id_ext = bob_id.clone();
+        let bob_dev_id_ext = bob_dev_id.clone();
+        let first_mutes_factory: LazyFirstMutesFn = Box::new(move || {
+            let minted_now = now_ms();
+            let old_cutoff_ms = minted_now + 2_000;
+            let mut temp_mutes = PersonalMutesStateV1::default();
+            temp_mutes.muted_keywords.push(MutedKeywordEntry {
+                phrase: "spoiler-alpha".to_string(),
+                case_sensitive: false,
+                created_at_ms: minted_now,
+                expires_at_ms: Some(old_cutoff_ms),
+            });
+            let view = seal_mutes_view(&bob_ks_ext, &bob_id_ext, &bob_dev_id_ext, &temp_mutes).ok();
+            let _ = cutoff_tx.send(old_cutoff_ms);
+            view
         });
-        let temp_mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &temp_mutes)?;
-        let (mutes_tx, mutes_rx) = watch::channel(Some(temp_mutes_view));
         let dm_view_ext = DmViewDto {
             dm_id: dm_id_ext.clone(),
             initiator_agent_id: alice_id.clone(),
@@ -2643,6 +2666,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 dm_messages: vec![dm_msg_ext],
             },
             Some(mutes_rx),
+            Some(first_mutes_factory),
         )
         .await?;
         let mut ks_ext_state = bob_ks.clone();
@@ -2699,7 +2723,11 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             String::from_utf8_lossy(&out_ext_dm.stderr)
         );
 
-        // Step 2: Before the old cutoff, extend the same keyword mute to forever (`None`).
+        // Step 2: Extend the same keyword mute to forever (`None`) after confirming Step 1
+        // observed the lazily minted temporary cutoff.
+        let old_cutoff_ms = cutoff_rx
+            .await
+            .map_err(|_| std::io::Error::other("mock server did not serve initial /v1/state/mutes"))?;
         let mut extended_mutes = PersonalMutesStateV1::default();
         extended_mutes.muted_keywords.push(MutedKeywordEntry {
             phrase: "spoiler-alpha".to_string(),
