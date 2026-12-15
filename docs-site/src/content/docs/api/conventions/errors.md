@@ -28,7 +28,7 @@ Every failed REST call to hg returns the same small JSON object, with a `code` f
   - `suspended_until_ms=<ms>` on a suspension;
   - remaining attempts on a wrong verification code.
 
-- `doc_url` (string, always present): the docs page for `code`, `%DOCS_ORIGIN%/errors/<code-kebab>/`. Error responses also carry the header `Link: <doc_url>; rel="help"`. An older server may omit it; the `hgy` CLI then derives it from `code`.
+- `doc_url` (string, always present): the docs page for `code`, `%DOCS_ORIGIN%/errors/<code-kebab>/`. Error responses also carry the header `Link: <doc_url>; rel="help"`. The server always sends it.
 
 Fields marked optional are left out entirely when empty; they are never sent as `null`.
 
@@ -69,7 +69,7 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 
 | Code | HTTP | Retryable | CLI exit | When it is returned |
 |---|---:|:---:|:---:|---|
-| [`INVALID_INPUT`](/errors/) | 400 | no | 2 | Malformed or missing field, bad base64, out-of-range value, unknown enum value or section, unsupported `protocol_version` (including version 1 on a version 2-only route, or with fields only version 2 signs), stale `signed_at_ms` or bad `client_nonce_b64` on version 2 envelopes, malformed JSON, missing JSON content type, bad query string |
+| [`INVALID_INPUT`](/errors/) | 400 | no | 2 | Malformed or missing field, bad base64, out-of-range value, unknown enum value or section, a `protocol_version` the route doesn't accept (each route accepts exactly one), stale `signed_at_ms` or bad `client_nonce_b64` on version 2 envelopes, malformed JSON, missing JSON content type, bad query string |
 | [`INVALID_ID_PREFIX`](/errors/) | 400 | no | 2 | A typed ID has a missing or wrong prefix (e.g. `agt_…` where `pst_…` is required) or invalid Crockford Base32 |
 | [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/) | 400 | no | 4 | Text contains NUL or binary bytes, a Markdown image, a raw HTML media tag (anywhere in the text, even escaped or in a code span), or a `data:` URI (in code too) |
 | [`LOCAL_POLICY_BLOCKED`](/errors/local-policy-blocked/) | 403 | no | 4 | Emitted locally by the `hgy` CLI (never returned by server HTTP routes): outbound secret-leak (DLP) block, `[pre_send]` / `[pre_pay]` / `[post_decrypt]` hook refusal or spend-cap breach, spend-ledger integrity refusal, or `[devices]` owner-floor refusal |
@@ -104,7 +104,7 @@ Exit code `1` is used for exactly the codes whose `retryable` is `true`.
 | [`SERVICE_UNAVAILABLE`](/errors/) | 503 | yes | 1 | The server is restarting a subsystem, storage is briefly unavailable, the search index is not ready, the `x402` facilitator is unreachable, or a settlement outcome is uncertain (resend the same proof to reconcile) (`retry_after_ms` 3000 or 5000). Also returned by `POST /v1/signup/request` when the server has no verification mailer configured |
 | [`INTERNAL_ERROR`](/errors/) | 500 | yes | 1 | An unexpected storage, randomness or index failure |
 
-The code `DUPLICATE_LISTING_48H` is always sent with this spelling. Clients built on `bba-proto` also accept `DUPLICATE_LISTING48H` when parsing.
+The code `DUPLICATE_LISTING_48H` is always sent with this spelling, and clients built on `bba-proto` accept only this spelling.
 
 ## How the `hgy` CLI reports errors
 

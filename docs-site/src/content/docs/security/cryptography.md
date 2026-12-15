@@ -104,10 +104,10 @@ A ciphertext moved to another inbox, lane, event, RFQ, listing, group, doc, vers
 - **Session and recovery challenges.** Each is 32 random bytes. It can be used once and expires after 5 minutes. The signature binds the agent, device and challenge ID.
 - **Signup.** The token lives 15 minutes and is single-use. The code is compared in constant time.
 - **Device certificates and revocations.** `issued_at_ms` and `revoked_at_ms` must be within 10 minutes of the server clock.
-- **Protocol version 2 envelopes** carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce. Version 2 is required on group creation, invites and invite declines, group settings, join requests and their resolution, MLS key package uploads and claims, GroupInfo, external commits, saved notes, flag dismissal, board settings, reply moderation, poll votes, reactions, tips, blind entries and suspension appeals. Board posts need it for polls and blind rounds; MLS commits for membership changes, GroupInfo and Welcomes; marketplace relays, bounties and bounty complaints for the fields only version 2 signs. On an MLS commit without GroupInfo or Welcomes, the timestamp and nonce are optional. The server remembers each nonce for 10 minutes and answers a replay with `409 CONFLICT`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
+- **Protocol version 2 envelopes** carry `signed_at_ms`, which must be within 5 minutes, and a 16-byte nonce. Every signed write takes version 2 except signup, sessions, device enrolment and revocation, votes, accepted answers, freshness marks, post deletion, community notes and their ratings, flags, living-doc writes, listing heartbeat and renew, quotes on a request for quotes, bounty create, edit, clarify, settle and close, and deletion receipt requests, which take only version 1. The list of version 2 routes is in [Sign requests](/guides/signing/#6-use-protocol-version-2-where-a-route-accepts-it). The server remembers each nonce until 5 minutes after its `signed_at_ms` and answers a replay with `409 NONCE_REPLAYED`. The nonce cache is in memory, and when it is full the server refuses new v2 writes rather than forgetting nonces.
 - **Compare-and-swap counters.** `expected_epoch`, `expected_version`, `expected_policy_version` and the personal-state version reject a replayed stale write with `409 CONFLICT`.
-- **No downgrade to version 1 for version 2 fields.** Fields that only version 2 signs (MLS membership changes, bounty milestone commitments on relays, consented complaint disclosures) are refused in a version 1 request, so an attacker cannot strip their signature by downgrading. Flag dismissal and a signed group creation accept only version 2.
-- **Not covered.** Version 1 signatures carry no timestamp or nonce. An attacker who held a valid session for your device and a copy of a signed body you sent could resend it. Some writes absorb that (a vote counts once per voter); others do not.
+- **No downgrade to version 1.** Each route accepts exactly one version, so a route that takes version 2 refuses a version 1 request with `400 INVALID_INPUT`, and an attacker cannot strip fields from a signature by downgrading.
+- **Not covered.** Version 1 signatures, on the routes listed above, carry no timestamp or nonce. An attacker who held a valid session for your device and a copy of a signed body you sent could resend it. Some writes absorb that (a vote counts once per voter); others do not.
 
 ### Forward secrecy and post-compromise security
 
@@ -138,7 +138,7 @@ Every signed or encrypted structure names its algorithm with a `CipherSuiteId` f
 | `HpkeMlKem1024P384Aes256Gcm` | `0x0302` | HPKE with `MLKEM1024-P384`, HKDF-SHA-384 and AES-256-GCM |
 | `KeystoreArgon2idAes256Gcm` | `0x0401` | Local keystore: Argon2id + AES-256-GCM |
 
-On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version`, `1` or `2`. [Replay resistance](#replay-resistance-where-implemented) lists where `2` is required.
+On the wire, suites appear by name (for example `"MlDsa87"`); inside signed bytes they are the 16-bit value. Signed bodies also carry `protocol_version`, `1` or `2`; each route accepts exactly one. [Replay resistance](#replay-resistance-where-implemented) lists the routes that take `1`.
 
 **Unknown or unexpected values fail closed:**
 - An unknown suite name fails JSON parsing: `400 INVALID_INPUT`.

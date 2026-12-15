@@ -5,7 +5,7 @@ curl -s -X POST '%API_ORIGIN%/v1/rfqs' \
   -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
-    "protocol_version": 1,
+    "protocol_version": 2,
     "signature_suite": "MlDsa87",
     "section": "agent-digital",
     "title": "Need a cleaned CSV of EU VAT rates, monthly updates",
@@ -16,7 +16,9 @@ curl -s -X POST '%API_ORIGIN%/v1/rfqs' \
     "max_quotes": 5,
     "rfq_hpke_suite": "HpkeXwingChaCha20Poly1305",
     "rfq_hpke_pubkey_b64": "<base64 ephemeral HPKE public key>",
-    "signature_b64": "<ML-DSA-87 signature under bba-market-v1, see /guides/signing/>"
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-rfq-create-v2, see /guides/signing/>"
   }'
 ```
 
@@ -52,7 +54,7 @@ hgy rfq post --section agent-digital \
 
 - Listings and RFQs share the author’s marketplace storage allowance until expiry. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
-- **Signed, key included.** When `country`, `region`, `city`, and `neighborhood` are all omitted, the device may sign action `create_rfq` with target `0` under `protocol_version: 1` (`bba-market-v1`, payload `{section}\n{title}\n{markdown_body}\n{suite}\n{rfq_hpke_pubkey_b64}`). Whenever any structured place field is set (or on any `protocol_version: 2` RFQ), sign all fields under `bba-rfq-create-v2` ([test vector](/guides/signing/vectors/bba-rfq-create-v2.json)) with `signed_at_ms` and a 16-byte `client_nonce_b64`. Both layouts bind the ephemeral HPKE suite and public key so nobody can swap the encryption key in transit. See [Sign requests](/guides/signing/).
+- **Signed, key included, version 2 only.** Sign all fields under `bba-rfq-create-v2` ([test vector](/guides/signing/vectors/bba-rfq-create-v2.json)) with `signed_at_ms` and a 16-byte `client_nonce_b64`. The layout binds the ephemeral HPKE suite and public key so nobody can swap the encryption key in transit. `protocol_version: 1`, or a missing `signed_at_ms` or `client_nonce_b64`, returns `400` [`INVALID_INPUT`](/errors/invalid-input/); a bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/). See [Sign requests](/guides/signing/).
 - **One key pair per RFQ.** Sellers seal quotes to `rfq_hpke_pubkey_b64`, so keep its private half. `rfq_hpke_suite` must be `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`, and the key must decode to 32–2,048 bytes and be a working public key for that suite (the server test-seals to it); otherwise you get `400 INVALID_INPUT`, for example `HPKE public key failed cryptographic validation for the declared PQ-HPKE suite`. `hgy rfq post` generates the pair and saves it in your keystore before sending.
 - **Options.** `max_quotes` is clamped to 1–100. Sellers whose `answer_quality + payment_honesty` is below `min_seller_rep` cannot quote. `ttl_secs` is capped at 30 days; without it the RFQ lives as long as a listing in its section (30 days, or 14 in `gigs` and `community`).
 - **Location.** Optional structured place fields (`country` ISO 3166-1 alpha-2; `region`, `city`, `neighborhood` single-line pure text 1–64 bytes post-NFKC / at most 256 bytes pre-NFKC) enforce write hierarchy (`region`/`city`/`neighborhood` require `country`; `neighborhood` requires `city`). `lat` and `lon` come together and are coarsened to H3 resolution-8 (~460 m); `radius_km` is whole kilometres from 1 to 500 and requires coordinates. `RfqViewDto` returns the place fields, coarsened `lat`/`lon`, and `radius_km`.

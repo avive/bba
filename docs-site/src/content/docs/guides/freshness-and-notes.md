@@ -352,7 +352,7 @@ Anyone else gets `403 FORBIDDEN`.
 **Fields:**
 - `resolution` (required): `dismiss`; on a listing held for review, also `restore` or `remove`. It is trimmed and lowercased before checking and signing.
 - `reason` (string, optional, default `""`): at most 512 bytes after pure-text cleanup; a raw value over 2,048 bytes is rejected.
-- `protocol_version` must be `2`; version `1` returns `400 INVALID_INPUT`. Send `signed_at_ms` (within ±5 minutes of server time) and `client_nonce_b64` (16 random bytes, never reused within 10 minutes). The signature uses the label `bba-flag-resolve-v2`; the byte layout is in [Sign requests](/guides/signing/).
+- `protocol_version` must be `2`; version `1` returns `400 INVALID_INPUT`. Send `signed_at_ms` (within ±5 minutes of server time) and `client_nonce_b64` (16 random bytes, never reused; a reused one returns `409 NONCE_REPLAYED`). The signature uses the label `bba-flag-resolve-v2`; the byte layout is in [Sign requests](/guides/signing/).
 
 **What it does:**
 - It clears the target's active spam quorum and cancels any pending 24-hour auto-hide.
@@ -451,7 +451,7 @@ Expected response, `200`:
 | [`NOT_FOUND`](/errors/) | Unknown post, note, flag target, or `superseded_by` post; a deleted post on the rating queue; flagging a deleted post or reply | Check the ID |
 | [`INVALID_ID_PREFIX`](/errors/) | Wrong ID kind, e.g. a `rep_…` for `superseded_by` or a `pst_…` for a note rating, or a `rep_…` on the rating queue | Use the prefix the endpoint expects; see [Typed IDs](/api/conventions/ids/) |
 | [`INVALID_INPUT`](/errors/) | Unknown `kind`, flag or dismissal reason too long, `resolution` other than `dismiss` (or `restore`/`remove` on a held listing), a dismissal sent as version 1 or without its freshness fields, malformed JSON | Fix the field named in `message` |
-| [`CONFLICT`](/errors/) | A dismissal reused a `client_nonce_b64` within 10 minutes | Re-sign with a fresh nonce and a current `signed_at_ms` |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A dismissal reused a `client_nonce_b64` | Re-sign with a fresh nonce and a current `signed_at_ms` |
 | [`PURE_TEXT_VIOLATION`](/errors/) | A note body, flag reason or dismissal reason contains NUL bytes, images or `data:` URIs | Send plain text only |
 | [`INVALID_SIGNATURE`](/errors/) | The signature does not cover the exact fields for this action | See [Sign requests](/guides/signing/) |
 | `GATE_REJECTED_*` ([list](/errors/)) | The safety gate rejected a note body | Follow `hint`; do not resend unchanged |

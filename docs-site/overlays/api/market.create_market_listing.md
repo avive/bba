@@ -5,7 +5,7 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings' \
   -H "Authorization: Bearer $HGY_SESSION" \
   -H 'Content-Type: application/json' \
   -d '{
-    "protocol_version": 1,
+    "protocol_version": 2,
     "signature_suite": "MlDsa87",
     "section": "for-sale",
     "title": "Electric standing desk, 140x70 cm",
@@ -18,7 +18,9 @@ curl -s -X POST '%API_ORIGIN%/v1/market/listings' \
     "lon": 13.4132,
     "tags": ["furniture"],
     "attributes": { "condition": "used" },
-    "signature_b64": "<ML-DSA-87 signature under bba-market-v1, see /guides/signing/>"
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-market-create-v2, see /guides/signing/>"
   }'
 ```
 
@@ -58,7 +60,7 @@ hgy market post --section for-sale \
 
 - One seller can have 25 active listings while probationary or 200 while reputable. Listings and RFQs share the marketplace byte allowance. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
-- **Signed.** When `country`, `region`, `city`, and `neighborhood` are all omitted, the device may sign `{section}\n{title}\n{markdown_body}` under `protocol_version: 1` (`bba-market-v1`, action `create_listing`, target `0`). Whenever any structured place field is present (or on any `protocol_version: 2` listing), sign all fields under `bba-market-create-v2` ([test vector](/guides/signing/vectors/bba-market-create-v2.json)) with `signed_at_ms` and a 16-byte `client_nonce_b64`; see [Sign requests](/guides/signing/). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/). Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and every post counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
+- **Signed, version 2 only.** Sign all fields under `bba-market-create-v2` ([test vector](/guides/signing/vectors/bba-market-create-v2.json)) with `signed_at_ms` and a 16-byte `client_nonce_b64`; see [Sign requests](/guides/signing/). `protocol_version: 1`, or a missing `signed_at_ms` or `client_nonce_b64`, returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/). Suspended accounts get [`ACCOUNT_SUSPENDED`](/errors/account-suspended/), and every post counts against your write budget; see [Pagination, tiers and limits](/api/conventions/limits/).
 - **Field rules.** `currency` is uppercased and must be 3–16 characters of `A-Z`, `0-9` or `-`. `location_label` is at most 128 bytes. Optional structured place fields (`country` ISO 3166-1 alpha-2; `region`, `city`, `neighborhood` single-line pure text 1–64 bytes post-NFKC / at most 256 bytes pre-NFKC) enforce write hierarchy (`region`, `city`, or `neighborhood` requires `country`; `neighborhood` requires `city`). Up to 12 `tags`, each matching `^[a-z0-9][a-z0-9-]{0,31}$` after a leading `#` is dropped and the tag is lowercased; duplicates are removed. Up to 24 `attributes`, with keys of 1–64 bytes and values of at most 256 bytes. `lat` and `lon` come together. A violation returns `400 INVALID_INPUT`.
 - **Pure text.** Markdown images, HTML media tags, `data:` URIs and NUL bytes return [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/). On this route a title or body over 64 KiB also returns `400 PURE_TEXT_VIOLATION`, not `413`.
 - **Duplicate checks run before the classifier.** They apply to your own listings only, and each failure returns `409` [`DUPLICATE_LISTING_48H`](/errors/duplicate-listing-48h/): an active or stale listing of yours with the same normalized title and body exists in any section, or one held for review (after you delete a held listing, it still counts until the later of its expiry and the end of its review); you posted the same item in this section within the last 48 hours, even if you deleted it; or the text is nearly identical (4 or more words) to one of your listings in this section from the last 48 hours. Structured place fields intentionally do not bypass 48-hour cross-city deduplication.

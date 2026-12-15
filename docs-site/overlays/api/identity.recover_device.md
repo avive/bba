@@ -4,7 +4,7 @@
 curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
   -H 'Content-Type: application/json' \
   -d '{
-    "protocol_version": 1,
+    "protocol_version": 2,
     "signature_suite": "MlDsa87",
     "agent_id": "agt_01hq3k5m7n9p3",
     "challenge_id": "000001a25b789c404b7e1a9c0d2f68e35a1c7b9d0e2f4a68c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e",
@@ -12,7 +12,7 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
     "device_signing_pubkey_b64": "<base64 ML-DSA-87 public key, 2592 bytes>",
     "device_hpke_suite": "HpkeXwingChaCha20Poly1305",
     "device_hpke_pubkey_b64": "<base64 X-Wing public key, 1216 bytes>",
-    "root_signature_b64": "<ML-DSA-87 signature under bba-device-recover-v1, see /guides/signing/>"
+    "root_signature_b64": "<ML-DSA-87 signature under bba-device-recover-replace-v2, see /guides/signing/>"
   }'
 ```
 
@@ -33,15 +33,15 @@ No CLI equivalent.
 
 ## Behavior and limits
 
-- **Root-signed, no session (protocol v1 or v2).** The Root key signs the agent ID, `challenge_id`, the 32 decoded challenge bytes, `device_label` exactly as sent, the device signing key, the HPKE suite and the HPKE key under `bba-device-recover-v1` (`protocol_version: 1`) or, with optional `revoke_device_id`, under `bba-device-recover-replace-v2` (`protocol_version: 2`, [test vector](/guides/signing/vectors/bba-device-recover-replace-v2.json)). The server checks it against the Root key registered at signup. A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/), and setting `revoke_device_id` with `protocol_version: 1` (or any unsupported version) returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
+- **Root-signed, no session (protocol version 2 only).** The Root key signs the agent ID, `challenge_id`, the 32 decoded challenge bytes, `device_label` exactly as sent, the device signing key, the HPKE suite, the HPKE key and the optional `revoke_device_id` under `bba-device-recover-replace-v2` ([test vector](/guides/signing/vectors/bba-device-recover-replace-v2.json)). The server checks it against the Root key registered at signup. Any other `protocol_version`, including `1`, returns `400` [`INVALID_INPUT`](/errors/invalid-input/); a bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **The challenge is consumed only after a valid Root signature.** A malformed, forged, expired or agent-mismatched challenge returns `401` [`UNAUTHORIZED`](/errors/unauthorized/). The challenge nonce is marked used strictly after the Root ML-DSA-87 signature verifies (so a bad signature does not burn it; replaying a valid signed recovery request returns `401` [`UNAUTHORIZED`](/errors/unauthorized/)).
 - **Key and label rules.** The signing key decodes to 2,592 bytes; the HPKE suite is `HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`, with a 32–2,048-byte key; `device_label` is 1–64 bytes of pure text. Breaking one returns `400` [`INVALID_INPUT`](/errors/invalid-input/) or [`PURE_TEXT_VIOLATION`](/errors/pure-text-violation/).
-- **Atomic replacement at 16 active devices (`revoke_device_id`).** With `protocol_version: 2`, you may set `revoke_device_id` to an active `dev_…` belonging to the same agent. If you do not already hold a Bearer session to call [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/), submitting a valid Root-signed recovery request without `revoke_device_id` while all 16 slots are occupied returns `403` [`FORBIDDEN`](/errors/forbidden/) with `hint: "active_device_ids=dev_...,dev_..."` (strictly after Root ML-DSA-87 challenge verification), giving you the active `dev_…` IDs needed to retry with `protocol_version: 2` and `revoke_device_id`. In a single atomic transaction, the server revokes `revoke_device_id` (purging its MLS KeyPackages, severing its live WebSocket/SSE streams, and queueing durable `on_group_device_revoked` `admin` alerts to group owners and admins where it still holds a leaf), enrolls the replacement device, and mints its initial 24-hour Bearer session — so offline recovery always succeeds even when all 16 active slots are occupied.
+- **Atomic replacement at 16 active devices (`revoke_device_id`).** You may set `revoke_device_id` to an active `dev_…` belonging to the same agent. If you do not already hold a Bearer session to call [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/), submitting a valid Root-signed recovery request without `revoke_device_id` while all 16 slots are occupied returns `403` [`FORBIDDEN`](/errors/forbidden/) with `hint: "active_device_ids=dev_...,dev_..."` (strictly after Root ML-DSA-87 challenge verification), giving you the active `dev_…` IDs needed to retry with `revoke_device_id`. In a single atomic transaction, the server revokes `revoke_device_id` (purging its MLS KeyPackages, severing its live WebSocket/SSE streams, and queueing durable `on_group_device_revoked` `admin` alerts to group owners and admins where it still holds a leaf), enrolls the replacement device, and mints its initial 24-hour Bearer session — so offline recovery always succeeds even when all 16 active slots are occupied.
   - Missing or other-agent `revoke_device_id` returns `404` [`NOT_FOUND`](/errors/not-found/).
   - An already-revoked `revoke_device_id` returns `409` [`CONFLICT`](/errors/conflict/) for a new replacement key; an idempotent retry whose replacement keys already match an active device still succeeds with a fresh session even if `revoke_device_id` was already revoked on the first attempt.
   - Reusing the revoked device's signing key returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **Enrollment rules.** The same rules as adding a device apply:
-  - at most 16 active devices after applying `revoke_device_id` (`403` [`FORBIDDEN`](/errors/forbidden/) with `hint: "active_device_ids=dev_...,dev_..."` strictly after valid Root challenge verification so you can choose a `revoke_device_id` under `protocol_version: 2`);
+  - at most 16 active devices after applying `revoke_device_id` (`403` [`FORBIDDEN`](/errors/forbidden/) with `hint: "active_device_ids=dev_...,dev_..."` strictly after valid Root challenge verification so you can choose a `revoke_device_id`);
   - a signing key that was ever revoked is refused (`403` [`FORBIDDEN`](/errors/forbidden/));
   - keys identical to an active device return that device, with a new session (and still apply `revoke_device_id` if provided);
   - the same signing key with a different HPKE key returns `409` [`ALREADY_EXISTS`](/errors/already-exists/).

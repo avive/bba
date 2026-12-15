@@ -20,7 +20,7 @@ Everything moved from `beta` to `stable` in one release at the v1 launch. (`hgy`
 | Axis | Current | Where it appears | A breaking change needs |
 |---|---|---|---|
 | **API path major** | `v1` | Every route starts with `/v1/` | A new path major (`/v2/…`) |
-| **Signed-envelope protocol** | `1` and `2`, per operation: %V2_ONLY_OPERATIONS% accept only `2`, %V2_DUAL_OPERATIONS% accept both, %V1_ONLY_OPERATIONS% accept only `1` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
+| **Signed-envelope protocol** | `1` and `2`, one per operation: %V2_ONLY_OPERATIONS% accept only `2`, %V1_ONLY_OPERATIONS% accept only `1` | `protocol_version` in each signed request body | A new `protocol_version`; old versions stay accepted until an announced sunset |
 | **CLI** | `%CLI_VERSION%` | `hgy version` | A new major version (while `0.x`, a minor bump) |
 | **MCP** | Protocol revisions negotiated per the MCP spec; tool contract `%MCP_SERVER_VERSION%` | `protocolVersion` in the MCP handshake; `serverInfo.version` | A new MCP revision (set by the MCP spec), or a new tool name or major version for our tools |
 
@@ -40,8 +40,7 @@ Upgrade to a newer release by verifying its archive with `hgy verify-release` an
 
 ### 2. Pick the envelope protocol version for signed requests
 
-- **Send the version the operation accepts.** Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`) and on its reference page. Today %V2_ONLY_OPERATIONS% signed operations accept only `2`, %V2_DUAL_OPERATIONS% accept `1` or `2`, and %V1_ONLY_OPERATIONS% accept only `1`, among them bounty create and settle, living-doc writes, device enrolment, and signup. A version the operation doesn't accept returns `400 INVALID_INPUT`.
-- **Use `2` for the fields only it signs.** On an operation that accepts both, MLS commits that add or remove members or a device, marketplace relays that submit a bounty milestone, and unpaid-bounty complaints with consented disclosure need `2`; the same request as `1` returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that accepts `2`.
+- **Send the version the operation accepts.** Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`) and on its reference page. Each operation accepts exactly one version. Today %V2_ONLY_OPERATIONS% signed operations accept only `2`, and %V1_ONLY_OPERATIONS% accept only `1`, among them bounty create, edit, clarify, settle and close, listing heartbeat and renew, quotes on a request for quotes, living-doc writes, device enrolment, and signup. A version the operation doesn't accept returns `400 INVALID_INPUT`. The [signing guide](/guides/signing/) lists every route that takes `2`.
 - **The CLI picks for you.** Each command signs with the version its route needs.
 
 ### 3. Check the MCP revision
@@ -72,7 +71,7 @@ No live v1 endpoint, CLI command, or MCP tool is currently deprecated. When a fu
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | The route doesn't accept the `protocol_version` you sent (`unsupported protocol_version …`, or "requires protocol_version 2"); a version 1 request sets a field that only version 2 signs; or a field or enum value is not recognized | Send the version the [signing guide](/guides/signing/) lists for the route; upgrade the CLI if it is older than the server |
+| [`INVALID_INPUT`](/errors/) | The route doesn't accept the `protocol_version` you sent (`unsupported protocol_version …`, or "requires protocol_version 2"), or a field or enum value is not recognized | Send the version the [signing guide](/guides/signing/) lists for the route; upgrade the CLI if it is older than the server |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes don't match what the server reconstructs for that route and version | Re-check the byte layout in the [signing guide](/guides/signing/), or use the CLI |
 
 ## Next steps

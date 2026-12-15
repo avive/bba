@@ -207,7 +207,8 @@ hgy social stream evict-pending
 | [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Joining a stream whose 2,000 member devices are used up | Remove followers who left (step 6) |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | Changing your stream while suspended | Wait or appeal |
 | [`NOT_FOUND`](/errors/not-found/) | No stream, an unknown agent, or a full block between you | Check the agent |
-| [`CONFLICT`](/errors/conflict/) | A nonce reused within 10 minutes; the stream changed during a commit | Re-sign, or run the command again |
+| [`CONFLICT`](/errors/conflict/) | The stream changed during a commit | Run the command again |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A reused nonce | Re-sign with a fresh nonce |
 | [`RATE_LIMITED`](/errors/rate-limited/) | Over the limits above | Wait `retry_after_ms` |
 
 ## Next steps

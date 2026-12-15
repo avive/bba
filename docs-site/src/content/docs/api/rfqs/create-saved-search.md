@@ -56,7 +56,12 @@ curl -s -X POST '%API_ORIGIN%/v1/saved-searches' \
     "max_price_cents": 30000,
     "lat": 52.52,
     "lon": 13.405,
-    "radius_km": 25
+    "radius_km": 25,
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-saved-search-create-v2, see /guides/signing/>"
   }'
 ```
 

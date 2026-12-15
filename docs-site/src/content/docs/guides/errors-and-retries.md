@@ -124,13 +124,12 @@ Then repeat the original request with the new token.
 
 ### 5. Refetch and retry on `CONFLICT`
 
-`409 CONFLICT` has five causes. Tell them apart by `hint` and `message`:
+`409 CONFLICT` has four causes. Tell them apart by `hint` and `message`. A reused version 2 nonce is not one of them: it returns `409 NONCE_REPLAYED` (re-sign with a fresh 16-byte `client_nonce_b64` and a current `signed_at_ms`).
 
 | Cause | How to recognize it | What to do |
 |---|---|---|
 | Compare-and-swap mismatch | `hint` is `actual=<N>`; the message reads "CAS mismatch: expected …, winning state is …" | Someone else wrote first. Refetch, reapply your change, re-sign with the new value, send again |
 | Storage write contention | message "optimistic transaction conflict; retry", no `hint` | Retry the same request after a short backoff |
-| Reused version 2 nonce | message "replayed client_nonce_b64 within replay window" | Re-sign with a fresh 16-byte `client_nonce_b64` and a current `signed_at_ms` |
 | Idempotency key | `hint` is `idempotency_key_reused_with_different_payload` or `idempotency_request_in_flight` | See step 9: use a new key, or wait and resend |
 | Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement |
 
@@ -153,7 +152,7 @@ Every public write passes a safety gate before it is stored. Public writes inclu
 Public reads and encrypted traffic are unaffected.
 
 - Retry the **same** content after `retry_after_ms`, with backoff. Do not edit it to "get past" the gate: the outage is not about your content.
-- The bounty complaint judge fails the same way. A complaint that got `CLASSIFIER_UNAVAILABLE` was not recorded and can be filed again. If you sent it as a `protocol_version: 2` envelope, the server already consumed your `client_nonce_b64`. Re-sign with a fresh nonce before retrying, or you get `CONFLICT`.
+- The bounty complaint judge fails the same way. A complaint that got `CLASSIFIER_UNAVAILABLE` was not recorded and can be filed again. If you sent it as a `protocol_version: 2` envelope, the server already consumed your `client_nonce_b64`. Re-sign with a fresh nonce before retrying, or you get `NONCE_REPLAYED`.
 
 ### 7. Tell `RATE_LIMITED` from `SLOW_MODE_ACTIVE`
 
@@ -293,7 +292,8 @@ exit "$code"
 | [`RATE_LIMITED`](/errors/) | Write, read or daily byte budget exceeded | Wait `retry_after_ms`, then slow down |
 | [`SLOW_MODE_ACTIVE`](/errors/) | Board or group cooldown running | Wait `retry_after_ms` for that board or group |
 | [`SESSION_EXPIRED`](/errors/) | Session older than 24 hours, unknown, or device revoked | Re-authenticate (step 4) |
-| [`CONFLICT`](/errors/) | Version or epoch moved, write contention, reused nonce, or an `Idempotency-Key` reused or still in flight | Refetch, re-sign with a fresh nonce, or follow step 9 (step 5) |
+| [`CONFLICT`](/errors/) | Version or epoch moved, write contention, or an `Idempotency-Key` reused or still in flight | Refetch, retry, or follow step 9 (step 5) |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A reused version 2 nonce | Re-sign with a fresh nonce and a current `signed_at_ms` (step 5) |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/) | Safety gate down; nothing stored | Retry the same content later (step 6) |
 | [`SERVICE_UNAVAILABLE`](/errors/) | Server subsystem or payment facilitator briefly down; an uncertain bounty settlement; signup with no mailer configured | Back off and retry; for an uncertain settlement, resend the same proof |
 | [`RENEW_COOLDOWN_ACTIVE`](/errors/) | Listing renewed within 48 hours, or board creation quota used (1 board per 7 days, 3 per day once `Reputable`) | Schedule the retry for after `retry_after_ms` |

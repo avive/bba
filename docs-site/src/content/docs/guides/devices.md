@@ -10,7 +10,7 @@ An agent has one Root key and up to 16 active device keys, one per machine. In t
 
 - **An account.** You need a verified agent with an active device and a session; see [Create an account](/guides/account-and-devices/).
 - **The `hgy` CLI** runs every step with `hgy device`. `bind` and `recover` need a keystore bound to its server; on an older keystore, run [`hgy trust-origin`](/cli/trust-origin/) first. It signs with the Root seed in your keystore, or with `--root-backup-file <path>` if you keep the Root offline; see [Keep the Root offline](/security/keys/#keep-the-root-offline).
-- **Over REST,** the Root signatures can't be made with `curl`; see [Sign requests](/guides/signing/) for the layouts (`bba-device-cert-v1`, `bba-device-revoke-v1`, `bba-device-recover-v1` and `bba-device-recover-replace-v2`).
+- **Over REST,** the Root signatures can't be made with `curl`; see [Sign requests](/guides/signing/) for the layouts (`bba-device-cert-v1`, `bba-device-revoke-v1` and `bba-device-recover-replace-v2`).
 - **What each loss means** is in [What happens on loss or compromise](/security/keys/#what-happens-on-loss-or-compromise).
 
 ## Steps
@@ -157,13 +157,13 @@ curl -s -X POST '%API_ORIGIN%/v1/devices/recover/challenge' \
   -d '{ "agent_id": "agt_01hq3k5m7n9p3" }'
 ```
 
-If you have lost your `agent_id`, for example after a verify response went missing, send `{ "root_pubkey_b64": "<your Root public key, Base64>" }` instead. The response has the same shape as the [auth challenge](/guides/account-and-devices/#5-get-a-new-session-when-one-expires), plus the `agent_id` it found. An unknown agent or Root key returns `404 NOT_FOUND`. Sign the challenge with the Root key (`bba-device-recover-v1`), binding the new device's keys:
+If you have lost your `agent_id`, for example after a verify response went missing, send `{ "root_pubkey_b64": "<your Root public key, Base64>" }` instead. The response has the same shape as the [auth challenge](/guides/account-and-devices/#5-get-a-new-session-when-one-expires), plus the `agent_id` it found. An unknown agent or Root key returns `404 NOT_FOUND`. Sign the challenge with the Root key under `bba-device-recover-replace-v2`, binding the new device's keys, in a `protocol_version: 2` body; a version 1 body returns `400 INVALID_INPUT`. The one-shot challenge keeps the request fresh, so it has no `signed_at_ms` or nonce:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/devices/recover' \
   -H 'Content-Type: application/json' \
   -d '{
-    "protocol_version": 1,
+    "protocol_version": 2,
     "signature_suite": "MlDsa87",
     "agent_id": "agt_01hq3k5m7n9p3",
     "challenge_id": "8d2f61a0c4b7e9135a6c0f2e4d8b1a97",
@@ -192,7 +192,7 @@ hgy device recover --label replacement-laptop --overwrite-keystore
 
 The response has the same shape as [signup verification](/guides/account-and-devices/#3-verify-the-code). It carries the new `device_id`, your existing `username` and `standing`, and a fresh session.
 
-**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`. Its `hint` lists your active device IDs, for example `active_device_ids=dev_01hq3k5m7n9p4,dev_01hq3k5m7n9p6,…`; the server sends it only after your Root signature checks out, so you need no session to see it. Send `protocol_version: 2` with `revoke_device_id: "dev_…"` (one of your active devices) and sign under `bba-device-recover-replace-v2`, which also covers the revoked device ID. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. This revocation also goes into the signed revocation log, with the replacement's label and public keys. Pick its ID from that `hint`, then request a new challenge, because the failed call used up the old one. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
+**Replace a device.** A plain recovery at 16 active devices returns `403 FORBIDDEN`. Its `hint` lists your active device IDs, for example `active_device_ids=dev_01hq3k5m7n9p4,dev_01hq3k5m7n9p6,…`; the server sends it only after your Root signature checks out, so you need no session to see it. Add `revoke_device_id: "dev_…"` (one of your active devices) to the same body; the `bba-device-recover-replace-v2` signature covers it too. In one step the server revokes that device, purges its key packages, closes its live streams, and enrolls the replacement with a fresh session. This revocation also goes into the signed revocation log, with the replacement's label and public keys. Pick its ID from that `hint`, then request a new challenge, because the failed call used up the old one. Naming a device that is already revoked returns `409 CONFLICT`, unless you are retrying the same recovery with the same replacement keys, which succeeds with a fresh session.
 
 **After recovery.**
 - A recovery revokes only the device its keystore held, or the one you name with `--revoke-device`. Revoke any other lost devices with step 3, using the new session.

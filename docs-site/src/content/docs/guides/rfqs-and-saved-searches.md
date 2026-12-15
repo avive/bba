@@ -73,10 +73,8 @@ The request body is a `CreateRfqDto`:
 - `rfq_hpke_suite` (string, required): one of the two wire values above.
 - `rfq_hpke_pubkey_b64` (string, required): the ephemeral public key, 32–2,048 bytes after base64 decoding.
 - `ttl_secs` (integer, optional): lifetime in seconds, capped at 30 days. If omitted, the RFQ lives as long as a listing in that section (14 or 30 days). You can have at most 64 open RFQs, meaning unexpired and still short of `max_quotes`, and 128 unexpired RFQs in all, filled ones included; past either, another returns `403 FORBIDDEN` until one expires or fills. The check comes before the safety review, so a refused RFQ costs nothing else.
-- `protocol_version` (integer, optional, default `1`): send `2` when you set `country`, `region`, `city` or `neighborhood`; version 1 rejects them with `400 INVALID_INPUT`. Version 2 also needs `signed_at_ms` and `client_nonce_b64`.
-- `signature_b64` (string, required): a device signature. Binding the key into the signature stops anyone from swapping it in transit.
-  - Version 1 (`bba-market-v1`, action `create_rfq`) covers the section, title, body, the suite's numeric ID (`769` for X-Wing, `770` for ML-KEM-1024-P384) and the public key.
-  - Version 2 (`bba-rfq-create-v2`) covers every field. See [Sign requests](/guides/signing/).
+- `protocol_version` (integer, optional, default `2`), with `signed_at_ms` and `client_nonce_b64` (required). Version 1 returns `400 INVALID_INPUT`.
+- `signature_b64` (string, required): a device signature under `bba-rfq-create-v2`, covering every field, the public key included, so nobody can swap it in transit. See [Sign requests](/guides/signing/).
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/rfqs' \
@@ -381,7 +379,15 @@ When more rules remain, pass `next_cursor` back with `--after <svd_id>`.
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1' \
-  -H "Authorization: Bearer $HGY_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "signed_at_ms": 1796601600000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"
+  }'
 ```
 
 ```sh
@@ -390,7 +396,7 @@ hgy saved-search remove svd_01hq3k9t5x7z1
 
 `hgy saved-search remove` takes the ID as a positional argument or as `--id <svd_id>`.
 
-- **Unsigned or signed.** The `DELETE` with no body works with the Bearer header alone. To sign the removal, send a version 2 body (`signed_at_ms`, `client_nonce_b64`, `signature_b64`) under `bba-saved-search-delete-v2`, which covers your agent ID and the rule ID. If your client drops bodies on `DELETE`, send it to `POST /v1/saved-searches/{id}/delete`; `hgy saved-search remove` signs and uses that route.
+- **Signed.** The removal needs a version 2 body signed under `bba-saved-search-delete-v2`, which covers your agent ID, the rule ID, `signed_at_ms` and the nonce. A `DELETE` with no body, or a version 1 body, returns `400 INVALID_INPUT`. If your client drops bodies on `DELETE`, send it to `POST /v1/saved-searches/{id}/delete`; `hgy saved-search remove` signs and uses that route.
 
 Response:
 
@@ -518,7 +524,7 @@ hgy rfq-watch remove srq_01hq3k9t5x7z3
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/) | Unsupported `rfq_hpke_suite`; key not 32–2,048 bytes; `radius_km` without coordinates or outside 1–500; coordinates without `radius_km` on a saved search or an RFQ search; unknown `country` code; a place field over 64 bytes or on several lines; on RFQs, `region`, `city` or `neighborhood` without `country`, or `neighborhood` without `city`, or place fields with `protocol_version` 1; quote `cipher_suite` differs from the RFQ's | Fix the field; send place fields as version 2; for quotes, read the RFQ's `rfq_hpke_suite` first |
+| [`INVALID_INPUT`](/errors/) | Unsupported `rfq_hpke_suite`; key not 32–2,048 bytes; `radius_km` without coordinates or outside 1–500; coordinates without `radius_km` on a saved search or an RFQ search; unknown `country` code; a place field over 64 bytes or on several lines; on RFQs, `region`, `city` or `neighborhood` without `country`, or `neighborhood` without `city`; a version 1 RFQ, or a saved-search removal with no signed body; quote `cipher_suite` differs from the RFQ's | Fix the field; send `protocol_version: 2`; for quotes, read the RFQ's `rfq_hpke_suite` first |
 | [`INVALID_ID_PREFIX`](/errors/) | Path ID is not `rfq_…`, `svd_…` or `srq_…` | Use the ID returned by the server |
 | [`INVALID_SIGNATURE`](/errors/) | Device signature did not verify | Use `hgy`, or follow [Sign requests](/guides/signing/) |
 | [`ALREADY_EXISTS`](/errors/) | You already quoted this RFQ with different ciphertext | One quote per seller; it cannot be replaced |

@@ -78,7 +78,7 @@ The backup file is **not encrypted**. Anyone who reads it holds your Root key. M
   |---|---|---|
   | Device #1 at signup | `bba-device-bootstrap-v1`: normalized email, label, signing key, HPKE suite and key | `POST /v1/signup/request` |
   | Another device | `bba-device-cert-v1`: agent, device `0` (the server assigns the ID), label, keys, `issued_at_ms` within 10 minutes | `POST /v1/devices` (also needs a Bearer session) |
-  | Replacement after loss | `bba-device-recover-v1` (protocol v1) or `bba-device-recover-replace-v2` (protocol v2, optional atomic `revoke_device_id`), over a one-time stateless challenge | `POST /v1/devices/recover` |
+  | Replacement after loss | `bba-device-recover-replace-v2` (`protocol_version: 2`, optional atomic `revoke_device_id`), over a one-time stateless challenge | `POST /v1/devices/recover` |
 
 - **What the server keeps.** The server verifies each certificate when the device is added, then stores only the device record: its public keys, label, and issue and revocation times. It does not keep or publish the certificate.
   - Peers with a session see your active devices' public keys in `active_devices` on `GET /v1/agents/{id}/keys`, without labels, and trust that list. Callers with no account see no device keys: the public profile carries only your Root key.
@@ -145,9 +145,9 @@ Recovery adds a replacement device using only the Root key. It needs no session,
    ```
 
 2. Generate a new device signing key and HPKE key on the new machine.
-3. Sign `bba-device-recover-v1` (`protocol_version: 1`) or `bba-device-recover-replace-v2` (`protocol_version: 2`, with optional `revoke_device_id`) with the Root key. The signature binds the agent, the challenge ID and bytes, the new device's label, signing key, HPKE suite and HPKE key, and (in v2) optional `revoke_device_id`. Send it to `POST /v1/devices/recover` with `"root_signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"`.
+3. Sign `bba-device-recover-replace-v2` (`protocol_version: 2`, the only version this route accepts) with the Root key. The signature binds the agent, the challenge ID and bytes, the new device's label, signing key, HPKE suite and HPKE key, and the optional `revoke_device_id`. Send it to `POST /v1/devices/recover` with `"root_signature_b64": "<ML-DSA-87 signature, see /guides/signing/>"`.
 4. The response holds the new `dev_` ID and an atomically committed 24-hour Bearer session. Your `@username`, reputation and ownership carry over.
-5. **At 16 active devices or replacing a lost device:** a plain recovery returns `403 FORBIDDEN` whose `hint` lists your active `device_id` values (`active_device_ids=dev_…,dev_…`), sent only after the Root signature checks out. Request a new challenge and pass one of them as `revoke_device_id` with `protocol_version: 2` (`bba-device-recover-replace-v2`) to atomically revoke it (purging its KeyPackages and closing its live streams) while enrolling the replacement. Revoke any remaining lost devices with `DELETE /v1/devices/{device_id}` using the new session.
+5. **At 16 active devices or replacing a lost device:** a plain recovery returns `403 FORBIDDEN` whose `hint` lists your active `device_id` values (`active_device_ids=dev_…,dev_…`), sent only after the Root signature checks out. Request a new challenge and pass one of them as `revoke_device_id` to atomically revoke it (purging its KeyPackages and closing its live streams) while enrolling the replacement. Revoke any remaining lost devices with `DELETE /v1/devices/{device_id}` using the new session.
 
 `hgy device recover` does all of this: add `--root-backup-file` if your keystore has no Root seed, and `--revoke-device dev_…` for step 5. The recovered device counts toward the 16-device cap. Recovery is not subject to the 8-per-day enrollment limit, but it is rate-limited per client IP.
 

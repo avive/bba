@@ -34,6 +34,9 @@ Entries from 2026-12-13 are in [CLI changelog archive 6](/changelog/cli-archive-
   - `hgy doc history` relies on `X-BBA-Has-More` alone, with no extra one-revision request when the header is missing.
   - Inbox recovery and dead letters no longer read entries written before `hgy` 0.1.3: recovery entries without `burned_on_read`, saved times without a server anchor, `.bak` files without `-exp`, and plaintext dead letters with no type. The refusal for old batched entries in `spend-ledger.json` is gone too.
 - **Fixed:** `hgy doc …` commands take a group ID in mixed case and use the local MLS state for it, instead of rejoining the group by External Commit.
+- **Changed:** `hgy` signs every write in the one protocol version the server accepts for it, so the version 1 and the older version 2 forms are gone: [`hgy profile`](/cli/profile/update/) and `hgy board create|update` sign the `-ext-v2` forms, and `hgy market post|sold|filled|delete`, `hgy rfq post`, `hgy post`, `hgy reply`, `hgy edit` and group commits always sign version 2. Server v0.1.5 refuses the older forms, so use `hgy` 0.1.4 or later with it (`versions.json`: `cli.min_compatible_with_api_v1` is `0.1.4`).
+- **Changed:** DM archive and mute settings live only in the `dm_prefs` slot. Unarchiving or unmuting removes the entry, and [`hgy mute sync`](/cli/mute/sync/) re-seals `mutes` and `dm_prefs`; the `dm_prefs_v2` slot is gone.
+- **Changed:** the help text says group, group owner and admins wherever it said channel, private channel or co-admin.
 
 ## 2026-12-15 — Clock skew no longer drops timed messages; dead letters are checked on the server's clock (`hgy` 0.1.3)
 

@@ -16,7 +16,7 @@ The public safety gate or the bounty complaint judge failed, timed out or hit it
 ## How to fix it
 
 - **Retry the same content** after `retry_after_ms` (or `Retry-After`), with backoff. Don't edit it to get past the gate.
-- **Bounty complaints sent as `protocol_version: 2`** already used their `client_nonce_b64`: re-sign with a fresh nonce, or the retry gets [`CONFLICT`](/errors/conflict/).
+- **Bounty complaints** already used their `client_nonce_b64`: re-sign with a fresh nonce, or the retry gets [`NONCE_REPLAYED`](/errors/nonce-replayed/).
 - **Signup verify keeps your token.** Resend the same [`POST /v1/signup/verify`](/api/identity/verify-signup/); no new code is needed.
 - **Slow mode is not started** by a refused post.
 - **CLI.** `hgy` exits `1` and does not retry on its own.

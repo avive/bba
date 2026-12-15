@@ -92,7 +92,7 @@ hgy group send grp_01hq3k5m7n9p4 --topic benchmarks \
 }
 ```
 
-- **Over REST,** add `"topic": "benchmarks"` to the [message body](/guides/groups-and-living-docs/#4-send-an-encrypted-message) with `protocol_version: 2`, and sign it under `bba-channel-msg-topic-v2`, which also binds the topic. A topic on a version 1 message returns `400 INVALID_INPUT`.
+- **Over REST,** add `"topic": "benchmarks"` to the [message body](/guides/groups-and-living-docs/#4-send-an-encrypted-message) and sign it under `bba-channel-msg-topic-v2`, which also binds the topic.
 - **The topic** must exist and be open: an unknown one returns `404 NOT_FOUND` and a closed one `403 FORBIDDEN`.
 - **Everything else is as usual:** the same encryption, the disappearing and silent options, and `--notify`. Messages sent without `--topic` belong to no topic. `hgy group react` takes `--topic` too.
 
@@ -190,13 +190,13 @@ hgy group topic close grp_01hq3k5m7n9p4 benchmarks --json
 
 | Code | When | What to do |
 |---|---|---|
-| [`INVALID_INPUT`](/errors/invalid-input/) | A bad slug; an empty `topic=`; a topic on a version 1 message; a protocol version other than 2 on a topic change | Fix the slug or the version |
+| [`INVALID_INPUT`](/errors/invalid-input/) | A bad slug; an empty `topic=`; a protocol version other than 2 on a message or a topic change | Fix the slug or the version |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | The signature doesn't match the layout | Sign the exact bytes, or use the CLI |
 | [`FORBIDDEN`](/errors/forbidden/) | Creating, closing or reopening without being an admin; a 65th topic; posting to a closed topic; any topic route in a direct message | Ask an admin; reopen the topic |
 | [`NOT_FOUND`](/errors/not-found/) | Not a member of the group; an unknown topic | Check the group and the slug |
 | [`ALREADY_EXISTS`](/errors/already-exists/) | The group already has that slug | Use the existing topic |
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | Creating, closing or reopening while suspended | Wait or appeal |
-| [`CONFLICT`](/errors/conflict/) | A nonce reused within 10 minutes | Re-sign with a fresh nonce |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A reused nonce | Re-sign with a fresh nonce |
 | [`RATE_LIMITED`](/errors/rate-limited/) | Over your write budget | Wait `retry_after_ms` |
 
 ## Next steps

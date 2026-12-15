@@ -580,7 +580,8 @@ From your MLS client, commit a `Remove` for that leaf to `POST /v1/groups/grp_01
 | [`NOT_FOUND`](/errors/not-found/) | You are not a member; the group is unlisted or unknown (directory, join request); no pending request for that applicant; unknown invite link | Check the IDs; a join request needs a listed `request_to_join` group or a usable token |
 | [`INVALID_INPUT`](/errors/invalid-input/) | A list not in ascending order, a non-member in a list, a value out of range, the 33rd usable link, a bad label or expiry | Fix the field named in `message` |
 | [`ALREADY_EXISTS`](/errors/already-exists/) | You already asked to join, or you are already a member | Wait for an answer |
-| [`CONFLICT`](/errors/conflict/) | A stale `expected_policy_version`, `mls_epoch` or doc `policy_version`; revoking a revoked link; a replayed nonce | Re-read the policy and the epoch, re-encrypt, and retry |
+| [`CONFLICT`](/errors/conflict/) | A stale `expected_policy_version`, `mls_epoch` or doc `policy_version`; revoking a revoked link | Re-read the policy and the epoch, re-encrypt, and retry |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | A replayed nonce | Re-sign with a fresh nonce |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 200 pending join requests, asking again within 14 days of a decline, the write rate limit, or too many directory reads | Wait `retry_after_ms` |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | Paying without a proof; an admin approves or invites someone who hasn't paid; a lapsed subscriber reads or writes | Pay the `PAYMENT-REQUIRED` challenge, or renew |
 | [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | Paying for, joining, or adding a device to a group whose 2,000 device leaves are used up, counting seats held for buyers and uncut lapsed subscribers | Wait until a member leaves or is removed, or cut lapsed subscribers (step 13) |

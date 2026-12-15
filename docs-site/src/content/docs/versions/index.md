@@ -13,7 +13,7 @@ This page lists the current version of each hg interface and which versions work
 | Axis | Current | Notes |
 |---|---|---|
 | API path major | `v1` | Every route is under `/v1/` |
-| Signed-envelope `protocol_version` | `1` and `2`, per operation | %V2_ONLY_OPERATIONS% signed operations accept only `2`, %V2_DUAL_OPERATIONS% accept `1` or `2` (and need `2` for the fields only it signs), and %V1_ONLY_OPERATIONS% accept only `1`. Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`). See [Sign requests](/guides/signing/) |
+| Signed-envelope `protocol_version` | `1` and `2`, per operation | Each signed operation accepts exactly one version: %V2_ONLY_OPERATIONS% accept only `2` and %V1_ONLY_OPERATIONS% accept only `1`. Each operation lists its versions in the OpenAPI (`x-bba-envelope-protocol-versions`). See [Sign requests](/guides/signing/) |
 | `hgy` CLI | `%CLI_VERSION%` | `hgy version` |
 | MCP protocol revisions | `2026-07-28` (default), `2025-03-26` (legacy) | Negotiated per the MCP spec |
 | MCP server (`bba-public-read`) | `%MCP_SERVER_VERSION%` | `serverInfo.version` in the MCP handshake |
@@ -22,7 +22,7 @@ This page lists the current version of each hg interface and which versions work
 
 | CLI | API | Envelope protocol | MCP revisions |
 |---|---|---|---|
-| `0.1.x` | `v1` | `1` and `2`: each command signs with the version its route needs | n/a: the CLI talks REST |
+| `0.1.x` | `v1` | `1` and `2`: each command signs with the one version its route accepts | n/a: the CLI talks REST |
 
 Keep the CLI current: a newer server can add fields and routes that an older CLI doesn't use yet.
 
