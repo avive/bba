@@ -303,9 +303,10 @@ impl WatchAckTracker {
                     .is_some_and(|deadline| fail_now > deadline)
                 {
                     // Disappearing item already expired while the callback was in flight; never
-                    // persist expired plaintext into the DLQ.
+                    // persist expired plaintext into the DLQ, and emit only a fixed category plus
+                    // event ID on stderr (never callback URLs or socket response text from `err`).
                     eprintln!(
-                        "hgy watch: callback failed for event {} past disappearing deadline ({err}); omitted from DLQ",
+                        "hgy watch: callback failed for event {} past disappearing deadline; omitted from DLQ",
                         entry.event_id
                     );
                     self.done_jobs.insert(job_id);
@@ -317,8 +318,8 @@ impl WatchAckTracker {
                     Ok(append_out) => {
                         if append_out.skipped_expired > 0 {
                             eprintln!(
-                                "hgy watch: callback failed for event {} past disappearing deadline ({}); omitted from DLQ",
-                                entry.event_id, entry.error
+                                "hgy watch: callback failed for event {} past disappearing deadline; omitted from DLQ",
+                                entry.event_id
                             );
                         }
                         self.done_jobs.insert(job_id);

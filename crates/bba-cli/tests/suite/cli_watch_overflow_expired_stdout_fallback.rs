@@ -990,8 +990,7 @@ async fn inbox_run_hooks_and_watch_report_expired_callback_omissions_on_stderr()
     let watch_stderr = String::from_utf8_lossy(&watch_out.stderr);
     assert!(
         watch_stderr.contains(&watch_evt_id)
-            && watch_stderr.contains("past disappearing deadline")
-            && watch_stderr.contains("omitted from DLQ"),
+            && watch_stderr.contains("past disappearing deadline; omitted from DLQ"),
         "watch stderr must report expired callback omission:\n{watch_stderr}"
     );
     assert!(
@@ -999,6 +998,101 @@ async fn inbox_run_hooks_and_watch_report_expired_callback_omissions_on_stderr()
         "watch stderr must never leak plaintext:\n{watch_stderr}"
     );
     assert!(!dlq_path.exists());
+
+    // 3. Unix-socket route returning a non-2xx status line carrying a distinctive marker after the
+    //    disappearing deadline passes: stderr must emit ONLY the fixed failure category + event ID
+    //    and MUST NOT echo the socket status line or socket path.
+    #[cfg(unix)]
+    {
+        let sock_path = std::env::temp_dir().join(format!(
+            "bba-wse-{}-{}.sock",
+            std::process::id(),
+            now_unix_ms() % 100_000
+        ));
+        let _ = fs::remove_file(&sock_path);
+        let uds_listener = tokio::net::UnixListener::bind(&sock_path)?;
+        let (uds_stop_tx, mut uds_stop_rx) = oneshot::channel::<()>();
+        tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut uds_stop_rx => break,
+                    accepted = uds_listener.accept() => {
+                        let Ok((mut stream, _)) = accepted else {
+                            break;
+                        };
+                        let mut sink = Vec::new();
+                        let _ = stream.read_to_end(&mut sink).await;
+                        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+                        let resp = "HTTP/1.1 500 SECRET_SOCKET_STATUS_LINE_MARKER_9911\r\nContent-Length: 0\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                    }
+                }
+            }
+        });
+        let uds_hooks_path = dir.join("uds_hooks.toml");
+        write_mode(
+            &uds_hooks_path,
+            format!(
+                "[watch]\nlanes = [\"dm\"]\ndebounce_ms = 0\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\nunix_socket = \"{}\"\ntimeout_ms = 5000\n",
+                dlq_path.display(),
+                cursor_path.display(),
+                sock_path.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let _ = fs::remove_file(&cursor_path);
+        let sock_evt_id = format_typed_id(IdKind::Event, 97_613);
+        let t2 = now_unix_ms();
+        let sock_item = seal_inbox_alert_item(
+            &sock_evt_id,
+            "dm",
+            &bob_id,
+            &bob_ks,
+            t2,
+            t2 + 600,
+            Some(false),
+            "WATCH_UNIX_SOCKET_EXPIRED_SECRET",
+        )?;
+        let _ = sse_tx.send(format_sse_item(&sock_item)?.into_bytes());
+
+        let uds_out = Command::new(hgy_bin())
+            .env("HGY_PASSPHRASE", pass)
+            .env("HOME", &dir)
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                ks_path.to_str().unwrap_or_default(),
+                "--hooks-config",
+                uds_hooks_path.to_str().unwrap_or_default(),
+                "watch",
+                "--once",
+            ])
+            .output()
+            .await?;
+        assert_eq!(uds_out.status.code(), Some(0));
+        let uds_stderr = String::from_utf8_lossy(&uds_out.stderr);
+        assert!(
+            uds_stderr.contains(&sock_evt_id)
+                && uds_stderr.contains("past disappearing deadline; omitted from DLQ"),
+            "watch unix_socket stderr must report fixed metadata-only notice:\n{uds_stderr}"
+        );
+        assert!(
+            !uds_stderr.contains("SECRET_SOCKET_STATUS_LINE_MARKER_9911"),
+            "watch stderr MUST NOT echo non-2xx unix socket status line:\n{uds_stderr}"
+        );
+        assert!(
+            !uds_stderr.contains("WATCH_UNIX_SOCKET_EXPIRED_SECRET"),
+            "watch stderr MUST NOT leak plaintext:\n{uds_stderr}"
+        );
+        assert!(!dlq_path.exists());
+
+        let _ = uds_stop_tx.send(());
+        let _ = fs::remove_file(&sock_path);
+    }
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}
