@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 
-/// Regression for K18 2B LOW 3: headerless `hgy dm refund` and `hgy dm settle` responses carrying
+/// Headerless `hgy dm refund` and `hgy dm settle` responses carrying
 /// BOTH `payment_tx_hash` AND `refund_tx_hash` must record and render the command-specific tx hash
 /// (`refund_tx_hash` for `dm refund`, `payment_tx_hash` for `dm settle`).
 #[tokio::test]
@@ -235,7 +235,7 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
     Ok(())
 }
 
-/// Regression for K18 2B MEDIUM 2: when `spend-ledger.json` persistence fails AFTER the server
+/// When `spend-ledger.json` persistence fails AFTER the server
 /// already returned HTTP `200 OK` (including `receipt_only == true`), `hgy dm settle`,
 /// `hgy dm refund`, and `hgy channel pay` must NOT abort as a bare retryable `INTERNAL_ERROR` with
 /// zero payment evidence — they must emit structured non-retryable JSON carrying `settled = true`,
@@ -504,7 +504,7 @@ fn previous_utc_year_month(current_ym: &str) -> String {
     }
 }
 
-/// Regression for K18 2B MEDIUM 3: spend-ledger reconciliation across a UTC month rollover
+/// Spend-ledger reconciliation across a UTC month rollover
 /// preserves the original confirmed month, clears prior-month uncertain pending reservations, and
 /// NEVER charges a previously settled or reserved authorization against the new month's budget.
 #[tokio::test]

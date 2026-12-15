@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 #[cfg(all(unix, feature = "test-doubles"))]
 use tokio::process::Command;
 
-/// Regression for K18 2B LOW 2: piped `--email-stdin` reads strictly from `stdin` while
+/// Piped `--email-stdin` reads strictly from `stdin` while
 /// interactive `@username` and 8-char code prompts use `/dev/tty`, AND `--email-stdin` attached to
 /// a terminal reads one bounded line without hanging until EOF.
 #[cfg(all(unix, feature = "test-doubles"))]

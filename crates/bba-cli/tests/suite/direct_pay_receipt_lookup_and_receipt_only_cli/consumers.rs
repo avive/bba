@@ -561,4 +561,3 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
-

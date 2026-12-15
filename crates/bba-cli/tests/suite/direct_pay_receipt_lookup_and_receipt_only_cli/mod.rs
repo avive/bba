@@ -1,4 +1,4 @@
-//! Integration tests for K18 D6 authenticated prior-receipt lookup
+//! Integration tests for authenticated prior-receipt lookup
 //! (`POST /v1/payments/direct/receipt-lookup`) and `receipt_only` terminal reconciliation across
 //! all four `hgy` payment consumers:
 //! 1. `hgy channel join <chn_id> --payment-proof`: calls `receipt-lookup` FIRST before any
@@ -165,4 +165,3 @@ pub(super) fn read_spend_ledger_total_cents(ledger_path: &Path) -> Result<(usize
     }
     Ok((count, total))
 }
-

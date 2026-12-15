@@ -1055,22 +1055,32 @@ pub fn create_keystore_new(
 }
 
 /// Atomically create a brand-new keystore WITHOUT replacing any existing file and, when
-/// `keychain_passphrase` is `Some`, persist the passphrase into `keychain` strictly before
-/// releasing `.bba-keystore.lock` so concurrent `hgy init --save-keychain` and
-/// `hgy account delete --wipe-local` operations serialize file and keychain mutations together.
+/// `save_to_keychain` is `true`, persist the same UTF-8 `passphrase` into `keychain` strictly
+/// before releasing `.bba-keystore.lock` so concurrent `hgy init --save-keychain` and
+/// `hgy account delete --wipe-local` operations serialize file and keychain mutations together
+/// without any possibility of passphrase mismatch.
 pub fn create_keystore_new_and_save_keychain(
     path: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
-    keychain_passphrase: Option<&str>,
+    save_to_keychain: bool,
     keychain: &dyn crate::keychain::KeychainBackend,
 ) -> Result<Result<(), crate::keychain::KeychainError>, CreateKeystoreError> {
+    let pass_str = if save_to_keychain {
+        Some(std::str::from_utf8(passphrase).map_err(|_| {
+            CreateKeystoreError::Other(
+                "keystore passphrase must be valid UTF-8 to save in OS keychain".to_string(),
+            )
+        })?)
+    } else {
+        None
+    };
     let _lock = acquire_keystore_lock(path).map_err(CreateKeystoreError::Other)?;
     create_keystore_new_unlocked(path, passphrase, state)?;
-    let keychain_res = match keychain_passphrase {
-        Some(pass_str) => {
+    let keychain_res = match pass_str {
+        Some(s) => {
             let account = crate::keychain::keychain_account_for_keystore(path);
-            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, pass_str)
+            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, s)
         }
         None => Ok(()),
     };
@@ -1348,21 +1358,29 @@ pub fn replace_keystore_force(
     replace_keystore_force_unlocked(path, passphrase, state)
 }
 
-/// Atomically create or force-replace a verified keystore and, when `keychain_passphrase` is
-/// `Some`, persist the passphrase into `keychain` strictly before releasing `.bba-keystore.lock`.
+/// Atomically create or force-replace a verified keystore and, when `save_to_keychain` is `true`,
+/// persist the same UTF-8 `passphrase` into `keychain` strictly before releasing
+/// `.bba-keystore.lock`.
 pub fn replace_keystore_force_and_save_keychain(
     path: &Path,
     passphrase: &[u8],
     state: &LocalKeystoreState,
-    keychain_passphrase: Option<&str>,
+    save_to_keychain: bool,
     keychain: &dyn crate::keychain::KeychainBackend,
 ) -> Result<Result<(), crate::keychain::KeychainError>, String> {
+    let pass_str = if save_to_keychain {
+        Some(std::str::from_utf8(passphrase).map_err(|_| {
+            "keystore passphrase must be valid UTF-8 to save in OS keychain".to_string()
+        })?)
+    } else {
+        None
+    };
     let _lock = acquire_keystore_lock(path)?;
     replace_keystore_force_unlocked(path, passphrase, state)?;
-    let keychain_res = match keychain_passphrase {
-        Some(pass_str) => {
+    let keychain_res = match pass_str {
+        Some(s) => {
             let account = crate::keychain::keychain_account_for_keystore(path);
-            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, pass_str)
+            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, s)
         }
         None => Ok(()),
     };

@@ -580,7 +580,7 @@ async fn account_delete_two_step_202_503_retry_notice_and_force_unverified_wipe(
 }
 
 
-/// Regression for K18 2B LOW 1: `hgy account delete` email validation shares the exact strict
+/// `hgy account delete` email validation shares the exact strict
 /// signup validator matching `bba-server`'s `mailer::validate_and_canonicalize_email` (rejecting
 /// `+` plus addresses, `'` apostrophes, header punctuation, double dots, and numeric TLDs locally
 /// with exit `2` and zero server requests, while canonicalizing valid mixed-case emails).
@@ -695,7 +695,7 @@ async fn account_delete_email_validation_matches_server_signup_rules()
     Ok(())
 }
 
-/// Regression for K18 2B LOW 4: `--retry-notice` must verify `status.state` is strictly
+/// `--retry-notice` must verify `status.state` is strictly
 /// `NoticePending | PendingQuarantinedAfterRestore` AND reject any stale/mismatched explicit
 /// `--generation` BEFORE invoking `[pre_delete]`, prompting for email, or calling
 /// `POST /v1/agents/me/delete/retry-notice`.
@@ -859,4 +859,3 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
-

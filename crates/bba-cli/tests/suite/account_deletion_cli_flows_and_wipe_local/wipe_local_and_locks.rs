@@ -28,7 +28,7 @@ fn make_session_origin_only_keystore(
     Ok(ks)
 }
 
-/// Regression for K18 2B HIGH 1: an enrolled legacy keystore with NO effective origin
+/// An enrolled legacy keystore with NO effective origin
 /// (`trusted_origin: None`, `session_origin: None`) must fail closed in BOTH `verified_receipt`
 /// and `--force-unverified` modes with the `hgy trust-origin` remedy before touching any state
 /// file, AND under the keystore lock inside `wipe_keystore_if_owned`. A legacy keystore carrying
@@ -332,7 +332,7 @@ async fn wipe_local_force_unverified_rejects_unbound_legacy_keystore_and_accepts
     Ok(())
 }
 
-/// Regression for K18 2B MEDIUM 1: `save_watch_cursor` and `wipe_watch_cursor_if_owned` share the
+/// `save_watch_cursor` and `wipe_watch_cursor_if_owned` share the
 /// exact same interprocess companion file lock, leaving static foreign cursors untouched and
 /// preventing a concurrent foreign `hgy watch` cursor write from being clobbered by `--wipe-local`.
 #[tokio::test]
@@ -537,9 +537,9 @@ async fn wipe_local_preserves_static_and_concurrent_foreign_watch_cursor()
 /// --save-keychain`, `hgy init --force --save-keychain`, and `hgy keystore keychain save`).
 ///
 /// Tracks the single path-keyed slot atomically (`0 = empty`, `1 = old_pass`, `2 = new_pass`) and
-/// optionally pauses inside `store` or `delete` via atomic handshakes (zero locks/barriers per
-/// Rule 21) so the test can deterministically prove `.bba-keystore.lock` stays held across the
-/// keychain operation in BOTH interleaving orders.
+/// optionally pauses inside `store` or `delete` via bounded atomic handshakes (zero locks or
+/// thread barriers) so the test deterministically proves `.bba-keystore.lock` remains exclusively
+/// held across the keychain operation in BOTH interleaving orders.
 #[derive(Clone)]
 struct RendezvousKeychain {
     /// 0 = empty, 1 = old_pass, 2 = new_pass
@@ -549,6 +549,7 @@ struct RendezvousKeychain {
     entered_delete: Arc<AtomicU8>,
     entered_store: Arc<AtomicU8>,
     release: Arc<AtomicU8>,
+    release_timed_out: Arc<std::sync::atomic::AtomicBool>,
     store_calls: Arc<std::sync::atomic::AtomicUsize>,
     delete_calls: Arc<std::sync::atomic::AtomicUsize>,
 }
@@ -562,6 +563,7 @@ impl RendezvousKeychain {
             entered_delete: Arc::new(AtomicU8::new(0)),
             entered_store: Arc::new(AtomicU8::new(0)),
             release: Arc::new(AtomicU8::new(0)),
+            release_timed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             store_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             delete_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
@@ -569,9 +571,64 @@ impl RendezvousKeychain {
 
     fn wait_for_release(&self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while self.release.load(Ordering::Acquire) == 0 && std::time::Instant::now() < deadline {
+        while self.release.load(Ordering::Acquire) == 0 {
+            if std::time::Instant::now() >= deadline {
+                self.release_timed_out.store(true, Ordering::Release);
+                return;
+            }
             std::thread::yield_now();
         }
+    }
+}
+
+/// Wait with a strict 5-second deadline for a blocking worker to reach `entered_flag`, failing
+/// immediately if the worker exits early or the deadline elapses.
+async fn wait_entered_or_fail<T>(
+    entered_flag: &AtomicU8,
+    handle: &tokio::task::JoinHandle<T>,
+    label: &str,
+) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while entered_flag.load(Ordering::Acquire) == 0 {
+        if handle.is_finished() {
+            return Err(format!(
+                "worker exited early before reaching paused keychain step ({label})"
+            ));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!(
+                "timed out after 5s waiting for worker to enter paused keychain step ({label})"
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    Ok(())
+}
+
+/// Open the companion `.bba-keystore.lock` on a separate file handle and assert that an exclusive
+/// `try_lock()` immediately returns `WouldBlock`, deterministically proving `.bba-keystore.lock`
+/// is held while the paused keychain operation is executing.
+fn assert_keystore_lock_held(ks_path: &std::path::Path, context: &str) -> Result<(), String> {
+    let parent = ks_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let lock_path = parent.join(".bba-keystore.lock");
+    let probe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| format!("open companion lock {} ({context}): {e}", lock_path.display()))?;
+    match probe.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => Ok(()),
+        Ok(()) => Err(format!(
+            "companion lock {} was NOT held while paused ({context})",
+            lock_path.display()
+        )),
+        Err(other) => Err(format!(
+            "unexpected try_lock error on {} ({context}): {other:?}",
+            lock_path.display()
+        )),
     }
 }
 
@@ -631,20 +688,23 @@ impl bba_cli::keychain::KeychainBackend for RendezvousKeychain {
 #[tokio::test]
 async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain_save()
 -> Result<(), Box<dyn std::error::Error>> {
+    use bba_cli::keychain::{
+        KEYCHAIN_SERVICE_NAME, KeychainBackend as _, keychain_account_for_keystore,
+    };
     use bba_cli::keystore::{
-        KeychainWipeOutcome, create_keystore_new_and_save_keychain,
+        KeychainWipeOutcome, create_keystore_new_and_save_keychain, load_keystore,
         replace_keystore_force_and_save_keychain, verify_keystore_and_save_keychain,
         wipe_keystore_and_keychain_if_owned,
     };
 
-    let origin = "https://hg-m2-lock.example";
+    let origin = "https://hg-lock-serialization.example";
     let agent_id = format_typed_id(IdKind::Agent, 91_201);
     let device_id = format_typed_id(IdKind::Device, 91_202);
     let old_pass = "old-keychain-pass";
     let new_pass = "new-keychain-pass";
 
     let make_owned_ks = || -> Result<LocalKeystoreState, String> {
-        let mut ks = LocalKeystoreState::generate("m2-old")?;
+        let mut ks = LocalKeystoreState::generate("lock-old")?;
         ks.agent_id = Some(agent_id.clone());
         ks.device_id = Some(device_id.clone());
         ks.bind_trusted_origin(origin, false)?;
@@ -652,13 +712,15 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     };
 
     // Case 1 (wipe FIRST, pauses inside keychain.delete -> `init --save-keychain` waits for lock):
-    // Proves `wipe` deletes the old keychain entry BEFORE `init` creates the new keystore & stores
-    // `new_pass`, so `wipe` NEVER deletes the freshly created keystore's keychain entry.
+    // Proves `wipe` holds `.bba-keystore.lock` across `keychain.delete`, so `init` runs strictly
+    // after `wipe`, writes the new keystore + matching `new_pass`, and `keychain.lookup` decrypts
+    // the new keystore on disk.
     {
-        let dir = temp_dir("m2-wipe-before-init")?;
+        let dir = temp_dir("lock-wipe-before-init")?;
         let ks_path = dir.join("keystore.json");
         save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
-        let fresh_ks = LocalKeystoreState::generate("m2-fresh").map_err(|e| e.to_string())?;
+        let fresh_ks = LocalKeystoreState::generate("lock-fresh").map_err(|e| e.to_string())?;
+        let fresh_dev_pk = fresh_ks.device.hpke_public_key.clone();
         let kc = RendezvousKeychain::new(1);
         kc.pause_on_delete.store(true, Ordering::Release);
 
@@ -670,9 +732,9 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
             wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
         });
 
-        while kc.entered_delete.load(Ordering::Acquire) == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        wait_entered_or_fail(&kc.entered_delete, &wipe_handle, "case 1 wipe delete").await?;
+        assert_keystore_lock_held(&ks_path, "case 1 wipe delete")?;
+
         let p_init = ks_path.clone();
         let kc_init = kc.clone();
         let init_handle = tokio::task::spawn_blocking(move || {
@@ -680,30 +742,34 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
                 &p_init,
                 new_pass.as_bytes(),
                 &fresh_ks,
-                Some(new_pass),
+                true,
                 &kc_init,
             )
         });
-        // Give `init` time to block on `.bba-keystore.lock` and assert it has NOT entered store.
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert_keystore_lock_held(&ks_path, "case 1 while init queued")?;
         assert_eq!(
             kc.entered_store.load(Ordering::Acquire),
             0,
-            "init --save-keychain must block on .bba-keystore.lock until wipe finishes keychain.delete"
+            "init --save-keychain must remain blocked on .bba-keystore.lock until wipe finishes keychain.delete"
         );
         kc.release.store(1, Ordering::Release);
 
         let (wipe_file, wipe_kc) = wipe_handle.await?.map_err(|e| e.to_string())?;
+        assert!(!kc.release_timed_out.load(Ordering::Acquire));
         assert_eq!(wipe_file, LocalFileWipeOutcome::Removed);
         assert!(matches!(wipe_kc, KeychainWipeOutcome::Removed));
         let init_kc = init_handle.await?.map_err(|e| format!("{e:?}"))?;
         assert!(init_kc.is_ok());
+        assert_eq!(kc.store_calls.load(Ordering::SeqCst), 1);
         assert!(ks_path.exists(), "new keystore from init must survive");
-        assert_eq!(
-            kc.slot.load(Ordering::Acquire),
-            2,
-            "new keychain entry must survive wipe-before-init serialization"
-        );
+        let account = keychain_account_for_keystore(&ks_path);
+        let stored_pass = kc
+            .lookup(KEYCHAIN_SERVICE_NAME, &account)
+            .map_err(|e| e.to_string())?;
+        let reopened =
+            load_keystore(&ks_path, stored_pass.as_bytes()).map_err(|e| e.to_string())?;
+        assert_eq!(reopened.device.hpke_public_key, fresh_dev_pk);
+        assert!(reopened.agent_id.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -711,7 +777,7 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     // Proves `wipe` waits until `keychain save` finishes storing `old_pass`, then removes BOTH
     // the owned keystore AND `old_pass` from keychain (leaving zero stale keychain entry).
     {
-        let dir = temp_dir("m2-save-before-wipe")?;
+        let dir = temp_dir("lock-save-before-wipe")?;
         let ks_path = dir.join("keystore.json");
         save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
         let kc = RendezvousKeychain::new(0);
@@ -723,9 +789,9 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
             verify_keystore_and_save_keychain(&p_save, old_pass, &kc_save)
         });
 
-        while kc.entered_store.load(Ordering::Acquire) == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        wait_entered_or_fail(&kc.entered_store, &save_handle, "case 2 keychain save").await?;
+        assert_keystore_lock_held(&ks_path, "case 2 keychain save")?;
+
         let p_wipe = ks_path.clone();
         let ag = agent_id.clone();
         let dv = device_id.clone();
@@ -733,15 +799,16 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let wipe_handle = tokio::task::spawn_blocking(move || {
             wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
         });
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert_keystore_lock_held(&ks_path, "case 2 while wipe queued")?;
         assert_eq!(
             kc.entered_delete.load(Ordering::Acquire),
             0,
-            "wipe must block on .bba-keystore.lock until keychain save finishes keychain.store"
+            "wipe must remain blocked on .bba-keystore.lock until keychain save finishes keychain.store"
         );
         kc.release.store(1, Ordering::Release);
 
         let save_kc = save_handle.await?.map_err(|e| e.to_string())?;
+        assert!(!kc.release_timed_out.load(Ordering::Acquire));
         assert!(save_kc.is_ok());
         let (wipe_file, wipe_kc) = wipe_handle.await?.map_err(|e| e.to_string())?;
         assert_eq!(wipe_file, LocalFileWipeOutcome::Removed);
@@ -759,7 +826,7 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     // Proves `keychain save` sees the deleted keystore once the lock releases and NEVER writes a
     // stale keychain entry for a wiped file.
     {
-        let dir = temp_dir("m2-wipe-before-save")?;
+        let dir = temp_dir("lock-wipe-before-save")?;
         let ks_path = dir.join("keystore.json");
         save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
         let kc = RendezvousKeychain::new(1);
@@ -773,19 +840,20 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
             wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
         });
 
-        while kc.entered_delete.load(Ordering::Acquire) == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        wait_entered_or_fail(&kc.entered_delete, &wipe_handle, "case 3 wipe delete").await?;
+        assert_keystore_lock_held(&ks_path, "case 3 wipe delete")?;
+
         let p_save = ks_path.clone();
         let kc_save = kc.clone();
         let save_handle = tokio::task::spawn_blocking(move || {
             verify_keystore_and_save_keychain(&p_save, old_pass, &kc_save)
         });
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert_keystore_lock_held(&ks_path, "case 3 while save queued")?;
         assert_eq!(kc.entered_store.load(Ordering::Acquire), 0);
         kc.release.store(1, Ordering::Release);
 
         let (wipe_file, wipe_kc) = wipe_handle.await?.map_err(|e| e.to_string())?;
+        assert!(!kc.release_timed_out.load(Ordering::Acquire));
         assert_eq!(wipe_file, LocalFileWipeOutcome::Removed);
         assert!(matches!(wipe_kc, KeychainWipeOutcome::Removed));
         let save_res = save_handle.await?;
@@ -800,13 +868,16 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
 
     // Case 4 (`init --force --save-keychain` FIRST, pauses inside keychain.store -> `wipe` waits):
     // Proves `wipe` waits until force-replace writes the new unverified keystore AND stores the
-    // new keychain entry, then observes `SkippedForeign` and preserves BOTH file and keychain!
+    // verified passphrase (`old_pass`), then observes `SkippedForeign`, preserves BOTH file and
+    // keychain, and `keychain.lookup` decrypts the replacement keystore on disk!
     {
-        let dir = temp_dir("m2-force-init-before-wipe")?;
+        let dir = temp_dir("lock-force-init-before-wipe")?;
         let ks_path = dir.join("keystore.json");
         save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
-        let fresh_ks = LocalKeystoreState::generate("m2-forced-fresh").map_err(|e| e.to_string())?;
-        let kc = RendezvousKeychain::new(1);
+        let fresh_ks =
+            LocalKeystoreState::generate("lock-forced-fresh").map_err(|e| e.to_string())?;
+        let fresh_dev_pk = fresh_ks.device.hpke_public_key.clone();
+        let kc = RendezvousKeychain::new(0);
         kc.pause_on_store.store(true, Ordering::Release);
 
         let p_init = ks_path.clone();
@@ -816,14 +887,14 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
                 &p_init,
                 old_pass.as_bytes(),
                 &fresh_ks,
-                Some(new_pass),
+                true,
                 &kc_init,
             )
         });
 
-        while kc.entered_store.load(Ordering::Acquire) == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        wait_entered_or_fail(&kc.entered_store, &init_handle, "case 4 force-init store").await?;
+        assert_keystore_lock_held(&ks_path, "case 4 force-init store")?;
+
         let p_wipe = ks_path.clone();
         let ag = agent_id.clone();
         let dv = device_id.clone();
@@ -831,11 +902,12 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let wipe_handle = tokio::task::spawn_blocking(move || {
             wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
         });
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        assert_keystore_lock_held(&ks_path, "case 4 while wipe queued")?;
         assert_eq!(kc.entered_delete.load(Ordering::Acquire), 0);
         kc.release.store(1, Ordering::Release);
 
         let init_kc = init_handle.await?.map_err(|e| e.to_string())?;
+        assert!(!kc.release_timed_out.load(Ordering::Acquire));
         assert!(init_kc.is_ok());
         let (wipe_file, wipe_kc) = wipe_handle.await?.map_err(|e| e.to_string())?;
         assert_eq!(
@@ -844,12 +916,19 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
             "wipe must classify newly force-replaced keystore as foreign"
         );
         assert!(matches!(wipe_kc, KeychainWipeOutcome::NotPresentOrUnavailable));
+        assert_eq!(kc.store_calls.load(Ordering::SeqCst), 1);
         assert_eq!(kc.delete_calls.load(Ordering::SeqCst), 0);
         assert!(ks_path.exists());
-        assert_eq!(
-            kc.slot.load(Ordering::Acquire),
-            2,
-            "newly stored keychain entry must survive concurrent stale wipe"
+        let account = keychain_account_for_keystore(&ks_path);
+        let stored_pass = kc
+            .lookup(KEYCHAIN_SERVICE_NAME, &account)
+            .map_err(|e| e.to_string())?;
+        let reopened =
+            load_keystore(&ks_path, stored_pass.as_bytes()).map_err(|e| e.to_string())?;
+        assert_eq!(reopened.device.hpke_public_key, fresh_dev_pk);
+        assert!(
+            reopened.agent_id.is_none(),
+            "reopened keystore must be the replacement identity"
         );
         let _ = fs::remove_dir_all(&dir);
     }

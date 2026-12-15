@@ -1108,15 +1108,12 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
         ));
     }
     let pass = require_passphrase(opts)?;
-    let pass_str_for_keychain = if save_keychain {
+    if save_keychain {
         let s = std::str::from_utf8(pass).map_err(|_| {
             bad_input("keystore passphrase must be valid UTF-8 to save in OS keychain")
         })?;
         validate_keychain_passphrase(s).map_err(|e| bad_input(e.to_string()))?;
-        Some(s)
-    } else {
-        None
-    };
+    }
     if force {
         // Refuse overwriting any existing non-keystore file (such as `spend-ledger.json`,
         // `watch-dlq.jsonl`, `hooks.toml`, or `mls-state.enc`) BEFORE generating a new identity or
@@ -1171,7 +1168,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             &opts.keystore_path,
             pass,
             &state,
-            pass_str_for_keychain,
+            save_keychain,
             &OsKeychainBackend,
         )
         .map_err(keystore_err)?
@@ -1180,7 +1177,7 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
             &opts.keystore_path,
             pass,
             &state,
-            pass_str_for_keychain,
+            save_keychain,
             &OsKeychainBackend,
         )
         .map_err(|e| match e {

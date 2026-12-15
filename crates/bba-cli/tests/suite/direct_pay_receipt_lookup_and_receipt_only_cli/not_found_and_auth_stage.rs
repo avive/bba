@@ -3,7 +3,8 @@ use super::{
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayMode, IdKind, TerminalReceiptReason, format_typed_id,
+    AuthChallengeResponseDto, ChannelAccessPassDto, ChannelPayMode, IdKind, TerminalReceiptReason,
+    b64_encode, format_typed_id,
 };
 use serde_json::Value;
 use std::fs;
@@ -14,7 +15,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-/// Regression for K18 2B MEDIUM 5: `POST /v1/payments/direct/receipt-lookup` MUST treat strictly
+/// `POST /v1/payments/direct/receipt-lookup` MUST treat strictly
 /// a parsed structured API HTTP `404` with `code == NOT_FOUND` as a lookup miss that opens the
 /// fresh-payment branch — refusing non-JSON proxy/CDN `404` HTML pages and mismatched `503`
 /// responses carrying `code == NOT_FOUND` without issuing `/access/pay` or MLS calls.
@@ -279,7 +280,8 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
     // 2 = receipt-lookup returns 401 SESSION_EXPIRED, refresh auth challenge returns 404 NOT_FOUND;
     // 3 = receipt-lookup returns 200 live pass, /to-followers returns 401 SESSION_EXPIRED, refresh
     //     auth challenge returns 404 NOT_FOUND;
-    // 4 = receipt-lookup returns 200 live pass, /to-followers returns genuine 404 NOT_FOUND.
+    // 4 = receipt-lookup returns 200 live pass, /to-followers returns genuine 404 NOT_FOUND;
+    // 5 = auth challenge returns 200 OK valid challenge, then /v1/auth/session returns 404 NOT_FOUND.
     let mode = Arc::new(AtomicU8::new(1));
     let (req_tx, mut req_rx) = mpsc::unbounded_channel::<(String, String)>();
 
@@ -305,6 +307,23 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
                 let _ = req_tx.send((method.clone(), path.clone()));
                 let m = mode.load(Ordering::SeqCst);
                 let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("POST", "/v1/auth/challenge") if m == 5 => {
+                        let chal = AuthChallengeResponseDto {
+                            challenge_id: "chl-session-404-test".to_string(),
+                            agent_id: Some(agent_id.clone()),
+                            challenge_b64: b64_encode(&[0x33u8; 32]),
+                            expires_at_ms: 1_900_000_000_000,
+                        };
+                        (
+                            "HTTP/1.1 200 OK",
+                            serde_json::to_string(&chal).unwrap_or_default(),
+                        )
+                    }
+                    ("POST", "/v1/auth/session") if m == 5 => (
+                        "HTTP/1.1 404 Not Found",
+                        "{\"code\":\"NOT_FOUND\",\"message\":\"device missing at session exchange\",\"retryable\":false}"
+                            .to_string(),
+                    ),
                     ("POST", "/v1/auth/challenge") => (
                         "HTTP/1.1 404 Not Found",
                         "{\"code\":\"NOT_FOUND\",\"message\":\"device not found\",\"retryable\":false}"
@@ -405,6 +424,43 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         reqs1,
         vec![("POST".to_string(), "/v1/auth/challenge".to_string())],
         "prerequisite auth 404 must stop immediately without calling receipt-lookup or /access/pay"
+    );
+
+    // Case 1b: Prerequisite auth `POST /v1/auth/challenge` succeeds (`200 OK`), then
+    // `POST /v1/auth/session` returns structured `404 NOT_FOUND` -> stops immediately, zero
+    // `/v1/payments/direct/receipt-lookup` or `/access/pay` calls.
+    mode.store(5, Ordering::SeqCst);
+    write_ks(false)?;
+    let proof1b = make_proof_json("0xa1b", "5000000");
+    let out1b = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &hooks_path,
+        &[
+            "channel",
+            "join",
+            &chn_a,
+            "--payment-proof",
+            &proof1b,
+            "--pay-mode",
+            "pay_to_join",
+        ],
+    )
+    .await?;
+    assert_eq!(out1b.status.code(), Some(5));
+    let mut reqs1b = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs1b.push(r);
+    }
+    assert_eq!(
+        reqs1b,
+        vec![
+            ("POST".to_string(), "/v1/auth/challenge".to_string()),
+            ("POST".to_string(), "/v1/auth/session".to_string()),
+        ],
+        "prerequisite /v1/auth/session 404 must stop immediately without calling receipt-lookup or /access/pay"
     );
 
     // Case 2: `receipt-lookup` returns 401 SESSION_EXPIRED -> refresh `/v1/auth/challenge` returns
