@@ -340,7 +340,7 @@ pub fn verify_revocation_proof_payload(
             }
             cur = &cur[prefix.len()..];
             let proto_ver = read_u16_be(&mut cur)?;
-            if proto_ver != PROTOCOL_VERSION && proto_ver != WIRE_PROTOCOL_VERSION_V2 {
+            if proto_ver != PROTOCOL_VERSION {
                 return Err(CryptoError::UnsupportedProtocolVersion(proto_ver));
             }
             let suite_raw = read_u16_be(&mut cur)?;

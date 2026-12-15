@@ -2105,7 +2105,6 @@ pub(crate) async fn run_mls_read(
             && matches!(
                 ren.rendered,
                 RenderedMlsPayload::Message { reply_to: None, .. }
-                    | RenderedMlsPayload::LegacyPlainText { .. }
                     | RenderedMlsPayload::UnsupportedVersion { .. }
             )
         {
@@ -2323,14 +2322,6 @@ pub(crate) async fn run_mls_read(
                                 }),
                             );
                         }
-                    }
-                    RenderedMlsPayload::LegacyPlainText { fenced_body } => {
-                        can_drain_recovered = !quarantined;
-                        obj.insert("schema".into(), json!("legacy_plain_text"));
-                        obj.insert(
-                            "body".into(),
-                            json!(fenced_body_final.unwrap_or(fenced_body)),
-                        );
                     }
                     RenderedMlsPayload::UnsupportedVersion {
                         schema_sanitized: _,

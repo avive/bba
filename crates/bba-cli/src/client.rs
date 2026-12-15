@@ -364,11 +364,9 @@ impl CliError {
     }
 
     pub fn from_api_with_payment_required(
-        mut body: ApiErrorBody,
+        body: ApiErrorBody,
         payment_required: Option<String>,
     ) -> Self {
-        // Older servers omit `doc_url`; derive it from `code` so stderr always carries one.
-        body.ensure_doc_url();
         let extra = payment_required.map(|pr| {
             Box::new(CliErrorExtra {
                 payment_required: Some(pr),

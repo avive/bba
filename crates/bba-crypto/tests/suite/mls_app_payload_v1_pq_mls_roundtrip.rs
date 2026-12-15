@@ -143,16 +143,14 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
         assert_eq!(dec, DecodedMlsAppPayload::V1(p));
     }
 
-    // Legacy raw UTF-8 text from an older client still decrypts cleanly.
-    let ct_legacy = alice
+    // Unframed raw UTF-8 text fails closed as a malformed envelope.
+    let ct_raw = alice
         .encrypt_application_bytes(&mut alice_group, b"Legacy raw UTF-8 text")
-        .expect("encrypt legacy");
-    let dec_legacy = bob
-        .decrypt_mls_application_payload(&mut bob_group, &ct_legacy)
-        .expect("decrypt legacy");
-    assert_eq!(
-        dec_legacy,
-        DecodedMlsAppPayload::LegacyPlainText("Legacy raw UTF-8 text".into())
+        .expect("encrypt raw");
+    let dec_raw = bob.decrypt_mls_application_payload(&mut bob_group, &ct_raw);
+    assert!(
+        dec_raw.is_err(),
+        "unframed raw UTF-8 payload must fail closed, got {dec_raw:?}"
     );
 
     // Unknown future schema version decrypts as UnsupportedVersion cleanly.

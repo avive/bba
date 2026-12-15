@@ -49,7 +49,7 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     assert_eq!(recovered.as_slice(), root.seed().as_slice());
     assert!(open_keystore(b"wrong-passphrase", &sealed).is_err());
 
-    // Compact base64 JSON encoding AND legacy JSON `[u8]` integer-array backward compatibility.
+    // Compact base64 JSON encoding; legacy JSON `[u8]` integer arrays are rejected fail-closed.
     let compact_json = serde_json::to_string(&sealed).unwrap();
     assert!(
         !compact_json.contains("\"ciphertext\":["),
@@ -68,10 +68,9 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     })
     .to_string();
     assert!(legacy_json.contains("\"ciphertext\":["));
-    let parsed_legacy: bba_crypto::SealedKeystore = serde_json::from_str(&legacy_json).unwrap();
-    assert_eq!(
-        open_keystore(b"owner-passphrase", &parsed_legacy).unwrap().as_slice(),
-        root.seed().as_slice()
+    assert!(
+        serde_json::from_str::<bba_crypto::SealedKeystore>(&legacy_json).is_err(),
+        "legacy JSON integer-array ciphertext must fail closed"
     );
 
     // Blind signup email HMAC uniqueness and canonical URL normalization.

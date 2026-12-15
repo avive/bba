@@ -267,7 +267,6 @@ impl<'de> Deserialize<'de> for MlsAppPayloadV1 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodedMlsAppPayload {
     V1(MlsAppPayloadV1),
-    LegacyPlainText(String),
     UnsupportedVersion { schema: String },
 }
 
@@ -462,12 +461,11 @@ pub fn encode_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<Vec<u8>, M
 /// Deterministic decode state machine for decrypted OpenMLS application bytes:
 /// 1. Reject `> 65_536 B` before JSON parsing (`TooLarge`).
 /// 2. Require valid UTF-8 (`InvalidUtf8`).
-/// 3. If the trimmed payload starts with `{` and parses as a JSON object whose `"schema"` string
-///    starts with `"bba.mls.payload."`:
+/// 3. Require a JSON object whose `"schema"` string starts with `"bba.mls.payload."`
+///    (otherwise `MalformedEnvelope`):
 ///    - `"bba.mls.payload.v1"`: strictly deserialize with `deny_unknown_fields` and validate
-///      (NEVER falling back to raw text on malformed envelopes -> `MalformedEnvelope`).
+///      (`MalformedEnvelope` on any schema or validation failure).
 ///    - Any other `"bba.mls.payload.*"`: return `UnsupportedVersion { schema }`.
-/// 4. Otherwise: return `LegacyPlainText` (plain UTF-8 or ordinary non-BBA JSON).
 pub fn decode_mls_application_payload(
     bytes: &[u8],
 ) -> Result<DecodedMlsAppPayload, MlsPayloadError> {
@@ -500,7 +498,9 @@ pub fn decode_mls_application_payload(
             schema: schema.clone(),
         });
     }
-    Ok(DecodedMlsAppPayload::LegacyPlainText(text.to_string()))
+    Err(MlsPayloadError::MalformedEnvelope(
+        "expected JSON object with `bba.mls.payload.*` schema".into(),
+    ))
 }
 
 /// Normalize whitespace runs for deterministic `reply_to.excerpt` verification against a locally
@@ -599,7 +599,6 @@ pub fn fold_mls_reactions_with_known_targets(
                 reaction_indices.push(idx);
             }
             DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message { .. })
-            | DecodedMlsAppPayload::LegacyPlainText(_)
             | DecodedMlsAppPayload::UnsupportedVersion { .. } => {
                 known_targets.insert(ev.msg_id);
             }

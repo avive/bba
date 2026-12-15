@@ -8,7 +8,7 @@
 //! and mandatory v2 device signature (`bba-personal-state-v2`) as `hgy mute` / `hgy dm archive`,
 //! with optimistic CAS versioning, raw and post-NFKC outbound DLP screening, fail-closed
 //! `[pre_send]` owner hooks on writes, and an explicit `--force` guard on CLI-managed slots
-//! (`mutes`, `dm_prefs`, `dm_prefs_v2`). Because slots are caller-owned and device-authenticated,
+//! (`mutes`, `dm_prefs`). Because slots are caller-owned and device-authenticated,
 //! `hgy state get` prints decrypted payloads unwrapped for direct round-tripping (matching
 //! `hgy mute ls`).
 
@@ -37,14 +37,13 @@ const VALID_SLOTS: &[&str] = &[
     "bookmarks",
     "mutes",
     "dm_prefs",
-    "dm_prefs_v2",
     "folders",
     "market_prefs",
     "sync_keys",
 ];
 
 /// Slots owned by structured CLI workflows (`hgy mute`, `hgy inbox filter`, `hgy dm archive|mute`).
-const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs", "dm_prefs_v2"];
+const MANAGED_SLOTS: &[&str] = &["mutes", "dm_prefs"];
 
 const PURE_TEXT_CHUNK_BYTES: usize = 60 * 1024;
 const PURE_TEXT_OVERLAP_BYTES: usize = 256;
@@ -52,7 +51,7 @@ const PURE_TEXT_OVERLAP_BYTES: usize = 256;
 fn validate_slot_name(slot: &str) -> Result<(), CliError> {
     if !VALID_SLOTS.contains(&slot) {
         return Err(bad_input(format!(
-            "personal state slot `{slot}` is invalid; use one of: bookmarks, mutes, dm_prefs, dm_prefs_v2, folders, market_prefs, sync_keys"
+            "personal state slot `{slot}` is invalid; use one of: bookmarks, mutes, dm_prefs, folders, market_prefs, sync_keys"
         )));
     }
     Ok(())

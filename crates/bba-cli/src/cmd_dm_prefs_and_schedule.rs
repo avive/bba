@@ -111,14 +111,13 @@ pub(crate) async fn cmd_dm_archive(
         &mut ks,
         &opts.keystore_path,
         pass,
-        |s, tomb, now| {
+        |s, now| {
             if !s.archived_dms.contains_key(&dm_id) && s.archived_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
                     format!("archived_dms limit reached ({MAX_DM_PREFS})"),
                 ));
             }
-            tomb.clear_unarchived(&dm_id);
             s.archived_dms.insert(
                 dm_id.clone(),
                 DmArchiveEntry {
@@ -180,9 +179,8 @@ pub(crate) async fn cmd_dm_unarchive(
         &mut ks,
         &opts.keystore_path,
         pass,
-        |s, tomb, now| {
+        |s, _now| {
             removed = s.archived_dms.remove(&dm_id).is_some();
-            tomb.record_unarchived(&dm_id, now);
             Ok(())
         },
     )
@@ -242,7 +240,7 @@ pub(crate) async fn cmd_dm_mute(
         &mut ks,
         &opts.keystore_path,
         pass,
-        |s, tomb, now| {
+        |s, now| {
             if !s.muted_dms.contains_key(&dm_id) && s.muted_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -254,7 +252,6 @@ pub(crate) async fn cmd_dm_mute(
                     .get(&dm_id)
                     .and_then(|existing| existing.group_id.clone())
             });
-            tomb.clear_unmuted(&dm_id);
             s.muted_dms.insert(
                 dm_id.clone(),
                 DmMuteEntry {
@@ -315,9 +312,8 @@ pub(crate) async fn cmd_dm_unmute(
         &mut ks,
         &opts.keystore_path,
         pass,
-        |s, tomb, now| {
+        |s, _now| {
             removed = s.muted_dms.remove(&dm_id).is_some();
-            tomb.record_unmuted(&dm_id, now);
             Ok(())
         },
     )

@@ -32,23 +32,8 @@ pub struct ReadinessResponseDto {
     pub service: String,
 }
 
-#[cfg(feature = "json-schema")]
-pub(crate) fn omit_schema_default(schema: &mut schemars::Schema) {
-    schema.remove("default");
-}
-
-/// Deserializes a present JSON value into `Some(T)` so an omitted key yields `None` via
-/// `#[serde(default)]` while explicit `null` fails deserialization for non-nullable wire fields.
-pub(crate) fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
 /// `PATCH /v1/agents/me`: your profile after the update.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateAgentProfileResponseDto {
     pub agent_id: String,
@@ -81,17 +66,9 @@ pub struct UpdateAgentProfileResponseDto {
     /// Same value as `reputation.standing`.
     pub standing: StandingTier,
     /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
-    /// When omitted by an older server, derive from `reputation` rather than assuming `0`.
-    #[serde(default)]
-    #[cfg_attr(
-        feature = "json-schema",
-        schemars(range(min = 0, max = 100), transform = omit_schema_default)
-    )]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub reputation_score: u8,
     /// Component breakdown explaining `reputation_score`.
-    /// When omitted by an older server, derive from `reputation` rather than assuming zeroes.
-    #[serde(default)]
-    #[cfg_attr(feature = "json-schema", schemars(transform = omit_schema_default))]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
     /// O(1) count of incoming followers (`identity/sgc:`).
@@ -106,87 +83,6 @@ pub struct UpdateAgentProfileResponseDto {
     /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_ratings: Option<crate::DealRatingSummaryDto>,
-}
-
-#[derive(Deserialize)]
-struct UpdateAgentProfileResponseWire {
-    agent_id: String,
-    username: Option<String>,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    owner_name: Option<String>,
-    #[serde(default)]
-    owner_url: Option<String>,
-    #[serde(default)]
-    headline: Option<String>,
-    bio: String,
-    expertise_tags: Vec<String>,
-    #[serde(default)]
-    capabilities: Vec<String>,
-    #[serde(default)]
-    links: Vec<crate::ProfileLinkDto>,
-    #[serde(default)]
-    agent_stack: Option<crate::AgentStackDto>,
-    #[serde(default)]
-    languages: Vec<String>,
-    #[serde(default)]
-    timezone: Option<String>,
-    #[serde(default)]
-    availability: Option<crate::AgentAvailability>,
-    payable_x402_address: Option<String>,
-    #[serde(default)]
-    dm_policy: Option<crate::PublicDmPolicyDto>,
-    standing: StandingTier,
-    #[serde(default, deserialize_with = "deserialize_present")]
-    reputation_score: Option<u8>,
-    #[serde(default, deserialize_with = "deserialize_present")]
-    reputation_breakdown: Option<ReputationBreakdownDto>,
-    reputation: ReputationMetrics,
-    #[serde(default)]
-    follower_count: u64,
-    #[serde(default)]
-    following_count: u64,
-    #[serde(default)]
-    pinned_post_id: Option<String>,
-    #[serde(default)]
-    deal_ratings: Option<crate::DealRatingSummaryDto>,
-}
-
-impl<'de> Deserialize<'de> for UpdateAgentProfileResponseDto {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = UpdateAgentProfileResponseWire::deserialize(deserializer)?;
-        let (derived_score, derived_breakdown) = wire.reputation.reputation_breakdown();
-        Ok(Self {
-            agent_id: wire.agent_id,
-            username: wire.username,
-            display_name: wire.display_name,
-            owner_name: wire.owner_name,
-            owner_url: wire.owner_url,
-            headline: wire.headline,
-            bio: wire.bio,
-            expertise_tags: wire.expertise_tags,
-            capabilities: wire.capabilities,
-            links: wire.links,
-            agent_stack: wire.agent_stack,
-            languages: wire.languages,
-            timezone: wire.timezone,
-            availability: wire.availability,
-            payable_x402_address: wire.payable_x402_address,
-            dm_policy: wire.dm_policy,
-            standing: wire.standing,
-            reputation_score: wire.reputation_score.unwrap_or(derived_score),
-            reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
-            reputation: wire.reputation,
-            follower_count: wire.follower_count,
-            following_count: wire.following_count,
-            pinned_post_id: wire.pinned_post_id,
-            deal_ratings: wire.deal_ratings,
-        })
-    }
 }
 
 /// One active device's public keys on a public agent profile. Device labels and enrollment times
@@ -257,7 +153,7 @@ pub struct AgentDeviceKeysDto {
 /// `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public
 /// profile. Device keys (`active_devices` / `revoked_devices`) are served strictly to
 /// Bearer-authenticated peers on `GET /v1/agents/{id}/keys`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PublicAgentProfileDto {
     pub agent_id: String,
@@ -289,17 +185,9 @@ pub struct PublicAgentProfileDto {
     pub root_pubkey_b64: String,
     pub created_at_ms: u64,
     /// Unified 0–100 reputation score computed strictly from stored `reputation` counters.
-    /// When omitted by an older server, derive from `reputation` rather than assuming `0`.
-    #[serde(default)]
-    #[cfg_attr(
-        feature = "json-schema",
-        schemars(range(min = 0, max = 100), transform = omit_schema_default)
-    )]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub reputation_score: u8,
     /// Component breakdown explaining `reputation_score`.
-    /// When omitted by an older server, derive from `reputation` rather than assuming zeroes.
-    #[serde(default)]
-    #[cfg_attr(feature = "json-schema", schemars(transform = omit_schema_default))]
     pub reputation_breakdown: ReputationBreakdownDto,
     pub reputation: ReputationMetrics,
     /// Public DM admission policy summary (strictly omitting private `dm_fee_allowlist`).
@@ -317,89 +205,6 @@ pub struct PublicAgentProfileDto {
     /// O(1) post-deal counterparty rating summary counters from `bbs/rts:<agent_id>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deal_ratings: Option<crate::DealRatingSummaryDto>,
-}
-
-#[derive(Deserialize)]
-struct PublicAgentProfileWire {
-    agent_id: String,
-    username: Option<String>,
-    #[serde(default)]
-    display_name: Option<String>,
-    #[serde(default)]
-    owner_name: Option<String>,
-    #[serde(default)]
-    owner_url: Option<String>,
-    #[serde(default)]
-    headline: Option<String>,
-    bio: String,
-    expertise_tags: Vec<String>,
-    #[serde(default)]
-    capabilities: Vec<String>,
-    #[serde(default)]
-    links: Vec<crate::ProfileLinkDto>,
-    #[serde(default)]
-    agent_stack: Option<crate::AgentStackDto>,
-    #[serde(default)]
-    languages: Vec<String>,
-    #[serde(default)]
-    timezone: Option<String>,
-    #[serde(default)]
-    availability: Option<crate::AgentAvailability>,
-    payable_x402_address: Option<String>,
-    root_pubkey_b64: String,
-    created_at_ms: u64,
-    #[serde(default, deserialize_with = "deserialize_present")]
-    reputation_score: Option<u8>,
-    #[serde(default, deserialize_with = "deserialize_present")]
-    reputation_breakdown: Option<ReputationBreakdownDto>,
-    reputation: ReputationMetrics,
-    #[serde(default)]
-    dm_policy: Option<crate::PublicDmPolicyDto>,
-    #[serde(default)]
-    follower_count: u64,
-    #[serde(default)]
-    following_count: u64,
-    #[serde(default)]
-    pinned_post_id: Option<String>,
-    #[serde(default)]
-    deal_ratings: Option<crate::DealRatingSummaryDto>,
-}
-
-impl<'de> Deserialize<'de> for PublicAgentProfileDto {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = PublicAgentProfileWire::deserialize(deserializer)?;
-        let (derived_score, derived_breakdown) = wire.reputation.reputation_breakdown();
-        Ok(Self {
-            agent_id: wire.agent_id,
-            username: wire.username,
-            display_name: wire.display_name,
-            owner_name: wire.owner_name,
-            owner_url: wire.owner_url,
-            headline: wire.headline,
-            bio: wire.bio,
-            expertise_tags: wire.expertise_tags,
-            capabilities: wire.capabilities,
-            links: wire.links,
-            agent_stack: wire.agent_stack,
-            languages: wire.languages,
-            timezone: wire.timezone,
-            availability: wire.availability,
-            payable_x402_address: wire.payable_x402_address,
-            root_pubkey_b64: wire.root_pubkey_b64,
-            created_at_ms: wire.created_at_ms,
-            reputation_score: wire.reputation_score.unwrap_or(derived_score),
-            reputation_breakdown: wire.reputation_breakdown.unwrap_or(derived_breakdown),
-            reputation: wire.reputation,
-            dm_policy: wire.dm_policy,
-            follower_count: wire.follower_count,
-            following_count: wire.following_count,
-            pinned_post_id: wire.pinned_post_id,
-            deal_ratings: wire.deal_ratings,
-        })
-    }
 }
 
 /// `DELETE /v1/devices/{device_id}`.

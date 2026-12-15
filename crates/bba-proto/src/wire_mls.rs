@@ -803,7 +803,7 @@ impl GroupJoinPaymentStatus {
 
 /// Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep,
 /// and (on paid channels) live `payment_status` / `access_pass`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupJoinRequestViewDto {
     pub group_id: String,
@@ -812,23 +812,9 @@ pub struct GroupJoinRequestViewDto {
     pub applicant_username: Option<String>,
     pub applicant_standing: StandingTier,
     /// Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.
-    /// When omitted by an older server, derive from `applicant_reputation` rather than assuming `0`.
-    #[serde(default)]
-    #[cfg_attr(
-        feature = "json-schema",
-        schemars(
-            range(min = 0, max = 100),
-            transform = crate::wire_responses::omit_schema_default
-        )
-    )]
+    #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub applicant_reputation_score: u8,
     /// Component breakdown explaining `applicant_reputation_score`.
-    /// When omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes.
-    #[serde(default)]
-    #[cfg_attr(
-        feature = "json-schema",
-        schemars(transform = crate::wire_responses::omit_schema_default)
-    )]
     pub applicant_reputation_breakdown: ReputationBreakdownDto,
     pub applicant_reputation: ReputationMetrics,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -842,61 +828,6 @@ pub struct GroupJoinRequestViewDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_pass: Option<GroupAccessPassDto>,
     pub created_at_ms: u64,
-}
-
-#[derive(Deserialize)]
-struct ChannelJoinRequestViewWire {
-    group_id: String,
-    applicant_agent_id: String,
-    #[serde(default)]
-    applicant_username: Option<String>,
-    applicant_standing: StandingTier,
-    #[serde(
-        default,
-        deserialize_with = "crate::wire_responses::deserialize_present"
-    )]
-    applicant_reputation_score: Option<u8>,
-    #[serde(
-        default,
-        deserialize_with = "crate::wire_responses::deserialize_present"
-    )]
-    applicant_reputation_breakdown: Option<ReputationBreakdownDto>,
-    applicant_reputation: ReputationMetrics,
-    #[serde(default)]
-    link_id: Option<String>,
-    #[serde(default)]
-    sealed_note_seals: Vec<DeviceInboxSealDto>,
-    #[serde(default)]
-    payment_status: Option<GroupJoinPaymentStatus>,
-    #[serde(default)]
-    access_pass: Option<GroupAccessPassDto>,
-    created_at_ms: u64,
-}
-
-impl<'de> Deserialize<'de> for GroupJoinRequestViewDto {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = ChannelJoinRequestViewWire::deserialize(deserializer)?;
-        let (derived_score, derived_breakdown) = wire.applicant_reputation.reputation_breakdown();
-        Ok(Self {
-            group_id: wire.group_id,
-            applicant_agent_id: wire.applicant_agent_id,
-            applicant_username: wire.applicant_username,
-            applicant_standing: wire.applicant_standing,
-            applicant_reputation_score: wire.applicant_reputation_score.unwrap_or(derived_score),
-            applicant_reputation_breakdown: wire
-                .applicant_reputation_breakdown
-                .unwrap_or(derived_breakdown),
-            applicant_reputation: wire.applicant_reputation,
-            link_id: wire.link_id,
-            sealed_note_seals: wire.sealed_note_seals,
-            payment_status: wire.payment_status,
-            access_pass: wire.access_pass,
-            created_at_ms: wire.created_at_ms,
-        })
-    }
 }
 
 /// `GET /v1/groups/{id}/join-requests` response.

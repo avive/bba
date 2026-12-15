@@ -9,9 +9,8 @@
 use crate::client::{BbaHttpClient, CliError};
 use crate::hooks_runtime::now_unix_ms;
 use crate::inbox_filter::{
-    fetch_merged_dm_prefs_state, fetch_personal_dm_prefs_slot_with_legacy,
-    fetch_personal_dm_prefs_tombstones, fetch_personal_mutes_state, merge_dm_prefs_tombstones,
-    put_personal_dm_prefs_state, put_personal_dm_prefs_tombstones, put_personal_mutes_state,
+    fetch_personal_dm_prefs_state, fetch_personal_mutes_state, put_personal_dm_prefs_state,
+    put_personal_mutes_state,
 };
 use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::{
@@ -19,15 +18,32 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_proto::{
-    ErrorCode, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORD_RAW_BYTES,
-    MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry,
-    PersonalDmPrefsStateV1, PersonalDmPrefsTombstonesV2, PersonalMutesStateV1,
-    QualityFilterLane, parse_mute_duration_ms,
+    DmArchiveEntry, DmMuteEntry, ErrorCode, MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES,
+    MAX_MUTED_KEYWORD_RAW_BYTES, MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS, MutedAccountEntry,
+    MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1, PersonalMutesStateV1,
+    QualityFilterConfig, QualityFilterLane, parse_mute_duration_ms,
 };
 use bba_safety::{normalize_single_tag, sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
+use serde::Serialize;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::Path;
+
+/// Combined JSON view emitted by `hgy mute ls --json`, projecting `mutes` and `dm_prefs`
+/// together while keeping the persisted personal-state slots strictly separated on the wire.
+#[derive(Serialize)]
+struct MuteListOutput<'a> {
+    schema: &'a str,
+    quality_filter: &'a QualityFilterConfig,
+    muted_accounts: &'a [MutedAccountEntry],
+    muted_keywords: &'a [MutedKeywordEntry],
+    muted_tags: &'a [MutedTagEntry],
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    archived_dms: &'a BTreeMap<String, DmArchiveEntry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    muted_dms: &'a BTreeMap<String, DmMuteEntry>,
+}
 
 fn sanitize_and_validate_keyword(raw: &str) -> Result<String, CliError> {
     if raw.len() > MAX_MUTED_KEYWORD_RAW_BYTES {
@@ -91,13 +107,8 @@ where
     ))
 }
 
-/// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs` and companion
-/// `PUT/GET /v1/state/dm_prefs_v2`, retrying cleanly on concurrent `409 CONFLICT` up to 3 attempts.
-/// Always inspects `mutes` for any legacy `archived_dms`/`muted_dms` entries (including those
-/// written by mixed-version devices after `dm_prefs` already existed), merges them honoring
-/// explicit unarchive/unmute tombstones from `dm_prefs_v2`, commits `dm_prefs_v2` (if tombstones
-/// changed), commits Gen-1-compatible `dm_prefs`, and CAS-clears only the exact migrated/superseded
-/// entries from `mutes` (propagating any cleanup error instead of silently discarding it).
+/// Apply one CAS-safe read-modify-write mutation to `PUT/GET /v1/state/dm_prefs`, retrying
+/// cleanly on concurrent `409 CONFLICT` up to 3 attempts.
 pub(crate) async fn mutate_dm_prefs_state<F>(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
@@ -106,66 +117,18 @@ pub(crate) async fn mutate_dm_prefs_state<F>(
     mut apply: F,
 ) -> Result<(PersonalDmPrefsStateV1, u64), CliError>
 where
-    F: FnMut(
-        &mut PersonalDmPrefsStateV1,
-        &mut PersonalDmPrefsTombstonesV2,
-        u64,
-    ) -> Result<(), CliError>,
+    F: FnMut(&mut PersonalDmPrefsStateV1, u64) -> Result<(), CliError>,
 {
     for attempt in 0..3 {
         let now_ms = now_unix_ms();
-        let (slot, version) =
-            fetch_personal_dm_prefs_slot_with_legacy(client, ks, ks_path, pass).await?;
-        let mut state = slot.prefs;
-        let (mut tombstones, tombstones_version) =
-            fetch_personal_dm_prefs_tombstones(client, ks, ks_path, pass).await?;
-        let initial_tombstones = tombstones.clone();
-        if slot.had_inline_tombstones {
-            merge_dm_prefs_tombstones(&mut tombstones, &slot.inline_tombstones);
-        }
-        let (legacy_mutes, _) = fetch_personal_mutes_state(client, ks, ks_path, pass).await?;
-        let legacy_archived = legacy_mutes.archived_dms.clone();
-        let legacy_muted = legacy_mutes.muted_dms.clone();
-        let had_legacy_in_mutes = !legacy_archived.is_empty() || !legacy_muted.is_empty();
-        if had_legacy_in_mutes {
-            state.merge_legacy_from_mutes_with_tombstones(&legacy_mutes, &tombstones);
-        }
+        let (mut state, version) =
+            fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
         state.prune_expired(now_ms);
-        apply(&mut state, &mut tombstones, now_ms)?;
-        if tombstones != initial_tombstones {
-            match put_personal_dm_prefs_tombstones(
-                client,
-                ks,
-                ks_path,
-                pass,
-                &tombstones,
-                tombstones_version,
-            )
-            .await
-            {
-                Ok(_) => {}
-                Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
-                Err(e) => return Err(e),
-            }
-        }
+        apply(&mut state, now_ms)?;
         match put_personal_dm_prefs_state(client, ks, ks_path, pass, &mut state, version, now_ms)
             .await
         {
-            Ok(resp) => {
-                if had_legacy_in_mutes {
-                    mutate_mutes_state(client, ks, ks_path, pass, |m, _| {
-                        m.archived_dms.retain(|k, v| {
-                            legacy_archived.get(k).is_none_or(|migrated| migrated != v)
-                        });
-                        m.muted_dms.retain(|k, v| {
-                            legacy_muted.get(k).is_none_or(|migrated| migrated != v)
-                        });
-                        Ok(())
-                    })
-                    .await?;
-                }
-                return Ok((state, resp.version));
-            }
+            Ok(resp) => return Ok((state, resp.version)),
             Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
             Err(e) => return Err(e),
         }
@@ -451,32 +414,46 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
-    let (mut state, version) =
+    let (state, version) =
         fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let dm_prefs = fetch_merged_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    state.archived_dms = dm_prefs.archived_dms;
-    state.muted_dms = dm_prefs.muted_dms;
-    let shown = if include_expired {
+    let (dm_prefs, _) =
+        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let now_ms = now_unix_ms();
+    let shown_mutes = if include_expired {
         state
     } else {
-        state.without_expired(now_unix_ms())
+        state.without_expired(now_ms)
+    };
+    let shown_dm_prefs = if include_expired {
+        dm_prefs
+    } else {
+        dm_prefs.without_expired(now_ms)
     };
 
     if opts.json_output {
+        let out = MuteListOutput {
+            schema: &shown_mutes.schema,
+            quality_filter: &shown_mutes.quality_filter,
+            muted_accounts: &shown_mutes.muted_accounts,
+            muted_keywords: &shown_mutes.muted_keywords,
+            muted_tags: &shown_mutes.muted_tags,
+            archived_dms: &shown_dm_prefs.archived_dms,
+            muted_dms: &shown_dm_prefs.muted_dms,
+        };
         println!(
             "{}",
-            serde_json::to_string_pretty(&shown).unwrap_or_else(|_| "{}".into())
+            serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into())
         );
     } else {
         println!(
             "mutes state v{version} | quality_filter={} (min_rep={}, lanes={})",
-            if shown.quality_filter.enabled {
+            if shown_mutes.quality_filter.enabled {
                 "enabled"
             } else {
                 "disabled"
             },
-            shown.quality_filter.min_reputation_score,
-            shown
+            shown_mutes.quality_filter.min_reputation_score,
+            shown_mutes
                 .quality_filter
                 .apply_lanes
                 .iter()
@@ -484,8 +461,8 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        println!("muted_accounts ({}):", shown.muted_accounts.len());
-        for a in &shown.muted_accounts {
+        println!("muted_accounts ({}):", shown_mutes.muted_accounts.len());
+        for a in &shown_mutes.muted_accounts {
             println!(
                 "  {} (expires_at_ms={})",
                 a.agent_id,
@@ -493,8 +470,8 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     .map_or_else(|| "forever".into(), |e| e.to_string())
             );
         }
-        println!("muted_keywords ({}):", shown.muted_keywords.len());
-        for k in &shown.muted_keywords {
+        println!("muted_keywords ({}):", shown_mutes.muted_keywords.len());
+        for k in &shown_mutes.muted_keywords {
             println!(
                 "  {:?} (case_sensitive={}, expires_at_ms={})",
                 k.phrase,
@@ -503,8 +480,8 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     .map_or_else(|| "forever".into(), |e| e.to_string())
             );
         }
-        println!("muted_tags ({}):", shown.muted_tags.len());
-        for t in &shown.muted_tags {
+        println!("muted_tags ({}):", shown_mutes.muted_tags.len());
+        for t in &shown_mutes.muted_tags {
             println!(
                 "  #{} (expires_at_ms={})",
                 t.tag,
@@ -512,15 +489,15 @@ async fn cmd_mute_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     .map_or_else(|| "forever".into(), |e| e.to_string())
             );
         }
-        println!("archived_dms ({}):", shown.archived_dms.len());
-        for (dm_id, entry) in &shown.archived_dms {
+        println!("archived_dms ({}):", shown_dm_prefs.archived_dms.len());
+        for (dm_id, entry) in &shown_dm_prefs.archived_dms {
             println!(
                 "  {} (archived_at_ms={}, unarchive_on_new_message={})",
                 dm_id, entry.archived_at_ms, entry.unarchive_on_new_message
             );
         }
-        println!("muted_dms ({}):", shown.muted_dms.len());
-        for (dm_id, entry) in &shown.muted_dms {
+        println!("muted_dms ({}):", shown_dm_prefs.muted_dms.len());
+        for (dm_id, entry) in &shown_dm_prefs.muted_dms {
             println!(
                 "  {} (expires_at_ms={})",
                 dm_id,
@@ -546,66 +523,18 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
 
-    let (existing_mutes, _) =
-        fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let (existing_dm_slot, existing_dm_prefs_ver) =
-        fetch_personal_dm_prefs_slot_with_legacy(&client, &mut ks, &opts.keystore_path, pass)
-            .await?;
-    let existing_dm_prefs = existing_dm_slot.prefs;
-    let had_inline_tombstones = existing_dm_slot.had_inline_tombstones;
-    let (existing_tombstones, existing_tombstones_ver) =
-        fetch_personal_dm_prefs_tombstones(&client, &mut ks, &opts.keystore_path, pass).await?;
-    let has_legacy_dm_entries =
-        !existing_mutes.archived_dms.is_empty() || !existing_mutes.muted_dms.is_empty();
+    let (existing_dm_prefs, existing_dm_prefs_ver) =
+        fetch_personal_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass).await?;
     let dm_prefs_version = if existing_dm_prefs_ver > 0
         || !existing_dm_prefs.archived_dms.is_empty()
         || !existing_dm_prefs.muted_dms.is_empty()
-        || had_inline_tombstones
-        || has_legacy_dm_entries
     {
-        // Migrates any predecessor inline tombstones from `dm_prefs` into `dm_prefs_v2` FIRST,
-        // migrates any legacy DM archive/mute entries from `mutes` into `dm_prefs`, CAS-clears
-        // those entries from `mutes`, and re-seals Gen-1-clean `dm_prefs` for all active devices.
-        let (_dp, dp_ver) = mutate_dm_prefs_state(
-            &client,
-            &mut ks,
-            &opts.keystore_path,
-            pass,
-            |_dp, _tomb, _now| Ok(()),
-        )
-        .await?;
+        let (_dp, dp_ver) =
+            mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |_dp, _now| {
+                Ok(())
+            })
+            .await?;
         Some(dp_ver)
-    } else {
-        None
-    };
-    let dm_prefs_v2_version = if existing_tombstones_ver > 0
-        || !existing_tombstones.is_empty()
-        || had_inline_tombstones
-    {
-        let mut synced_v2 = None;
-        for attempt in 0..3 {
-            let (tomb, tomb_ver) =
-                fetch_personal_dm_prefs_tombstones(&client, &mut ks, &opts.keystore_path, pass)
-                    .await?;
-            match put_personal_dm_prefs_tombstones(
-                &client,
-                &mut ks,
-                &opts.keystore_path,
-                pass,
-                &tomb,
-                tomb_ver,
-            )
-            .await
-            {
-                Ok(resp) => {
-                    synced_v2 = Some(resp.version);
-                    break;
-                }
-                Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
-                Err(e) => return Err(e),
-            }
-        }
-        synced_v2
     } else {
         None
     };
@@ -625,11 +554,6 @@ async fn cmd_mute_sync(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             && let Some(obj) = out.as_object_mut()
         {
             obj.insert("dm_prefs_version".to_string(), json!(dp_ver));
-        }
-        if let Some(dp_v2_ver) = dm_prefs_v2_version
-            && let Some(obj) = out.as_object_mut()
-        {
-            obj.insert("dm_prefs_v2_version".to_string(), json!(dp_v2_ver));
         }
         println!("{out}");
     } else if let Some(dp_ver) = dm_prefs_version {

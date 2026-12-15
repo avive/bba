@@ -930,17 +930,6 @@ impl InboxDecryptContext {
                             decrypted_usable_plaintext: true,
                         });
                     }
-                    RenderedMlsPayload::LegacyPlainText { fenced_body } => {
-                        return Ok(MlsPlainTextRender {
-                            text: format!("{header}\n{fenced_body}"),
-                            mute_reason: mls_mute_reason,
-                            matched_mute,
-                            ratchet_passed: false,
-                            state_unavailable: false,
-                            fingerprint_hex: Some(dec_fp),
-                            decrypted_usable_plaintext: true,
-                        });
-                    }
                     RenderedMlsPayload::UnsupportedVersion { fenced_notice, .. } => {
                         return Ok(MlsPlainTextRender {
                             text: format!("{header}\n{fenced_notice}"),
@@ -1119,9 +1108,6 @@ fn zeroize_rendered_mls_message(ren: &mut RenderedMlsMessage) {
         RenderedMlsPayload::Reaction { target_msg_id, .. } => {
             target_msg_id.zeroize();
         }
-        RenderedMlsPayload::LegacyPlainText { fenced_body } => {
-            fenced_body.zeroize();
-        }
         RenderedMlsPayload::UnsupportedVersion {
             schema_sanitized,
             fenced_notice,
@@ -1158,9 +1144,6 @@ fn zeroize_rendered_mls_message(ren: &mut RenderedMlsMessage) {
         }
         DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction { target_msg_id, .. }) => {
             target_msg_id.zeroize();
-        }
-        DecodedMlsAppPayload::LegacyPlainText(s) => {
-            s.zeroize();
         }
         DecodedMlsAppPayload::UnsupportedVersion { schema } => {
             schema.zeroize();

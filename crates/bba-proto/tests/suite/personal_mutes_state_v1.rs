@@ -5,9 +5,8 @@ use bba_proto::{
     DEFAULT_QUALITY_FILTER_MIN_REP, DmArchiveEntry, DmMuteEntry, IdKind, MAX_DM_PREFS,
     MAX_MUTED_ACCOUNTS, MAX_MUTED_KEYWORD_BYTES, MAX_MUTED_KEYWORDS, MAX_MUTED_TAGS,
     MUTE_DURATION_7D_MS, MUTE_DURATION_24H_MS, MUTE_DURATION_30D_MS, MutedAccountEntry,
-    MutedKeywordEntry, MutedTagEntry, PERSONAL_DM_PREFS_SCHEMA_V1,
-    PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2, PERSONAL_MUTES_SCHEMA_V1, PersonalDmPrefsStateV1,
-    PersonalDmPrefsTombstonesV2, PersonalMutesStateV1, QualityFilterConfig, QualityFilterLane,
+    MutedKeywordEntry, MutedTagEntry, PERSONAL_DM_PREFS_SCHEMA_V1, PERSONAL_MUTES_SCHEMA_V1,
+    PersonalDmPrefsStateV1, PersonalMutesStateV1, QualityFilterConfig, QualityFilterLane,
     format_typed_id, parse_mute_duration_ms,
 };
 
@@ -153,15 +152,12 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
     }
     assert!(over_tags.validate().is_err());
 
-    // Backward-compatible deserialization of pre-DM-prefs `bba.mutes.v1` JSON.
-    let legacy_json = r#"{"schema":"bba.mutes.v1","quality_filter":{"enabled":false,"min_reputation_score":50,"apply_lanes":["social","dm"]},"muted_accounts":[],"muted_keywords":[],"muted_tags":[]}"#;
-    let legacy: PersonalMutesStateV1 = serde_json::from_str(legacy_json).expect("legacy decode");
-    assert!(legacy.archived_dms.is_empty());
-    assert!(legacy.muted_dms.is_empty());
+    // `bba.mutes.v1` rejects DM preference fields (`archived_dms` / `muted_dms`) under `deny_unknown_fields`.
+    let mutes_with_dm_fields = r#"{"schema":"bba.mutes.v1","archived_dms":{}}"#;
+    assert!(serde_json::from_str::<PersonalMutesStateV1>(mutes_with_dm_fields).is_err());
 
     // Client-side DM archive + discreet DM mute roundtrip in dedicated `PersonalDmPrefsStateV1`
-    // (`bba.dm_prefs.v1`) as well as legacy `PersonalMutesStateV1` merge, pruning, prefix checks
-    // (including verified backing `channel_id`), and caps.
+    // (`bba.dm_prefs.v1`), including pruning, prefix checks (`group_id`), caps, and strict unknown-field denial.
     let dm_1 = format_typed_id(IdKind::Dm, 501);
     let dm_2 = format_typed_id(IdKind::Dm, 502);
     let chn_1 = format_typed_id(IdKind::Channel, 701);
@@ -257,109 +253,8 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
     }
     assert!(over_muted_dms.validate().is_err());
 
-    // Legacy `PersonalMutesStateV1` DM prefs still deserialize and merge cleanly.
-    let mut legacy_mutes_with_dm = PersonalMutesStateV1::default();
-    legacy_mutes_with_dm.archived_dms.insert(
-        dm_1.clone(),
-        DmArchiveEntry {
-            archived_at_ms: 1_200,
-            unarchive_on_new_message: true,
-        },
-    );
-    legacy_mutes_with_dm.muted_dms.insert(
-        dm_2.clone(),
-        DmMuteEntry {
-            muted_at_ms: 1_200,
-            expires_at_ms: None,
-            group_id: Some(chn_1),
-        },
-    );
-    legacy_mutes_with_dm
-        .validate()
-        .expect("legacy mutes with dm prefs valid");
-    let mut merged = PersonalDmPrefsStateV1::default();
-    merged.merge_legacy_from_mutes(&legacy_mutes_with_dm);
-    assert!(merged.archived_dms.contains_key(&dm_1));
-    assert!(merged.muted_dms.contains_key(&dm_2));
-
-    // Explicit unarchive / unmute tombstones live in companion `PersonalDmPrefsTombstonesV2`
-    // (`bba.dm_prefs_tombstones.v2`) so `PersonalDmPrefsStateV1` (`dm_prefs`) stays strictly
-    // Gen-1 compatible under `#[serde(deny_unknown_fields)]`.
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct StrictGen1DmPrefs {
-        schema: String,
-        #[serde(default)]
-        archived_dms: std::collections::BTreeMap<String, DmArchiveEntry>,
-        #[serde(default)]
-        muted_dms: std::collections::BTreeMap<String, DmMuteEntry>,
-    }
-
-    let mut tombstones = PersonalDmPrefsTombstonesV2::default();
-    assert_eq!(tombstones.schema, PERSONAL_DM_PREFS_TOMBSTONES_SCHEMA_V2);
-    merged.archived_dms.remove(&dm_1);
-    merged.muted_dms.remove(&dm_2);
-    tombstones.record_unarchived(&dm_1, 1_200);
-    tombstones.record_unmuted(&dm_2, 1_500);
-    merged.validate().expect("dm prefs valid");
-    tombstones.validate().expect("dm prefs tombstones valid");
-
-    let dm_prefs_json = serde_json::to_string(&merged).expect("serialize dm_prefs");
-    assert!(!dm_prefs_json.contains("unarchived_at_ms"));
-    assert!(!dm_prefs_json.contains("unmuted_at_ms"));
-    let gen1_decoded: StrictGen1DmPrefs =
-        serde_json::from_str(&dm_prefs_json).expect("Gen-1 strict decoder must accept dm_prefs");
-    assert_eq!(gen1_decoded.schema, PERSONAL_DM_PREFS_SCHEMA_V1);
-    assert!(gen1_decoded.archived_dms.is_empty());
-    assert!(gen1_decoded.muted_dms.is_empty());
-
-    let tomb_json = serde_json::to_string(&tombstones).expect("serialize tombstones");
-    assert!(tomb_json.contains("unarchived_at_ms"));
-    assert!(tomb_json.contains("unmuted_at_ms"));
-    let tomb_decoded: PersonalDmPrefsTombstonesV2 =
-        serde_json::from_str(&tomb_json).expect("decode tombstones");
-    assert_eq!(tomb_decoded, tombstones);
-
-    merged.merge_legacy_from_mutes_with_tombstones(&legacy_mutes_with_dm, &tombstones);
-    assert!(
-        !merged.archived_dms.contains_key(&dm_1),
-        "equal-timestamp unarchive tombstone must suppress stale legacy archive entry"
-    );
-    assert!(
-        !merged.muted_dms.contains_key(&dm_2),
-        "newer unmute tombstone must suppress stale legacy mute entry"
-    );
-
-    legacy_mutes_with_dm
-        .muted_dms
-        .get_mut(&dm_2)
-        .expect("dm_2")
-        .muted_at_ms = 1_501;
-    merged.merge_legacy_from_mutes_with_tombstones(&legacy_mutes_with_dm, &tombstones);
-    assert!(
-        merged.muted_dms.contains_key(&dm_2),
-        "strictly newer legacy mute must override older unmute tombstone"
-    );
-
-    // Tombstone prefix and cap validation.
-    let mut bad_tomb = PersonalDmPrefsTombstonesV2::default();
-    bad_tomb
-        .unarchived_at_ms
-        .insert(format_typed_id(IdKind::Agent, 9), 100);
-    assert!(bad_tomb.validate().is_err());
-
-    let mut bad_unmute_tomb = PersonalDmPrefsTombstonesV2::default();
-    bad_unmute_tomb
-        .unmuted_at_ms
-        .insert(format_typed_id(IdKind::Agent, 9), 100);
-    assert!(bad_unmute_tomb.validate().is_err());
-
-    let mut capped_tomb = PersonalDmPrefsTombstonesV2::default();
-    for i in 1..=(MAX_DM_PREFS as u64 + 5) {
-        capped_tomb.record_unmuted(&format_typed_id(IdKind::Dm, i), i * 10);
-    }
-    assert_eq!(capped_tomb.unmuted_at_ms.len(), MAX_DM_PREFS);
-    capped_tomb
-        .validate()
-        .expect("record_unmuted must keep tombstones within MAX_DM_PREFS");
+    // `PersonalDmPrefsStateV1` rejects unknown fields (including retired inline tombstone keys).
+    let extra_dm_prefs_json =
+        r#"{"schema":"bba.dm_prefs.v1","archived_dms":{},"muted_dms":{},"unarchived_at_ms":{}}"#;
+    assert!(serde_json::from_str::<PersonalDmPrefsStateV1>(extra_dm_prefs_json).is_err());
 }

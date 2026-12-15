@@ -344,12 +344,11 @@ pub fn verify_device_auth_cert(
     verify_ml_dsa_87(root_public_key, &msg, &cert.root_signature)
 }
 
-/// Backward-compatible serde helper that encodes binary fields as compact base64 strings
-/// in human-readable formats (JSON) while accepting both base64 strings and legacy `[u8]`
-/// integer arrays on deserialization, and using native raw byte sequences in binary formats.
+/// Serde helper that encodes binary fields as compact base64 strings in human-readable formats
+/// (JSON) and uses native raw byte sequences in binary formats.
 pub mod serde_b64_or_bytes {
     use super::{b64_decode, b64_encode};
-    use serde::de::{SeqAccess, Visitor};
+    use serde::de::Visitor;
     use serde::{Deserializer, Serializer};
     use std::fmt;
 
@@ -370,11 +369,11 @@ pub mod serde_b64_or_bytes {
     {
         struct BytesOrB64Visitor;
 
-        impl<'de> Visitor<'de> for BytesOrB64Visitor {
+        impl Visitor<'_> for BytesOrB64Visitor {
             type Value = Vec<u8>;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a base64 string or a sequence of bytes")
+                f.write_str("a base64 string or raw bytes")
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
@@ -390,21 +389,10 @@ pub mod serde_b64_or_bytes {
             {
                 Ok(v.to_vec())
             }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
-            where
-                A: SeqAccess<'de>,
-            {
-                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-                while let Some(b) = seq.next_element::<u8>()? {
-                    out.push(b);
-                }
-                Ok(out)
-            }
         }
 
         if deserializer.is_human_readable() {
-            deserializer.deserialize_any(BytesOrB64Visitor)
+            deserializer.deserialize_str(BytesOrB64Visitor)
         } else {
             deserializer.deserialize_byte_buf(BytesOrB64Visitor)
         }

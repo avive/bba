@@ -300,20 +300,6 @@ impl MonotonicIdGen {
     pub fn try_next_typed(&self, kind: IdKind) -> Option<TypedId> {
         Some(TypedId::new(kind, self.try_next_id()?))
     }
-
-    #[deprecated(
-        note = "use try_next_id to handle 64-bit watermark exhaustion explicitly without saturating at u64::MAX"
-    )]
-    pub fn next_id(&self) -> u64 {
-        self.try_next_id().unwrap_or(u64::MAX)
-    }
-
-    #[deprecated(
-        note = "use try_next_typed to handle 64-bit watermark exhaustion explicitly without saturating at u64::MAX"
-    )]
-    pub fn next_typed(&self, kind: IdKind) -> TypedId {
-        TypedId::new(kind, self.try_next_id().unwrap_or(u64::MAX))
-    }
 }
 
 impl Default for MonotonicIdGen {

@@ -3,7 +3,7 @@
 //! - Unwrapped newly enrolled device fails closed with `PersonalStateError::DeviceNotWrapped`.
 //! - Re-sealing (`sync`) admits new device and excludes revoked device via fresh ephemeral `K_blob`.
 //! - Version / slot / agent_id AAD tampering fails AEAD authentication.
-//! - Backward-compatible single-device direct PQ-HPKE fallback.
+//! - Direct single-device PQ-HPKE ciphertext without a `v == 1` multi-device envelope fails closed.
 
 use bba_crypto::{
     DeviceKeyMaterial, HpkePrivateKey, HpkePublicKey, MAX_PERSONAL_STATE_CIPHERTEXT_BYTES,
@@ -84,8 +84,6 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
             1,
             did,
             sk,
-            sealed_v1.cipher_suite,
-            &sealed_v1.encapsulated_key,
             &sealed_v1.ciphertext,
         )
         .expect("decrypt v1");
@@ -94,17 +92,8 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
 
     // Wrong version, slot, or agent_id fails AEAD authentication.
     assert!(
-        open_multi_device_personal_state(
-            &agt,
-            "mutes",
-            2,
-            &dev_a,
-            &sk_a,
-            sealed_v1.cipher_suite,
-            &sealed_v1.encapsulated_key,
-            &sealed_v1.ciphertext,
-        )
-        .is_err()
+        open_multi_device_personal_state(&agt, "mutes", 2, &dev_a, &sk_a, &sealed_v1.ciphertext)
+            .is_err()
     );
     assert!(
         open_multi_device_personal_state(
@@ -113,8 +102,6 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
             1,
             &dev_a,
             &sk_a,
-            sealed_v1.cipher_suite,
-            &sealed_v1.encapsulated_key,
             &sealed_v1.ciphertext,
         )
         .is_err()
@@ -122,16 +109,7 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
 
     // Newly enrolled Device C fails closed with typed `DeviceNotWrapped`.
     assert!(matches!(
-        open_multi_device_personal_state(
-            &agt,
-            "mutes",
-            1,
-            &dev_c,
-            &sk_c,
-            sealed_v1.cipher_suite,
-            &sealed_v1.encapsulated_key,
-            &sealed_v1.ciphertext,
-        ),
+        open_multi_device_personal_state(&agt, "mutes", 1, &dev_c, &sk_c, &sealed_v1.ciphertext),
         Err(PersonalStateError::DeviceNotWrapped { .. })
     ));
 
@@ -157,30 +135,12 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
     )
     .expect("seal v2");
     assert_eq!(
-        open_multi_device_personal_state(
-            &agt,
-            "mutes",
-            2,
-            &dev_c,
-            &sk_c,
-            sealed_v2.cipher_suite,
-            &sealed_v2.encapsulated_key,
-            &sealed_v2.ciphertext,
-        )
-        .expect("dev c decrypts v2"),
+        open_multi_device_personal_state(&agt, "mutes", 2, &dev_c, &sk_c, &sealed_v2.ciphertext)
+            .expect("dev c decrypts v2"),
         plaintext
     );
     assert!(matches!(
-        open_multi_device_personal_state(
-            &agt,
-            "mutes",
-            2,
-            &dev_b,
-            &sk_b,
-            sealed_v2.cipher_suite,
-            &sealed_v2.encapsulated_key,
-            &sealed_v2.ciphertext,
-        ),
+        open_multi_device_personal_state(&agt, "mutes", 2, &dev_b, &sk_b, &sealed_v2.ciphertext),
         Err(PersonalStateError::DeviceNotWrapped { .. })
     ));
 
@@ -215,23 +175,16 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
         sealed_16.ciphertext.len()
     );
 
-    // Backward-compatible single-device direct PQ-HPKE fallback still decrypts cleanly.
+    // Raw single-device direct PQ-HPKE ciphertext without a `v == 1` multi-device envelope fails
+    // closed with `InvalidEnvelope`.
     let aad = personal_state_blob_aad(&agt, "mutes", 1);
     let mut hpke = PqHpkeBox::for_suite(key_a.hpke_suite).expect("hpke");
     let pk_a = HpkePublicKey::new(key_a.hpke_public_key.clone());
-    let (enc_legacy, ct_legacy) = hpke
+    let (_enc_legacy, ct_legacy) = hpke
         .seal_oneshot(&pk_a, PERSONAL_STATE_HPKE_INFO, aad.as_bytes(), plaintext)
         .expect("direct seal");
-    let opened_legacy = open_multi_device_personal_state(
-        &agt,
-        "mutes",
-        1,
-        &dev_a,
-        &sk_a,
-        key_a.hpke_suite,
-        &enc_legacy,
-        &ct_legacy,
-    )
-    .expect("direct fallback open");
-    assert_eq!(opened_legacy, plaintext);
+    assert!(matches!(
+        open_multi_device_personal_state(&agt, "mutes", 1, &dev_a, &sk_a, &ct_legacy),
+        Err(PersonalStateError::InvalidEnvelope(_))
+    ));
 }

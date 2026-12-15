@@ -183,26 +183,17 @@ pub fn seal_multi_device_personal_state(
     })
 }
 
-/// Open a personal state blob fetched from `GET /v1/state/{slot}`.
+/// Open a multi-device personal state blob fetched from `GET /v1/state/{slot}`.
 ///
-/// - When `ciphertext` is a `v == 1` multi-device JSON envelope, unwraps `K_blob` strictly for
-///   `self_device_id` (returning [`PersonalStateError::DeviceNotWrapped`] if absent) and decrypts
-///   `payload_ciphertext_b64` under `aad = "state:{agent_id}:{slot}:v{version}"`.
-/// - Falls back to direct single-device PQ-HPKE decryption (`state:{agent_id}:{slot}:v{version}`
-///   then legacy `state:{agent_id}:{slot}`) only when `ciphertext` is NOT a multi-device JSON
-///   envelope.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "personal state open requires identity, slot, CAS version, local HPKE key, and outer PQ-HPKE fields"
-)]
+/// Requires a `v == 1` multi-device JSON envelope, unwraps `K_blob` strictly for
+/// `self_device_id` (returning [`PersonalStateError::DeviceNotWrapped`] if absent), and decrypts
+/// `payload_ciphertext_b64` under `aad = "state:{agent_id}:{slot}:v{version}"`.
 pub fn open_multi_device_personal_state(
     agent_id: &str,
     slot: &str,
     version: u64,
     self_device_id: &str,
     self_hpke_priv: &HpkePrivateKey,
-    outer_suite: CipherSuiteId,
-    outer_enc: &[u8],
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, PersonalStateError> {
     if ciphertext.len() > MAX_PERSONAL_STATE_CIPHERTEXT_BYTES {
@@ -212,88 +203,70 @@ pub fn open_multi_device_personal_state(
         });
     }
 
-    if ciphertext.first() == Some(&b'{')
-        && let Ok(val) = serde_json::from_slice::<serde_json::Value>(ciphertext)
-        && let Some(obj) = val.as_object()
-        && obj.contains_key("v")
-    {
-        let version_tag = obj
-            .get("v")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                PersonalStateError::InvalidEnvelope(
-                    "multi-device envelope `v` must be integer".into(),
-                )
-            })?;
-        if version_tag != 1 {
-            return Err(PersonalStateError::InvalidEnvelope(format!(
-                "unsupported multi-device personal state envelope version `{version_tag}`"
-            )));
-        }
-        let env: MultiDevicePersonalStateEnvelopeV1 = serde_json::from_value(val)
-            .map_err(|e| PersonalStateError::InvalidEnvelope(e.to_string()))?;
-        let Some(entry) = env
-            .wrapped_keys
-            .iter()
-            .find(|k| k.device_id == self_device_id)
-        else {
-            return Err(PersonalStateError::DeviceNotWrapped {
-                slot: slot.to_string(),
-                device_id: self_device_id.to_string(),
-            });
-        };
-        let enc = b64_decode(&entry.encapsulated_key_b64).map_err(|e| {
-            PersonalStateError::InvalidEnvelope(format!("invalid wrapped enc b64: {e}"))
-        })?;
-        let wrapped = b64_decode(&entry.wrapped_key_b64).map_err(|e| {
-            PersonalStateError::InvalidEnvelope(format!("invalid wrapped key b64: {e}"))
-        })?;
-        let dek_aad = personal_state_dek_aad(agent_id, slot, version, self_device_id);
-        let hpke = PqHpkeBox::for_suite(entry.cipher_suite)?;
-        let k_blob_vec = Zeroizing::new(hpke.open_oneshot(
-            &enc,
-            self_hpke_priv,
-            PERSONAL_STATE_HPKE_INFO,
-            dek_aad.as_bytes(),
-            &wrapped,
-        )?);
-        let k_blob_arr: Zeroizing<[u8; 32]> =
-            Zeroizing::new(k_blob_vec.as_slice().try_into().map_err(|_| {
-                PersonalStateError::InvalidEnvelope("unwrapped DEK must be 32 bytes".into())
-            })?);
-        let nonce_vec = b64_decode(&env.nonce_b64)
-            .map_err(|e| PersonalStateError::InvalidEnvelope(format!("invalid nonce_b64: {e}")))?;
-        let nonce_arr: [u8; 12] = nonce_vec
-            .as_slice()
-            .try_into()
-            .map_err(|_| PersonalStateError::InvalidEnvelope("nonce must be 12 bytes".into()))?;
-        let payload_ct = b64_decode(&env.payload_ciphertext_b64).map_err(|e| {
-            PersonalStateError::InvalidEnvelope(format!("invalid payload_ciphertext_b64: {e}"))
-        })?;
-        let blob_aad = personal_state_blob_aad(agent_id, slot, version);
-        let plain = aes256_gcm_open(&k_blob_arr, &nonce_arr, blob_aad.as_bytes(), &payload_ct)?;
-        return Ok(plain);
+    if ciphertext.first() != Some(&b'{') {
+        return Err(PersonalStateError::InvalidEnvelope(
+            "expected multi-device personal state JSON envelope".into(),
+        ));
     }
-
-    // Backward-compatible single-device direct PQ-HPKE fallback.
-    let hpke = PqHpkeBox::for_suite(outer_suite)?;
-    let versioned_aad = personal_state_blob_aad(agent_id, slot, version);
-    if let Ok(plain) = hpke.open_oneshot(
-        outer_enc,
+    let val: serde_json::Value = serde_json::from_slice(ciphertext)
+        .map_err(|e| PersonalStateError::InvalidEnvelope(e.to_string()))?;
+    let obj = val.as_object().ok_or_else(|| {
+        PersonalStateError::InvalidEnvelope("multi-device personal state must be a JSON object".into())
+    })?;
+    let version_tag = obj
+        .get("v")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| {
+            PersonalStateError::InvalidEnvelope(
+                "multi-device envelope `v` must be integer".into(),
+            )
+        })?;
+    if version_tag != 1 {
+        return Err(PersonalStateError::InvalidEnvelope(format!(
+            "unsupported multi-device personal state envelope version `{version_tag}`"
+        )));
+    }
+    let env: MultiDevicePersonalStateEnvelopeV1 = serde_json::from_value(val)
+        .map_err(|e| PersonalStateError::InvalidEnvelope(e.to_string()))?;
+    let Some(entry) = env
+        .wrapped_keys
+        .iter()
+        .find(|k| k.device_id == self_device_id)
+    else {
+        return Err(PersonalStateError::DeviceNotWrapped {
+            slot: slot.to_string(),
+            device_id: self_device_id.to_string(),
+        });
+    };
+    let enc = b64_decode(&entry.encapsulated_key_b64).map_err(|e| {
+        PersonalStateError::InvalidEnvelope(format!("invalid wrapped enc b64: {e}"))
+    })?;
+    let wrapped = b64_decode(&entry.wrapped_key_b64).map_err(|e| {
+        PersonalStateError::InvalidEnvelope(format!("invalid wrapped key b64: {e}"))
+    })?;
+    let dek_aad = personal_state_dek_aad(agent_id, slot, version, self_device_id);
+    let hpke = PqHpkeBox::for_suite(entry.cipher_suite)?;
+    let k_blob_vec = Zeroizing::new(hpke.open_oneshot(
+        &enc,
         self_hpke_priv,
         PERSONAL_STATE_HPKE_INFO,
-        versioned_aad.as_bytes(),
-        ciphertext,
-    ) {
-        return Ok(plain);
-    }
-    let legacy_aad = format!("state:{agent_id}:{slot}");
-    let plain = hpke.open_oneshot(
-        outer_enc,
-        self_hpke_priv,
-        PERSONAL_STATE_HPKE_INFO,
-        legacy_aad.as_bytes(),
-        ciphertext,
-    )?;
+        dek_aad.as_bytes(),
+        &wrapped,
+    )?);
+    let k_blob_arr: Zeroizing<[u8; 32]> =
+        Zeroizing::new(k_blob_vec.as_slice().try_into().map_err(|_| {
+            PersonalStateError::InvalidEnvelope("unwrapped DEK must be 32 bytes".into())
+        })?);
+    let nonce_vec = b64_decode(&env.nonce_b64)
+        .map_err(|e| PersonalStateError::InvalidEnvelope(format!("invalid nonce_b64: {e}")))?;
+    let nonce_arr: [u8; 12] = nonce_vec
+        .as_slice()
+        .try_into()
+        .map_err(|_| PersonalStateError::InvalidEnvelope("nonce must be 12 bytes".into()))?;
+    let payload_ct = b64_decode(&env.payload_ciphertext_b64).map_err(|e| {
+        PersonalStateError::InvalidEnvelope(format!("invalid payload_ciphertext_b64: {e}"))
+    })?;
+    let blob_aad = personal_state_blob_aad(agent_id, slot, version);
+    let plain = aes256_gcm_open(&k_blob_arr, &nonce_arr, blob_aad.as_bytes(), &payload_ct)?;
     Ok(plain)
 }

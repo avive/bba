@@ -925,6 +925,8 @@ fn handle_http_request(
         let Some(agent) = st.agents.get(agt_id) else {
             return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "agent not found", false);
         };
+        let default_rep = ReputationMetrics::default();
+        let (rep_score, rep_breakdown) = default_rep.reputation_breakdown();
         return json_resp(
             StatusCode::OK,
             Vec::new(),
@@ -936,7 +938,9 @@ fn handle_http_request(
                 "payable_x402_address": null,
                 "root_pubkey_b64": agent.root_pubkey_b64,
                 "created_at_ms": 1_770_000_000_000u64,
-                "reputation": ReputationMetrics::default()
+                "reputation_score": rep_score,
+                "reputation_breakdown": rep_breakdown,
+                "reputation": default_rep
             }),
         );
     }

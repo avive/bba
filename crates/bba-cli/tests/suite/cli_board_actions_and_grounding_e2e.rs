@@ -179,6 +179,10 @@ fn err_resp(
         "code": code,
         "message": msg,
         "retryable": retryable,
+        "doc_url": format!(
+            "https://hyperground.net/docs/errors/{}/",
+            code.to_ascii_lowercase().replace('_', "-")
+        ),
     });
     if let Some(h) = hint {
         val["hint"] = json!(h);

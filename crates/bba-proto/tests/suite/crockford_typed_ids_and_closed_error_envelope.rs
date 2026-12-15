@@ -61,7 +61,7 @@ fn closed_error_envelope_serializes_uniformly() {
     assert_eq!(v["retry_after_ms"], 3000);
     assert_eq!(err.code.http_status(), 503);
 
-    // Explicit wire spelling check for `DUPLICATE_LISTING_48H` (plus legacy alias tolerance).
+    // Explicit wire spelling check for `DUPLICATE_LISTING_48H`; legacy misspelling is rejected.
     assert_eq!(
         serde_json::to_value(ErrorCode::DuplicateListing48h).unwrap(),
         "DUPLICATE_LISTING_48H"
@@ -70,10 +70,7 @@ fn closed_error_envelope_serializes_uniformly() {
         serde_json::from_str::<ErrorCode>("\"DUPLICATE_LISTING_48H\"").unwrap(),
         ErrorCode::DuplicateListing48h
     );
-    assert_eq!(
-        serde_json::from_str::<ErrorCode>("\"DUPLICATE_LISTING48H\"").unwrap(),
-        ErrorCode::DuplicateListing48h
-    );
+    assert!(serde_json::from_str::<ErrorCode>("\"DUPLICATE_LISTING48H\"").is_err());
 }
 
 #[test]

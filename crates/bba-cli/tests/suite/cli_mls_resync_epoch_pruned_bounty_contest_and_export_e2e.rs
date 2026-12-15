@@ -983,7 +983,7 @@ fn handle_mock(
             dm.status = DmStatus::Active;
             json_resp(StatusCode::OK, Vec::new(), &dm)
         }
-        ("GET", "/v1/state/dm_prefs") | ("GET", "/v1/state/dm_prefs_v2") => {
+        ("GET", "/v1/state/dm_prefs") => {
             err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "no dm prefs")
         }
         ("GET", "/v1/agents/me/export") => {

@@ -383,9 +383,6 @@ pub enum RenderedMlsPayload {
         target_msg_id: String,
         reaction: Option<ReactionKind>,
     },
-    LegacyPlainText {
-        fenced_body: String,
-    },
     UnsupportedVersion {
         schema_sanitized: String,
         fenced_notice: String,
@@ -567,22 +564,6 @@ pub fn render_inbound_mls_payload(
             sanitized_reply_excerpt: None,
             sanitized_quoted_text: None,
         }),
-        DecodedMlsAppPayload::LegacyPlainText(raw) => {
-            let (clean_body, warnings) = sanitize_inbound_field(raw);
-            push_unique_warnings(&mut pi_warnings, warnings);
-            let fenced_body =
-                frame_field(&fence, &format!("{msg_id}:body"), &clean_body, unsafe_raw);
-            let cacheable = (clean_body != QUARANTINED_PURE_TEXT).then(|| clean_body.clone());
-            Ok(RenderedMlsMessage {
-                decoded,
-                rendered: RenderedMlsPayload::LegacyPlainText { fenced_body },
-                pi_warnings,
-                sanitized_body_for_cache: cacheable,
-                sanitized_body: Some(clean_body),
-                sanitized_reply_excerpt: None,
-                sanitized_quoted_text: None,
-            })
-        }
         DecodedMlsAppPayload::UnsupportedVersion { schema } => {
             let schema_sanitized = sanitize_schema_label(schema);
             let notice = format!("[unsupported MLS payload schema: {schema_sanitized}]");

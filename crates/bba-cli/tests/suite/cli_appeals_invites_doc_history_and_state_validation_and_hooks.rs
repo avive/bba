@@ -262,8 +262,9 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         );
     }
 
-    // 3. Managed internal personal-state slots refuse raw overwrite unless `--force` is given.
-    for slot in ["mutes", "dm_prefs", "dm_prefs_v2"] {
+    // 3. Managed internal personal-state slots refuse raw overwrite unless `--force` is given,
+    //    and retired `dm_prefs_v2` is rejected as an invalid slot name.
+    for slot in ["mutes", "dm_prefs"] {
         let out = run_hgy(&home, &["state", "put", slot, "--value", "{}"], None).await?;
         assert_eq!(out.status.code(), Some(2), "expected exit 2 for managed slot {slot}");
         let err = parse_err_body(&out)?;
@@ -274,6 +275,9 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             "expected --force hint for managed slot `{slot}`, got: {err:?}"
         );
     }
+    let retired_slot_out = run_hgy(&home, &["state", "get", "dm_prefs_v2"], None).await?;
+    assert_eq!(retired_slot_out.status.code(), Some(2));
+    assert_eq!(parse_err_body(&retired_slot_out)?.code, ErrorCode::InvalidInput);
 
     // Symlink and FIFO `--file` paths must be refused locally (exit 2) without hanging.
     #[cfg(unix)]

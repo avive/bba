@@ -265,7 +265,7 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         let res = decode_mls_application_payload(raw.as_bytes());
         assert!(
             matches!(res, Err(MlsPayloadError::MalformedEnvelope(_))),
-            "corrupted V1 frame MUST return MalformedEnvelope (never LegacyPlainText): {raw} -> {res:?}"
+            "corrupted V1 frame MUST return MalformedEnvelope: {raw} -> {res:?}"
         );
     }
 
@@ -396,20 +396,19 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
 }
 
 #[test]
-fn preserves_legacy_plaintext_and_forward_compat_unsupported_schema_versions() {
-    // Plain legacy UTF-8 text
-    let legacy = decode_mls_application_payload(b"Hello from legacy client!").expect("legacy");
-    assert_eq!(
-        legacy,
-        DecodedMlsAppPayload::LegacyPlainText("Hello from legacy client!".into())
-    );
+fn rejects_raw_plaintext_and_preserves_forward_compat_unsupported_schema_versions() {
+    // Plain unframed UTF-8 text is rejected fail-closed.
+    assert!(matches!(
+        decode_mls_application_payload(b"Hello from legacy client!"),
+        Err(MlsPayloadError::MalformedEnvelope(_))
+    ));
 
-    // Ordinary non-BBA JSON stays LegacyPlainText
+    // Ordinary non-BBA JSON without a `bba.mls.payload.*` schema is rejected fail-closed.
     let non_bba_json = br#"{"schema":"other.app.v1","hello":"world"}"#;
-    assert_eq!(
-        decode_mls_application_payload(non_bba_json).expect("ordinary json"),
-        DecodedMlsAppPayload::LegacyPlainText(String::from_utf8_lossy(non_bba_json).into_owned())
-    );
+    assert!(matches!(
+        decode_mls_application_payload(non_bba_json),
+        Err(MlsPayloadError::MalformedEnvelope(_))
+    ));
 
     // Future schema version (`bba.mls.payload.v2`) returns UnsupportedVersion cleanly
     let future = br#"{"schema":"bba.mls.payload.v2","kind":"poll","question":"Which?"}"#;
@@ -440,7 +439,11 @@ fn folds_reactions_deterministically_with_switch_clear_multidevice_and_orphans()
         reply_to: None,
         quote: None,
     });
-    let p_msg_2 = DecodedMlsAppPayload::LegacyPlainText("Legacy target message".into());
+    let p_msg_2 = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Message {
+        body: "Second target message".into(),
+        reply_to: None,
+        quote: None,
+    });
     let p_alice_ack = DecodedMlsAppPayload::V1(MlsAppPayloadV1::Reaction {
         target_msg_id: msg_1.clone(),
         reaction: Some(ReactionKind::Ack),

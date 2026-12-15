@@ -196,8 +196,8 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         assert_eq!(stdout_trimmed(&out), format!("{canonical}/api/"));
     }
 
-    // 3. Server-returned `doc_url` stays as the server sent it; an older server omitting
-    //    `doc_url` derives it from `HGY_DOCS_URL`.
+    // 3. Server-returned `doc_url` stays as the server sent it; an envelope omitting `doc_url`
+    //    is not rewritten client-side.
     let mut tasks: JoinSet<()> = JoinSet::new();
     let authoritative_url = "https://docs.server-authoritative.example/errors/not-found/";
     let srv_with_doc = spawn_single_error_server(
@@ -239,10 +239,7 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     assert_eq!(read_without_doc.status.code(), Some(5));
     let err_without_doc = stderr_json(&read_without_doc)?;
     assert_eq!(err_without_doc["code"], "NOT_FOUND");
-    assert_eq!(
-        err_without_doc["doc_url"],
-        format!("{local_docs}/errors/not-found/")
-    );
+    assert_eq!(err_without_doc["doc_url"], "");
     tasks.abort_all();
 
     // 4. Invalid `HGY_DOCS_URL` values (query, fragment, userinfo, dot/empty path segments,

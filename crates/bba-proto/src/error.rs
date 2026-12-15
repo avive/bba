@@ -34,7 +34,7 @@ pub enum ErrorCode {
     BountyLocked,
     RateLimited,
     SlowModeActive,
-    #[serde(rename = "DUPLICATE_LISTING_48H", alias = "DUPLICATE_LISTING48H")]
+    #[serde(rename = "DUPLICATE_LISTING_48H")]
     DuplicateListing48h,
     RenewCooldownActive,
     GateRejectedPromptInjection,
@@ -387,8 +387,8 @@ pub struct ApiErrorBody {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Box<ErrorDetailsDto>>,
-    /// Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from
-    /// older servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.
+    /// Docs page for `code`, `{DOCS_BASE_URL}/errors/<code-kebab>/`. Always populated by
+    /// [`ApiErrorBody::new`].
     #[serde(default)]
     pub doc_url: String,
 }
@@ -403,13 +403,6 @@ impl ApiErrorBody {
             hint: None,
             details: None,
             doc_url: crate::docs::error_doc_url(code),
-        }
-    }
-
-    /// Fills `doc_url` from `code` when a decoded envelope lacks it (older servers).
-    pub fn ensure_doc_url(&mut self) {
-        if self.doc_url.is_empty() {
-            self.doc_url = crate::docs::error_doc_url(self.code);
         }
     }
 

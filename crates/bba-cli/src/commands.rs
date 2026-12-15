@@ -2710,7 +2710,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<slot>",
                 required: true,
                 example: "bookmarks",
-                description: "Personal state slot name (`mutes`, `dm_prefs`, and `dm_prefs_v2` require --force).",
+                description: "Personal state slot name (`mutes` and `dm_prefs` require --force).",
             }],
             &[
                 flag(
@@ -2736,7 +2736,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--force",
-                    "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`, `dm_prefs_v2`).",
+                    "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`).",
                 ),
             ],
             &[

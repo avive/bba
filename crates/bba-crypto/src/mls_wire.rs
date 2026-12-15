@@ -952,20 +952,7 @@ impl MlsAgentClient {
 
         // Check authoritative existing group state BEFORE replacing `self.group_providers` or
         // deleting the local single-use KeyPackage.
-        let existing_prov: Option<&BbaMlsProvider> =
-            if let Some(prov) = self.group_providers.get(&gid) {
-                Some(prov)
-            } else if self
-                .provider
-                .storage()
-                .group_context::<GroupId, GroupContext>(&gid_obj)
-                .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
-                .is_some()
-            {
-                Some(&self.provider)
-            } else {
-                None
-            };
+        let existing_prov: Option<&BbaMlsProvider> = self.group_providers.get(&gid);
 
         if let Some(prov) = existing_prov {
             let existing_ctx: GroupContext = prov
@@ -1045,10 +1032,6 @@ impl MlsAgentClient {
                 .map_err(|e| {
                     CryptoError::Mls(format!("consume local single-use KeyPackage failed: {e:?}"))
                 })?;
-        }
-        if let Ok(Some(mut old_default)) = MlsGroup::load(self.provider.storage(), group.group_id())
-        {
-            let _ = old_default.delete(self.provider.storage());
         }
         self.group_providers.insert(gid.clone(), grp_provider);
         self.record_welcome_receipt(welcome_sha384, gid, welcome_epoch.as_u64());
@@ -1208,8 +1191,7 @@ impl MlsAgentClient {
     /// Atomically adopt a verified [`StagedExternalCommit`] into `self.group_providers` after
     /// the server CAS External Commit succeeds (`200 OK`), refusing epoch rollbacks against any
     /// already-joined authoritative state and immediately retiring any prior per-group provider
-    /// AND legacy default-storage state for `group_id` so prior epoch secrets cannot outlive a
-    /// resync.
+    /// for `group_id` so prior epoch secrets cannot outlive a resync.
     pub fn promote_staged_external_commit(
         &mut self,
         staged: StagedExternalCommit,
@@ -1222,10 +1204,7 @@ impl MlsAgentClient {
                 CryptoError::Mls(format!("read authoritative GroupContext failed: {e:?}"))
             })?
         } else {
-            self.provider
-                .storage()
-                .group_context(&gid_obj)
-                .map_err(|e| CryptoError::Mls(format!("read default GroupContext failed: {e:?}")))?
+            None
         };
         if let Some(ctx) = existing_ctx
             && staged.group.epoch() <= ctx.epoch()
@@ -1235,11 +1214,6 @@ impl MlsAgentClient {
                 ctx.epoch().as_u64(),
                 staged.group.epoch().as_u64()
             )));
-        }
-        if let Ok(Some(mut old_default)) =
-            MlsGroup::load(self.provider.storage(), staged.group.group_id())
-        {
-            let _ = old_default.delete(self.provider.storage());
         }
         self.group_providers.insert(gid, staged.staging_provider);
         Ok(staged.group)
@@ -1795,7 +1769,7 @@ impl MlsAgentClient {
     }
 
     /// Decrypt TLS-serialized PQ-MLS application bytes and deterministically decode them into
-    /// [`bba_proto::DecodedMlsAppPayload`] (`V1`, `LegacyPlainText`, or `UnsupportedVersion`).
+    /// [`bba_proto::DecodedMlsAppPayload`] (`V1` or `UnsupportedVersion`).
     pub fn decrypt_mls_application_payload(
         &self,
         group: &mut MlsGroup,

@@ -331,17 +331,14 @@ fn decrypt_personal_state_entry(
             });
         }
     };
-    let enc = match b64_decode(&slot.encapsulated_key_b64) {
-        Ok(b) => b,
-        Err(e) => {
-            return json!({
-                "slot": slot.slot,
-                "version": slot.version,
-                "decrypted": false,
-                "error": format!("invalid encapsulated_key_b64: {e}"),
-            });
-        }
-    };
+    if let Err(e) = b64_decode(&slot.encapsulated_key_b64) {
+        return json!({
+            "slot": slot.slot,
+            "version": slot.version,
+            "decrypted": false,
+            "error": format!("invalid encapsulated_key_b64: {e}"),
+        });
+    }
     let ct = match b64_decode(&slot.ciphertext_b64) {
         Ok(b) => b,
         Err(e) => {
@@ -360,8 +357,6 @@ fn decrypt_personal_state_entry(
         slot.version,
         device_id,
         &hpke_priv,
-        slot.cipher_suite,
-        &enc,
         &ct,
     ) {
         Ok(plain) => {

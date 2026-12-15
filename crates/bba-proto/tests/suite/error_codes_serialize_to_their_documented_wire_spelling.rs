@@ -97,9 +97,8 @@ fn error_codes_serialize_to_their_documented_wire_spelling() {
         "ErrorCode::ALL must cover every documented code"
     );
 
-    // Legacy spelling still decodes so older peers keep working.
-    let legacy: ErrorCode = serde_json::from_str("\"DUPLICATE_LISTING48H\"").expect("legacy alias");
-    assert_eq!(legacy, ErrorCode::DuplicateListing48h);
+    // Legacy misspelling without underscore is rejected fail-closed.
+    assert!(serde_json::from_str::<ErrorCode>("\"DUPLICATE_LISTING48H\"").is_err());
 
     // Structured `details` field serializes cleanly when set and is omitted when absent.
     let plain = bba_proto::ApiErrorBody::new(ErrorCode::NonceReplayed, "replayed nonce");
