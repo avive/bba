@@ -323,7 +323,14 @@ pub fn canonical_account_delete_cancel_operator_v1_bytes(
     out
 }
 
-/// Decoded and cryptographically verified payload of a `v: 2` account-deletion lifecycle log entry.
+/// Decoded payload of a `v: 2` account-deletion lifecycle log entry.
+///
+/// Self-serve variants (`SelfConfirmV2`, `SelfCancelV2`) are both structurally parsed and
+/// cryptographically verified against the account's Root ML-DSA-87 public key. Operator variants
+/// (`OperatorScheduledV2`, `OperatorExecuteV1`, `OperatorCancelV1`) carry an empty
+/// `root_signature` and are **structurally checked only** here; their cryptographic authenticity
+/// depends strictly on verifying the enclosing `bba-revocation-log-v2` `server_signature` under
+/// the trusted server keyring as a separate prerequisite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifiedAccountDeletionProofPayload {
     SelfConfirmV2 {
@@ -433,13 +440,20 @@ fn expect_header(
     Ok(())
 }
 
-/// Strictly parse and verify the proof payload (and optional Root ML-DSA-87 signature) attached to
-/// a `v: 2` account-deletion lifecycle log entry.
+/// Strictly parse and check the proof payload (and Root ML-DSA-87 signature on self-serve
+/// sources) attached to a `v: 2` account-deletion lifecycle log entry.
 ///
-/// Rejects unknown source names, mismatched `(agent_id, deletion_generation)`, invalid operator
-/// tag values (`grace_days` outside `7..=14`, invalid `authz_kind`/`email_verified`/`reason_code`
-/// or `abort_reason_tag`), non-empty `root_signature` on server-only operator proofs, trailing
-/// bytes, and invalid Root ML-DSA-87 signatures on self-serve proofs.
+/// For self-serve sources (`account_delete_scheduled_self_v2`, `account_delete_self_v2`,
+/// `account_delete_cancel_self_v2`), verifies both exact canonical framing and the Root ML-DSA-87
+/// signature under `root_pubkey`. For operator sources (`account_delete_scheduled_operator_v2`,
+/// `account_delete_operator_v1`, `account_delete_cancel_operator_v1`), verifies exact canonical
+/// framing, closed tag bounds (`grace_days` in `7..=14`, valid `authz_kind`/`email_verified`/
+/// `reason_code`/`abort_reason_tag`), and an empty `root_signature`; callers MUST separately
+/// verify the enclosing `bba-revocation-log-v2` `server_signature` under the trusted server
+/// keyring before trusting any operator proof.
+///
+/// Rejects zero `expected_generation`, unknown source names, mismatched `(agent_id,
+/// deletion_generation)`, trailing bytes, and invalid Root ML-DSA-87 signatures.
 pub fn verify_account_deletion_proof_payload(
     source: &str,
     expected_agent_id: u64,

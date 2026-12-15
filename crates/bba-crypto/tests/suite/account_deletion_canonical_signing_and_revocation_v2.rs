@@ -19,16 +19,41 @@ use bba_crypto::{
     canonical_account_delete_request_v2_bytes, canonical_account_delete_retry_notice_v2_bytes,
     canonical_account_delete_scheduled_operator_v2_bytes,
     canonical_account_deletion_receipt_request_v1_bytes,
-    canonical_account_deletion_receipt_v1_bytes, canonical_revocation_log_v2_bytes,
+    canonical_account_deletion_receipt_v1_bytes, canonical_revocation_log_v2_bytes, sha384,
     verify_account_deletion_proof_payload, verify_account_deletion_receipt_v1,
 };
 use bba_proto::CipherSuiteId;
+
+fn expected_lp(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+fn expected_opt_u64(out: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+fn expected_hdr(domain: &[u8], version: u16, suite: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(domain);
+    out.push(0);
+    out.extend_from_slice(&version.to_be_bytes());
+    out.extend_from_slice(&suite.to_be_bytes());
+    out
+}
 
 #[test]
 fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
     let nonce = [0xA5u8; 16];
     let token_hex = "0123456789abcdef".repeat(4);
     let token_sha = account_delete_token_sha384(&token_hex);
+    assert_eq!(token_sha, sha384(token_hex.as_bytes()));
 
     let req_bytes = canonical_account_delete_request_v2_bytes(
         CipherSuiteId::MlDsa87,
@@ -38,7 +63,14 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         1_700_000_000_000,
         &nonce,
     );
-    assert!(req_bytes.starts_with(format!("{ACCOUNT_DELETE_REQUEST_V2_DOMAIN}\0").as_bytes()));
+    let mut expected_req = expected_hdr(b"bba-account-delete-request-v2", 2, 0x0101);
+    expected_req.extend_from_slice(&42u64.to_be_bytes());
+    expected_lp(&mut expected_req, b"alice");
+    expected_lp(&mut expected_req, b"alice@example.com");
+    expected_req.extend_from_slice(&1_700_000_000_000u64.to_be_bytes());
+    expected_lp(&mut expected_req, &nonce);
+    assert_eq!(req_bytes, expected_req);
+    assert_eq!(ACCOUNT_DELETE_REQUEST_V2_DOMAIN, "bba-account-delete-request-v2");
 
     let confirm_bytes = canonical_account_delete_confirm_v2_bytes(
         CipherSuiteId::MlDsa87,
@@ -48,7 +80,14 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         1_700_000_001_000,
         &nonce,
     );
-    assert!(confirm_bytes.starts_with(format!("{ACCOUNT_DELETE_CONFIRM_V2_DOMAIN}\0").as_bytes()));
+    let mut expected_confirm = expected_hdr(b"bba-account-delete-confirm-v2", 2, 0x0101);
+    expected_confirm.extend_from_slice(&42u64.to_be_bytes());
+    expected_confirm.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_confirm.extend_from_slice(&token_sha);
+    expected_confirm.extend_from_slice(&1_700_000_001_000u64.to_be_bytes());
+    expected_lp(&mut expected_confirm, &nonce);
+    assert_eq!(confirm_bytes, expected_confirm);
+    assert_eq!(ACCOUNT_DELETE_CONFIRM_V2_DOMAIN, "bba-account-delete-confirm-v2");
     // Confirm payload must contain zero raw email, username, or token hex plaintext.
     assert!(
         !confirm_bytes
@@ -65,7 +104,17 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         1_700_000_002_000,
         &nonce,
     );
-    assert!(retry_bytes.starts_with(format!("{ACCOUNT_DELETE_RETRY_NOTICE_V2_DOMAIN}\0").as_bytes()));
+    let mut expected_retry = expected_hdr(b"bba-account-delete-retry-notice-v2", 2, 0x0101);
+    expected_retry.extend_from_slice(&42u64.to_be_bytes());
+    expected_retry.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_lp(&mut expected_retry, b"alice@example.com");
+    expected_retry.extend_from_slice(&1_700_000_002_000u64.to_be_bytes());
+    expected_lp(&mut expected_retry, &nonce);
+    assert_eq!(retry_bytes, expected_retry);
+    assert_eq!(
+        ACCOUNT_DELETE_RETRY_NOTICE_V2_DOMAIN,
+        "bba-account-delete-retry-notice-v2"
+    );
 
     let cancel_bytes = canonical_account_delete_cancel_v2_bytes(
         CipherSuiteId::MlDsa87,
@@ -74,7 +123,13 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         1_700_000_003_000,
         &nonce,
     );
-    assert!(cancel_bytes.starts_with(format!("{ACCOUNT_DELETE_CANCEL_V2_DOMAIN}\0").as_bytes()));
+    let mut expected_cancel = expected_hdr(b"bba-account-delete-cancel-v2", 2, 0x0101);
+    expected_cancel.extend_from_slice(&42u64.to_be_bytes());
+    expected_cancel.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_cancel.extend_from_slice(&1_700_000_003_000u64.to_be_bytes());
+    expected_lp(&mut expected_cancel, &nonce);
+    assert_eq!(cancel_bytes, expected_cancel);
+    assert_eq!(ACCOUNT_DELETE_CANCEL_V2_DOMAIN, "bba-account-delete-cancel-v2");
 
     let receipt_req_bytes = canonical_account_deletion_receipt_request_v1_bytes(
         CipherSuiteId::MlDsa87,
@@ -82,19 +137,73 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         1_700_000_004_000,
         &nonce,
     );
-    assert!(
-        receipt_req_bytes
-            .starts_with(format!("{ACCOUNT_DELETION_RECEIPT_REQUEST_V1_DOMAIN}\0").as_bytes())
+    let mut expected_receipt_req =
+        expected_hdr(b"bba-account-deletion-receipt-request-v1", 1, 0x0101);
+    expected_receipt_req.extend_from_slice(&42u64.to_be_bytes());
+    expected_receipt_req.extend_from_slice(&1_700_000_004_000u64.to_be_bytes());
+    expected_lp(&mut expected_receipt_req, &nonce);
+    assert_eq!(receipt_req_bytes, expected_receipt_req);
+    assert_eq!(
+        ACCOUNT_DELETION_RECEIPT_REQUEST_V1_DOMAIN,
+        "bba-account-deletion-receipt-request-v1"
     );
 
-    // Verification code hash is domain-separated and binds both token_sha384 and code.
+    // Verification code hash matches literal domain-separated SHA-384 independently.
     let code_a = account_delete_code_sha384(&token_sha, "ABCDEFGH");
+    let mut code_preimage = Vec::new();
+    code_preimage.extend_from_slice(b"bba:acct-del-code:v1\0");
+    code_preimage.extend_from_slice(&token_sha);
+    code_preimage.extend_from_slice(b"ABCDEFGH");
+    assert_eq!(code_a, sha384(&code_preimage));
     let code_b = account_delete_code_sha384(&token_sha, "ABCDEFGJ");
     let mut alt_token_sha = token_sha;
     alt_token_sha[0] ^= 0xFF;
     let code_c = account_delete_code_sha384(&alt_token_sha, "ABCDEFGH");
     assert_ne!(code_a, code_b);
     assert_ne!(code_a, code_c);
+
+    // Operator proof builders match independent literal byte layouts.
+    let op_sched = OperatorAccountDeleteScheduleV2Input {
+        agent_id: 42,
+        deletion_generation: 99,
+        requested_at_ms: 1000,
+        request_received_at_ms: 900,
+        grace_days: 7,
+        authz_kind: 1,
+        email_verified: 1,
+        reason_code: 1,
+    };
+    let mut expected_op_sched =
+        expected_hdr(b"bba-account-delete-scheduled-operator-v2", 2, 0x0101);
+    expected_op_sched.extend_from_slice(&42u64.to_be_bytes());
+    expected_op_sched.extend_from_slice(&99u64.to_be_bytes());
+    expected_op_sched.extend_from_slice(&1000u64.to_be_bytes());
+    expected_op_sched.extend_from_slice(&900u64.to_be_bytes());
+    expected_op_sched.extend_from_slice(&[7, 1, 1, 1]);
+    assert_eq!(
+        canonical_account_delete_scheduled_operator_v2_bytes(&op_sched),
+        expected_op_sched
+    );
+
+    let mut expected_op_exec = expected_hdr(b"bba-account-delete-operator-v1", 1, 0x0101);
+    expected_op_exec.extend_from_slice(&42u64.to_be_bytes());
+    expected_op_exec.extend_from_slice(&99u64.to_be_bytes());
+    expected_op_exec.extend_from_slice(&2000u64.to_be_bytes());
+    assert_eq!(
+        canonical_account_delete_operator_v1_bytes(42, 99, 2000),
+        expected_op_exec
+    );
+
+    let mut expected_op_cancel =
+        expected_hdr(b"bba-account-delete-cancel-operator-v1", 1, 0x0101);
+    expected_op_cancel.extend_from_slice(&42u64.to_be_bytes());
+    expected_op_cancel.extend_from_slice(&99u64.to_be_bytes());
+    expected_op_cancel.extend_from_slice(&3000u64.to_be_bytes());
+    expected_op_cancel.push(3);
+    assert_eq!(
+        canonical_account_delete_cancel_operator_v1_bytes(42, 99, 3000, 3),
+        expected_op_cancel
+    );
 }
 
 #[test]
@@ -354,9 +463,16 @@ fn deletion_receipt_v1_and_revocation_log_v2_sign_and_bind_every_field() {
         server_key_id: "whk-2026-12",
     };
     let receipt_bytes = canonical_account_deletion_receipt_v1_bytes(&receipt_input);
-    assert!(
-        receipt_bytes.starts_with(format!("{ACCOUNT_DELETION_RECEIPT_V1_DOMAIN}\0").as_bytes())
-    );
+    let mut expected_receipt = expected_hdr(b"bba-account-deletion-receipt-v1", 1, 0x0101);
+    expected_lp(&mut expected_receipt, b"https://hyperground.net");
+    expected_receipt.extend_from_slice(&12345u64.to_be_bytes());
+    expected_receipt.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_lp(&mut expected_receipt, b"2026-12-22");
+    expected_receipt.extend_from_slice(&77u64.to_be_bytes());
+    expected_receipt.extend_from_slice(&sentinel_sha);
+    expected_lp(&mut expected_receipt, b"whk-2026-12");
+    assert_eq!(receipt_bytes, expected_receipt);
+    assert_eq!(ACCOUNT_DELETION_RECEIPT_V1_DOMAIN, "bba-account-deletion-receipt-v1");
     let receipt_sig = server_key.sign_bytes(&receipt_bytes).unwrap();
     verify_account_deletion_receipt_v1(server_key.public_key_bytes(), &receipt_input, &receipt_sig)
         .unwrap();
@@ -375,7 +491,8 @@ fn deletion_receipt_v1_and_revocation_log_v2_sign_and_bind_every_field() {
         .is_err()
     );
 
-    // Revocation log v2 binds request_received_at_ms, freeze_started_at_ms, and hold timestamps.
+    // Revocation log v2 matches exact independent byte layout (both Some and None optional branches
+    // so swapping any pair of optional timestamps changes the signed bytes).
     let prev_hex = "00".repeat(48);
     let base_v2 = RevocationLogV2SignInput {
         seq: 10,
@@ -388,25 +505,66 @@ fn deletion_receipt_v1_and_revocation_log_v2_sign_and_bind_every_field() {
         proof_payload: b"proof",
         root_signature: b"sig",
         deletion_generation: 7_538_397_413_376_000_001,
-        erase_ban_hash: false,
+        erase_ban_hash: true,
         ban_hold_until_ms: Some(1_731_536_000_000),
         handle_hold_until_ms: Some(1_707_776_000_000),
         request_received_at_ms: Some(1_699_395_200_000),
         freeze_started_at_ms: Some(1_699_395_201_000),
         server_key_id: "srv-1",
     };
+    let mut expected_v2_all_some = expected_hdr(b"bba-revocation-log-v2", 2, 0x0101);
+    expected_v2_all_some.extend_from_slice(&10u64.to_be_bytes());
+    expected_lp(&mut expected_v2_all_some, prev_hex.as_bytes());
+    expected_lp(&mut expected_v2_all_some, b"agt_0000000000001");
+    expected_lp(&mut expected_v2_all_some, b"dev_0000000000000");
+    expected_v2_all_some.extend_from_slice(&1_700_000_000_000u64.to_be_bytes());
+    expected_lp(&mut expected_v2_all_some, b"account_delete_self_v2");
+    expected_lp(&mut expected_v2_all_some, server_key.public_key_bytes());
+    expected_lp(&mut expected_v2_all_some, b"proof");
+    expected_lp(&mut expected_v2_all_some, b"sig");
+    expected_v2_all_some.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_v2_all_some.push(1);
+    expected_opt_u64(&mut expected_v2_all_some, Some(1_731_536_000_000));
+    expected_opt_u64(&mut expected_v2_all_some, Some(1_707_776_000_000));
+    expected_opt_u64(&mut expected_v2_all_some, Some(1_699_395_200_000));
+    expected_opt_u64(&mut expected_v2_all_some, Some(1_699_395_201_000));
+    expected_lp(&mut expected_v2_all_some, b"srv-1");
     let bytes_a = canonical_revocation_log_v2_bytes(&base_v2);
-    assert!(bytes_a.starts_with(b"bba-revocation-log-v2\0\x00\x02\x01\x01"));
+    assert_eq!(bytes_a, expected_v2_all_some);
 
-    let bytes_no_freeze = canonical_revocation_log_v2_bytes(&RevocationLogV2SignInput {
+    let cancel_v2 = RevocationLogV2SignInput {
+        erase_ban_hash: false,
+        ban_hold_until_ms: None,
+        handle_hold_until_ms: None,
+        request_received_at_ms: None,
         freeze_started_at_ms: None,
+        source: REVOCATION_SOURCE_DELETE_CANCEL_SELF_V2,
         ..base_v2
-    });
-    assert_ne!(bytes_a, bytes_no_freeze);
+    };
+    let mut expected_v2_all_none = expected_hdr(b"bba-revocation-log-v2", 2, 0x0101);
+    expected_v2_all_none.extend_from_slice(&10u64.to_be_bytes());
+    expected_lp(&mut expected_v2_all_none, prev_hex.as_bytes());
+    expected_lp(&mut expected_v2_all_none, b"agt_0000000000001");
+    expected_lp(&mut expected_v2_all_none, b"dev_0000000000000");
+    expected_v2_all_none.extend_from_slice(&1_700_000_000_000u64.to_be_bytes());
+    expected_lp(&mut expected_v2_all_none, b"account_delete_cancel_self_v2");
+    expected_lp(&mut expected_v2_all_none, server_key.public_key_bytes());
+    expected_lp(&mut expected_v2_all_none, b"proof");
+    expected_lp(&mut expected_v2_all_none, b"sig");
+    expected_v2_all_none.extend_from_slice(&7_538_397_413_376_000_001u64.to_be_bytes());
+    expected_v2_all_none.push(0);
+    expected_v2_all_none.extend_from_slice(&[0, 0, 0, 0]);
+    expected_lp(&mut expected_v2_all_none, b"srv-1");
+    assert_eq!(
+        canonical_revocation_log_v2_bytes(&cancel_v2),
+        expected_v2_all_none
+    );
 
-    let bytes_diff_req = canonical_revocation_log_v2_bytes(&RevocationLogV2SignInput {
-        request_received_at_ms: Some(1_699_395_200_001),
+    // Swapping ban_hold_until_ms and handle_hold_until_ms produces distinct canonical bytes.
+    let bytes_swapped_holds = canonical_revocation_log_v2_bytes(&RevocationLogV2SignInput {
+        ban_hold_until_ms: base_v2.handle_hold_until_ms,
+        handle_hold_until_ms: base_v2.ban_hold_until_ms,
         ..base_v2
     });
-    assert_ne!(bytes_a, bytes_diff_req);
+    assert_ne!(bytes_a, bytes_swapped_holds);
 }

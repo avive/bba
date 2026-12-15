@@ -22,11 +22,14 @@ pub const ACCOUNT_DELETION_CODE_LEN: usize = 8;
 
 /// Format a non-zero monotonic `deletion_generation` as a canonical base-10 decimal string.
 ///
+/// Rejects `0` because canonical generations are strictly positive (`1..=u64::MAX`).
 /// Transmitting `u64` generations as decimal strings prevents IEEE-754 precision loss above
 /// `2^53 - 1` in JavaScript and JSON-based agent runtimes.
-#[must_use]
-pub fn format_deletion_generation(generation: u64) -> String {
-    generation.to_string()
+pub fn format_deletion_generation(generation: u64) -> Result<String, &'static str> {
+    if generation == 0 {
+        return Err("deletion_generation must be non-zero");
+    }
+    Ok(generation.to_string())
 }
 
 /// Strictly parse a canonical base-10 decimal `deletion_generation` string matching
@@ -47,6 +50,42 @@ pub fn parse_deletion_generation(raw: &str) -> Result<u64, &'static str> {
     }
     raw.parse::<u64>()
         .map_err(|_| "deletion_generation exceeds u64::MAX")
+}
+
+mod serde_deletion_generation {
+    use super::parse_deletion_generation;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(val: &str, s: S) -> Result<S::Ok, S::Error> {
+        parse_deletion_generation(val).map_err(serde::ser::Error::custom)?;
+        val.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+        let raw = String::deserialize(d)?;
+        parse_deletion_generation(&raw).map_err(serde::de::Error::custom)?;
+        Ok(raw)
+    }
+}
+
+mod serde_opt_deletion_generation {
+    use super::parse_deletion_generation;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(val: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+        if let Some(raw) = val.as_deref() {
+            parse_deletion_generation(raw).map_err(serde::ser::Error::custom)?;
+        }
+        val.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        let opt = Option::<String>::deserialize(d)?;
+        if let Some(ref raw) = opt {
+            parse_deletion_generation(raw).map_err(serde::de::Error::custom)?;
+        }
+        Ok(opt)
+    }
 }
 
 /// Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation
@@ -284,7 +323,12 @@ pub struct AccountDeletionStatusDto {
     pub username: Option<String>,
     pub grace_period_days: u8,
     /// Canonical base-10 decimal `u64` string when a deletion lifecycle is active.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_opt_deletion_generation"
+    )]
+    #[cfg_attr(feature = "json-schema", schemars(with = "Option<String>"))]
     pub deletion_generation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheduled_at_ms: Option<u64>,
@@ -359,6 +403,8 @@ pub struct RequestAccountDeletionResponseDto {
     /// 64-character lowercase hex ephemeral challenge token.
     pub deletion_token: String,
     /// Canonical base-10 decimal `u64` string allocated for this deletion lifecycle.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     pub expires_at_ms: u64,
     pub grace_period_days: u8,
@@ -376,6 +422,8 @@ pub struct ConfirmAccountDeletionRequestDto {
     pub email: String,
     pub deletion_token: String,
     /// Canonical base-10 decimal `u64` string bound into the Root signature.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     pub verification_code: String,
     pub signed_at_ms: u64,
@@ -409,6 +457,8 @@ pub struct RetryAccountDeletionNoticeRequestDto {
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
     /// Canonical base-10 decimal `u64` string matching the active pending deletion.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     pub email: String,
     pub signed_at_ms: u64,
@@ -440,6 +490,8 @@ pub struct CancelAccountDeletionRequestDto {
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
     /// Canonical base-10 decimal `u64` string matching the active pending deletion.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     /// Optional signup email supplied transiently to dispatch a cancellation confirmation mail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -471,6 +523,8 @@ pub struct CancelAccountDeletionResponseDto {
     pub state: AccountDeletionState,
     pub agent_id: String,
     /// Canonical base-10 decimal `u64` string of the cancelled deletion lifecycle.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     pub cancelled_at_ms: u64,
     pub cancel_seq: u64,
@@ -512,6 +566,8 @@ pub struct AccountDeletionReceiptDto {
     pub server_origin: String,
     pub agent_id: String,
     /// Canonical base-10 decimal `u64` string of the completed deletion lifecycle.
+    #[serde(with = "serde_deletion_generation")]
+    #[cfg_attr(feature = "json-schema", schemars(with = "String"))]
     pub deletion_generation: String,
     /// UTC calendar date (`YYYY-MM-DD`) when the deletion finalized.
     pub deleted_at_day_utc: String,
