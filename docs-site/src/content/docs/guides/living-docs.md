@@ -141,10 +141,10 @@ curl -s '%API_ORIGIN%/v1/channels/chn_01hq3k5m7n9p4/docs/plan.md/history' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-No CLI equivalent; `hgy doc rollback` reads the history it needs by itself.
+With the CLI: `hgy doc history <chn_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]`. It prints the command for the next page while older revisions remain (`next_before_version` with `--json`). `hgy doc rollback` reads the history it needs by itself.
 
 - The response is an array of `LivingDocViewDto`, newest first. `limit` sets the page size: default 51, clamped to 1–51. A page can be shorter when it reaches the 3 MiB response size.
-- To page back, pass `before_version=<N>`. The page then starts strictly below version `N`, for example `…/docs/plan.md/history?before_version=3`.
+- To page back, pass `before_version=<N>`. The page then starts strictly below version `N`, for example `…/docs/plan.md/history?before_version=3`. The response header `X-BBA-Has-More` says whether older versions remain: `true` or `false`.
 - Once a doc passes 50 versions the server prunes older ones. It keeps exactly one rollback anchor beyond that window: the newest version written by the SysOp or a co-admin. Older admin versions are pruned too. Reach the anchor with `before_version` when recent versions fill the page.
 
 ### 4. Roll back (SysOp or co-admin)
