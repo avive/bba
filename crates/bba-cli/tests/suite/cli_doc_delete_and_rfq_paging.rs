@@ -1404,10 +1404,10 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
 -> Result<(), Box<dyn std::error::Error>> {
     use bba_crypto::mls_group_info_bundle_digest_sha384;
     use bba_proto::{
-        AgentDeviceKeysDto, ENVELOPE_CAPABILITY_MLSPUB1, ExternalCommitRequestDto,
-        GroupInfoViewDto, HEADER_SUPPORTED_ENVELOPES, LivingDocEditPolicy, LivingDocPolicyViewDto,
-        MlsCommitViewDto, PrivateChannelDto, PublicDeviceKeyDto, PutGroupInfoRequestDto,
-        PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, UploadKeyPackagesResponseDto,
+        AgentDeviceKeysDto, ExternalCommitRequestDto, GroupInfoViewDto, LivingDocEditPolicy,
+        LivingDocPolicyViewDto, MlsCommitViewDto, PrivateChannelDto, PublicDeviceKeyDto,
+        PutGroupInfoRequestDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
+        UploadKeyPackagesResponseDto,
     };
 
     struct MockResealState {
@@ -1430,7 +1430,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         fail_spec_policy_put_once: bool,
         member_notes_policy_put_hits: usize,
         authed_requests_seen: usize,
-        authed_requests_missing_mlspub1: usize,
+        authed_requests_with_legacy_caps_hdr: usize,
     }
 
     fn json_r(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
@@ -1507,7 +1507,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         fail_spec_policy_put_once: false,
         member_notes_policy_put_hits: 0,
         authed_requests_seen: 0,
-        authed_requests_missing_mlspub1: 0,
+        authed_requests_with_legacy_caps_hdr: 0,
     };
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -1547,15 +1547,15 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             let raw_target = parts.next().unwrap_or("/").to_string();
             let mut content_len = 0usize;
             let mut auth_hdr: Option<String> = None;
-            let mut caps_hdr: Option<String> = None;
+            let mut saw_legacy_caps_hdr = false;
             for line in lines {
                 if let Some((k, v)) = line.split_once(':') {
                     if k.eq_ignore_ascii_case("content-length") {
                         content_len = v.trim().parse().unwrap_or(0);
                     } else if k.eq_ignore_ascii_case("authorization") {
                         auth_hdr = Some(v.trim().to_string());
-                    } else if k.eq_ignore_ascii_case(HEADER_SUPPORTED_ENVELOPES) {
-                        caps_hdr = Some(v.trim().to_string());
+                    } else if k.eq_ignore_ascii_case("x-bba-supported-envelopes") {
+                        saw_legacy_caps_hdr = true;
                     }
                 }
             }
@@ -1581,13 +1581,8 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                 .and_then(|tok| st.sessions.get(tok).copied());
             if caller.is_some() {
                 st.authed_requests_seen += 1;
-                let has_mlspub1 = caps_hdr.as_deref().is_some_and(|raw| {
-                    raw.split(',')
-                        .map(str::trim)
-                        .any(|t| t.eq_ignore_ascii_case(ENVELOPE_CAPABILITY_MLSPUB1))
-                });
-                if !has_mlspub1 {
-                    st.authed_requests_missing_mlspub1 += 1;
+                if saw_legacy_caps_hdr {
+                    st.authed_requests_with_legacy_caps_hdr += 1;
                 }
             }
 
@@ -2316,10 +2311,10 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "member-notes.md policy PUT must happen once at epoch 0 and at most once at epoch 1 (settled after 403, never retried on second bare sync-mls)"
     );
     assert!(
-        final_st.authed_requests_seen > 0 && final_st.authed_requests_missing_mlspub1 == 0,
-        "every authenticated CLI request must advertise X-BBA-Supported-Envelopes: mlspub1 (seen={}, missing={})",
+        final_st.authed_requests_seen > 0 && final_st.authed_requests_with_legacy_caps_hdr == 0,
+        "authenticated CLI requests must no longer emit retired X-BBA-Supported-Envelopes (seen={}, legacy={})",
         final_st.authed_requests_seen,
-        final_st.authed_requests_missing_mlspub1
+        final_st.authed_requests_with_legacy_caps_hdr
     );
 
     let _ = fs::remove_dir_all(&dir);

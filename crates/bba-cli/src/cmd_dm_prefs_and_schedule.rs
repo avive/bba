@@ -604,13 +604,6 @@ pub(crate) async fn cmd_dm_schedule(
         .collect();
     let path = format!("/v1/dms/{}/scheduled", percent_encode(&dm_id));
 
-    if !client.server_supports_bbasdm02() {
-        return Err(CliError::local(
-            ErrorCode::Conflict,
-            "server does not advertise X-BBA-Supported-Envelopes: bbasdm02; refusing to enqueue BBASDM02 scheduled DM onto an older server",
-        ));
-    }
-
     for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
         let req_bytes: Vec<u8> = if let Some(pending) = replay_pending.take() {
             pending.request_json_bytes.clone()

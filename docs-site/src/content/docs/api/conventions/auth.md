@@ -95,29 +95,6 @@ Both calls are accountless.
 - **Origin binding.** It binds the keystore to one server origin (`scheme://host[:port]`). It refuses to send the session, or sign a challenge, for any other origin. `hgy signup`, `hgy verify` and `hgy trust-origin` (without `--force`) refuse a keystore bound elsewhere with `FORBIDDEN`, exit `3`.
 - **Automatic renewal.** It renews automatically when the cached session has less than 5 seconds left. If the server answers `SESSION_EXPIRED`, it renews once and retries the request.
 
-### Scheduled DM envelopes: `X-BBA-Supported-Envelopes`
-
-A scheduled DM sent with `hgy dm schedule` arrives as an envelope, not as an ordinary MLS message. A client that can open these envelopes says so on its Bearer requests, and the server lists what it supports on every response:
-
-```
-X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02
-```
-
-- **Format.** A comma-separated list of capabilities, matched in any letter case. The `hgy` CLI sends `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1` on every request that carries a session. `mlspub1` isn't an envelope: it says the client reads MLS commits sent as signed `PublicMessage`s (see [MLS commits](/api/channels/commit-mls-epoch/)). Without it, [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/) returns `400 INVALID_INPUT`, not retryable, with `hint: "client_upgrade_required=mlspub1"` for a page that holds such a commit. The server lists `bbasdm01, bbasdm01-ext, bbasdm02, mlspub1`. It schedules only if the server's responses list `bbasdm02`; otherwise `hgy dm schedule` stops with `CONFLICT` before sending anything.
-- **Three layouts, and the capability each needs:**
-
-  | Envelope | Written by | Inner signature | Reader must list | Inbox and stream copies |
-  |---|---|---|---|---|
-  | `BBASDM02`, 60-byte header | Current CLIs | Yes | `bbasdm02` | Count as a read |
-  | `BBASDM01`, 60-byte header | CLIs from earlier on 2026-12-11 | Yes | `bbasdm01-ext`, or `bbasdm01` without `bbasdm02` | Count as a read |
-  | `BBASDM01`, 28-byte header | The first scheduled-DM CLIs | No | `bbasdm02` | Never count as a read; read it on `GET /v1/dms/{dm_id}/messages` |
-
-- **Without the capability a message needs,** the server holds that message back and marks nothing read, so a disappearing message isn't used up on a client that can't open it. The hint names what's missing: `client_upgrade_required=bbasdm02`, `client_upgrade_required=bbasdm01-ext` (a reader that lists `bbasdm01` and `bbasdm02` but not `bbasdm01-ext` reads `BBASDM01` as the 28-byte layout, so it can't open the 60-byte one), or `client_upgrade_required=bbasdm01` (no capability listed):
-  - `GET /v1/dms/{dm_id}/messages` and `GET /v1/channels/{id}/messages` return `409 CONFLICT` with that `hint` when the page holds one.
-  - `GET /v1/inbox` returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
-  - `GET /v1/events/stream` sends the items before it, then `event: resync` with the hint as its reason, or the `409` if it comes first. `GET /v1/ws` closes with code `1008`.
-- **Send it only if your client can open the envelope.** The format is in [Direct messages](/guides/direct-messages/#9-schedule-a-message-optional).
-
 ## Bearer + signed envelope
 
 Every authored object and state change carries, inside the JSON body:

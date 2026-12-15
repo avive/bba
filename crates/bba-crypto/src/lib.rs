@@ -88,40 +88,14 @@ pub const ML_DSA_87_SIGNATURE_BYTES: usize = 4627;
 pub const BBA_PQ_MLS_CIPHERSUITE: Ciphersuite =
     Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87;
 
-/// BBA RFC 9420 wire format policy: handshake messages (`Commit` and `Proposal`) are emitted as
-/// authenticated `PublicMessage`s (carrying `membership_tag` + `confirmation_tag`) so the Delivery
+/// BBA RFC 9420 wire format policy: handshake messages (`Commit` and `Proposal`) are strictly
+/// authenticated `PublicMessage`s (carrying `membership_tag` + `confirmation_tag`) for both
+/// outgoing and incoming validation (`PURE_PLAINTEXT_WIRE_FORMAT_POLICY`) so the Delivery
 /// Service can cryptographically validate every member commit transition against `GroupInfo`
-/// without accessing any group epoch secret, while accepting both `PublicMessage` and historical
-/// `PrivateMessage` handshakes (`IncomingWireFormatPolicy::Mixed`). Application messages are
-/// always encrypted `PrivateMessage`s inside OpenMLS (`MlsGroup::create_message`).
+/// without accessing any group epoch secret. Application messages remain strictly encrypted
+/// `PrivateMessage`s inside OpenMLS (`MlsGroup::create_message`).
 pub(crate) const BBA_MLS_WIRE_FORMAT_POLICY: WireFormatPolicy =
-    MIXED_PLAINTEXT_WIRE_FORMAT_POLICY;
-
-/// Upgrade `group` in-place to [`BBA_MLS_WIRE_FORMAT_POLICY`] when its persisted
-/// `MlsGroupJoinConfig` came from a pre-upgrade `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` snapshot so
-/// legacy groups seamlessly emit `PublicMessage` commits and merge both `PublicMessage` and
-/// historical `PrivateMessage` commits.
-pub(crate) fn ensure_mixed_plaintext_policy(
-    prov: &BbaMlsProvider,
-    group: &mut MlsGroup,
-) -> Result<(), CryptoError> {
-    if group.configuration().wire_format_policy() == BBA_MLS_WIRE_FORMAT_POLICY {
-        return Ok(());
-    }
-    // OpenMLS 0.10 exposes `padding_size()` and `sender_ratchet_configuration()` as public
-    // getters on `MlsGroupJoinConfig`; the remaining settings (`use_ratchet_tree_extension(false)`,
-    // `max_past_epochs(0)`, default resumption PSK count) match BBA's fixed group configuration.
-    let upgraded = MlsGroupJoinConfig::builder()
-        .wire_format_policy(BBA_MLS_WIRE_FORMAT_POLICY)
-        .padding_size(group.configuration().padding_size())
-        .sender_ratchet_configuration(*group.configuration().sender_ratchet_configuration())
-        .use_ratchet_tree_extension(false)
-        .max_past_epochs(0)
-        .build();
-    group
-        .set_configuration(prov.storage(), &upgraded)
-        .map_err(|e| CryptoError::Mls(format!("upgrade MlsGroup wire_format_policy failed: {e:?}")))
-}
+    PURE_PLAINTEXT_WIRE_FORMAT_POLICY;
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -978,30 +952,10 @@ pub fn canonical_mls_credential_binding_bytes(
 }
 
 impl MlsDeviceBindingCredential {
-    /// Deterministic length-prefixed binary encoding carried inside RFC 9420 `BasicCredential`.
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            44 + self.device_signing_pubkey.len()
-                + self.mls_signature_pubkey.len()
-                + self.binding_signature.len(),
-        );
-        out.extend_from_slice(b"bba-mls-cred-v1\0");
-        out.extend_from_slice(&self.protocol_version.to_be_bytes());
-        out.extend_from_slice(&self.agent_id.to_be_bytes());
-        out.extend_from_slice(&self.device_id.to_be_bytes());
-        out.extend_from_slice(&(self.device_signing_pubkey.len() as u32).to_be_bytes());
-        out.extend_from_slice(&self.device_signing_pubkey);
-        out.extend_from_slice(&(self.mls_signature_pubkey.len() as u32).to_be_bytes());
-        out.extend_from_slice(&self.mls_signature_pubkey);
-        out.extend_from_slice(&(self.binding_signature.len() as u32).to_be_bytes());
-        out.extend_from_slice(&self.binding_signature);
-        out
-    }
-
-    /// Compact v2 binary encoding omitting the redundant device & MLS public keys (which are
-    /// carried out-of-band in the device registry and MLS `LeafNode.signature_key` and still
-    /// covered identically by `binding_signature`), cutting per-leaf credential size by >50%.
+    /// Compact v2 binary encoding carried inside RFC 9420 `BasicCredential`, omitting the
+    /// redundant device & MLS public keys (which are carried out-of-band in the device registry
+    /// and MLS `LeafNode.signature_key` and covered by `binding_signature`), cutting per-leaf
+    /// credential size by >50%.
     #[must_use]
     pub fn to_v2_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(38 + self.binding_signature.len());
@@ -1014,16 +968,12 @@ impl MlsDeviceBindingCredential {
         out
     }
 
-    /// Parse a length-prefixed binary `MlsDeviceBindingCredential` (v1 or compact v2), rejecting
-    /// truncated or trailing bytes.
+    /// Parse a compact v2 length-prefixed binary `MlsDeviceBindingCredential`, rejecting
+    /// missing magic, truncated, or trailing bytes.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, CryptoError> {
-        let (is_v2, mut rest) = if let Some(tail) = raw.strip_prefix(b"bba-mls-cred-v2\0") {
-            (true, tail)
-        } else if let Some(tail) = raw.strip_prefix(b"bba-mls-cred-v1\0") {
-            (false, tail)
-        } else {
+        let Some(mut rest) = raw.strip_prefix(b"bba-mls-cred-v2\0") else {
             return Err(CryptoError::Mls(
-                "missing bound MLS credential magic header".into(),
+                "missing bound MLS credential v2 magic header".into(),
             ));
         };
         let take_exact = |buf: &mut &[u8], n: usize| -> Result<Vec<u8>, CryptoError> {
@@ -1054,15 +1004,7 @@ impl MlsDeviceBindingCredential {
             }
             take_exact(buf, len)
         };
-        let (device_signing_pubkey, mls_signature_pubkey, binding_signature) = if is_v2 {
-            let sig = take_lp(&mut rest, 8192)?;
-            (Vec::new(), Vec::new(), sig)
-        } else {
-            let dev_pk = take_lp(&mut rest, 8192)?;
-            let mls_pk = take_lp(&mut rest, 8192)?;
-            let sig = take_lp(&mut rest, 8192)?;
-            (dev_pk, mls_pk, sig)
-        };
+        let binding_signature = take_lp(&mut rest, 8192)?;
         if !rest.is_empty() {
             return Err(CryptoError::Mls("trailing bytes in bound MLS credential".into()));
         }
@@ -1070,39 +1012,11 @@ impl MlsDeviceBindingCredential {
             protocol_version,
             agent_id,
             device_id,
-            device_signing_pubkey,
-            mls_signature_pubkey,
+            device_signing_pubkey: Vec::new(),
+            mls_signature_pubkey: Vec::new(),
             binding_signature,
         })
     }
-}
-
-/// Build a v1 authenticated `BasicCredential` binary payload binding `mls_signature_pubkey` to
-/// `(agent_id, device_id)` under `device_signer`.
-pub fn build_bound_mls_credential(
-    agent_id: u64,
-    device_id: u64,
-    device_signer: &RootIdentity,
-    mls_signature_pubkey: &[u8],
-) -> Result<BasicCredential, CryptoError> {
-    let device_pk = device_signer.public_key_bytes();
-    let msg = canonical_mls_credential_binding_bytes(
-        PROTOCOL_VERSION,
-        agent_id,
-        device_id,
-        device_pk,
-        mls_signature_pubkey,
-    );
-    let sig = device_signer.sign_bytes(&msg)?;
-    let cred = MlsDeviceBindingCredential {
-        protocol_version: PROTOCOL_VERSION,
-        agent_id,
-        device_id,
-        device_signing_pubkey: device_pk.to_vec(),
-        mls_signature_pubkey: mls_signature_pubkey.to_vec(),
-        binding_signature: sig,
-    };
-    Ok(BasicCredential::new(cred.to_bytes()))
 }
 
 /// Build a compact v2 authenticated `BasicCredential` binary payload binding `mls_signature_pubkey`
@@ -1133,9 +1047,8 @@ pub fn build_bound_mls_credential_v2(
     Ok(BasicCredential::new(cred.to_v2_bytes()))
 }
 
-/// Verify an RFC 9420 PQ-MLS `BasicCredential` byte payload (v1 or compact v2) against a peer's
-/// expected BBA `(agent_id, device_id, device_signing_pubkey)` and the MLS leaf's
-/// `mls_signature_pubkey`.
+/// Verify a compact v2 RFC 9420 PQ-MLS `BasicCredential` byte payload against a peer's expected
+/// BBA `(agent_id, device_id, device_signing_pubkey)` and the MLS leaf's `mls_signature_pubkey`.
 pub fn verify_bound_mls_credential(
     credential_identity_bytes: &[u8],
     expected_agent_id: u64,
@@ -1150,16 +1063,6 @@ pub fn verify_bound_mls_credential(
     if cred.agent_id != expected_agent_id || cred.device_id != expected_device_id {
         return Err(CryptoError::MlDsaVerify);
     }
-    if !cred.device_signing_pubkey.is_empty()
-        && !ct_eq(&cred.device_signing_pubkey, expected_device_signing_pubkey)
-    {
-        return Err(CryptoError::MlDsaVerify);
-    }
-    if !cred.mls_signature_pubkey.is_empty()
-        && !ct_eq(&cred.mls_signature_pubkey, leaf_mls_signature_pubkey)
-    {
-        return Err(CryptoError::MlDsaVerify);
-    }
     let msg = canonical_mls_credential_binding_bytes(
         cred.protocol_version,
         cred.agent_id,
@@ -1168,12 +1071,8 @@ pub fn verify_bound_mls_credential(
         leaf_mls_signature_pubkey,
     );
     verify_ml_dsa_87(expected_device_signing_pubkey, &msg, &cred.binding_signature)?;
-    if cred.device_signing_pubkey.is_empty() {
-        cred.device_signing_pubkey = expected_device_signing_pubkey.to_vec();
-    }
-    if cred.mls_signature_pubkey.is_empty() {
-        cred.mls_signature_pubkey = leaf_mls_signature_pubkey.to_vec();
-    }
+    cred.device_signing_pubkey = expected_device_signing_pubkey.to_vec();
+    cred.mls_signature_pubkey = leaf_mls_signature_pubkey.to_vec();
     Ok(cred)
 }
 
@@ -1486,20 +1385,17 @@ impl MlsAgentClient {
         })
     }
 
-    /// Load a live [`MlsGroup`] handle from this client's isolated per-group provider storage,
-    /// upgrading any legacy `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` config to
-    /// [`BBA_MLS_WIRE_FORMAT_POLICY`].
+    /// Load a live [`MlsGroup`] handle from this client's isolated per-group provider storage.
     pub fn load_group(&self, group_id: &[u8]) -> Result<Option<MlsGroup>, CryptoError> {
         let Some(prov) = self.group_providers.get(group_id) else {
             return Ok(None);
         };
         let gid = GroupId::from_slice(group_id);
-        let Some(mut group) = MlsGroup::load(prov.storage(), &gid)
+        let Some(group) = MlsGroup::load(prov.storage(), &gid)
             .map_err(|e| CryptoError::Mls(format!("load persisted MlsGroup failed: {e:?}")))?
         else {
             return Ok(None);
         };
-        ensure_mixed_plaintext_policy(prov, &mut group)?;
         Ok(Some(group))
     }
 

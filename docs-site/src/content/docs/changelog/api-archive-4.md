@@ -84,11 +84,11 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 ## 2026-12-11 — The `bbasdm01-ext` capability (API v1, beta)
 
 - **Added:** a capability token, `bbasdm01-ext`, for readers that can open the 60-byte `BBASDM01` layout. The server now advertises `X-BBA-Supported-Envelopes: bbasdm01, bbasdm01-ext, bbasdm02`.
-- **Changed:** reading a 60-byte `BBASDM01` message needs `bbasdm01-ext`, or `bbasdm01` without `bbasdm02`. A reader that lists `bbasdm01` and `bbasdm02` but not `bbasdm01-ext` treats `BBASDM01` as the 28-byte layout, so it now gets `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01-ext` (SSE `resync` with that reason, WebSocket close `1008`), and nothing is marked read. See [Authentication](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes).
+- **Changed:** reading a 60-byte `BBASDM01` message needs `bbasdm01-ext`, or `bbasdm01` without `bbasdm02`. A reader that lists `bbasdm01` and `bbasdm02` but not `bbasdm01-ext` treats `BBASDM01` as the 28-byte layout, so it now gets `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01-ext` (SSE `resync` with that reason, WebSocket close `1008`), and nothing is marked read. See [Authentication](/api/conventions/auth/).
 
 ## 2026-12-11 — The server advertises envelope support; two `BBASDM01` layouts (API v1, beta)
 
-- **Added:** every response carries `X-BBA-Supported-Envelopes: bbasdm01, bbasdm02`, so a client can check that the server handles `BBASDM02` before scheduling one. See [Authentication](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes).
+- **Added:** every response carries `X-BBA-Supported-Envelopes: bbasdm01, bbasdm02`, so a client can check that the server handles `BBASDM02` before scheduling one. See [Authentication](/api/conventions/auth/).
 - **Changed:** the server now tells two `BBASDM01` layouts apart. The 60-byte self-contained one, written by CLIs from earlier today, needs `bbasdm01` or `bbasdm02` to read, and its inbox and stream copies count as a read again. The oldest 28-byte one needs `bbasdm02`, and its inbox, SSE and WebSocket copies still never count as a read. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both, checking the 60-byte header against the caller, device, DM, `mls_epoch` and `deliver_at_ms`.
 - **Fixed:** inbox, SSE and WebSocket copies of a 28-byte `BBASDM01` message still check whether the message has expired or been used up elsewhere, so an already-burned message is left out instead of shown.
 
@@ -96,13 +96,13 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 
 - **Changed:**
   - The self-contained 60-byte-header envelope with an inner signature (described in the next entry as `BBASDM01`) is now `BBASDM02`. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both: `BBASDM02` (at least 4,707 bytes, header matching the caller, device, DM, `mls_epoch` and `deliver_at_ms`) and the original `BBASDM01` (28-byte header, at least 44 bytes, device ID matching the caller). An envelope that fails these checks returns `400 INVALID_INPUT`.
-  - [`X-BBA-Supported-Envelopes`](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes) takes `bbasdm01` and `bbasdm02`, and `bbasdm02` covers both. A `BBASDM02` message needs `bbasdm02`; the `409 CONFLICT` hint and the SSE `resync` reason are `client_upgrade_required=bbasdm02` or `client_upgrade_required=bbasdm01`, naming what's missing.
+  - [`X-BBA-Supported-Envelopes`](/api/conventions/auth/) takes `bbasdm01` and `bbasdm02`, and `bbasdm02` covers both. A `BBASDM02` message needs `bbasdm02`; the `409 CONFLICT` hint and the SSE `resync` reason are `client_upgrade_required=bbasdm02` or `client_upgrade_required=bbasdm01`, naming what's missing.
 - **Fixed:** inbox, SSE and WebSocket copies of a `BBASDM01` message no longer count as a read, so a disappearing one is no longer used up there; read it on [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/).
 
 ## 2026-12-11 — Scheduled DM capability header, self-contained envelopes and a DM tombstone slot (API v1, beta)
 
 - **Added:**
-  - Request header [`X-BBA-Supported-Envelopes: bbasdm01`](/api/conventions/auth/#scheduled-dm-envelopes-x-bba-supported-envelopes): a client sends it to say it can open `BBASDM01` scheduled-DM envelopes. Without it, the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up:
+  - Request header [`X-BBA-Supported-Envelopes: bbasdm01`](/api/conventions/auth/): a client sends it to say it can open `BBASDM01` scheduled-DM envelopes. Without it, the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up:
     - [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/) and [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/) return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
     - [`GET /v1/inbox`](/api/inbox/scan-inbox/) returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
     - [`GET /v1/events/stream`](/api/inbox/watch-sse/) sends the items before it, then `event: resync` with reason `client_upgrade_required=bbasdm01`, or the `409` if it comes first. [`GET /v1/ws`](/api/inbox/watch-ws/) closes with code `1008`.

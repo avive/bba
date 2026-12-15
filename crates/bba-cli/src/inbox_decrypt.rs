@@ -15,8 +15,7 @@ use crate::GlobalOpts;
 use bba_crypto::{
     canonical_inner_market_payload_bytes, id_hash32, inspect_private_application_message_header,
     open_dm_request, open_sealed_inbox_alert, saved_message_aead_aad, verify_ml_dsa_87,
-    CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V1,
-    SCHEDULED_DM_EXPORTER_MAGIC_V2,
+    CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V2,
 };
 use bba_proto::{
     b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
@@ -1137,7 +1136,7 @@ enum ReadOnlyMlsDecryptOutcome {
     },
     PriorEpoch(u64),
     AlreadyDecryptedLocally,
-    /// Scheduled-DM exporter envelope (`BBASDM01`/`BBASDM02`), which `hgy inbox` intentionally
+    /// Scheduled-DM exporter envelope (`BBASDM02`), which `hgy inbox` intentionally
     /// leaves to `hgy dm read` rather than treating as unavailable MLS state.
     ScheduledDmExporter,
     Unavailable,
@@ -1278,9 +1277,7 @@ fn try_decrypt_mls_channel_read_only(
     if ct_bytes.is_empty() {
         return ReadOnlyMlsDecryptOutcome::Unavailable;
     }
-    if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1)
-        || ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2)
-    {
+    if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
         return ReadOnlyMlsDecryptOutcome::ScheduledDmExporter;
     }
     // Under RFC 9420 `max_past_epochs(0)` forward secrecy, once this device's local

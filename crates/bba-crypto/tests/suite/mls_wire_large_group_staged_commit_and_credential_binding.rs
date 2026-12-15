@@ -1611,7 +1611,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
         )
         .unwrap();
         inline_sig.store(inline_prov.storage()).unwrap();
-        let inline_cred = bba_crypto::build_bound_mls_credential(
+        let inline_cred = bba_crypto::build_bound_mls_credential_v2(
             77_101,
             77_102,
             &inline_root,
@@ -2367,6 +2367,7 @@ fn rejects_group_context_extensions_required_capabilities_poisoning_across_commi
     };
     let tree_in = RatchetTreeIn::tls_deserialize_exact(&add_coadmin.ratchet_tree_bytes).unwrap();
     let join_cfg = MlsGroupJoinConfig::builder()
+        .wire_format_policy(openmls::prelude::PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(false)
         .max_past_epochs(0)
         .build();
@@ -2797,6 +2798,7 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
     )
     .unwrap();
     let join_cfg = MlsGroupJoinConfig::builder()
+        .wire_format_policy(openmls::prelude::PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(false)
         .max_past_epochs(0)
         .build();
@@ -3086,12 +3088,12 @@ fn welcome_expected_group_id_mismatch_refuses_before_join_or_key_package_burn() 
 }
 
 #[test]
-fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
+fn member_commit_public_wire_format_and_server_verification() {
     use bba_crypto::BbaMlsProvider;
     use openmls::prelude::{
         Extension, Extensions, GroupId, MlsGroup, MlsGroupJoinConfig, MlsMessageOut,
-        OpenMlsProvider as _, RequiredCapabilitiesExtension, MIXED_PLAINTEXT_WIRE_FORMAT_POLICY,
-        PURE_CIPHERTEXT_WIRE_FORMAT_POLICY,
+        OpenMlsProvider as _, RequiredCapabilitiesExtension, PURE_CIPHERTEXT_WIRE_FORMAT_POLICY,
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
     };
     use openmls_basic_credential::SignatureKeyPair;
 
@@ -3142,12 +3144,12 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
     let mut carol = MlsAgentClient::new_bound(carol_aid, carol_did, &carol_signer).unwrap();
     let dave = MlsAgentClient::new_bound(dave_aid, dave_did, &dave_signer).unwrap();
 
-    // 1. New DS group uses MIXED_PLAINTEXT_WIRE_FORMAT_POLICY: Commits are PublicMessage,
-    //    Application messages stay encrypted PrivateMessage (wire format 0x0002).
+    // 1. New DS group uses PURE_PLAINTEXT_WIRE_FORMAT_POLICY: Commits/Proposals are
+    //    PublicMessage, while Application messages stay encrypted PrivateMessage (wire format 0x0002).
     let mut alice_grp = alice.create_group_for_ds().unwrap();
     assert_eq!(
         alice_grp.configuration().wire_format_policy(),
-        MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY
     );
     let gid = alice_grp.group_id().as_slice().to_vec();
     let (gi0, tree0) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
@@ -3212,7 +3214,7 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         .unwrap();
     assert_eq!(
         bob_grp.configuration().wire_format_policy(),
-        MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY
     );
 
     // Application messages MUST still be 100% encrypted PrivateMessage (wire_format == 0x0002)!
@@ -3388,13 +3390,8 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         );
     }
 
-    // 5. Legacy `PrivateMessage(Commit)` compatibility + auto-upgrade of legacy persisted groups:
-    //    (a) A pre-upgrade peer using `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` produces a genuine
-    //        `PrivateMessage(Commit)` -> `inspect_and_verify_member_commit` REJECTS it, while an
-    //        upgraded `MIXED_PLAINTEXT_WIRE_FORMAT_POLICY` peer STILL merges it cleanly!
-    //    (b) A legacy persisted group restored with `PURE_CIPHERTEXT_WIRE_FORMAT_POLICY` auto-
-    //        upgrades on `load_group` / commit staging so it merges `PublicMessage` commits and
-    //        emits `PublicMessage` commits going forward!
+    // 5. `PrivateMessage(Commit)` is rejected by both server-side verification and
+    //    `PURE_PLAINTEXT_WIRE_FORMAT_POLICY` peers.
     {
         let grp_snap = alice_snap_ep2
             .groups
@@ -3413,14 +3410,8 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         leg_grp
             .set_configuration(leg_prov.storage(), &legacy_cfg)
             .unwrap();
-        // Save a legacy snapshot BEFORE committing so we can test `load_group` auto-upgrade!
-        let mut legacy_client_snap = alice_snap_ep2.clone();
-        for g in &mut legacy_client_snap.groups {
-            if g.group_id == gid {
-                g.entries = leg_prov.storage().export_entries().unwrap();
-            }
-        }
-        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
+        let sig_keys =
+            SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
         let mls_signer = sig_keys.signer(leg_prov.crypto());
         let priv_bundle = leg_grp
             .commit_builder()
@@ -3448,7 +3439,7 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
             !inspect_mls_commit_message(&priv_commit_bytes)
                 .unwrap()
                 .is_public,
-            "legacy PURE_CIPHERTEXT commit must serialize as PrivateMessage"
+            "PURE_CIPHERTEXT commit must serialize as PrivateMessage"
         );
         let priv_err = inspect_and_verify_member_commit(
             &gi2,
@@ -3462,11 +3453,11 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         .to_string();
         assert!(
             priv_err.contains("PublicMessage") && priv_err.contains("PrivateMessage"),
-            "inspect_and_verify_member_commit must reject legacy PrivateMessage commit: {priv_err}"
+            "inspect_and_verify_member_commit must reject PrivateMessage commit: {priv_err}"
         );
 
-        // Upgraded Carol (`MIXED_PLAINTEXT_WIRE_FORMAT_POLICY`) STILL merges historical `PrivateMessage` commit!
-        carol
+        // `PURE_PLAINTEXT_WIRE_FORMAT_POLICY` peer rejects `PrivateMessage(Commit)` fail-closed.
+        let carol_err = carol
             .merge_verified_commit_bytes(
                 &mut carol_grp,
                 &priv_commit_bytes,
@@ -3479,32 +3470,13 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
                 },
                 resolve,
             )
-            .unwrap();
-        assert_eq!(carol_grp.epoch().as_u64(), 3);
-
-        // Restoring the legacy PURE_CIPHERTEXT snapshot auto-upgrades on `load_group`!
-        let restored_alice = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did,
-            &alice_signer,
-            &legacy_client_snap,
-        )
-        .unwrap();
-        let mut upgraded_grp = restored_alice.load_group(&gid).unwrap().unwrap();
-        assert_eq!(
-            upgraded_grp.configuration().wire_format_policy(),
-            MIXED_PLAINTEXT_WIRE_FORMAT_POLICY,
-            "load_group must auto-upgrade legacy PURE_CIPHERTEXT group to MIXED_PLAINTEXT"
-        );
-        let upgraded_upd = restored_alice
-            .stage_remove_device_leaves_bytes(&mut upgraded_grp, &[])
-            .unwrap();
+            .unwrap_err()
+            .to_string();
         assert!(
-            inspect_mls_commit_message(&upgraded_upd.commit_bytes)
-                .unwrap()
-                .is_public,
-            "auto-upgraded legacy group must emit PublicMessage commits"
+            carol_err.contains("IncompatibleWireFormat") || carol_err.contains("wire format"),
+            "PURE_PLAINTEXT peer must reject PrivateMessage commit: {carol_err}"
         );
+        assert_eq!(carol_grp.epoch().as_u64(), 2);
     }
 
     // 6. Honest `Remove` commit (epoch 2 -> 3) AND Update-only PCS rotation commit (epoch 3 -> 4).
@@ -3575,42 +3547,10 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
     .unwrap();
     assert_eq!(bob_grp.epoch().as_u64(), 4);
 
-    // 7. Old-policy (`PURE_CIPHERTEXT`) receiver vs. restored-and-upgraded legacy snapshot:
-    //    (a) A pre-upgrade OpenMLS receiver still configured with `PURE_CIPHERTEXT` rejects a
-    //        member `PublicMessage(Commit)` with `IncompatibleWireFormat` (confirming why the
-    //        `mlspub1` capability gate on `GET /mls/commits` prevents message-losing resyncs);
-    //    (b) Restoring that exact pre-upgrade `PURE_CIPHERTEXT` snapshot through `MlsAgentClient`
-    //        auto-upgrades to `MIXED_PLAINTEXT`, merges the `PublicMessage(Commit)` cleanly, and
-    //        decrypts the next epoch's encrypted application message!
-    //    (c) `inspect_and_verify_member_commit` fails closed when `commit_raw` exceeds
-    //        `MAX_MLS_MEMBER_COMMIT_BYTES` before TLS deserialization allocates.
+    // 7. Epoch 4 -> 5 `PublicMessage(Commit)` merge, encrypted epoch-5 application message, and
+    //    oversized `commit_raw` (> 2 MiB) fail-closed size cap before TLS deserialization.
     {
         let (gi4, tree4) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
-        let bob_snap_ep4 = bob.export_snapshot().unwrap();
-        let bob_grp_snap = bob_snap_ep4
-            .groups
-            .iter()
-            .find(|g| g.group_id == gid)
-            .unwrap();
-        let leg_bob_prov = BbaMlsProvider::from_entries(bob_grp_snap.entries.clone()).unwrap();
-        let mut leg_bob_grp =
-            MlsGroup::load(leg_bob_prov.storage(), &GroupId::from_slice(&gid))
-                .unwrap()
-                .unwrap();
-        let legacy_cfg = MlsGroupJoinConfig::builder()
-            .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
-            .use_ratchet_tree_extension(false)
-            .max_past_epochs(0)
-            .build();
-        leg_bob_grp
-            .set_configuration(leg_bob_prov.storage(), &legacy_cfg)
-            .unwrap();
-        let mut legacy_bob_client_snap = bob_snap_ep4.clone();
-        for g in &mut legacy_bob_client_snap.groups {
-            if g.group_id == gid {
-                g.entries = leg_bob_prov.storage().export_entries().unwrap();
-            }
-        }
 
         // Alice commits epoch 4 -> 5 as `PublicMessage(Commit)` and sends an epoch-5 message.
         let pub_commit_ep5 = alice
@@ -3628,62 +3568,29 @@ fn member_commit_public_wire_format_legacy_upgrade_and_server_verification() {
         assert_eq!(v5.new_epoch, 5);
         alice.merge_pending_commit(&mut alice_grp).unwrap();
         let ep5_app_ct = alice
-            .encrypt_application_bytes(&mut alice_grp, b"epoch-5 message surviving upgrade")
+            .encrypt_application_bytes(&mut alice_grp, b"epoch-5 message")
             .unwrap();
 
-        // (a) Un-upgraded `PURE_CIPHERTEXT` receiver rejects `PublicMessage(Commit)` with
-        //     `IncompatibleWireFormat`.
-        let proto_in: openmls::prelude::ProtocolMessage =
-            openmls::prelude::MlsMessageIn::tls_deserialize_exact(&pub_commit_ep5.commit_bytes)
-                .unwrap()
-                .try_into()
-                .unwrap();
-        let old_err = format!(
-            "{:?}",
-            leg_bob_grp
-                .process_message(&leg_bob_prov, proto_in)
-                .unwrap_err()
-        );
-        assert!(
-            old_err.contains("IncompatibleWireFormat"),
-            "pre-upgrade PURE_CIPHERTEXT receiver must reject PublicMessage(Commit) with IncompatibleWireFormat: {old_err}"
-        );
-
-        // (b) Restoring Bob's exact pre-upgrade snapshot via upgraded `MlsAgentClient` auto-
-        //     upgrades the policy on `load_group`, merges epoch 4 -> 5, and decrypts epoch-5 mail!
-        let restored_bob = MlsAgentClient::from_bound_snapshot(
-            bob_aid,
-            bob_did,
-            &bob_signer,
-            &legacy_bob_client_snap,
+        bob.merge_verified_commit_bytes(
+            &mut bob_grp,
+            &pub_commit_ep5.commit_bytes,
+            &ExpectedMlsCommitTransition {
+                committer_agent_id: alice_aid,
+                committer_device_id: alice_did,
+                allowed_add_agents: Vec::new(),
+                allowed_remove_agents: Vec::new(),
+                allowed_remove_device: None,
+            },
+            resolve,
         )
         .unwrap();
-        let mut upgraded_bob_grp = restored_bob.load_group(&gid).unwrap().unwrap();
-        assert_eq!(
-            upgraded_bob_grp.configuration().wire_format_policy(),
-            MIXED_PLAINTEXT_WIRE_FORMAT_POLICY
-        );
-        restored_bob
-            .merge_verified_commit_bytes(
-                &mut upgraded_bob_grp,
-                &pub_commit_ep5.commit_bytes,
-                &ExpectedMlsCommitTransition {
-                    committer_agent_id: alice_aid,
-                    committer_device_id: alice_did,
-                    allowed_add_agents: Vec::new(),
-                    allowed_remove_agents: Vec::new(),
-                    allowed_remove_device: None,
-                },
-                resolve,
-            )
+        assert_eq!(bob_grp.epoch().as_u64(), 5);
+        let decrypted_ep5 = bob
+            .decrypt_application_bytes(&mut bob_grp, &ep5_app_ct)
             .unwrap();
-        assert_eq!(upgraded_bob_grp.epoch().as_u64(), 5);
-        let decrypted_ep5 = restored_bob
-            .decrypt_application_bytes(&mut upgraded_bob_grp, &ep5_app_ct)
-            .unwrap();
-        assert_eq!(decrypted_ep5, b"epoch-5 message surviving upgrade");
+        assert_eq!(decrypted_ep5, b"epoch-5 message");
 
-        // (c) Oversized `commit_raw` (> 2 MiB) fails closed before TLS deserialization.
+        // Oversized `commit_raw` (> 2 MiB) fails closed before TLS deserialization.
         let oversized = vec![0u8; MAX_MLS_MEMBER_COMMIT_BYTES + 1];
         let size_err = inspect_and_verify_member_commit(
             &gi4,

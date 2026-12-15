@@ -23,9 +23,8 @@ use crate::mls_sync::{MAX_MLS_CONFLICT_RETRIES, MlsSession, fresh_v2_nonce, now_
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
     ChannelMsgTopicV2SignInput, DmScheduleV2SignInput, PersistedMlsClientSnapshot,
-    PersistedMlsGroupSnapshot, SCHEDULED_DM_EXPORTER_MAGIC_V1, SCHEDULED_DM_EXPORTER_MAGIC_V2,
-    canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
-    canonical_dm_schedule_v2_bytes, is_scheduled_dm_exporter_wire,
+    PersistedMlsGroupSnapshot, SCHEDULED_DM_EXPORTER_MAGIC_V2, canonical_channel_msg_topic_v2_bytes,
+    canonical_channel_msg_v2_bytes, canonical_dm_schedule_v2_bytes, is_scheduled_dm_exporter_wire,
 };
 use bba_proto::{
     CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1,
@@ -1238,7 +1237,7 @@ pub(crate) async fn run_mls_read(
 
     // Prefetch Root-verified device signing pubkeys ONLY for server-marked scheduled DM rows on a
     // DM target whose header sender matches `msg.sender_agent_id`, so live channel/DM messages
-    // carrying forged `BBASDM01`/`BBASDM02` magic bytes can never trigger key lookups or stall
+    // carrying forged `BBASDM02` magic bytes can never trigger key lookups or stall
     // epoch advancement. Treat definitive `404 NotFound` from the key directory as permanent
     // (skipping without halting epoch advance or retaining undecrypted rows).
     //
@@ -1270,10 +1269,6 @@ pub(crate) async fn run_mls_read(
                     bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes)
                         .ok()
                         .map(|hdr| hdr.dm_id)
-                } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
-                    bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
-                        .ok()
-                        .map(|hdr| hdr.dm_id)
                 } else {
                     None
                 };
@@ -1295,20 +1290,6 @@ pub(crate) async fn run_mls_read(
                     .ok()
                     .filter(|hdr| hdr.sender_agent_id == parsed_sender_aid)
                     .map(|hdr| (hdr.sender_agent_id, hdr.sender_device_id))
-            } else if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
-                if let Some(deliver_at_ms) = msg.deliver_at_ms
-                    && let Ok(hdr) = bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
-                    && hdr.sender_agent_id == parsed_sender_aid
-                    && hdr.mls_epoch == msg.mls_epoch
-                    && hdr.deliver_at_ms == deliver_at_ms
-                    && dm_id_raw.is_none_or(|d| hdr.dm_id == d)
-                {
-                    Some((hdr.sender_agent_id, hdr.sender_device_id))
-                } else {
-                    bba_crypto::parse_scheduled_dm_v1_header(&ct_bytes)
-                        .ok()
-                        .map(|hdr| (parsed_sender_aid, hdr.sender_device_id))
-                }
             } else {
                 None
             };
@@ -1345,19 +1326,10 @@ pub(crate) async fn run_mls_read(
             let decrypted = if is_server_marked_scheduled_dm(msg)
                 && is_scheduled_dm_exporter_wire(&ct_bytes)
             {
-                let dm_raw = if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2) {
-                    let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
-                        continue;
-                    };
-                    dm_id_raw.unwrap_or(hdr.dm_id)
-                } else if let Some(dm_raw) = dm_id_raw {
-                    dm_raw
-                } else if let Ok(hdr) = bba_crypto::parse_scheduled_dm_v1_extended_header(&ct_bytes)
-                {
-                    hdr.dm_id
-                } else {
+                let Ok(hdr) = bba_crypto::parse_scheduled_dm_exporter_header(&ct_bytes) else {
                     continue;
                 };
+                let dm_raw = dm_id_raw.unwrap_or(hdr.dm_id);
                 let (Some(chn_raw), Some(deliver_at_ms), Some(signed_at_ms), Some(nonce_b64)) = (
                     channel_id_raw,
                     msg.deliver_at_ms,

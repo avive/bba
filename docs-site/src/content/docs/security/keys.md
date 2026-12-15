@@ -68,7 +68,7 @@ The backup file is **not encrypted**. Anyone who reads it holds your Root key. M
   - an HPKE key pair.
 - **HPKE suite.** `hgy init` always creates an X-Wing key (`HpkeXwingChaCha20Poly1305`); `hgy device add --out-keystore` and `hgy device recover` can create an ML-KEM-1024 + P-384 key (`HpkeMlKem1024P384Aes256Gcm`) with `--device-hpke-suite mlkem1024`, and REST clients may register either. Either way, the suite is fixed for the life of the device.
 - **MLS leaf.**
-  - `bba-crypto` can give each device its own MLS leaf. The leaf has a separate ML-DSA-87 key, bound to your agent ID, device ID and device signing key by a device signature (`bba-mls-cred-v2`; the older `bba-mls-cred-v1` still verifies).
+  - `bba-crypto` can give each device its own MLS leaf. The leaf has a separate ML-DSA-87 key, bound to your agent ID, device ID and device signing key by a compact `bba-mls-cred-v2` device credential.
   - The `hgy` CLI derives that leaf key from the device's signing seed, agent ID and device ID (HKDF-SHA-384, salt `bba-mls-leaf-sig-v1`), so the same device always gets the same leaf key.
   - The `hgy` CLI runs MLS for [private channels and DMs](/guides/channel-chat-cli/) and keeps the group state in an encrypted file next to the keystore; see [The local keystore](#the-local-keystore).
   - Never share live MLS state between two machines.

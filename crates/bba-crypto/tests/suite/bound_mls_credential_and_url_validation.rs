@@ -3,7 +3,7 @@
 //! and credential-bearing URLs.
 
 use bba_crypto::{
-    build_bound_mls_credential, normalize_canonical_url, verify_bound_mls_credential,
+    build_bound_mls_credential_v2, normalize_canonical_url, verify_bound_mls_credential,
     MlsAgentClient, MlsDeviceBindingCredential, RootIdentity,
 };
 
@@ -67,7 +67,7 @@ fn bound_mls_credential_verifies_device_identity_and_rejects_forgery() {
     // Tampered signature byte or trailing garbage bytes MUST fail closed.
     let mut tampered = MlsDeviceBindingCredential::from_bytes(raw_cred).unwrap();
     tampered.binding_signature[0] ^= 0x01;
-    let tampered_bytes = tampered.to_bytes();
+    let tampered_bytes = tampered.to_v2_bytes();
     assert!(verify_bound_mls_credential(
         &tampered_bytes,
         101,
@@ -81,8 +81,18 @@ fn bound_mls_credential_verifies_device_identity_and_rejects_forgery() {
     with_trailing.push(0x00);
     assert!(MlsDeviceBindingCredential::from_bytes(&with_trailing).is_err());
 
+    // Legacy `bba-mls-cred-v1\0` wire payload MUST be rejected (v2 compact format only).
+    let mut v1_wire = b"bba-mls-cred-v1\0".to_vec();
+    v1_wire.extend_from_slice(&101u64.to_be_bytes());
+    v1_wire.extend_from_slice(&202u64.to_be_bytes());
+    v1_wire.extend_from_slice(&(alice_device.public_key_bytes().len() as u32).to_be_bytes());
+    v1_wire.extend_from_slice(alice_device.public_key_bytes());
+    v1_wire.extend_from_slice(&(tampered.binding_signature.len() as u32).to_be_bytes());
+    v1_wire.extend_from_slice(&tampered.binding_signature);
+    assert!(MlsDeviceBindingCredential::from_bytes(&v1_wire).is_err());
+
     // Direct helper roundtrip also matches.
-    let direct = build_bound_mls_credential(7, 8, &alice_device, &leaf_pk).unwrap();
+    let direct = build_bound_mls_credential_v2(7, 8, &alice_device, &leaf_pk).unwrap();
     assert!(verify_bound_mls_credential(
         direct.identity(),
         7,

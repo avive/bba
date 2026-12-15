@@ -9,9 +9,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, ENVELOPE_CAPABILITY_BBASDM01,
-    ENVELOPE_CAPABILITY_BBASDM01_EXT, ENVELOPE_CAPABILITY_BBASDM02, ENVELOPE_CAPABILITY_MLSPUB1,
-    ErrorCode, HEADER_SUPPORTED_ENVELOPES, IdKind, b64_decode, b64_encode, parse_typed_id,
+    AuthSessionResponseDto, CipherSuiteId, ErrorCode, IdKind, b64_decode, b64_encode,
+    parse_typed_id,
 };
 use bba_safety::SafetyError;
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -24,7 +23,6 @@ use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -437,7 +435,6 @@ pub struct BbaHttpClient {
     base_url: String,
     client: Result<Client<HttpsConnector<HttpConnector>, Full<Bytes>>, String>,
     timeout: Duration,
-    server_supports_bbasdm02: AtomicBool,
     unauthed_guard: UnauthedHttpGuard,
 }
 
@@ -804,7 +801,6 @@ impl BbaHttpClient {
             base_url: base_url.into(),
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
-            server_supports_bbasdm02: AtomicBool::new(false),
             unauthed_guard: UnauthedHttpGuard::default_production(),
         }
     }
@@ -814,7 +810,6 @@ impl BbaHttpClient {
             base_url: opts.server_url.clone(),
             client: build_cli_https_client(),
             timeout: DEFAULT_REQUEST_TIMEOUT,
-            server_supports_bbasdm02: AtomicBool::new(false),
             unauthed_guard: UnauthedHttpGuard {
                 hooks_config: opts.hooks_config.clone(),
                 #[cfg(feature = "test-doubles")]
@@ -822,27 +817,6 @@ impl BbaHttpClient {
                 pre_screened_origin: std::sync::Arc::clone(&opts.pre_screened_unauthed_origin),
             },
         }
-    }
-
-    fn observe_server_capabilities(&self, headers: &HeaderMap) {
-        for hv in headers.get_all(HEADER_SUPPORTED_ENVELOPES) {
-            if let Ok(raw) = hv.to_str()
-                && raw
-                    .split(',')
-                    .map(str::trim)
-                    .any(|tok| tok.eq_ignore_ascii_case(ENVELOPE_CAPABILITY_BBASDM02))
-            {
-                self.server_supports_bbasdm02.store(true, Ordering::Release);
-            }
-        }
-    }
-
-    /// Returns `true` once the connected server has affirmatively advertised `bbasdm02` support in
-    /// its `X-BBA-Supported-Envelopes` response header so rolling-upgrade senders never enqueue
-    /// `BBASDM02` ciphertexts onto an older server that cannot gate incompatible readers.
-    #[must_use]
-    pub fn server_supports_bbasdm02(&self) -> bool {
-        self.server_supports_bbasdm02.load(Ordering::Acquire)
     }
 
     pub(crate) fn validate_transport_policy(&self) -> Result<String, CliError> {
@@ -1020,13 +994,7 @@ impl BbaHttpClient {
             .uri(&url)
             .header("accept", "text/event-stream")
             .header("cache-control", "no-cache")
-            .header("authorization", format!("Bearer {bearer}"))
-            .header(
-                HEADER_SUPPORTED_ENVELOPES,
-                format!(
-                    "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}, {ENVELOPE_CAPABILITY_MLSPUB1}"
-                ),
-            );
+            .header("authorization", format!("Bearer {bearer}"));
         if let Some(id) = last_event_id
             && !id.trim().is_empty()
         {
@@ -1056,7 +1024,6 @@ impl BbaHttpClient {
             })?;
 
         let status = resp.status();
-        self.observe_server_capabilities(resp.headers());
         if status.is_redirection() {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,
@@ -1773,14 +1740,7 @@ impl BbaHttpClient {
             builder = builder.header("content-type", "application/json");
         }
         if let Some(tok) = bearer {
-            builder = builder
-                .header("authorization", format!("Bearer {tok}"))
-                .header(
-                    HEADER_SUPPORTED_ENVELOPES,
-                    format!(
-                        "{ENVELOPE_CAPABILITY_BBASDM01}, {ENVELOPE_CAPABILITY_BBASDM01_EXT}, {ENVELOPE_CAPABILITY_BBASDM02}, {ENVELOPE_CAPABILITY_MLSPUB1}"
-                    ),
-                );
+            builder = builder.header("authorization", format!("Bearer {tok}"));
         }
         for (k, v) in extra_headers {
             builder = builder.header(*k, *v);
@@ -1821,7 +1781,6 @@ impl BbaHttpClient {
         // Anchor the monotonic server clock immediately upon header arrival (before awaiting
         // response body transfer and JSON parsing) so slow body reads never look like clock skew.
         let server_clock = ServerClockAnchor::from_headers(&resp_headers);
-        self.observe_server_capabilities(&resp_headers);
         if status.is_redirection() {
             return Err(CliError::local(
                 ErrorCode::InvalidInput,

@@ -31,7 +31,7 @@ fn pq_mls_channel_kick_rotation_and_living_doc_rollback() {
     alice_group.merge_pending_commit(&alice.provider).unwrap();
 
     let join_cfg = MlsGroupJoinConfig::builder()
-        .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .wire_format_policy(PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(true)
         .build();
     let welcome_in = match MlsMessageIn::from(welcome_out).extract() {
