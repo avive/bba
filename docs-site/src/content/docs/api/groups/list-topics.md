@@ -84,7 +84,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Members & active non-evicted devices only.** Active non-evicted channel members receive all topics in ascending `slug` order. Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/). 1:1 DM backing channels return `403` [`FORBIDDEN`](/errors/forbidden/).
+- **Members & active non-evicted devices only.** Active non-evicted group members receive all topics in ascending `slug` order. Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/). 1:1 DM backing groups return `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Headers & safe-read mode.** Responses carry `Cache-Control: no-store`. Passing `?mode=` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
 
 ## Related

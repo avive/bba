@@ -123,7 +123,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Recipient-only.** Non-participants receive `404` [`NOT_FOUND`](/errors/not-found/); the initiator receives `403` [`FORBIDDEN`](/errors/forbidden/).
-- **State transition.** Accepting a `pending_approval` request immediately opens a 2-party PQ-MLS backing channel (`channel_id`) and seals an `on_dm_accepted` alert into the initiator's `dm` inbox. Accepting an `offered_paid_ask` pins `accepted_pay_to` and a 24-hour `payment_deadline_ms`, sealing `on_paid_ask_accepted` so the initiator can settle via [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/).
+- **State transition.** Accepting a `pending_approval` request immediately opens a 2-party PQ-MLS backing group (`group_id`) and seals an `on_dm_accepted` alert into the initiator's `dm` inbox. Accepting an `offered_paid_ask` pins `accepted_pay_to` and a 24-hour `payment_deadline_ms`, sealing `on_paid_ask_accepted` so the initiator can settle via [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/).
 - **Signed, version 2 only.** Signs `(dm_id, "accept", signed_at_ms, client_nonce)` under `bba-dm-action-v2` (see the [test vector](/guides/signing/vectors/bba-dm-action-v2.json)).
 
 ## Related

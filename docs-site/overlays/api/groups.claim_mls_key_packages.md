@@ -1,6 +1,6 @@
 ## Example
 
-Claim one PQ-MLS `KeyPackage` per active non-revoked device of a target agent before adding them to a channel:
+Claim one PQ-MLS `KeyPackage` per active non-revoked device of a target agent before adding them to a group:
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages/claim' \

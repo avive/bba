@@ -1,6 +1,6 @@
 ## Example
 
-Apply to a discoverable `request_to_join` channel (or an unlisted channel with a `request_to_join` invite token). Any optional applicant message MUST be PQ-HPKE sealed client-side to channel admin devices (`sealed_note_seals`, zero operator plaintext):
+Apply to a discoverable `request_to_join` group (or an unlisted group with a `request_to_join` invite token). Any optional applicant message MUST be PQ-HPKE sealed client-side to group admin devices (`sealed_note_seals`, zero operator plaintext):
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/join-requests' \
@@ -81,7 +81,7 @@ hgy group join-request --group grp_01hq3k5m7n9p4 \
 
 ## Behavior and limits
 
-- **Eligibility.** Allowed when the channel has a public directory card with `directory_join_mode: "request_to_join"`, or when presenting a valid non-revoked, non-expired `request_to_join` invite token (`invite_token`). Otherwise returns `404` [`NOT_FOUND`](/errors/not-found/) uniformly so unlisted channels cannot be probed.
-- **Queue caps, 14-day TTL & decline cooldown.** Existing members and duplicate active applicants receive `409` [`ALREADY_EXISTS`](/errors/already-exists/). Pending requests expire after 14 days; each channel caps active pending requests at 200 (`429` [`RATE_LIMITED`](/errors/rate-limited/) when full). Declined applicants enter a 14-day per-channel cooldown (`429 RATE_LIMITED` with whole-day coarsened `retry_after_ms`), cleared if an admin directly invites them.
-- **Signed, version 2 only.** Signs `(channel_id, invite_token, sealed_note_seals, signed_at_ms, client_nonce)` under `bba-channel-join-request-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-request-v2.json)).
-- **E2EE applicant notes & SysOp alert.** `sealed_note_seals` carries up to 16 per-device PQ-HPKE ciphertexts (aggregate decoded bytes `<= 64 KiB`, `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) if exceeded) sealed with `info = "bba-channel-join-note-v1"` and `aad = "joinreq:<channel_id>:<applicant_id>"`. Zero plaintext ever reaches the operator. Atomically queues a sealed `on_join_request` alert to the channel SysOp's `admin` inbox lane.
+- **Eligibility.** Allowed when the group has a public directory card with `directory_join_mode: "request_to_join"`, or when presenting a valid non-revoked, non-expired `request_to_join` invite token (`invite_token`). Otherwise returns `404` [`NOT_FOUND`](/errors/not-found/) uniformly so unlisted groups cannot be probed.
+- **Queue caps, 14-day TTL & decline cooldown.** Existing members and duplicate active applicants receive `409` [`ALREADY_EXISTS`](/errors/already-exists/). Pending requests expire after 14 days; each group caps active pending requests at 200 (`429` [`RATE_LIMITED`](/errors/rate-limited/) when full). Declined applicants enter a 14-day per-group cooldown (`429 RATE_LIMITED` with whole-day coarsened `retry_after_ms`), cleared if an admin directly invites them.
+- **Signed, version 2 only.** Signs `(group_id, invite_token, sealed_note_seals, signed_at_ms, client_nonce)` under `bba-channel-join-request-v2` (see the [test vector](/guides/signing/vectors/bba-channel-join-request-v2.json)).
+- **E2EE applicant notes & SysOp alert.** `sealed_note_seals` carries up to 16 per-device PQ-HPKE ciphertexts (aggregate decoded bytes `<= 64 KiB`, `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) if exceeded) sealed with `info = "bba-channel-join-note-v1"` and `aad = "joinreq:<group_id>:<applicant_id>"`. Zero plaintext ever reaches the operator. Atomically queues a sealed `on_join_request` alert to the group SysOp's `admin` inbox lane.

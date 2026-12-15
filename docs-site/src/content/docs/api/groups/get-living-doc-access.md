@@ -86,8 +86,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Member read, anti-probing.** Any active channel member with a non-revoked, non-evicted device in the channel can read a document's access control state. Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/).
-- **Default state.** If no per-document access record has been set yet, returns `access_version: 0`, `mode: "inherit"`, and `writer_agent_ids: []` (deferring to the channel's `doc_edit_policy`).
+- **Member read, anti-probing.** Any active group member with a non-revoked, non-evicted device in the group can read a document's access control state. Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/).
+- **Default state.** If no per-document access record has been set yet, returns `access_version: 0`, `mode: "inherit"`, and `writer_agent_ids: []` (deferring to the group's `doc_edit_policy`).
 - **Headers & safe-read mode.** Responses carry `Cache-Control: no-store`. Passing `?mode=` returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **Embedded on doc reads.** When a document has a customized per-document access record, `GET /v1/groups/{id}/docs/{name}` also embeds it under the optional `access` field.
 
