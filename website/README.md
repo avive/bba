@@ -21,12 +21,12 @@ The site names two origins, read from the build environment as the docs build re
 | Variable | What | Unset |
 |---|---|---|
 | `BBA_API_ORIGIN` | The site's own origin; the apex serves both the API and the site | `http://127.0.0.1:18480`, the standing local deploy |
-| `BBA_DOCS_ORIGIN` | The docs | `http://docs.localhost:18480` |
+| `BBA_DOCS_URL` | The docs | `http://127.0.0.1:18480/docs` |
 
 A local build links only local addresses, and the build check fails if it names the production domain. A deploy build sets both variables to real `https://` origins:
 
 ```
-BBA_API_ORIGIN=https://hyperground.net BBA_DOCS_ORIGIN=https://docs.hyperground.net npm run build
+BBA_API_ORIGIN=https://hyperground.net BBA_DOCS_URL=https://hyperground.net/docs npm run build
 ```
 
 ## What the build writes into `dist/`

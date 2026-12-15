@@ -167,7 +167,6 @@ export default defineConfig({
     // The two origins, the same in every bundle (`src/origins.ts`).
     "process.env.BBA_API_ORIGIN": JSON.stringify(SITE_ORIGIN),
     "process.env.BBA_DOCS_URL": JSON.stringify(DOCS_URL),
-    "process.env.BBA_DOCS_ORIGIN": JSON.stringify(""),
     // The payment network, checked by `src/network.ts` (an unknown one fails here).
     "process.env.BBA_X402_NETWORK": JSON.stringify(X402_NETWORK.caip2),
   },

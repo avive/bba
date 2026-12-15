@@ -32,7 +32,7 @@ const read = (file: string) => readFileSync(join(DIST, file), "utf8");
 // literal, so plain-HTTP `*.localhost` subdomains are rejected explicitly.
 const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/[^?#]*)?$/i;
 const PLAIN_HTTP_SUBDOMAIN_LOCALHOST = /^http:\/\/[a-z0-9.-]+\.localhost(:\d+)?(\/[^?#]*)?$/i;
-const DOCS_ENV = process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN;
+const DOCS_ENV = process.env.BBA_DOCS_URL;
 const SET_ORIGINS = [process.env.BBA_API_ORIGIN, DOCS_ENV].filter(Boolean) as string[];
 if (SET_ORIGINS.length === 1) fail("set both BBA_API_ORIGIN and BBA_DOCS_URL, or neither");
 if (new URL(DOCS_URL).origin !== new URL(SITE_ORIGIN).origin) {

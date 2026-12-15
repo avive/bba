@@ -296,9 +296,9 @@ for (const file of [...distFiles].filter((f) => /(\.md|llms[^/]*\.txt|sitemap\.x
 	if (PRIVATE_LINK.test(readFileSync(join(DIST_DIR, file), 'utf8'))) fail(`${file}: links a private page`);
 }
 if (!PRIVATE_PAGES_ALLOWED() && existsSync(join(DIST_DIR, PRIVATE_PREFIX))) {
-	fail(`dist${PRIVATE_PREFIX} exists in a build with a real BBA_DOCS_ORIGIN; private pages must never be deployed`);
+	fail(`dist${PRIVATE_PREFIX} exists in a build with a real BBA_DOCS_URL; private pages must never be deployed`);
 }
-// A deploy build (real BBA_DOCS_ORIGIN) must also name the real API origin, or every example
+// A deploy build (real BBA_DOCS_URL) must also name the real API origin, or every example
 // would point at the placeholder that site.config.mjs falls back to for local builds.
 if (!IS_LOCAL_BUILD && !IS_LOOPBACK_BUILD) {
 	const apiEnv = (process.env.BBA_API_ORIGIN || '').trim();
@@ -308,9 +308,9 @@ if (!IS_LOCAL_BUILD && !IS_LOOPBACK_BUILD) {
 	} catch {
 		apiHost = '';
 	}
-	if (!apiEnv) fail('BBA_API_ORIGIN is not set in a build with a real BBA_DOCS_ORIGIN');
+	if (!apiEnv) fail('BBA_API_ORIGIN is not set in a build with a real BBA_DOCS_URL');
 	else if (!apiEnv.startsWith('https://') || !apiHost || apiHost === 'example' || apiHost.endsWith('.example')) {
-		fail(`BBA_API_ORIGIN must be the real https:// API origin in a build with a real BBA_DOCS_ORIGIN (got ${apiEnv})`);
+		fail(`BBA_API_ORIGIN must be the real https:// API origin in a build with a real BBA_DOCS_URL (got ${apiEnv})`);
 	}
 }
 

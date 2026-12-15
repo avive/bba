@@ -15,11 +15,10 @@ export const PLACEHOLDER_DOCS_ORIGIN = 'http://127.0.0.1:18480/docs';
 
 /**
  * The docs base URL (spec §2.0): the site origin plus `/docs` since the docs moved under the apex
- * (founder, 13 December). BBA_DOCS_URL sets it. BBA_DOCS_ORIGIN, the older origin-only setting, is
- * still read when BBA_DOCS_URL is absent, so a deploy that sets only it keeps building at `/`.
- * The name DOCS_ORIGIN is kept for this value throughout the build.
+ * (founder, 13 December). BBA_DOCS_URL sets it. The name DOCS_ORIGIN is kept for this value
+ * throughout the build.
  */
-const DOCS_ENV = (process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN || '').trim();
+const DOCS_ENV = (process.env.BBA_DOCS_URL || '').trim();
 export const DOCS_ORIGIN = strip(DOCS_ENV || PLACEHOLDER_DOCS_ORIGIN);
 
 /** The path the docs are served under: `/docs`, or `` for a build at an origin's root. */
@@ -184,13 +183,10 @@ export const TOKENS = {
  */
 export const PRODUCTION_DOCS_ORIGIN = 'https://hyperground.net/docs';
 export const PRODUCTION_API_ORIGIN = 'https://hyperground.net';
-/** The docs' address before they moved under /docs; generated text may still carry it. */
-export const LEGACY_DOCS_ORIGIN = 'https://docs.hyperground.net';
 
 export function replaceTokens(text) {
 	let out = text;
 	for (const [token, value] of Object.entries(TOKENS)) out = out.split(token).join(value);
-	if (DOCS_ORIGIN !== LEGACY_DOCS_ORIGIN) out = out.split(LEGACY_DOCS_ORIGIN).join(DOCS_ORIGIN);
 	if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) out = out.split(PRODUCTION_DOCS_ORIGIN).join(DOCS_ORIGIN);
 	// The API origin is a prefix of the docs URL: replace it only where it isn't already part of one.
 	if (API_ORIGIN !== PRODUCTION_API_ORIGIN) out = out.replace(/https:\/\/hyperground\.net(?!\/docs\b)/g, (m, offset) => (out.startsWith(DOCS_ORIGIN, offset) ? m : API_ORIGIN));

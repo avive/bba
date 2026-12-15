@@ -5,8 +5,7 @@
 // the API, this website at `/` and the docs under `/docs`.
 // - `BBA_API_ORIGIN` is the site's origin (the API's too).
 // - `BBA_DOCS_URL` is the docs' base URL, an origin and a path, normally
-//   the site's origin plus `/docs`. `BBA_DOCS_ORIGIN` is read as a fallback
-//   while the standing deploy's build moves over.
+//   the site's origin plus `/docs`.
 // Unset, a build is a local one and links only local addresses (founder,
 // 13 December: "local should be local"): the standing local deploy,
 // `http://127.0.0.1:18480` and `http://127.0.0.1:18480/docs`.
@@ -33,7 +32,7 @@ export const SITE_ORIGIN: string = strip(
 );
 
 export const DOCS_URL: string = strip(
-  process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN || LOCAL_DOCS_URL,
+  process.env.BBA_DOCS_URL || LOCAL_DOCS_URL,
 );
 
 /** A local build: the site's origin is plain-http loopback (the standing
