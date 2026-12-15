@@ -1,3 +1,4 @@
+mod account_deletion_canonical_signing_and_revocation_v2;
 mod backup_dek_and_revocation_proofs;
 mod bound_mls_credential_and_url_validation;
 mod living_doc_delete_v2_canonical_signing;

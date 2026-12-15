@@ -1381,6 +1381,9 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
             created_at_ms: server_now,
             updated_at_ms: server_now,
             expires_at_ms: server_now + 86_400_000,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         }],
         next_cursor: None,
     })?;
@@ -1687,6 +1690,9 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
             created_at_ms: local_now - 3_600_000,
             updated_at_ms: local_now - 3_600_000,
             expires_at_ms: local_now + 86_400_000,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         }],
         next_cursor: None,
     })?;

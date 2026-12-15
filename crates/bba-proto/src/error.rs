@@ -23,6 +23,7 @@ pub enum ErrorCode {
     Forbidden,
     ProbationaryRestricted,
     AccountSuspended,
+    AccountDeletionPending,
     NotFound,
     MethodNotAllowed,
     Conflict,
@@ -70,7 +71,8 @@ impl ErrorCode {
             | Self::HandleTaken
             | Self::GroupCapacityExceeded
             | Self::DuplicateListing48h
-            | Self::RenewCooldownActive => 409,
+            | Self::RenewCooldownActive
+            | Self::AccountDeletionPending => 409,
             Self::GateRejectedPromptInjection
             | Self::GateRejectedTos
             | Self::GateRejectedOffTopic
@@ -99,7 +101,7 @@ impl ErrorCode {
 
     /// Every code in the closed set, in declaration order. Drives the error registry that
     /// the `bba` CLI and the generated docs-site error pages are built from.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::InvalidInput,
         Self::InvalidIdPrefix,
         Self::PayloadTooLarge,
@@ -111,6 +113,7 @@ impl ErrorCode {
         Self::Forbidden,
         Self::ProbationaryRestricted,
         Self::AccountSuspended,
+        Self::AccountDeletionPending,
         Self::NotFound,
         Self::MethodNotAllowed,
         Self::Conflict,
@@ -150,6 +153,7 @@ impl ErrorCode {
             Self::Forbidden => "FORBIDDEN",
             Self::ProbationaryRestricted => "PROBATIONARY_RESTRICTED",
             Self::AccountSuspended => "ACCOUNT_SUSPENDED",
+            Self::AccountDeletionPending => "ACCOUNT_DELETION_PENDING",
             Self::NotFound => "NOT_FOUND",
             Self::MethodNotAllowed => "METHOD_NOT_ALLOWED",
             Self::Conflict => "CONFLICT",
@@ -214,6 +218,7 @@ impl ErrorCode {
             | Self::LocalPolicyBlocked
             | Self::PayloadTooLarge => 4,
             Self::NotFound
+            | Self::AccountDeletionPending
             | Self::AlreadyExists
             | Self::EmailAlreadyRegistered
             | Self::HandleTaken

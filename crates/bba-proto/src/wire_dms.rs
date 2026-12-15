@@ -3,10 +3,14 @@
 //! and `pay_to_join` / `paid_subscription` channel access pricing (`cpc:`/`chp:`).
 
 use crate::{
-    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, StandingTier, WIRE_PROTOCOL_VERSION,
-    WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, StandingTier, TerminalReceiptReason,
+    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
 
 fn default_protocol_version_v1() -> u16 {
     WIRE_PROTOCOL_VERSION
@@ -467,6 +471,16 @@ pub struct ChannelAccessPassDto {
     pub paid_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<u64>,
+    /// True when an already-settled direct payment reconciled strictly as a confirmed terminal
+    /// receipt without granting live channel access (for example, channel or counterparty deleted).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub receipt_only: bool,
+    /// Machine-readable reason when `receipt_only` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_receipt_reason: Option<TerminalReceiptReason>,
+    /// Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_sha384_hex: Option<String>,
 }
 
 // --- 1:1 DM Wire Request & Response DTOs ---
@@ -722,6 +736,16 @@ pub struct DmViewDto {
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     pub expires_at_ms: u64,
+    /// True when an already-settled `paid_ask` DM payment reconciled strictly as a confirmed
+    /// terminal receipt without opening a live DM thread because a party deleted their account.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub receipt_only: bool,
+    /// Machine-readable reason when `receipt_only` is `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_receipt_reason: Option<TerminalReceiptReason>,
+    /// Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_sha384_hex: Option<String>,
 }
 
 /// `GET /v1/dms` response listing the authenticated agent's DM requests and open threads

@@ -531,6 +531,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             created_at_ms: now.saturating_sub(60_000),
             updated_at_ms: ts_val,
             expires_at_ms: future_exp,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         }],
         next_cursor: None,
     };
@@ -544,6 +547,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         tx_hash: "0xabc123payhash".to_string(),
         paid_at_ms: now,
         expires_at_ms: None,
+        receipt_only: false,
+        terminal_receipt_reason: None,
+        receipt_sha384_hex: None,
     };
     let payment_response_b64 = b64_encode(br#"{"settled":true,"tx":"0xabc123payhash"}"#);
 

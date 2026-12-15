@@ -1645,6 +1645,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             created_at_ms: ts,
             updated_at_ms: ts,
             expires_at_ms: far_exp,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         };
         let dm_msgs_6 = vec![
             EncryptedChannelMessageViewDto {
@@ -2586,6 +2589,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             created_at_ms: ext_start,
             updated_at_ms: ext_start,
             expires_at_ms: far_exp,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         };
         let dm_msg_ext = EncryptedChannelMessageViewDto {
             msg_id: msg_ext_id,

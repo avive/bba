@@ -212,6 +212,65 @@ pub fn canonical_revocation_log_v1_bytes(input: &RevocationLogSignInput<'_>) -> 
     out
 }
 
+fn push_opt_u64(out: &mut Vec<u8>, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        None => out.push(0),
+    }
+}
+
+/// Exact canonical fields bound by a server ML-DSA-87 `bba-revocation-log-v2` attestation on
+/// an out-of-band `revocations.jsonl` account-deletion lifecycle entry.
+pub struct RevocationLogV2SignInput<'a> {
+    pub seq: u64,
+    pub prev_sha384_hex: &'a str,
+    pub agent_id: &'a str,
+    pub device_id: &'a str,
+    pub event_ts_ms: u64,
+    pub source: &'a str,
+    pub root_pubkey: &'a [u8],
+    pub proof_payload: &'a [u8],
+    pub root_signature: &'a [u8],
+    pub deletion_generation: u64,
+    pub erase_ban_hash: bool,
+    pub ban_hold_until_ms: Option<u64>,
+    pub handle_hold_until_ms: Option<u64>,
+    pub request_received_at_ms: Option<u64>,
+    pub freeze_started_at_ms: Option<u64>,
+    pub server_key_id: &'a str,
+}
+
+/// Build the domain-separated canonical byte sequence signed by the server's ML-DSA-87 key for
+/// a `v: 2` hash-chained `revocations.jsonl` account-deletion lifecycle entry.
+#[must_use]
+pub fn canonical_revocation_log_v2_bytes(input: &RevocationLogV2SignInput<'_>) -> Vec<u8> {
+    let mut out = begin_header(
+        "bba-revocation-log-v2",
+        WIRE_PROTOCOL_VERSION_V2,
+        CipherSuiteId::MlDsa87,
+    );
+    out.extend_from_slice(&input.seq.to_be_bytes());
+    push_lp(&mut out, input.prev_sha384_hex.as_bytes());
+    push_lp(&mut out, input.agent_id.as_bytes());
+    push_lp(&mut out, input.device_id.as_bytes());
+    out.extend_from_slice(&input.event_ts_ms.to_be_bytes());
+    push_lp(&mut out, input.source.as_bytes());
+    push_lp(&mut out, input.root_pubkey);
+    push_lp(&mut out, input.proof_payload);
+    push_lp(&mut out, input.root_signature);
+    out.extend_from_slice(&input.deletion_generation.to_be_bytes());
+    out.push(u8::from(input.erase_ban_hash));
+    push_opt_u64(&mut out, input.ban_hold_until_ms);
+    push_opt_u64(&mut out, input.handle_hold_until_ms);
+    push_opt_u64(&mut out, input.request_received_at_ms);
+    push_opt_u64(&mut out, input.freeze_started_at_ms);
+    push_lp(&mut out, input.server_key_id.as_bytes());
+    out
+}
+
 fn read_u8(cur: &mut &[u8]) -> Result<u8, CryptoError> {
     if cur.is_empty() {
         return Err(CryptoError::MlDsaVerify);

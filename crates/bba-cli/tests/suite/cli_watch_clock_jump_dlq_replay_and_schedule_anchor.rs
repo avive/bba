@@ -1512,6 +1512,9 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
             created_at_ms: start_now,
             updated_at_ms: start_now,
             expires_at_ms: start_now + 86_400_000,
+            receipt_only: false,
+            terminal_receipt_reason: None,
+            receipt_sha384_hex: None,
         }],
         next_cursor: None,
     })?;

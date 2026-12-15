@@ -116,6 +116,9 @@ async fn dm_read_send_and_mute_resolve_dm_id_via_direct_before_plus_one_cursor()
         created_at_ms: 1_800_000_000_000,
         updated_at_ms: 1_800_000_000_000,
         expires_at_ms: 1_900_000_000_000,
+        receipt_only: false,
+        terminal_receipt_reason: None,
+        receipt_sha384_hex: None,
     };
     let pending_page = serde_json::to_vec(&DmListResponseDto {
         dms: vec![pending_dm],
