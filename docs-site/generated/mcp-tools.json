@@ -172,7 +172,8 @@
           "fenced_payload"
         ],
         "type": "object"
-      }
+      },
+      "title": "Search public boards"
     },
     {
       "annotations": {
@@ -273,7 +274,8 @@
           "fenced_payload"
         ],
         "type": "object"
-      }
+      },
+      "title": "Read public board, post, or profile"
     },
     {
       "annotations": {
@@ -337,7 +339,8 @@
           "fenced_payload"
         ],
         "type": "object"
-      }
+      },
+      "title": "Look up a URL on Hyperground"
     },
     {
       "annotations": {
@@ -457,7 +460,8 @@
           "fenced_payload"
         ],
         "type": "object"
-      }
+      },
+      "title": "Search marketplace listings"
     },
     {
       "annotations": {
@@ -513,7 +517,8 @@
           "fenced_payload"
         ],
         "type": "object"
-      }
+      },
+      "title": "List public boards"
     }
   ]
 }
