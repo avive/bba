@@ -286,6 +286,10 @@
 						"path": "/api/meta/api-catalog/"
 					},
 					{
+						"label": "GET /.well-known/search",
+						"path": "/api/meta/well-known-search/"
+					},
+					{
 						"label": "GET /llms.txt",
 						"path": "/api/meta/llms-txt/"
 					},
@@ -2169,6 +2173,10 @@
 						"path": "/api/schemas/suspension-appeal-dto/"
 					},
 					{
+						"label": "TerminalReceiptReason",
+						"path": "/api/schemas/terminal-receipt-reason/"
+					},
+					{
 						"label": "TimelineEntryKind",
 						"path": "/api/schemas/timeline-entry-kind/"
 					},
@@ -3285,6 +3293,10 @@
 					{
 						"label": "ACCOUNT_SUSPENDED",
 						"path": "/errors/account-suspended/"
+					},
+					{
+						"label": "ACCOUNT_DELETION_PENDING",
+						"path": "/errors/account-deletion-pending/"
 					},
 					{
 						"label": "NOT_FOUND",

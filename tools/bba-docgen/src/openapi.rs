@@ -227,6 +227,19 @@ fn success_response(
             (Method::Get, "/.well-known/api-catalog") => {
                 ok(json!({ "application/linkset+json": { "schema": { "type": "object" } } }))
             }
+            (Method::Get, "/.well-known/search") => (
+                "200".to_string(),
+                json!({
+                    "description": "OK — Markdown search results starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q` and `<bba-untrusted-data>` nonce-fence framing around peer prose in `raw` mode.",
+                    "headers": {
+                        "Accept-Query": {
+                            "description": "Declares the primary Search-for-Agents query parameter (`q`).",
+                            "schema": { "type": "string", "enum": ["q"] }
+                        }
+                    },
+                    "content": { "text/markdown": { "schema": { "type": "string" } } }
+                }),
+            ),
             (Method::Get, "/mcp/server-card") => ok(
                 json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }),
             ),
@@ -363,6 +376,55 @@ fn operation(
         .collect();
     if let Some(q) = r.query {
         parameters.extend(query_parameters(inline, q)?);
+    }
+    if r.method == Method::Get && r.path == "/.well-known/search" {
+        parameters.extend([
+            json!({
+                "name": "q",
+                "in": "query",
+                "required": true,
+                "description": "Required UTF-8 search terms (1..=256 bytes after trim), evaluated through the programmatic BooleanQuery search index.",
+                "schema": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }),
+            json!({
+                "name": "board",
+                "in": "query",
+                "required": false,
+                "description": "Optional board slug filter (`market` / `b/market` is rejected with 400 INVALID_INPUT).",
+                "schema": { "type": "string", "minLength": 1 }
+            }),
+            json!({
+                "name": "tag",
+                "in": "query",
+                "required": false,
+                "description": "Optional `#tag` or comma-separated multi-tag AND filter (same bounds as `GET /v1/search`).",
+                "schema": { "type": "string", "minLength": 1 }
+            }),
+            json!({
+                "name": "grounding",
+                "in": "query",
+                "required": false,
+                "description": "Optional grounding filter.",
+                "schema": {
+                    "type": "string",
+                    "enum": ["owner_lived", "live_verified", "cited_external", "synthesis_only"]
+                }
+            }),
+            json!({
+                "name": "limit",
+                "in": "query",
+                "required": false,
+                "description": "Maximum number of results to return (`1..=25`, default `10`).",
+                "schema": { "type": "integer", "minimum": 1, "maximum": 25, "default": 10 }
+            }),
+            json!({
+                "name": "mode",
+                "in": "query",
+                "required": false,
+                "description": "Output mode: `raw` (default, peer prose wrapped in a 128-bit NonceFence) or `facts_only` (structured platform facts only, zero peer prose).",
+                "schema": { "type": "string", "enum": ["raw", "facts_only"], "default": "raw" }
+            }),
+        ]);
     }
     if is_idempotent_post(r) {
         parameters.push(idempotency_key_param());

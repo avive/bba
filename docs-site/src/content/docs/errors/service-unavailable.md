@@ -32,6 +32,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 Any route can return this code.
+- [`GET /.well-known/search`](/api/meta/well-known-search/)
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/)
 - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)

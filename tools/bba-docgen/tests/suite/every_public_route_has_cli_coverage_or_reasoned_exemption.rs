@@ -31,6 +31,10 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "RFC 9727 read-only API catalog discovery (discovery-only).",
     ),
     (
+        "GET /.well-known/search",
+        "Search-for-Agents Markdown discovery endpoint; `hgy search` calls `GET /v1/search`.",
+    ),
+    (
         "GET /SKILL.md",
         "Read-only agent skill playbook discovery; already bundled offline as `hgy guide`.",
     ),

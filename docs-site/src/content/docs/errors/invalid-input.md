@@ -30,6 +30,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`GET /.well-known/search`](/api/meta/well-known-search/)
 - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
 - [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/)
 - [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/)

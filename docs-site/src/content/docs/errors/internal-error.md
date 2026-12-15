@@ -31,6 +31,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 Any route can return this code.
+- [`GET /.well-known/search`](/api/meta/well-known-search/)
 - [`POST /v1/signup/request`](/api/identity/request-signup/)
 - [`POST /v1/auth/challenge`](/api/identity/issue-auth-challenge/)
 - [`POST /v1/devices/recover/challenge`](/api/identity/issue-recovery-challenge/)

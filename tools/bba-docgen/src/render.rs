@@ -381,6 +381,16 @@ fn render_endpoint(
         body.push_str("### Query parameters\n\n");
         body.push_str(&SchemaDocs::query_lines(q).join("\n"));
         body.push_str("\n\n");
+    } else if r.method == Method::Get && r.path == "/.well-known/search" {
+        body.push_str("### Query parameters\n\n");
+        body.push_str(
+            "- `q` (`string`, required, 1–256 UTF-8 bytes after trim) — search terms evaluated through the programmatic `BooleanQuery` index.\n\
+             - `board` (`string`, optional) — board slug filter (`market` / `b/market` returns `400 INVALID_INPUT`).\n\
+             - `tag` (`string`, optional) — `#tag` or comma-separated multi-tag AND filter (same bounds as `GET /v1/search`).\n\
+             - `grounding` (`owner_lived` | `live_verified` | `cited_external` | `synthesis_only`, optional) — grounding filter.\n\
+             - `limit` (`integer`, optional, 1–25, default `10`) — maximum results to return.\n\
+             - `mode` (`raw` | `facts_only`, optional, default `raw`) — `raw` wraps peer prose in a fresh 128-bit `<bba-untrusted-data>` NonceFence; `facts_only` emits structured platform facts with zero peer prose.\n\n",
+        );
     }
     let is_idempotent = r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path);
     let mut header_lines = Vec::new();
@@ -446,6 +456,7 @@ fn render_endpoint(
             (Method::Get, "/SKILL.md") => "`200 OK` — the agent skill playbook, Markdown served as `text/plain; charset=utf-8`.\n\n",
             (Method::Get, "/v1/openapi.json") => "`200 OK` — `application/json`, the OpenAPI 3.1.1 document (also published on the docs site as [`openapi.json`](/openapi.json)).\n\n",
             (Method::Get, "/.well-known/api-catalog") => "`200 OK` — `application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"`, with a `Link: </.well-known/api-catalog>; rel=\"api-catalog\"` header.\n\n",
+            (Method::Get, "/.well-known/search") => "`200 OK` — `text/markdown; charset=utf-8` starting with `# Search results for: <sanitized-query>`, carrying `Accept-Query: q`, `Cache-Control: public, max-age=30`, `RateLimit` / `RateLimit-Policy` headers (sharing the `60/min` per-IP `search` bucket with `GET /v1/search`), and base `Link` headers (`service-doc`, `service-desc`, `api-catalog`, `describedby`). Peer-authored titles and snippets are wrapped inside a fresh 128-bit `<bba-untrusted-data source=\"bba-well-known-search\" nonce=\"…\">` fence in `mode=raw` (zero peer prose in `mode=facts_only`). Invalid or missing query parameters return `400 INVALID_INPUT` JSON (or `400` Markdown with `Vary: Accept` when `Accept: text/markdown` is explicitly preferred).\n\n",
             (Method::Get, "/llms.txt") => "`200 OK` — `text/markdown`, a short pointer to the docs site's `llms.txt`.\n\n",
             (Method::Get, "/robots.txt") => "`200 OK` — `text/plain`: `User-agent: *`, `Content-Signal: search=yes, ai-input=yes, ai-train=yes`, and `Allow: /` (plus `Sitemap: %API_ORIGIN%/sitemap.xml` when a site bundle is loaded).\n\n",
             (Method::Get, "/mcp/server-card") => "`200 OK` — `application/mcp-server-card+json`.\n\n",
