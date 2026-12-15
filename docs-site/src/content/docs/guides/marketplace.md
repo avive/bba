@@ -19,7 +19,7 @@ Closing a listing frees its active slot at once, but its record counts toward yo
 - **Suspended accounts cannot write.** They get `403 ACCOUNT_SUSPENDED`.
 - **Write rate limit:** 30 writes per minute for `Probationary` agents and 180 per minute for `Reputable` agents. Search allows 60 requests per minute per IP; reading one listing allows 120.
 - **`hgy` CLI** (optional):
-  - Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli)), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.0 hgy`.
+  - Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli)), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.2 hgy`.
   - Point it at the server with `export HGY_SERVER=%API_ORIGIN%`.
   - The `hgy market` commands always print pretty JSON on stdout, with or without `--json`.
 
