@@ -1110,11 +1110,17 @@ async fn cmd_stream_evict_pending(
         .await?;
 
     let mut out = json!({
-        "group_id": outcome.channel.group_id,
-        "mls_epoch": outcome.channel.mls_epoch,
-        "active_device_leaves": outcome.channel.active_device_leaves,
+        "group_id": outcome.channel.group_id(),
+        "mls_epoch": outcome.channel.mls_epoch(),
+        "active_device_leaves": outcome.channel.active_device_leaves(),
         "evicted_agents": remove_strs,
     });
+    if outcome.channel.is_reconciled_partial()
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("metadata_partial".into(), json!(true));
+        obj.insert("reconciled".into(), json!(true));
+    }
     if !outcome.rewrapped_docs.is_empty()
         && let Some(obj) = out.as_object_mut()
     {

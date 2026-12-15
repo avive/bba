@@ -197,6 +197,7 @@ pub async fn run_from_env() -> ExitCode {
                 || err.notice_pending_deletion().is_some()
                 || err.terminal_direct_pay_receipt().is_some()
                 || err.confirmed_payment_ledger_error().is_some()
+                || err.partial_mls_add_progress().is_some()
             {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
@@ -308,6 +309,30 @@ pub async fn run_from_env() -> ExitCode {
                             "delivery_uncertain".into(),
                             Value::Bool(err.delivery_uncertain),
                         );
+                    }
+                    if let Some(progress) = err.partial_mls_add_progress() {
+                        obj.insert("partial_progress".into(), Value::Bool(true));
+                        obj.insert("group_id".into(), Value::String(progress.group_id.clone()));
+                        if let Some(ep) = progress.confirmed_epoch {
+                            obj.insert("confirmed_epoch".into(), Value::from(ep));
+                        }
+                        obj.insert(
+                            "completed_agent_ids".into(),
+                            json!(progress.completed_agent_ids),
+                        );
+                        obj.insert(
+                            "remaining_agent_ids".into(),
+                            json!(progress.remaining_agent_ids),
+                        );
+                        if !progress.missing_key_package_agent_ids.is_empty() {
+                            obj.insert(
+                                "missing_key_package_agent_ids".into(),
+                                json!(progress.missing_key_package_agent_ids),
+                            );
+                        }
+                        if let Some(ref cmd) = progress.resume_command {
+                            obj.insert("resume_command".into(), Value::String(cmd.clone()));
+                        }
                     }
                     if let Some(warn) = err.hooks_floor_warning() {
                         obj.insert(

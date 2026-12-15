@@ -1278,36 +1278,105 @@ pub(crate) async fn cmd_channel_add_member(
     let _ = session
         .ensure_channel_group(&client, &mut ks, opts, pass, &channel_id, None, true, false)
         .await?;
-    let (dto, rewrapped_docs) = session
+    let (group_res, rewrapped_docs) = session
         .commit_add_agents(&client, &mut ks, opts, pass, &channel_id, &agents, false)
         .await?;
-    let dto = crate::cmd_channel::frame_private_channel_dto(dto, opts.unsafe_raw)?;
-    let mut out = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
+    let mut rendered = render_commit_group_result(group_res, opts.unsafe_raw)?;
     if !rewrapped_docs.is_empty()
-        && let Some(obj) = out.as_object_mut()
+        && let Some(obj) = rendered.json.as_object_mut()
     {
         obj.insert("rewrapped_docs".into(), json!(rewrapped_docs));
     }
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rendered.json).unwrap_or_default()
+        );
+    } else if rendered.is_reconciled {
+        if rewrapped_docs.is_empty() {
+            println!(
+                "Added member(s) to group {} (epoch={}, active_device_leaves={}, reconciled=true)",
+                rendered.group_id, rendered.mls_epoch, rendered.active_device_leaves
+            );
+        } else {
+            println!(
+                "Added member(s) to group {} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true)",
+                rendered.group_id,
+                rendered.mls_epoch,
+                rendered.active_device_leaves,
+                rewrapped_docs.len()
+            );
+        }
     } else if rewrapped_docs.is_empty() {
         println!(
-            "Added member(s) to channel {} (epoch={}, members={}, active_device_leaves={})",
-            dto.group_id,
-            dto.mls_epoch,
-            dto.member_agent_ids.len(),
-            dto.active_device_leaves
+            "Added member(s) to group {} (epoch={}, members={}, active_device_leaves={})",
+            rendered.group_id,
+            rendered.mls_epoch,
+            rendered.member_count.unwrap_or(0),
+            rendered.active_device_leaves
         );
     } else {
         println!(
-            "Added member(s) to channel {} (epoch={}, members={}, rewrapped_docs={})",
-            dto.group_id,
-            dto.mls_epoch,
-            dto.member_agent_ids.len(),
+            "Added member(s) to group {} (epoch={}, members={}, rewrapped_docs={})",
+            rendered.group_id,
+            rendered.mls_epoch,
+            rendered.member_count.unwrap_or(0),
             rewrapped_docs.len()
         );
     }
     Ok(())
+}
+
+struct RenderedCommitGroupResult {
+    json: serde_json::Value,
+    group_id: String,
+    mls_epoch: u64,
+    member_count: Option<usize>,
+    active_device_leaves: u32,
+    is_reconciled: bool,
+}
+
+fn render_commit_group_result(
+    result: crate::mls_sync_commits::CommitGroupResult,
+    unsafe_raw: bool,
+) -> Result<RenderedCommitGroupResult, CliError> {
+    match result {
+        crate::mls_sync_commits::CommitGroupResult::Authoritative(dto) => {
+            let dto = crate::cmd_channel::frame_private_channel_dto(*dto, unsafe_raw)?;
+            let out = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
+            Ok(RenderedCommitGroupResult {
+                json: out,
+                group_id: dto.group_id,
+                mls_epoch: dto.mls_epoch,
+                member_count: Some(dto.member_agent_ids.len()),
+                active_device_leaves: dto.active_device_leaves,
+                is_reconciled: false,
+            })
+        }
+        crate::mls_sync_commits::CommitGroupResult::ReconciledPartial {
+            group_id,
+            mls_epoch,
+            active_device_leaves,
+            active_leaf_agent_ids,
+        } => {
+            let out = json!({
+                "group_id": group_id,
+                "mls_epoch": mls_epoch,
+                "active_device_leaves": active_device_leaves,
+                "active_leaf_agent_ids": active_leaf_agent_ids,
+                "metadata_partial": true,
+                "reconciled": true,
+            });
+            Ok(RenderedCommitGroupResult {
+                json: out,
+                group_id,
+                mls_epoch,
+                member_count: None,
+                active_device_leaves,
+                is_reconciled: true,
+            })
+        }
+    }
 }
 
 /// Stateful `hgy group remove-member` path used when `--commit-file` and `--commit-b64` are
@@ -1372,33 +1441,45 @@ pub(crate) async fn run_stateful_channel_remove_member(
             &mut hook_breaker,
         )
         .await?;
-    let dto = crate::cmd_channel::frame_private_channel_dto(outcome.channel, opts.unsafe_raw)?;
-    let mut out = serde_json::to_value(&dto).unwrap_or_else(|_| json!({}));
+    let mut rendered = render_commit_group_result(outcome.channel, opts.unsafe_raw)?;
     if !outcome.rewrapped_docs.is_empty()
-        && let Some(obj) = out.as_object_mut()
+        && let Some(obj) = rendered.json.as_object_mut()
     {
         obj.insert("rewrapped_docs".into(), json!(outcome.rewrapped_docs));
     }
     if !outcome.skipped_docs.is_empty()
-        && let Some(obj) = out.as_object_mut()
+        && let Some(obj) = rendered.json.as_object_mut()
     {
         obj.insert("skipped_docs".into(), json!(outcome.skipped_docs));
     }
     if let Some(ref err) = outcome.rewrap_error
-        && let Some(obj) = out.as_object_mut()
+        && let Some(obj) = rendered.json.as_object_mut()
     {
         obj.insert("rewrap_error".into(), json!(err.body));
     }
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else {
-        let mut summary = format!(
-            "Removed member(s) from channel {} (epoch={}, members={}, rewrapped_docs={}",
-            dto.group_id,
-            dto.mls_epoch,
-            dto.member_agent_ids.len(),
-            outcome.rewrapped_docs.len()
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rendered.json).unwrap_or_default()
         );
+    } else {
+        let mut summary = if rendered.is_reconciled {
+            format!(
+                "Removed member(s) from group {} (epoch={}, active_device_leaves={}, rewrapped_docs={}, reconciled=true",
+                rendered.group_id,
+                rendered.mls_epoch,
+                rendered.active_device_leaves,
+                outcome.rewrapped_docs.len()
+            )
+        } else {
+            format!(
+                "Removed member(s) from group {} (epoch={}, members={}, rewrapped_docs={}",
+                rendered.group_id,
+                rendered.mls_epoch,
+                rendered.member_count.unwrap_or(0),
+                outcome.rewrapped_docs.len()
+            )
+        };
         if !outcome.skipped_docs.is_empty() {
             let _ = write!(&mut summary, ", skipped_docs={}", outcome.skipped_docs.len());
         }

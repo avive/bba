@@ -28,7 +28,7 @@ use bba_proto::{
     MlsWelcomeUploadDto, PayGroupAccessRequestDto, GroupDto, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 /// Server cap on device-addressed `Welcome` payloads per `POST /v1/groups/{id}/mls/commit`
 /// (`MAX_WELCOMES_PER_COMMIT` in `bba-server`). Larger `hgy group add-member` commands split
@@ -45,7 +45,7 @@ struct ClaimedAddTarget {
 
 enum SingleAddBatchOutcome {
     Committed {
-        dto: GroupDto,
+        result: CommitGroupResult,
         rewrapped: Vec<String>,
     },
     AlreadyPresent,
@@ -62,32 +62,223 @@ fn existing_group_leaves(group: &MlsGroup) -> HashSet<(u64, u64)> {
         .collect()
 }
 
-/// Outcome of [`MlsSession::commit_remove_agents`] after the MLS `Remove` commit has been
-/// accepted by the server and best-effort Living Doc re-sealing has completed.
+/// Group metadata returned by stateful MLS `Add` and `Remove` commits.
+///
+/// Direct `POST /v1/groups/{id}/mls/commit` responses yield an authoritative [`GroupDto`] from
+/// the server. When a lost-response commit or competing admin commit is reconciled from the MLS
+/// commit log, there is no read-only `GET /v1/groups/{id}` route for private groups, so `hgy`
+/// returns an explicitly partial reconciled summary (`metadata_partial = true`) rather than
+/// fabricating `owner_agent_id = self_agent_id` (which would misidentify a non-owner admin as the
+/// group owner).
+#[derive(Debug, Clone)]
+pub enum CommitGroupResult {
+    Authoritative(Box<GroupDto>),
+    ReconciledPartial {
+        group_id: String,
+        mls_epoch: u64,
+        active_device_leaves: u32,
+        active_leaf_agent_ids: Vec<String>,
+    },
+}
+
+impl CommitGroupResult {
+    pub(crate) fn from_reconciled_group(channel_id: &str, group: &MlsGroup) -> Self {
+        let mut active_leaf_agents: BTreeSet<u64> = BTreeSet::new();
+        let mut active_device_leaves = 0u32;
+        for m in group.members() {
+            active_device_leaves = active_device_leaves.saturating_add(1);
+            if let Ok(cred) =
+                MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+            {
+                active_leaf_agents.insert(cred.agent_id);
+            }
+        }
+        let active_leaf_agent_ids = active_leaf_agents
+            .into_iter()
+            .map(|aid| format_typed_id(IdKind::Agent, aid))
+            .collect();
+        Self::ReconciledPartial {
+            group_id: channel_id.to_string(),
+            mls_epoch: group.epoch().as_u64(),
+            active_device_leaves,
+            active_leaf_agent_ids,
+        }
+    }
+
+    #[must_use]
+    pub fn group_id(&self) -> &str {
+        match self {
+            Self::Authoritative(dto) => &dto.group_id,
+            Self::ReconciledPartial { group_id, .. } => group_id,
+        }
+    }
+
+    #[must_use]
+    pub fn mls_epoch(&self) -> u64 {
+        match self {
+            Self::Authoritative(dto) => dto.mls_epoch,
+            Self::ReconciledPartial { mls_epoch, .. } => *mls_epoch,
+        }
+    }
+
+    #[must_use]
+    pub fn active_device_leaves(&self) -> u32 {
+        match self {
+            Self::Authoritative(dto) => dto.active_device_leaves,
+            Self::ReconciledPartial {
+                active_device_leaves,
+                ..
+            } => *active_device_leaves,
+        }
+    }
+
+    #[must_use]
+    pub fn is_reconciled_partial(&self) -> bool {
+        matches!(self, Self::ReconciledPartial { .. })
+    }
+}
+
+/// Outcome of [`MlsSession::commit_remove_agents_with_breaker`] after the MLS `Remove` commit has
+/// been accepted or reconciled and best-effort Living Doc re-sealing has completed.
 pub struct RemoveCommitOutcome {
-    pub channel: GroupDto,
+    pub channel: CommitGroupResult,
     pub rewrapped_docs: Vec<String>,
     pub skipped_docs: Vec<String>,
     pub rewrap_error: Option<CliError>,
 }
 
-fn reconciled_channel_dto(
-    channel_id: &str,
-    self_agent_id: &str,
-    mls_epoch: u64,
-    active_device_leaves: u32,
-) -> GroupDto {
-    GroupDto {
-        group_id: channel_id.to_string(),
-        owner_agent_id: self_agent_id.to_string(),
-        member_agent_ids: Vec::new(),
-        pending_invite_agent_ids: Vec::new(),
-        active_device_leaves,
-        mls_epoch,
-        doc_edit_policy: bba_proto::LivingDocEditPolicy::AdminsOnly,
-        public_directory_title: None,
-        public_directory_description: None,
+fn format_id_list_bounded(ids: &[String], max_items: usize) -> String {
+    if ids.len() <= max_items {
+        ids.join(", ")
+    } else {
+        format!(
+            "{} (+{} more)",
+            ids[..max_items].join(", "),
+            ids.len().saturating_sub(max_items)
+        )
     }
+}
+
+fn format_add_resume_command(channel_id: &str, remaining: &[String]) -> String {
+    const MAX_INLINE_AGENTS: usize = 16;
+    let flags: Vec<String> = remaining
+        .iter()
+        .take(MAX_INLINE_AGENTS)
+        .map(|a| format!("--agent {a}"))
+        .collect();
+    if remaining.len() <= MAX_INLINE_AGENTS {
+        format!("hgy group add-member {channel_id} {}", flags.join(" "))
+    } else {
+        format!(
+            "hgy group add-member {channel_id} {} (+{} more)",
+            flags.join(" "),
+            remaining.len().saturating_sub(MAX_INLINE_AGENTS)
+        )
+    }
+}
+
+fn collect_remaining_add_agents(
+    failed_agent: Option<&str>,
+    batch_targets: &[ClaimedAddTarget],
+    carryover_targets: &VecDeque<ClaimedAddTarget>,
+    remaining_agents: &VecDeque<(u64, String)>,
+    unsatisfied_no_kp_agents: &BTreeSet<String>,
+    completed_agents: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    if let Some(aid) = failed_agent {
+        out.insert(aid.to_string());
+    }
+    for t in batch_targets {
+        out.insert(format_typed_id(IdKind::Agent, t.agent_raw));
+    }
+    for t in carryover_targets {
+        out.insert(format_typed_id(IdKind::Agent, t.agent_raw));
+    }
+    for (_, aid_str) in remaining_agents {
+        if !completed_agents.contains(aid_str) {
+            out.insert(aid_str.clone());
+        }
+    }
+    for aid_str in unsatisfied_no_kp_agents {
+        out.insert(aid_str.clone());
+    }
+    out.into_iter().collect()
+}
+
+/// Enrich an error encountered mid-batch in `commit_add_agents` with the confirmed epoch,
+/// completed vs. remaining agent IDs, and an exact resume command while preserving any existing
+/// hint (such as undecided staged-commit `sync-mls` guidance) and `retry_after_ms`.
+fn attach_partial_add_progress(
+    mut err: CliError,
+    channel_id: &str,
+    confirmed_epoch: Option<u64>,
+    completed_agents: &BTreeSet<String>,
+    already_present_agents: &BTreeSet<String>,
+    remaining: &[String],
+    unsatisfied_no_kp_agents: &BTreeSet<String>,
+) -> CliError {
+    let done: Vec<String> = completed_agents
+        .union(already_present_agents)
+        .cloned()
+        .collect();
+    if confirmed_epoch.is_none() && done.is_empty() && unsatisfied_no_kp_agents.is_empty() {
+        return err;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(ep) = confirmed_epoch {
+        parts.push(format!("confirmed_epoch={ep}"));
+    }
+    if !done.is_empty() {
+        let label = if confirmed_epoch.is_some() || !completed_agents.is_empty() {
+            "completed"
+        } else {
+            "already_present"
+        };
+        parts.push(format!("{label}=[{}]", format_id_list_bounded(&done, 16)));
+    }
+    if !remaining.is_empty() {
+        parts.push(format!(
+            "remaining=[{}]",
+            format_id_list_bounded(remaining, 16)
+        ));
+    }
+    if !unsatisfied_no_kp_agents.is_empty() {
+        let missing: Vec<String> = unsatisfied_no_kp_agents.iter().cloned().collect();
+        parts.push(format!(
+            "missing_key_packages=[{}]",
+            format_id_list_bounded(&missing, 16)
+        ));
+    }
+    if !parts.is_empty() {
+        err.body
+            .message
+            .push_str(&format!(" (partial progress: {})", parts.join(", ")));
+    }
+    let resume_cmd = if !remaining.is_empty() {
+        let cmd = format_add_resume_command(channel_id, remaining);
+        let merged_hint = match err.body.hint.take() {
+            Some(existing) if existing.contains("sync-mls") => format!(
+                "{existing}; after reconciling, resume only the remaining agent(s): {cmd}"
+            ),
+            Some(existing) => {
+                format!("{existing}; resume only the remaining agent(s): {cmd}")
+            }
+            None => format!("resume only the remaining agent(s): {cmd}"),
+        };
+        err.body.hint = Some(merged_hint);
+        Some(cmd)
+    } else {
+        None
+    };
+    err.with_partial_mls_add_progress(crate::client::PartialMlsAddProgressContext {
+        group_id: channel_id.to_string(),
+        confirmed_epoch,
+        completed_agent_ids: done,
+        remaining_agent_ids: remaining.to_vec(),
+        missing_key_package_agent_ids: unsatisfied_no_kp_agents.iter().cloned().collect(),
+        resume_command: resume_cmd,
+    })
 }
 
 /// Format the retry-without-proof CLI guidance command for `hgy group join` without echoing any
@@ -778,6 +969,31 @@ impl MlsSession {
         ))
     }
 
+    /// Inspect an agent's active device IDs via read-only `GET /v1/agents/{id}/keys` (cached per
+    /// session in `active_device_ids_by_agent`) before consuming any single-use KeyPackages.
+    /// Returns `Ok(None)` if `/keys` hits its per-minute rate limit (`429`) so callers can still
+    /// fall back to direct claiming while propagating non-rate-limit errors (such as `404`).
+    async fn lookup_active_device_ids_for_add(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        aid_raw: u64,
+    ) -> Result<Option<Vec<u64>>, CliError> {
+        if let Some(ids) = self.active_device_ids_by_agent.get(&aid_raw) {
+            return Ok(Some(ids.clone()));
+        }
+        match self
+            .prefetch_agent_keys(client, ks, opts, passphrase, aid_raw)
+            .await
+        {
+            Ok(()) => Ok(self.active_device_ids_by_agent.get(&aid_raw).cloned()),
+            Err(err) if err.body.code == ErrorCode::RateLimited => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Claim all currently uploaded KeyPackages for a single target agent and verify each
     /// device's certified ML-DSA-87 signing key before staging an MLS `Add` commit.
     async fn claim_agent_key_packages(
@@ -1054,7 +1270,10 @@ impl MlsSession {
                         )
                         .await?
                     };
-                    return Ok(SingleAddBatchOutcome::Committed { dto, rewrapped });
+                    return Ok(SingleAddBatchOutcome::Committed {
+                        result: CommitGroupResult::Authoritative(Box::new(dto)),
+                        rewrapped,
+                    });
                 }
                 Err(err)
                     if crate::mls_sync::is_commit_cas_conflict(&err)
@@ -1089,14 +1308,8 @@ impl MlsSession {
                             )
                             .await?
                         };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
                         return Ok(SingleAddBatchOutcome::Committed {
-                            dto: synth,
+                            result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
                         });
                     }
@@ -1145,14 +1358,8 @@ impl MlsSession {
                             )
                             .await?
                         };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
                         return Ok(SingleAddBatchOutcome::Committed {
-                            dto: synth,
+                            result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
                         });
                     }
@@ -1193,14 +1400,8 @@ impl MlsSession {
                             )
                             .await?
                         };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
                         return Ok(SingleAddBatchOutcome::Committed {
-                            dto: synth,
+                            result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
                         });
                     }
@@ -1233,7 +1434,7 @@ impl MlsSession {
         channel_id: &str,
         target_agents: &[String],
         dm_peer_mode: bool,
-    ) -> Result<(GroupDto, Vec<String>), CliError> {
+    ) -> Result<(CommitGroupResult, Vec<String>), CliError> {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_add_agents: Option<Vec<String>> = self
@@ -1279,14 +1480,10 @@ impl MlsSession {
                     .await
                     .unwrap_or_default()
             };
-            let leaf_count = u32::try_from(group.members().count()).unwrap_or(u32::MAX);
-            let synth = reconciled_channel_dto(
-                channel_id,
-                &self.self_agent_id,
-                group.epoch().as_u64(),
-                leaf_count,
-            );
-            return Ok((synth, rewrapped));
+            return Ok((
+                CommitGroupResult::from_reconciled_group(channel_id, &group),
+                rewrapped,
+            ));
         }
 
         let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
@@ -1297,26 +1494,37 @@ impl MlsSession {
                 ),
             )
         })?;
+        let initial_epoch = group.epoch().as_u64();
 
         // Claim KeyPackages lazily per batch of at most `MAX_DEVICES_PER_ADD_COMMIT` (64) devices
-        // so: (a) a single commit never crosses the server's 64-Welcome limit, (b) an early batch
-        // refusal never burns KeyPackages for later batches, and (c) multi-device agents stay
-        // together in one commit whenever they fit in the next batch.
-        let mut remaining_agents: VecDeque<(u64, String)> = target_raws
-            .into_iter()
-            .zip(target_strs)
-            .filter(|(aid_raw, aid_str)| {
-                !(replayed_pending
-                    && pending_add_agents
-                        .as_ref()
-                        .is_some_and(|prev| prev.contains(aid_str))
-                    && Self::group_has_agent_leaf(&group, *aid_raw))
-            })
-            .collect();
+        // so: (a) a single commit never crosses the server's 64-Welcome limit, (b) read-only
+        // `/v1/agents/{id}/keys` preflight skips already-installed agents and avoids consuming
+        // carryover KeyPackages before an earlier batch commits (e.g. 63+2), (c) multi-device
+        // agents stay together in one commit whenever they fit in the next batch, and (d) any
+        // recipient with zero available KeyPackages and no existing leaf is tracked explicitly
+        // and reported as retryable partial progress instead of silently skipped.
+        let mut completed_agents: BTreeSet<String> = BTreeSet::new();
+        let mut already_present_agents: BTreeSet<String> = BTreeSet::new();
+        let mut unsatisfied_no_kp_agents: BTreeSet<String> = BTreeSet::new();
+        let mut last_result: Option<CommitGroupResult> = None;
+        let mut remaining_agents: VecDeque<(u64, String)> = VecDeque::new();
+        for (aid_raw, aid_str) in target_raws.into_iter().zip(target_strs) {
+            if replayed_pending
+                && pending_add_agents
+                    .as_ref()
+                    .is_some_and(|prev| prev.contains(&aid_str))
+                && Self::group_has_agent_leaf(&group, aid_raw)
+            {
+                completed_agents.insert(aid_str);
+                last_result = Some(CommitGroupResult::from_reconciled_group(channel_id, &group));
+            } else {
+                remaining_agents.push_back((aid_raw, aid_str));
+            }
+        }
         let mut carryover_targets: VecDeque<ClaimedAddTarget> = VecDeque::new();
         let mut claimed_any = false;
-        let mut last_dto: Option<GroupDto> = None;
         let mut all_rewrapped: Vec<String> = Vec::new();
+        let mut deferred_claim_err: Option<(CliError, String)> = None;
 
         loop {
             let existing_leaves = existing_group_leaves(&group);
@@ -1338,10 +1546,97 @@ impl MlsSession {
                 let Some((aid_raw, aid_str)) = remaining_agents.pop_front() else {
                     break;
                 };
-                let agent_targets = self
+                let active_dev_ids = match self
+                    .lookup_active_device_ids_for_add(client, ks, opts, passphrase, aid_raw)
+                    .await
+                {
+                    Ok(ids) => ids,
+                    Err(err) => {
+                        if !batch_targets.is_empty() {
+                            remaining_agents.push_front((aid_raw, aid_str.clone()));
+                            deferred_claim_err = Some((err, aid_str));
+                            break;
+                        }
+                        let rem = collect_remaining_add_agents(
+                            Some(&aid_str),
+                            &batch_targets,
+                            &carryover_targets,
+                            &remaining_agents,
+                            &unsatisfied_no_kp_agents,
+                            &completed_agents,
+                        );
+                        return Err(attach_partial_add_progress(
+                            err,
+                            channel_id,
+                            last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                            &completed_agents,
+                            &already_present_agents,
+                            &rem,
+                            &unsatisfied_no_kp_agents,
+                        ));
+                    }
+                };
+                if let Some(ref active_ids) = active_dev_ids {
+                    if active_ids.is_empty() {
+                        if Self::group_has_agent_leaf(&group, aid_raw) {
+                            already_present_agents.insert(aid_str);
+                        } else {
+                            unsatisfied_no_kp_agents.insert(aid_str);
+                        }
+                        continue;
+                    }
+                    let missing_active_count = active_ids
+                        .iter()
+                        .filter(|&&did| {
+                            !existing_leaves.contains(&(aid_raw, did))
+                                && !batch_seen_devs.contains(&did)
+                        })
+                        .count();
+                    if missing_active_count == 0 {
+                        already_present_agents.insert(aid_str);
+                        continue;
+                    }
+                    if !batch_targets.is_empty()
+                        && batch_targets.len().saturating_add(missing_active_count)
+                            > MAX_DEVICES_PER_ADD_COMMIT
+                    {
+                        remaining_agents.push_front((aid_raw, aid_str));
+                        break;
+                    }
+                }
+
+                let agent_targets = match self
                     .claim_agent_key_packages(client, ks, opts, passphrase, aid_raw, &aid_str)
-                    .await?;
-                if !agent_targets.is_empty() {
+                    .await
+                {
+                    Ok(targets) => targets,
+                    Err(err) => {
+                        if !batch_targets.is_empty() {
+                            remaining_agents.push_front((aid_raw, aid_str.clone()));
+                            deferred_claim_err = Some((err, aid_str));
+                            break;
+                        }
+                        let rem = collect_remaining_add_agents(
+                            Some(&aid_str),
+                            &batch_targets,
+                            &carryover_targets,
+                            &remaining_agents,
+                            &unsatisfied_no_kp_agents,
+                            &completed_agents,
+                        );
+                        return Err(attach_partial_add_progress(
+                            err,
+                            channel_id,
+                            last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                            &completed_agents,
+                            &already_present_agents,
+                            &rem,
+                            &unsatisfied_no_kp_agents,
+                        ));
+                    }
+                };
+                let claimed_for_agent = !agent_targets.is_empty();
+                if claimed_for_agent {
                     claimed_any = true;
                 }
                 let new_for_agent: Vec<ClaimedAddTarget> = agent_targets
@@ -1352,6 +1647,17 @@ impl MlsSession {
                     })
                     .collect();
                 if new_for_agent.is_empty() {
+                    let has_missing_active = active_dev_ids.as_ref().is_some_and(|ids| {
+                        ids.iter()
+                            .any(|&did| !existing_leaves.contains(&(aid_raw, did)))
+                    });
+                    if !Self::group_has_agent_leaf(&group, aid_raw)
+                        || (has_missing_active && !claimed_for_agent)
+                    {
+                        unsatisfied_no_kp_agents.insert(aid_str);
+                    } else {
+                        already_present_agents.insert(aid_str);
+                    }
                     continue;
                 }
                 if !batch_targets.is_empty()
@@ -1375,6 +1681,18 @@ impl MlsSession {
                 break;
             }
 
+            let carryover_agents: HashSet<u64> =
+                carryover_targets.iter().map(|t| t.agent_raw).collect();
+            let batch_complete_agents: Vec<String> = {
+                let mut s: BTreeSet<String> = BTreeSet::new();
+                for t in &batch_targets {
+                    if !carryover_agents.contains(&t.agent_raw) {
+                        s.insert(format_typed_id(IdKind::Agent, t.agent_raw));
+                    }
+                }
+                s.into_iter().collect()
+            };
+
             match self
                 .commit_single_add_batch(
                     client,
@@ -1387,24 +1705,104 @@ impl MlsSession {
                     &mut group,
                     &batch_targets,
                 )
-                .await?
+                .await
             {
-                SingleAddBatchOutcome::Committed { dto, rewrapped } => {
-                    last_dto = Some(dto);
+                Ok(SingleAddBatchOutcome::Committed { result, rewrapped }) => {
+                    for aid_str in batch_complete_agents {
+                        completed_agents.insert(aid_str);
+                    }
+                    last_result = Some(result);
                     for doc in rewrapped {
                         if !all_rewrapped.contains(&doc) {
                             all_rewrapped.push(doc);
                         }
                     }
                 }
-                SingleAddBatchOutcome::AlreadyPresent => {}
+                Ok(SingleAddBatchOutcome::AlreadyPresent) => {
+                    // Another admin committed all targets of this batch while we were catching up
+                    // on a CAS conflict: record them completed and refresh `last_result` with the
+                    // reconciled group state whenever catch-up advanced past `last_result` (or
+                    // past `initial_epoch` on a single-batch add).
+                    for aid_str in batch_complete_agents {
+                        completed_agents.insert(aid_str);
+                    }
+                    let current_epoch = group.epoch().as_u64();
+                    let advanced_past_prior = match last_result.as_ref() {
+                        Some(prev) => current_epoch > prev.mls_epoch(),
+                        None => current_epoch > initial_epoch,
+                    };
+                    if advanced_past_prior {
+                        last_result = Some(CommitGroupResult::from_reconciled_group(
+                            channel_id, &group,
+                        ));
+                    }
+                }
+                Err(err) => {
+                    let rem = collect_remaining_add_agents(
+                        None,
+                        &batch_targets,
+                        &carryover_targets,
+                        &remaining_agents,
+                        &unsatisfied_no_kp_agents,
+                        &completed_agents,
+                    );
+                    return Err(attach_partial_add_progress(
+                        err,
+                        channel_id,
+                        last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                        &completed_agents,
+                        &already_present_agents,
+                        &rem,
+                        &unsatisfied_no_kp_agents,
+                    ));
+                }
+            }
+
+            if let Some((err, failed_aid)) = deferred_claim_err.take() {
+                let rem = collect_remaining_add_agents(
+                    Some(&failed_aid),
+                    &[],
+                    &carryover_targets,
+                    &remaining_agents,
+                    &unsatisfied_no_kp_agents,
+                    &completed_agents,
+                );
+                return Err(attach_partial_add_progress(
+                    err,
+                    channel_id,
+                    last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                    &completed_agents,
+                    &already_present_agents,
+                    &rem,
+                    &unsatisfied_no_kp_agents,
+                ));
             }
         }
 
-        if let Some(dto) = last_dto {
-            return Ok((dto, all_rewrapped));
-        }
-        if !claimed_any {
+        if !unsatisfied_no_kp_agents.is_empty() {
+            let unsatisfied_list: Vec<String> = unsatisfied_no_kp_agents.iter().cloned().collect();
+            let has_partial = last_result.is_some()
+                || !completed_agents.is_empty()
+                || !already_present_agents.is_empty();
+            if has_partial {
+                let mut err = CliError::local(
+                    ErrorCode::NotFound,
+                    "some target agent(s) have no available uploaded PQ-MLS KeyPackages",
+                );
+                err.body.retryable = true;
+                err.body = err.body.with_hint(
+                    "the remaining recipient(s) haven't published keys yet; they will once they next run hgy; try again later",
+                );
+                return Err(attach_partial_add_progress(
+                    err,
+                    channel_id,
+                    last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                    &completed_agents,
+                    &already_present_agents,
+                    &unsatisfied_list,
+                    &unsatisfied_no_kp_agents,
+                ));
+            }
             let mut err = CliError::local(
                 ErrorCode::NotFound,
                 "target agent(s) have no available uploaded PQ-MLS KeyPackages",
@@ -1415,10 +1813,25 @@ impl MlsSession {
             );
             return Err(err);
         }
-        Err(CliError::local(
-            ErrorCode::AlreadyExists,
-            "all claimed target devices are already members of this MLS group",
-        ))
+
+        if let Some(result) = last_result {
+            return Ok((result, all_rewrapped));
+        }
+        if !already_present_agents.is_empty() || claimed_any {
+            return Err(CliError::local(
+                ErrorCode::AlreadyExists,
+                "all claimed target devices are already members of this MLS group",
+            ));
+        }
+        let mut err = CliError::local(
+            ErrorCode::NotFound,
+            "target agent(s) have no available uploaded PQ-MLS KeyPackages",
+        );
+        err.body.retryable = true;
+        err.body = err.body.with_hint(
+            "the recipient hasn't published keys yet; it will once it next runs hgy; try again later",
+        );
+        Err(err)
     }
 
     #[allow(
@@ -1575,12 +1988,7 @@ impl MlsSession {
                     let skipped: Vec<String> =
                         hook_breaker.skipped_capture_docs.iter().cloned().collect();
                     return Ok(RemoveCommitOutcome {
-                        channel: reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            total_leaves,
-                        ),
+                        channel: CommitGroupResult::from_reconciled_group(channel_id, &group),
                         rewrapped_docs: rewrapped,
                         skipped_docs: skipped,
                         rewrap_error: rewrap_err,
@@ -1735,7 +2143,7 @@ impl MlsSession {
                         skipped_docs.into_iter().collect();
                     all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                     return Ok(RemoveCommitOutcome {
-                        channel: dto,
+                        channel: CommitGroupResult::Authoritative(Box::new(dto)),
                         rewrapped_docs: rewrapped,
                         skipped_docs: all_skipped.into_iter().collect(),
                         rewrap_error: rewrap_err,
@@ -1783,12 +2191,7 @@ impl MlsSession {
                             skipped_docs.into_iter().collect();
                         all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                         return Ok(RemoveCommitOutcome {
-                            channel: reconciled_channel_dto(
-                                channel_id,
-                                &self.self_agent_id,
-                                group.epoch().as_u64(),
-                                new_leaves,
-                            ),
+                            channel: CommitGroupResult::from_reconciled_group(channel_id, &group),
                             rewrapped_docs: rewrapped,
                             skipped_docs: all_skipped.into_iter().collect(),
                             rewrap_error: rewrap_err,
@@ -1852,12 +2255,7 @@ impl MlsSession {
                             skipped_docs.into_iter().collect();
                         all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                         return Ok(RemoveCommitOutcome {
-                            channel: reconciled_channel_dto(
-                                channel_id,
-                                &self.self_agent_id,
-                                group.epoch().as_u64(),
-                                new_leaves,
-                            ),
+                            channel: CommitGroupResult::from_reconciled_group(channel_id, &group),
                             rewrapped_docs: rewrapped,
                             skipped_docs: all_skipped.into_iter().collect(),
                             rewrap_error: rewrap_err,
@@ -1902,11 +2300,8 @@ impl MlsSession {
                                 skipped_docs.into_iter().collect();
                             all_skipped.extend(hook_breaker.skipped_capture_docs.iter().cloned());
                             return Ok(RemoveCommitOutcome {
-                                channel: reconciled_channel_dto(
-                                    channel_id,
-                                    &self.self_agent_id,
-                                    group.epoch().as_u64(),
-                                    new_leaves,
+                                channel: CommitGroupResult::from_reconciled_group(
+                                    channel_id, &group,
                                 ),
                                 rewrapped_docs: rewrapped,
                                 skipped_docs: all_skipped.into_iter().collect(),
