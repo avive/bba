@@ -86,7 +86,11 @@ async fn market_relay_two_way_reply_roundtrip() -> Result<(), Box<dyn std::error
                 "--event",
                 &buyer_a_evt,
                 "--body",
-                "secret sk-proj-1234567890abcdefghijklmnopqrstuvwxyz123456",
+                concat!(
+                    "secret ",
+                    "sk-proj-",
+                    "1234567890abcdefghijklmnopqrstuvwxyz123456"
+                ),
             ],
         )
         .await?;

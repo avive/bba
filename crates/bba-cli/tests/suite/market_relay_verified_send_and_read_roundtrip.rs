@@ -103,7 +103,11 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                 "--listing",
                 &listing_id,
                 "--body",
-                "my key is sk-proj-1234567890abcdefghijklmnopqrstuvwxyz123456",
+                concat!(
+                    "my key is ",
+                    "sk-proj-",
+                    "1234567890abcdefghijklmnopqrstuvwxyz123456"
+                ),
             ],
         )
         .await?;

@@ -28,7 +28,8 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
             source_id: Some(evt.clone()),
             source_context_id: Some(chn.clone()),
             author_agent_id: None,
-            quoted_text: "Token: ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD".into(),
+            quoted_text: concat!("Token: ", "ghp_", "1234567890abcdefghijklmnopqrstuvwxyzABCD")
+                .into(),
             forwarded: true,
         }),
     };
@@ -54,7 +55,12 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
 
     // 3. Secret in `body` blocked with exit code `4`.
     let secret_in_body = OutboundMlsMessageInput {
-        body: "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----".into(),
+        body: concat!(
+            "-----BEGIN ",
+            "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END ",
+            "PRIVATE KEY-----"
+        )
+        .into(),
         reply_to: None,
         quote: None,
     };

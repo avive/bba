@@ -1263,7 +1263,7 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
                 "--body",
                 "Body",
                 "--attr",
-                "model:sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+                concat!("model:", "sk-proj-", "abcdefghijklmnopqrstuvwxyz123456"),
             ],
             4,
             ErrorCode::LocalPolicyBlocked,

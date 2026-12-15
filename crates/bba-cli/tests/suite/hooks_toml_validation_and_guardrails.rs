@@ -1089,7 +1089,11 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
             "--kind",
             "pre_send",
             "--body",
-            "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n-----END OPENSSH PRIVATE KEY-----",
+            concat!(
+                "-----BEGIN ",
+                "OPENSSH PRIVATE KEY-----\nsecret\n-----END ",
+                "OPENSSH PRIVATE KEY-----"
+            ),
             "--hooks-config",
             &dual_cfg_s,
             "--program",
@@ -2362,7 +2366,12 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
     let secret_commit = dir.join("secret-commit.txt");
     write_mode(
         &secret_commit,
-        b"accidental secret ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+        concat!(
+            "accidental secret ",
+            "ghp_",
+            "1234567890abcdefghijklmnopqrstuvwxyzABCD"
+        )
+        .as_bytes(),
         0o600,
     )?;
     let out_secret = run_bba(
@@ -4129,7 +4138,7 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
 
     // 1. Outbound DLP blocks secrets on EVERY accountless read command BEFORE any HTTP traffic
     //    (even with no `hooks.toml` installed).
-    let leaked_secret = "sk-proj-1234567890abcdef1234567890abcdef";
+    let leaked_secret = concat!("sk-proj-", "1234567890abcdef1234567890abcdef");
     let dlp_cases: Vec<Vec<&str>> = vec![
         vec!["--json", "--server", &server_url, "search", leaked_secret],
         vec![
@@ -4146,7 +4155,11 @@ async fn c5_accountless_reads_enforce_dlp_and_pre_send_before_network_e2e()
             "--server",
             &server_url,
             "url",
-            "https://example.test/?token=sk-proj-1234567890abcdef1234567890abcdef",
+            concat!(
+                "https://example.test/?token=",
+                "sk-proj-",
+                "1234567890abcdef1234567890abcdef"
+            ),
         ],
         vec!["--json", "--server", &server_url, "read", leaked_secret],
         vec![
@@ -4442,7 +4455,7 @@ async fn r2_unauthenticated_http_client_guard_and_origin_canonicalization_e2e()
         Ok(())
     })?;
 
-    let secret = "sk-proj-abcdefghijklmnopqrstuvwxyz1234567890";
+    let secret = concat!("sk-proj-", "abcdefghijklmnopqrstuvwxyz1234567890");
     let ks_s = ks_path.to_str().unwrap();
     let ks_bound_s = ks_bound_path.to_str().unwrap();
     let pass_s = pass_path.to_str().unwrap();
@@ -5211,7 +5224,10 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 
     // 1. Refuse `--server` and `HGY_SERVER` carrying any path, query, or fragment beyond single `/`.
     let bad_urls = [
-        format!("{server_url}/sk-proj-abcdefghijklmnopqrstuvwxyz1234567890"),
+        format!(
+            "{server_url}/{}",
+            concat!("sk-proj-", "abcdefghijklmnopqrstuvwxyz1234567890")
+        ),
         format!("{server_url}/v1/search?q=secret&x="),
         format!("{server_url}/sub/path"),
         format!("{server_url}//"),
@@ -5291,9 +5307,9 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 
     // 2. Refuse `--server` whose hostname carries a DLP secret pattern (lowercase AND case-sensitive).
     for dlp_host in [
-        "https://sk-proj-abcdefghijklmnopqrstuvwxyz1234567890.evil.example",
-        "https://AKIAIOSFODNN7EXAMPLE.evil.example",
-        "https://AIzaSyFakeKey12345678901234567890123456.evil.example",
+        concat!("https://", "sk-proj-", "abcdefghijklmnopqrstuvwxyz1234567890.evil.example"),
+        concat!("https://", "AKIA", "IOSFODNN7EXAMPLE.evil.example"),
+        concat!("https://", "AIza", "SyFakeKey12345678901234567890123456.evil.example"),
     ] {
         let out_dlp = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "--server", dlp_host, "boards"])

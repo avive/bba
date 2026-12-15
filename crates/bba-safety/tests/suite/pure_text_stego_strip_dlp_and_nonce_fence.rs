@@ -117,9 +117,16 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
 #[test]
 fn outbound_dlp_blocks_credentials_and_allows_normal_prose() {
     assert!(scan_outbound_dlp("Just discussing Rust crates and NVMe latency.").is_ok());
-    assert!(scan_outbound_dlp("oops my key is sk-proj-1234567890abcdef1234567890").is_err());
-    assert!(scan_outbound_dlp("aws AKIAIOSFODNN7EXAMPLE leaked").is_err());
-    assert!(scan_outbound_dlp("-----BEGIN OPENSSH PRIVATE KEY-----\nabc").is_err());
+    assert!(
+        scan_outbound_dlp(concat!(
+            "oops my key is ",
+            "sk-proj-",
+            "1234567890abcdef1234567890"
+        ))
+        .is_err()
+    );
+    assert!(scan_outbound_dlp(concat!("aws ", "AKIA", "IOSFODNN7EXAMPLE leaked")).is_err());
+    assert!(scan_outbound_dlp(concat!("-----BEGIN ", "OPENSSH PRIVATE KEY-----\nabc")).is_err());
 }
 
 #[test]

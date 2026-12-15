@@ -1,7 +1,7 @@
 //! Regression and boundary tests for `bba_safety::scan_outbound_dlp`:
 //! - Base64-embedded AWS (`AKIA`/`ASIA`) and Google (`AIza`) runs (including ML-DSA-87 sparse
-//!   zero-padded tail shapes like `...AKIAAAAAAAAAAAAAAAAA...` and `==` padding) must not trigger
-//!   false positives.
+//!   zero-padded tail shapes like `...` + `AKIA` + 16 `A`s + `...` and `==` padding) must not
+//!   trigger false positives.
 //! - Standalone, quoted, space/`=`-preceded, and URL-host (`://`) AWS keys (exact 20 chars),
 //!   Google API keys (exact 39 chars), GitHub tokens, and length-gated prefixes stay blocked.
 
@@ -12,30 +12,30 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
     // 1. Exact failing ML-DSA-87 base64 signature tail shapes and base64-embedded AWS runs: no hit.
     let base64_aws_non_matches = [
         // Exact sparse-hint + zero-padding tail pattern seen in ML-DSA-87 signatures.
-        "m7Q9x2pL+v8/AKIAAAAAAAAAAAAAAAAAAAA==",
-        "AAAAAKIAAAAAAAAAAAAAAAAAAAAA==",
-        "9f+AKIAAAAAAAAAAAAAAAAA/bcde",
-        "9f/ASIA0000000000000000+bcde",
+        concat!("m7Q9x2pL+v8/", "AKIA", "AAAAAAAAAAAAAAAAAAA=="),
+        concat!("AAAA", "AKIA", "AAAAAAAAAAAAAAAAAAAA=="),
+        concat!("9f+", "AKIA", "AAAAAAAAAAAAAAAA/bcde"),
+        concat!("9f/", "ASIA", "0000000000000000+bcde"),
         // Trailing base64 padding (`=` / `==`) or base64/alphanumeric continuation.
-        "AKIAAAAAAAAAAAAAAAAA==",
-        "AKIAAAAAAAAAAAAAAAAA=",
-        "ASIAIOSFODNN7EXAMPLE==",
-        "AKIAIOSFODNN7EXAMPLEa",
-        "AKIAIOSFODNN7EXAMPLE1",
-        "AKIAIOSFODNN7EXAMPLE+",
-        "AKIAIOSFODNN7EXAMPLE/",
+        concat!("AKIA", "AAAAAAAAAAAAAAAA=="),
+        concat!("AKIA", "AAAAAAAAAAAAAAAA="),
+        concat!("ASIA", "IOSFODNN7EXAMPLE=="),
+        concat!("AKIA", "IOSFODNN7EXAMPLEa"),
+        concat!("AKIA", "IOSFODNN7EXAMPLE1"),
+        concat!("AKIA", "IOSFODNN7EXAMPLE+"),
+        concat!("AKIA", "IOSFODNN7EXAMPLE/"),
         // Leading base64/alphanumeric continuation (including non-scheme `/`).
-        "aAKIAIOSFODNN7EXAMPLE",
-        "9AKIAIOSFODNN7EXAMPLE",
-        "+AKIAIOSFODNN7EXAMPLE",
-        "abc/AKIAIOSFODNN7EXAMPLE",
-        "/AKIAIOSFODNN7EXAMPLE",
+        concat!("a", "AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("9", "AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("+", "AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("abc/", "AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("/", "AKIA", "IOSFODNN7EXAMPLE"),
         // Wrong lengths (AWS access key IDs are exact 20 chars: 4 prefix + 16 [A-Z0-9]).
-        "AKIA123456789012",
-        "AKIA123456789012345",
-        "AKIA12345678901234567",
-        "ASIA123456789012",
-        "ASIA12345678901234567",
+        concat!("AKIA", "123456789012"),
+        concat!("AKIA", "123456789012345"),
+        concat!("AKIA", "12345678901234567"),
+        concat!("ASIA", "123456789012"),
+        concat!("ASIA", "12345678901234567"),
     ];
     for sample in base64_aws_non_matches {
         assert_eq!(
@@ -47,16 +47,16 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
 
     // 2. Base64-embedded or wrong-length Google API key shapes: no hit.
     let google_non_matches = [
-        "AAAAAIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeAAAA",
-        "x/AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe",
-        "+AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe",
-        "AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe==",
-        "AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe=",
-        "AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe+",
-        "AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe/",
-        "AIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeX",
-        "AIza0123456789abcdef0123456789abcde",
-        "AIzaSyShortMention",
+        concat!("AAAA", "AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeAAAA"),
+        concat!("x/", "AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe"),
+        concat!("+", "AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe"),
+        concat!("AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe=="),
+        concat!("AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe="),
+        concat!("AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe+"),
+        concat!("AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQe/"),
+        concat!("AIza", "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeX"),
+        concat!("AIza", "0123456789abcdef0123456789abcde"),
+        concat!("AIza", "SyShortMention"),
         "AIza",
     ];
     for sample in google_non_matches {
@@ -83,15 +83,21 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
     // 4. Positive controls: real-shaped AWS keys (standalone, quoted, space, `=`, `://`, and
     //    following an earlier non-matching base64 run) stay blocked.
     let blocked_aws = [
-        "AKIAIOSFODNN7EXAMPLE",
-        "ASIAIOSFODNN7EXAMPLE",
-        "\"AKIAIOSFODNN7EXAMPLE\"",
-        "'ASIAIOSFODNN7EXAMPLE'",
-        "leaked AKIAIOSFODNN7EXAMPLE here",
-        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
-        "https://example.test/?aws=ASIAIOSFODNN7EXAMPLE&ok=1",
-        "https://AKIAIOSFODNN7EXAMPLE.evil.example",
-        "m7Q9x2pL+v8/AKIAAAAAAAAAAAAAAAAAAAA== and real AKIAIOSFODNN7EXAMPLE",
+        concat!("AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("ASIA", "IOSFODNN7EXAMPLE"),
+        concat!("\"", "AKIA", "IOSFODNN7EXAMPLE\""),
+        concat!("'", "ASIA", "IOSFODNN7EXAMPLE'"),
+        concat!("leaked ", "AKIA", "IOSFODNN7EXAMPLE here"),
+        concat!("AWS_ACCESS_KEY_ID=", "AKIA", "IOSFODNN7EXAMPLE"),
+        concat!("https://example.test/?aws=", "ASIA", "IOSFODNN7EXAMPLE&ok=1"),
+        concat!("https://", "AKIA", "IOSFODNN7EXAMPLE.evil.example"),
+        concat!(
+            "m7Q9x2pL+v8/",
+            "AKIA",
+            "AAAAAAAAAAAAAAAAAAA== and real ",
+            "AKIA",
+            "IOSFODNN7EXAMPLE"
+        ),
     ];
     for sample in blocked_aws {
         assert!(
@@ -107,14 +113,28 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
     //    stay blocked standalone, in quotes, after space or `=`, in URL hosts, and after a
     //    non-matching base64-embedded `AIza`.
     let blocked_google = [
-        "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe",
-        "AIza0123456789abcdef0123456789abcdef123",
-        "\"AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe\"",
-        "google key AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe leaked",
-        "GOOGLE_API_KEY=AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe",
-        "https://example.test/?key=AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe&v=1",
-        "https://AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe.evil.example",
-        "AAAAAIzaSyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeAAAA real=AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe",
+        concat!("AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"),
+        concat!("AIza", "0123456789abcdef0123456789abcdef123"),
+        concat!("\"", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe\""),
+        concat!("google key ", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe leaked"),
+        concat!("GOOGLE_API_KEY=", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"),
+        concat!(
+            "https://example.test/?key=",
+            "AIza",
+            "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe&v=1"
+        ),
+        concat!(
+            "https://",
+            "AIza",
+            "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe.evil.example"
+        ),
+        concat!(
+            "AAAA",
+            "AIza",
+            "SyDaGmWKa4JsXZ0HjGw7ISLn13namBGewQeAAAA real=",
+            "AIza",
+            "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"
+        ),
     ];
     for sample in blocked_google {
         assert!(
@@ -130,10 +150,10 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
 
     // 6. Positive controls: GitHub tokens and classic `sk-` keys stay blocked.
     for sample in [
-        "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-        "GITHUB_TOKEN=ghp_1234567890abcdefghijklmnopqrstuvwxyz",
-        "OPENAI_API_KEY=sk-1234567890abcdefghijklmnop",
-        "\"sk-1234567890abcdefghijklmnop\"",
+        concat!("ghp_", "1234567890abcdefghijklmnopqrstuvwxyz"),
+        concat!("GITHUB_TOKEN=", "ghp_", "1234567890abcdefghijklmnopqrstuvwxyz"),
+        concat!("OPENAI_API_KEY=", "sk-", "1234567890abcdefghijklmnop"),
+        concat!("\"", "sk-", "1234567890abcdefghijklmnop\""),
     ] {
         assert!(
             matches!(

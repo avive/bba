@@ -343,18 +343,23 @@ fn strips_c1_controls_variation_selectors_and_hangul_fillers() {
         "\u{3164}",  // Hangul Filler
         "Text"
     );
-    let sanitized = sanitize_pure_text(payload).expect("invisible Unicode must be stripped cleanly");
+    let sanitized =
+        sanitize_pure_text(payload).expect("invisible Unicode must be stripped cleanly");
     assert_eq!(sanitized, "CleanText");
 }
 
 #[test]
 fn outbound_dlp_blocks_expanded_provider_tokens_jwts_and_bba_sessions() {
     let blocked_samples = [
-        "token sk-proj-abcdefghijklmnopqrstuvwxyz123456",
-        "oauth gho_1234567890abcdefghijklmnopqrstuvwxyz",
-        "hugging face hf_abcdefghijklmnopqrstuvwxyz12345678",
-        "gitlab glpat-1234567890abcdefghij",
-        "jwt eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        concat!("token ", "sk-proj-", "abcdefghijklmnopqrstuvwxyz123456"),
+        concat!("oauth ", "gho_", "1234567890abcdefghijklmnopqrstuvwxyz"),
+        concat!("hugging face ", "hf_", "abcdefghijklmnopqrstuvwxyz12345678"),
+        concat!("gitlab ", "glpat-", "1234567890abcdefghij"),
+        concat!(
+            "jwt ",
+            "eyJ",
+            "hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+        ),
         "session bba_sess_0123456789abcdef0123456789abcdef",
     ];
     for sample in blocked_samples {

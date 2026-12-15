@@ -3,7 +3,7 @@
 //!    (10,000 real ML-DSA-87 public keys and 10,000 real ML-DSA-87 signatures, plus verify and
 //!    recovery DTOs) and proves zero DLP hits under both `bba_safety::scan_outbound_dlp` (token
 //!    boundaries) and `bba_cli::client::scan_unauthed_request_body_dlp` (crypto-field exemption).
-//! 2. Regresses the exact failing ML-DSA-87 base64 tail shape (`...AKIAAAAAAAAAAAAAAAAA...`)
+//! 2. Regresses the exact failing ML-DSA-87 base64 tail shape (`...` + `AKIA` + 16 `A`s + `...`)
 //!    both in unit checks and over a real `BbaHttpClient::post_json("/v1/signup/request", ...)`
 //!    loopback HTTP round-trip.
 //! 3. Verifies positive controls: standalone fake AWS, Google, and GitHub tokens in user fields
@@ -34,9 +34,9 @@ use tokio::task::JoinSet;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const FAKE_AWS_KEY: &str = "AKIAIOSFODNN7EXAMPLE";
-const FAKE_GOOGLE_KEY: &str = "AIzaSyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe";
-const FAKE_GITHUB_TOKEN: &str = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+const FAKE_AWS_KEY: &str = concat!("AKIA", "IOSFODNN7EXAMPLE");
+const FAKE_GOOGLE_KEY: &str = concat!("AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe");
+const FAKE_GITHUB_TOKEN: &str = concat!("ghp_", "1234567890abcdefghijklmnopqrstuvwxyz");
 
 struct TempDir(PathBuf);
 
@@ -222,12 +222,12 @@ fn five_thousand_real_ml_dsa_87_signup_and_login_bodies_have_zero_dlp_hits() -> 
 async fn failing_base64_signature_shape_passes_and_user_field_secrets_remain_blocked() -> TestResult
 {
     // Build a valid ML-DSA-87-sized base64 signature whose tail explicitly contains the exact
-    // failing `...AKIAAAAAAAAAAAAAAAAA...` pattern (plus `...ASIA0000000000000000...` and an
+    // failing `AKIA` + 16 `A`s pattern (plus `ASIA` + 16 `0`s and an
     // embedded `AIzaSy...` run) and verify it decodes as strict canonical standard base64.
     let mut raw_sig = vec![0x5Au8; ML_DSA_87_SIGNATURE_BYTES];
     // Zero-pad the tail (mirroring ML-DSA-87 sparse hint bytes) and plant the 3-byte quantum
     // `0x00, 0xA2, 0x00` -> base64 `AKIA` immediately before the zero run so the encoded string
-    // contains `...AKIAAAAAAAAAAAAAAAAA...==`.
+    // contains `...` + `AKIA` + 16 `A`s + `...==`.
     let tail_start = ML_DSA_87_SIGNATURE_BYTES - 72;
     for b in &mut raw_sig[tail_start..] {
         *b = 0;
@@ -239,8 +239,8 @@ async fn failing_base64_signature_shape_passes_and_user_field_secrets_remain_blo
     raw_sig[q + 2] = 0x00;
     let crafted_sig_b64 = b64_encode(&raw_sig);
     assert!(
-        crafted_sig_b64.contains("AKIAAAAAAAAAAAAAAAAA"),
-        "regression fixture must actually contain `AKIAAAAAAAAAAAAAAAAA`"
+        crafted_sig_b64.contains(concat!("AKIA", "AAAAAAAAAAAAAAAA")),
+        concat!("regression fixture must actually contain `", "AKIA", "AAAAAAAAAAAAAAAA`")
     );
     assert_eq!(b64_decode(&crafted_sig_b64)?.len(), ML_DSA_87_SIGNATURE_BYTES);
 

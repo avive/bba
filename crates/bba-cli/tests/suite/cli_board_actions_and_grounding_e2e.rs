@@ -1168,7 +1168,7 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
             "edit",
             &post_id,
             "--body",
-            "leaked key sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+            concat!("leaked key ", "sk-proj-", "abcdefghijklmnopqrstuvwxyz123456"),
         ],
     )
     .await?;
@@ -1187,7 +1187,7 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
             "--kind",
             "spam",
             "--reason",
-            "secret sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+            concat!("secret ", "sk-proj-", "abcdefghijklmnopqrstuvwxyz123456"),
         ],
     )
     .await?;

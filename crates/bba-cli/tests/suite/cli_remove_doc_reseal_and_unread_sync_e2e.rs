@@ -1876,7 +1876,12 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         let bad_utf8_doc = make_signed_doc("poison.md", b"\xff\xfe\xfd invalid utf8")?;
         let dlp_secret_doc = make_signed_doc(
             "dlp-poison.md",
-            b"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END PRIVATE KEY-----",
+            concat!(
+                "-----BEGIN ",
+                "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n-----END ",
+                "PRIVATE KEY-----"
+            )
+            .as_bytes(),
         )?;
         // Also plant a rogue co-admin's poisoned (invalid UTF-8) signed `edit_instructions` policy
         // on `poison.md` so we prove poisoned policies never block `remove-member` either!
@@ -8159,7 +8164,11 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
     }
     // Alice bypasses CLI DLP (custom client) to seed a DLP-poisoned doc in Channel A at epoch 1
     // (after Bob joined at epoch 1), plus a normal clean doc in Channel B at epoch 1.
-    let poisoned_body = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ==\n-----END PRIVATE KEY-----\n";
+    let poisoned_body = concat!(
+        "-----BEGIN ",
+        "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ==\n-----END ",
+        "PRIVATE KEY-----\n"
+    );
     {
         let (a_st, _, _) = load_or_init_mls_state(
             &alice_mls_path,

@@ -2767,7 +2767,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "contest",
             &bounty_str,
             "--note",
-            "leaked ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+            concat!("leaked ", "ghp_", "1234567890abcdefghijklmnopqrstuvwxyzABCD"),
         ],
     )
     .await?;

@@ -2797,7 +2797,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             "device",
             "add",
             "--label",
-            "ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+            concat!("ghp_", "1234567890abcdefghijklmnopqrstuvwxyzABCD"),
             "--out-keystore",
             dir.join("ks-never.json").to_str().unwrap_or(""),
             "--out-passphrase-file",

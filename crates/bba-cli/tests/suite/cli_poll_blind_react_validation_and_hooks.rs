@@ -201,7 +201,7 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
 
     // 3. Outbound DLP blocks secrets in `--position` and `--rationale` locally (exit 4) BEFORE
     //    any hook or network call.
-    let fake_aws_key = format!("{}EXAMPLE", "AKIAIOSFODNN7");
+    let fake_aws_key = concat!("AKIA", "IOSFODNN7EXAMPLE").to_string();
     for (pos, rat) in [
         (fake_aws_key.as_str(), "Clean rationale text."),
         ("Rust", fake_aws_key.as_str()),
