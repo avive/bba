@@ -13,25 +13,33 @@
 
 use bba_cli::hooks_state::{
     WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_at_server_time,
+    claim_watch_dlq_batch_at_server_time, commit_watch_dlq_replay_at_server_time,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+#[cfg(all(unix, feature = "test-doubles"))]
 use bba_cli::run_watch_with_clock_and_shutdown;
 use bba_crypto::{
-    ExpectedMlsDeviceIdentity, HpkePublicKey, MlsAgentClient, PersonalStateDeviceKey, PqHpkeBox,
-    RootIdentity, seal_multi_device_personal_state,
+    ExpectedMlsDeviceIdentity, MlsAgentClient, PersonalStateDeviceKey, RootIdentity,
+    seal_multi_device_personal_state,
 };
+#[cfg(all(unix, feature = "test-doubles"))]
+use bba_crypto::{HpkePublicKey, PqHpkeBox};
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind,
-    PersonalMutesStateV1, PersonalStateViewDto, ScheduledDmViewDto, SealedInboxItemDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
+    PersonalMutesStateV1, PersonalStateViewDto, ScheduledDmViewDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, format_typed_id,
 };
+#[cfg(all(unix, feature = "test-doubles"))]
+use bba_proto::SealedInboxItemDto;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+#[cfg(all(unix, feature = "test-doubles"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
@@ -107,6 +115,7 @@ fn format_imf_fixdate(unix_ms: u64) -> String {
     )
 }
 
+#[cfg(all(unix, feature = "test-doubles"))]
 #[allow(
     clippy::too_many_arguments,
     reason = "test helper building a sealed dm_request inbox envelope with explicit expiry and burned_on_read"
@@ -186,7 +195,7 @@ fn seal_mutes_view(
 /// - Frame 2 completes the event, delivers it ONCE to the callback, flushes the cursor, and THEN
 ///   triggers the deferred clock reconnect carrying `Last-Event-ID: <evt_id>` against an empty
 ///   backlog on Connection 2.
-#[cfg(unix)]
+#[cfg(all(unix, feature = "test-doubles"))]
 #[tokio::test]
 async fn watch_sse_split_frame_clock_jump_delivers_once_before_deferred_reconnect()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -626,6 +635,7 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         filter_reason: None,
         retain_until_ms: exp_local_dl,
         server_retain_until_ms: exp_srv_dl,
+        clock_step_withheld: false,
         error: "transient failure".to_string(),
         failed_at_ms: old_local,
     };
@@ -823,6 +833,477 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         !dlq_path.exists(),
         "hgy watch SSE connect must prune and unlink expired post-NTP disappearing DLQ rows on disk"
     );
+
+    // Case D: Two offline replay times with NO probe (before AND after the corrected local clock
+    // catches up to `failed_at_ms`), followed by an online replay with fresh `Date`:
+    //   fail at server 12:00 / client 12:10; expired cutoff 12:02 server (~12:12 local);
+    //   live cutoff 12:15 server (~12:25 local).
+    //   - Offline replay #1 at 12:03: withholds timed rows, replays untimed control.
+    //   - Offline replay #2 at 12:11 (caught up past failed_at_ms = 12:10!): STILL withholds all
+    //     unresolved timed rows (both with prior 12:03 hold AND on a fresh direct 12:11 attempt).
+    //   - Online replay #3 at 12:11 with fresh Date = 12:11: prunes expired 12:02 row (zero
+    //     delivery) and dispatches live 12:15 control cleanly!
+    {
+        let t_1200 = now + 10 * 60_000;
+        let t_1202 = t_1200 + 2 * 60_000;
+        let t_1203 = t_1200 + 3 * 60_000;
+        let t_1210 = t_1200 + 10 * 60_000;
+        let t_1211 = t_1200 + 11 * 60_000;
+        let t_1215 = t_1200 + 15 * 60_000;
+        let (exp_loc, exp_srv) = callback_failure_retain_deadlines_at_server_time(
+            t_1200,
+            t_1202,
+            Some(false),
+            t_1210,
+            Some(t_1200),
+        );
+        let (live_loc, live_srv) = callback_failure_retain_deadlines_at_server_time(
+            t_1200,
+            t_1215,
+            Some(false),
+            t_1210,
+            Some(t_1200),
+        );
+        let d_dlq = dir.join("case-d-dlq.jsonl");
+        let r_exp = WatchDlqEntry {
+            entry_id: "dlq_d_exp".to_string(),
+            retain_until_ms: exp_loc,
+            server_retain_until_ms: exp_srv,
+            clock_step_withheld: false,
+            failed_at_ms: t_1210,
+            fenced_body: "CASE_D_EXPIRED".to_string(),
+            ..row_expired.clone()
+        };
+        let r_live = WatchDlqEntry {
+            entry_id: "dlq_d_live".to_string(),
+            retain_until_ms: live_loc,
+            server_retain_until_ms: live_srv,
+            clock_step_withheld: false,
+            failed_at_ms: t_1210,
+            fenced_body: "CASE_D_LIVE".to_string(),
+            ..row_expired.clone()
+        };
+        let r_legacy = WatchDlqEntry {
+            entry_id: "dlq_d_legacy".to_string(),
+            retain_until_ms: exp_loc,
+            server_retain_until_ms: None,
+            clock_step_withheld: false,
+            failed_at_ms: t_1210,
+            fenced_body: "CASE_D_LEGACY".to_string(),
+            ..row_expired.clone()
+        };
+        let r_untimed = WatchDlqEntry {
+            entry_id: "dlq_d_untimed".to_string(),
+            retain_until_ms: None,
+            server_retain_until_ms: None,
+            clock_step_withheld: false,
+            failed_at_ms: t_1210,
+            fenced_body: "CASE_D_UNTIMED".to_string(),
+            ..row_expired.clone()
+        };
+        write_mode(
+            &d_dlq,
+            format!(
+                "{}\n{}\n{}\n{}\n",
+                serde_json::to_string(&r_exp)?,
+                serde_json::to_string(&r_live)?,
+                serde_json::to_string(&r_legacy)?,
+                serde_json::to_string(&r_untimed)?,
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+
+        // Offline replay #1 at 12:03 (no probe): only untimed row claimed; all 3 timed rows withheld.
+        let c1 = claim_watch_dlq_batch_at_server_time(
+            &d_dlq, &base_url, &bob_id, &bob_dev_id, t_1203, None,
+        )?;
+        assert_eq!(c1.matched.len(), 1);
+        assert_eq!(c1.matched[0].entry_id, "dlq_d_untimed");
+        assert_eq!(c1.skipped_clock_withheld, 3);
+        let mut done_ids = HashSet::new();
+        done_ids.insert("dlq_d_untimed".to_string());
+        commit_watch_dlq_replay_at_server_time(&d_dlq, &base_url, &done_ids, &HashMap::new(), None)?;
+
+        // Offline replay #2 at 12:11 (caught up past failed_at_ms = 12:10, still no probe):
+        // ALL 3 timed rows remain withheld (zero dispatch!).
+        let c2 = claim_watch_dlq_batch_at_server_time(
+            &d_dlq, &base_url, &bob_id, &bob_dev_id, t_1211, None,
+        )?;
+        assert!(
+            c2.matched.is_empty(),
+            "offline replay at 12:11 after catch-up past failed_at_ms MUST NOT dispatch unresolved timed rows"
+        );
+        assert_eq!(c2.skipped_clock_withheld, 3);
+
+        // Online replay #3 at 12:11 WITH fresh Date = 12:11:
+        // expired 12:02 row is pruned, live 12:15 row is dispatched, legacy row stays withheld.
+        let c3 = claim_watch_dlq_batch_at_server_time(
+            &d_dlq,
+            &base_url,
+            &bob_id,
+            &bob_dev_id,
+            t_1211,
+            Some(t_1211),
+        )?;
+        assert_eq!(c3.pruned_expired_callback_failures, 1);
+        assert_eq!(c3.matched.len(), 1);
+        assert_eq!(c3.matched[0].entry_id, "dlq_d_live");
+        assert_eq!(c3.skipped_clock_withheld, 1);
+
+        // Also confirm a direct first-time offline replay at 12:11 (with no earlier 12:03 hold)
+        // STILL withholds both server-cutoff timed rows without dispatching!
+        let d_direct = dir.join("case-d-direct-dlq.jsonl");
+        write_mode(
+            &d_direct,
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&r_exp)?,
+                serde_json::to_string(&r_live)?,
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let c_direct = claim_watch_dlq_batch_at_server_time(
+            &d_direct, &base_url, &bob_id, &bob_dev_id, t_1211, None,
+        )?;
+        assert!(c_direct.matched.is_empty());
+        assert_eq!(c_direct.skipped_clock_withheld, 2);
+    }
+
+    // Case E: Two origins sharing ONE `watch-dlq.jsonl` with different server clocks:
+    //   Server A's Date is +1 hour ahead of local/Server B (`now + 1h`).
+    //   Connecting or replaying against Server A MUST prune ONLY Server A's expired row and MUST
+    //   NOT delete Server B's still-live expiring row (`server_retain_until_ms = now + 5m`)!
+    {
+        let listener_a = TcpListener::bind("127.0.0.1:0").await?;
+        let url_a = format!("http://{}", listener_a.local_addr()?);
+        let url_b = "http://127.0.0.1:49999".to_string();
+
+        let ks_a_path = dir.join("keystore-a.json");
+        let mut ks_a = bob_ks.clone();
+        ks_a.bind_trusted_origin(&url_a, true)
+            .map_err(std::io::Error::other)?;
+        ks_a.set_session(
+            &url_a,
+            format!("bba_sess_{}", "c".repeat(64)),
+            now + 3_600_000,
+        );
+        save_keystore(&ks_a_path, pass.as_bytes(), &ks_a).map_err(std::io::Error::other)?;
+
+        let mutes_a_body = serde_json::to_vec(&seal_mutes_view(
+            &ks_a,
+            &bob_id,
+            &bob_dev_id,
+            &PersonalMutesStateV1::default(),
+        )?)?;
+        let (stop_a_tx, mut stop_a_rx) = oneshot::channel::<()>();
+        let mut tasks_a = JoinSet::new();
+        tasks_a.spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut stop_a_rx => break,
+                    accepted = listener_a.accept() => {
+                        let Ok((mut stream, _)) = accepted else {
+                            break;
+                        };
+                        let mut reader = BufReader::new(&mut stream);
+                        let mut req_line = String::new();
+                        if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let mut parts = req_line.split_whitespace();
+                        let method = parts.next().unwrap_or("GET").to_string();
+                        let path = parts.next().unwrap_or("/").to_string();
+                        loop {
+                            let mut hdr = String::new();
+                            if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                                || hdr == "\r\n"
+                                || hdr == "\n"
+                            {
+                                break;
+                            }
+                        }
+                        let path_no_query = path.split('?').next().unwrap_or(&path);
+                        // Server A runs 1 hour ahead of local / Server B!
+                        let fast_date_a = format_imf_fixdate(now_unix_ms() + 3_600_000);
+                        if method == "HEAD" && path_no_query == "/v1" {
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nDate: {fast_date_a}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(resp.as_bytes()).await;
+                            let _ = stream.flush().await;
+                            continue;
+                        }
+                        if path_no_query == "/v1/events/stream" {
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nDate: {fast_date_a}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(resp.as_bytes()).await;
+                            let _ = stream.flush().await;
+                            continue;
+                        }
+                        let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                            (200, mutes_a_body.clone())
+                        } else if path_no_query == "/v1/mls/welcomes" {
+                            (200, b"[]".to_vec())
+                        } else {
+                            let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                            (404, serde_json::to_vec(&err).unwrap_or_default())
+                        };
+                        let reason = if status == 200 { "OK" } else { "Not Found" };
+                        let resp_head = format!(
+                            "HTTP/1.1 {status} {reason}\r\nDate: {fast_date_a}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp_head.as_bytes()).await;
+                        let _ = stream.write_all(&body).await;
+                        let _ = stream.flush().await;
+                    }
+                }
+            }
+        });
+
+        let row_a_expired = WatchDlqEntry {
+            entry_id: "dlq_origin_a_expired".to_string(),
+            server_url: url_a.clone(),
+            retain_until_ms: Some(now + 2 * 3_600_000),
+            server_retain_until_ms: Some(now + 30 * 60_000), // expired under Server A's +1h clock!
+            clock_step_withheld: false,
+            failed_at_ms: now - 60_000,
+            fenced_body: "ORIGIN_A_EXPIRED".to_string(),
+            ..row_expired.clone()
+        };
+        let row_a_untimed = WatchDlqEntry {
+            entry_id: "dlq_origin_a_untimed".to_string(),
+            server_url: url_a.clone(),
+            retain_until_ms: None,
+            server_retain_until_ms: None,
+            clock_step_withheld: false,
+            failed_at_ms: now - 60_000,
+            fenced_body: "ORIGIN_A_UNTIMED".to_string(),
+            ..row_expired.clone()
+        };
+        let row_b_live = WatchDlqEntry {
+            entry_id: "dlq_origin_b_live".to_string(),
+            server_url: url_b.clone(),
+            retain_until_ms: Some(now + 5 * 60_000),
+            server_retain_until_ms: Some(now + 5 * 60_000), // live under Server B (< Server A's +1h)!
+            clock_step_withheld: false,
+            failed_at_ms: now - 10_000,
+            fenced_body: "ORIGIN_B_MUST_SURVIVE".to_string(),
+            ..row_expired.clone()
+        };
+
+        // E1: SSE connect to fast Server A prunes ONLY Server A's expired row; Server B survives!
+        write_mode(
+            &dlq_path,
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&row_a_expired)?,
+                serde_json::to_string(&row_b_live)?,
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let watch_a = Command::new(hgy_bin())
+            .env("HGY_PASSPHRASE", pass)
+            .env("HOME", &dir)
+            .args([
+                "--server",
+                &url_a,
+                "--keystore",
+                ks_a_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls_path.to_str().unwrap_or_default(),
+                "--hooks-config",
+                hooks_path.to_str().unwrap_or_default(),
+                "watch",
+                "--once",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            watch_a.status.code(),
+            Some(0),
+            "watch --once on Server A failed: {}",
+            String::from_utf8_lossy(&watch_a.stderr)
+        );
+        let after_sse_a = fs::read_to_string(&dlq_path)?;
+        assert!(
+            !after_sse_a.contains("dlq_origin_a_expired")
+                && after_sse_a.contains("dlq_origin_b_live"),
+            "SSE connect to fast Server A must prune A's expired row without deleting Server B's live row: {after_sse_a}"
+        );
+
+        // E2: `--replay-dlq` against fast Server A (claim + commit) prunes A's expired row,
+        // replays A's untimed row, and STILL leaves Server B's live row untouched!
+        write_mode(
+            &dlq_path,
+            format!(
+                "{}\n{}\n{}\n",
+                serde_json::to_string(&row_a_expired)?,
+                serde_json::to_string(&row_a_untimed)?,
+                serde_json::to_string(&row_b_live)?,
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let replay_a = Command::new(hgy_bin())
+            .env("HGY_PASSPHRASE", pass)
+            .env("HOME", &dir)
+            .args([
+                "--server",
+                &url_a,
+                "--keystore",
+                ks_a_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls_path.to_str().unwrap_or_default(),
+                "--hooks-config",
+                hooks_path.to_str().unwrap_or_default(),
+                "watch",
+                "--replay-dlq",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            replay_a.status.code(),
+            Some(0),
+            "--replay-dlq on Server A failed: {}",
+            String::from_utf8_lossy(&replay_a.stderr)
+        );
+        let replay_a_json: Value = serde_json::from_slice(&replay_a.stdout)?;
+        assert_eq!(replay_a_json["replayed"].as_u64(), Some(1), "{replay_a_json}");
+        assert_eq!(
+            replay_a_json["pruned_expired_callback_failures"].as_u64(),
+            Some(1),
+            "{replay_a_json}"
+        );
+        assert_eq!(
+            replay_a_json["skipped_foreign"].as_u64(),
+            Some(1),
+            "{replay_a_json}"
+        );
+        let after_replay_a = fs::read_to_string(&dlq_path)?;
+        assert!(
+            !after_replay_a.contains("dlq_origin_a_expired")
+                && !after_replay_a.contains("dlq_origin_a_untimed")
+                && after_replay_a.contains("dlq_origin_b_live"),
+            "replay against fast Server A must preserve Server B's live expiring row: {after_replay_a}"
+        );
+
+        let _ = stop_a_tx.send(());
+        while tasks_a.join_next().await.is_some() {}
+    }
+
+    // -------------------------------------------------------------------------
+    // Case F: `HEAD /v1` clock probe honors accountless `[pre_send]` hook
+    // When an owner `[pre_send]` hook denies `http_unauthenticated` `HEAD /v1`, `hgy watch
+    // --replay-dlq` must send ZERO `HEAD /v1` packets, keep timed rows withheld fail-closed,
+    // and still replay ordinary untimed rows locally.
+    // -------------------------------------------------------------------------
+    {
+        let deny_hook = dir.join("deny-head-probe.sh");
+        write_mode(
+            &deny_hook,
+            b"#!/bin/sh\nprintf '{\"allow\":false,\"reason\":\"deny unauthed clock probe\"}\\n'\n",
+            0o700,
+        )?;
+        let deny_hooks_path = dir.join("hooks-deny-probe.toml");
+        write_mode(
+            &deny_hooks_path,
+            format!(
+                "[pre_send]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n\n[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+                deny_hook.display(),
+                dlq_path.display(),
+                cursor_path.display(),
+                cb_script.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let probes_before = head_probe_count.load(Ordering::SeqCst);
+        let now_f = now_unix_ms();
+        let row_f_timed = WatchDlqEntry {
+            entry_id: "dlq_pre_send_timed".to_string(),
+            entry_kind: WatchDlqEntryKind::CallbackFailure,
+            server_url: base_url.clone(),
+            agent_id: bob_id.clone(),
+            device_id: bob_dev_id.clone(),
+            event_id: format_typed_id(IdKind::Event, 95_701),
+            route: "default".to_string(),
+            lane: "dm".to_string(),
+            prompt_injection_warnings: Vec::new(),
+            fenced_body: "PRE_SEND_DENIED_TIMED_MUST_WITHHOLD".to_string(),
+            filter_reason: None,
+            retain_until_ms: Some(now_f + 300_000),
+            server_retain_until_ms: Some(now_f + 300_000),
+            clock_step_withheld: false,
+            error: "prior fail".to_string(),
+            failed_at_ms: now_f.saturating_sub(1_000),
+        };
+        let row_f_untimed = WatchDlqEntry {
+            entry_id: "dlq_pre_send_untimed".to_string(),
+            event_id: format_typed_id(IdKind::Event, 95_702),
+            fenced_body: "PRE_SEND_DENIED_UNTIMED_STILL_REPLAYS".to_string(),
+            retain_until_ms: None,
+            server_retain_until_ms: None,
+            ..row_f_timed.clone()
+        };
+        write_mode(
+            &dlq_path,
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&row_f_timed)?,
+                serde_json::to_string(&row_f_untimed)?,
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+        let _ = fs::remove_file(&cb_log);
+        let replay_denied = Command::new(hgy_bin())
+            .env("HGY_PASSPHRASE", pass)
+            .env("HOME", &dir)
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls_path.to_str().unwrap_or_default(),
+                "--hooks-config",
+                deny_hooks_path.to_str().unwrap_or_default(),
+                "watch",
+                "--replay-dlq",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            replay_denied.status.code(),
+            Some(0),
+            "--replay-dlq under denying [pre_send] failed: {}",
+            String::from_utf8_lossy(&replay_denied.stderr)
+        );
+        assert_eq!(
+            head_probe_count.load(Ordering::SeqCst),
+            probes_before,
+            "denying [pre_send] must prevent any HEAD /v1 probe from hitting the server"
+        );
+        let denied_json: Value = serde_json::from_slice(&replay_denied.stdout)?;
+        assert_eq!(denied_json["replayed"].as_u64(), Some(1), "{denied_json}");
+        assert_eq!(
+            denied_json["skipped_clock_withheld"].as_u64(),
+            Some(1),
+            "{denied_json}"
+        );
+        let delivered_f = fs::read_to_string(&cb_log).unwrap_or_default();
+        assert!(
+            delivered_f.contains("PRE_SEND_DENIED_UNTIMED_STILL_REPLAYS")
+                && !delivered_f.contains("PRE_SEND_DENIED_TIMED_MUST_WITHHOLD"),
+            "denying [pre_send] must withhold timed row while replaying untimed row: {delivered_f}"
+        );
+    }
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}

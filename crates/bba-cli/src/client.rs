@@ -1307,11 +1307,30 @@ impl BbaHttpClient {
 
     /// Issue one lightweight, non-consuming `HEAD /v1` probe to anchor a fresh HTTP `Date`
     /// [`ServerClockAnchor`] (for example when `hgy watch --replay-dlq` resolves expiring
-    /// disappearing callback rows after a host clock correction). Returns `None` on transport
-    /// failure, transport-policy refusal, redirect, or absent/malformed `Date` header so callers
-    /// can fail closed without touching any consuming endpoint.
+    /// disappearing callback rows after a host clock correction). Enforces the central
+    /// accountless `[pre_send]` guardrail before sending any packet, and returns `None` on
+    /// hook denial, transport failure, transport-policy refusal, redirect, or absent/malformed
+    /// `Date` header so callers fail closed without touching any consuming endpoint.
     pub async fn probe_server_clock(&self) -> Option<ServerClockAnchor> {
         let canonical_origin = self.validate_transport_policy().ok()?;
+        if self
+            .unauthed_guard
+            .pre_screened_origin
+            .get()
+            .map(String::as_str)
+            != Some(canonical_origin.as_str())
+        {
+            crate::hooks_runtime::enforce_accountless_http_pre_send(
+                &canonical_origin,
+                Method::HEAD.as_str(),
+                "/v1",
+                self.unauthed_guard.hooks_config.as_deref(),
+                #[cfg(feature = "test-doubles")]
+                &self.unauthed_guard.floor_paths,
+            )
+            .await
+            .ok()?;
+        }
         let client = self.client.as_ref().ok()?;
         let url = format!("{canonical_origin}/v1");
         let req = Request::builder()

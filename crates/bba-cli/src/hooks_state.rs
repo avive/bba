@@ -886,8 +886,18 @@ pub struct WatchDlqEntry {
     pub retain_until_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_retain_until_ms: Option<u64>,
+    /// Persisted hold flag stamped when a disappearing `CallbackFailure` row was withheld because
+    /// local time stepped backward or disagreed with `server_retain_until_ms` while no fresh HTTP
+    /// `Date` probe was available, preventing a later offline replay from dispatching the unresolved
+    /// row once the corrected clock catches up to `failed_at_ms`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub clock_step_withheld: bool,
     pub error: String,
     pub failed_at_ms: u64,
+}
+
+const fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Error prefix emitted by pre-upgrade `hgy watch` builds when writing untyped local recovery
@@ -1080,22 +1090,33 @@ pub fn is_expired_dlq_entry_at_server_time(
         .is_some_and(|deadline| now_ms > deadline)
 }
 
-/// Fail-closed backward-clock guard for expiring disappearing `CallbackFailure` DLQ rows:
-/// if local wall-clock time stepped backward below `entry.failed_at_ms` (e.g. a fast host clock
-/// corrected via NTP) AND no fresh `(current_server_now_ms, entry.server_retain_until_ms)` pair is
-/// available to resolve server-side expiry, withhold replay until expiry can be resolved rather
-/// than dispatching a potentially expired disappearing message under its stale fast-clock deadline.
-/// Ordinary untimed rows (`retain_until_ms == None`) are NEVER withheld.
+/// Fail-closed backward-clock and offline-cutoff guard for expiring disappearing
+/// `CallbackFailure` DLQ rows:
+/// - Ordinary untimed rows (`retain_until_ms == None`) are NEVER withheld.
+/// - Whenever a fresh HTTP `Date` (`current_server_now_ms = Some(...)`) AND a persisted
+///   `server_retain_until_ms` are both present, server-side expiry is resolved authoritatively
+///   (already pruned if expired, allowed to replay if live).
+/// - When a timed row carries `server_retain_until_ms = Some(...)` and NO fresh server `Date`
+///   probe is available (`current_server_now_ms == None`, i.e. offline), ALWAYS withhold replay
+///   until an online replay resolves it against a fresh anchor (preventing an offline replay from
+///   dispatching an expired row once a corrected clock catches up to `failed_at_ms`).
+/// - For legacy timed rows lacking `server_retain_until_ms`, withhold whenever `now_ms < failed_at_ms`
+///   or `clock_step_withheld` was already stamped by an earlier backward-clock observation.
 #[must_use]
 pub fn is_withheld_dlq_entry_for_clock_step(
     entry: &WatchDlqEntry,
     now_ms: u64,
     current_server_now_ms: Option<u64>,
 ) -> bool {
-    entry.entry_kind == WatchDlqEntryKind::CallbackFailure
-        && entry.retain_until_ms.is_some()
-        && now_ms < entry.failed_at_ms
-        && (current_server_now_ms.is_none() || entry.server_retain_until_ms.is_none())
+    if entry.entry_kind != WatchDlqEntryKind::CallbackFailure || entry.retain_until_ms.is_none() {
+        return false;
+    }
+    if current_server_now_ms.is_some() && entry.server_retain_until_ms.is_some() {
+        return false;
+    }
+    entry.server_retain_until_ms.is_some()
+        || entry.clock_step_withheld
+        || now_ms < entry.failed_at_ms
 }
 
 fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
@@ -1197,15 +1218,16 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
     path: &Path,
     now_ms: u64,
 ) -> Result<usize, String> {
-    prune_expired_watch_dlq_recovery_entries_at_server_time(path, now_ms, None)
+    prune_expired_watch_dlq_recovery_entries_at_server_time(path, "", now_ms, None)
 }
 
 /// Server-clock-aware variant of [`prune_expired_watch_dlq_recovery_entries_at`] that also
-/// enforces each expiring row's `server_retain_until_ms` against a fresh HTTP `Date`
-/// `current_server_now_ms` so correcting a fast host clock via NTP prunes expired DLQ rows
-/// immediately on disk.
+/// enforces `server_retain_until_ms` against a fresh HTTP `Date` `current_server_now_ms`
+/// **strictly for rows whose normalized `server_url` matches `server_url`** (preserving local-only
+/// expiry for other origins sharing the same `watch-dlq.jsonl`).
 pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
     path: &Path,
+    server_url: &str,
     now_ms: u64,
     current_server_now_ms: Option<u64>,
 ) -> Result<usize, String> {
@@ -1213,12 +1235,20 @@ pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
     {
         return Ok(0);
     }
+    let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
         let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
         let before = all_raw.len();
         let kept: Vec<WatchDlqEntry> = all_raw
             .into_iter()
-            .filter(|e| !is_expired_dlq_entry_at_server_time(e, now_ms, current_server_now_ms))
+            .filter(|e| {
+                let row_srv = (!norm_origin.is_empty()
+                    && !e.server_url.trim().is_empty()
+                    && normalize_origin_key(&e.server_url) == norm_origin)
+                    .then_some(current_server_now_ms)
+                    .flatten();
+                !is_expired_dlq_entry_at_server_time(e, now_ms, row_srv)
+            })
             .collect();
         let pruned_expired = before.saturating_sub(kept.len());
         let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
@@ -1381,7 +1411,14 @@ pub fn claim_watch_dlq_batch_at_server_time(
         let mut pruned_expired_callback_failures = 0usize;
         let mut needs_rewrite = scrubbed_legacy > 0;
         for mut entry in all_raw {
-            if is_expired_dlq_entry_at_server_time(&entry, now_ms, current_server_now_ms) {
+            // Apply `current_server_now_ms` strictly to rows whose normalized origin matches
+            // `server_url` so another origin sharing the same `watch-dlq.jsonl` with a different
+            // clock is evaluated strictly against local expiry.
+            let row_srv = (!entry.server_url.trim().is_empty()
+                && normalize_origin_key(&entry.server_url) == norm_origin)
+                .then_some(current_server_now_ms)
+                .flatten();
+            if is_expired_dlq_entry_at_server_time(&entry, now_ms, row_srv) {
                 match entry.entry_kind {
                     WatchDlqEntryKind::SuppressedRecoveryOnly => {
                         pruned_expired_recovery_only += 1;
@@ -1413,8 +1450,16 @@ pub fn claim_watch_dlq_batch_at_server_time(
                     skipped_recovery_only += 1;
                 } else if is_withheld_dlq_entry_for_clock_step(&entry, now_ms, current_server_now_ms)
                 {
+                    if !entry.clock_step_withheld {
+                        entry.clock_step_withheld = true;
+                        needs_rewrite = true;
+                    }
                     skipped_clock_withheld += 1;
                 } else {
+                    if entry.clock_step_withheld {
+                        entry.clock_step_withheld = false;
+                        needs_rewrite = true;
+                    }
                     matched.push(entry.clone());
                 }
             } else {
@@ -1446,12 +1491,14 @@ pub fn commit_watch_dlq_replay(
     succeeded_ids: &HashSet<String>,
     failed_updates: &HashMap<String, (String, u64)>,
 ) -> Result<(), String> {
-    commit_watch_dlq_replay_at_server_time(path, succeeded_ids, failed_updates, None)
+    commit_watch_dlq_replay_at_server_time(path, "", succeeded_ids, failed_updates, None)
 }
 
-/// Server-clock-aware variant of [`commit_watch_dlq_replay`].
+/// Server-clock-aware variant of [`commit_watch_dlq_replay`], scoping `current_server_now_ms`
+/// strictly to rows whose normalized `server_url` matches `server_url`.
 pub fn commit_watch_dlq_replay_at_server_time(
     path: &Path,
+    server_url: &str,
     succeeded_ids: &HashSet<String>,
     failed_updates: &HashMap<String, (String, u64)>,
     current_server_now_ms: Option<u64>,
@@ -1459,6 +1506,7 @@ pub fn commit_watch_dlq_replay_at_server_time(
     if succeeded_ids.is_empty() && failed_updates.is_empty() {
         return Ok(());
     }
+    let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
         let (existing, _scrubbed) = read_watch_dlq_unlocked(path)?;
@@ -1467,11 +1515,19 @@ pub fn commit_watch_dlq_replay_at_server_time(
             if !entry.entry_id.is_empty() && succeeded_ids.contains(&entry.entry_id) {
                 continue;
             }
+            let row_srv = (!norm_origin.is_empty()
+                && !entry.server_url.trim().is_empty()
+                && normalize_origin_key(&entry.server_url) == norm_origin)
+                .then_some(current_server_now_ms)
+                .flatten();
             if let Some((err, ts)) = failed_updates.get(&entry.entry_id) {
                 entry.error = err.clone();
                 entry.failed_at_ms = *ts;
+                if row_srv.is_some() && entry.server_retain_until_ms.is_some() {
+                    entry.clock_step_withheld = false;
+                }
                 if let Some(effective) =
-                    dlq_entry_effective_retain_until_ms(&entry, now_ms, current_server_now_ms)
+                    dlq_entry_effective_retain_until_ms(&entry, now_ms, row_srv)
                 {
                     entry.retain_until_ms = Some(
                         entry
@@ -1480,7 +1536,7 @@ pub fn commit_watch_dlq_replay_at_server_time(
                     );
                 }
             }
-            if is_expired_dlq_entry_at_server_time(&entry, now_ms, current_server_now_ms) {
+            if is_expired_dlq_entry_at_server_time(&entry, now_ms, row_srv) {
                 continue;
             }
             merged.push(entry);

@@ -89,6 +89,7 @@ fn dlq_entry_for_item(
         filter_reason: None,
         retain_until_ms,
         server_retain_until_ms,
+        clock_step_withheld: false,
         error: err,
         failed_at_ms,
     }
@@ -139,6 +140,7 @@ fn dlq_entry_for_suppressed_recovery_fallback(
         filter_reason: Some(reason.to_string()),
         retain_until_ms: Some(retain_until_ms),
         server_retain_until_ms,
+        clock_step_withheld: false,
         error: err,
         failed_at_ms: save_now_ms,
     }
@@ -456,6 +458,7 @@ async fn run_replay_dlq(
 
     crate::hooks_state::commit_watch_dlq_replay_at_server_time(
         &watch_cfg.dead_letter_path,
+        server_url,
         &succeeded_ids,
         &failed_updates,
         replay_server_clock.map(|a| a.now_ms()),
@@ -464,6 +467,7 @@ async fn run_replay_dlq(
     if expired_before_dispatch > 0 {
         let _ = crate::hooks_state::prune_expired_watch_dlq_recovery_entries_at_server_time(
             &watch_cfg.dead_letter_path,
+            server_url,
             now_unix_ms(),
             replay_server_clock.map(|a| a.now_ms()),
         );
@@ -608,18 +612,38 @@ async fn execute_heartbeat_pass(
 
 /// Entrypoint for `hgy watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--stdout] [--replay-dlq]`.
 pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    cmd_watch_with_clock_and_shutdown(opts, parser, now_unix_ms, None).await
+    cmd_watch_inner(
+        opts,
+        parser,
+        #[cfg(feature = "test-doubles")]
+        now_unix_ms,
+        #[cfg(feature = "test-doubles")]
+        None,
+    )
+    .await
 }
 
 /// Variant of [`cmd_watch`] accepting an injectable wall-clock source and optional external
-/// graceful-shutdown signal so deterministic integration tests can exercise wall-clock jump /
-/// split-frame SSE reconnects without mutating the host clock.
-pub async fn cmd_watch_with_clock_and_shutdown(
+/// graceful-shutdown signal so deterministic `test-doubles` integration tests can exercise
+/// wall-clock jump / split-frame SSE reconnects without mutating the host clock.
+#[cfg(feature = "test-doubles")]
+pub(crate) async fn cmd_watch_with_clock_and_shutdown(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
     wall_now_ms: impl Fn() -> u64,
     external_shutdown: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<(), CliError> {
+    cmd_watch_inner(opts, parser, wall_now_ms, external_shutdown).await
+}
+
+async fn cmd_watch_inner(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    #[cfg(feature = "test-doubles")] wall_now_ms: impl Fn() -> u64,
+    #[cfg(feature = "test-doubles")] external_shutdown: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> Result<(), CliError> {
+    #[cfg(not(feature = "test-doubles"))]
+    let wall_now_ms = now_unix_ms;
     let mut cli_lanes: Vec<String> = Vec::new();
     let mut since_override: Option<String> = None;
     let mut once = false;
@@ -859,6 +883,7 @@ pub async fn cmd_watch_with_clock_and_shutdown(
     let mut last_route_at: HashMap<String, Instant> = HashMap::new();
     let mut backoff_ms = MIN_RECONNECT_BACKOFF_MS;
 
+    #[cfg(feature = "test-doubles")]
     let shutdown_fut = async move {
         if let Some(rx) = external_shutdown {
             tokio::select! {
@@ -869,6 +894,8 @@ pub async fn cmd_watch_with_clock_and_shutdown(
             wait_for_shutdown_signal().await;
         }
     };
+    #[cfg(not(feature = "test-doubles"))]
+    let shutdown_fut = wait_for_shutdown_signal();
     tokio::pin!(shutdown_fut);
 
     let mut exit_loop = false;
@@ -1070,6 +1097,7 @@ pub async fn cmd_watch_with_clock_and_shutdown(
             if let Err(err) =
                 crate::hooks_state::prune_expired_watch_dlq_recovery_entries_at_server_time(
                     &watch_cfg.dead_letter_path,
+                    &opts.server_url,
                     connect_now,
                     Some(connect_srv),
                 )
@@ -1332,7 +1360,13 @@ pub async fn cmd_watch_with_clock_and_shutdown(
                         (None, None) => None,
                     };
                     let merged_exp = stored_exp.min(item.expires_at_ms);
-                    let cur_srv = sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms()));
+                    let cur_srv = (!clock_resync_pending)
+                        .then_some(sse_server_clock)
+                        .flatten()
+                        .and_then(|a| {
+                            let w = wall_now_ms();
+                            (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                        });
                     let needs_anchor =
                         cur_srv.is_some() && unanchored_timed_ids.contains(&item.event_id);
                     if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
@@ -1445,8 +1479,13 @@ pub async fn cmd_watch_with_clock_and_shutdown(
                 let suppressed_by_filter = suppressed_reason.is_some();
                 if let Some(reason) = suppressed_reason {
                     let save_now_ms = now_unix_ms();
-                    let save_server_now_ms =
-                        sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms()));
+                    let save_server_now_ms = (!clock_resync_pending)
+                        .then_some(sse_server_clock)
+                        .flatten()
+                        .and_then(|a| {
+                            let w = wall_now_ms();
+                            (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                        });
                     let irreplaceable =
                         crate::inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
                             &item,
@@ -1586,7 +1625,13 @@ pub async fn cmd_watch_with_clock_and_shutdown(
                         &agent_id,
                         &device_id,
                         String::new(),
-                        sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms())),
+                        (!clock_resync_pending)
+                            .then_some(sse_server_clock)
+                            .flatten()
+                            .and_then(|a| {
+                                let w = wall_now_ms();
+                                (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                            }),
                     );
                     if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken

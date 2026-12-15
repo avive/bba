@@ -66,9 +66,9 @@ mod mls_sync_commits;
 mod watch;
 mod watch_stream;
 
-pub use cli_app::{run_from_env, run_watch_with_clock_and_shutdown};
+pub use cli_app::run_from_env;
 #[cfg(feature = "test-doubles")]
-pub use cli_app::run_with_args_and_floor_paths;
+pub use cli_app::{run_watch_with_clock_and_shutdown, run_with_args_and_floor_paths};
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
 pub use hooks_runtime::{

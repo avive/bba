@@ -142,7 +142,8 @@ impl GlobalOpts {
 
 /// Execute `hgy watch` with an injectable wall-clock source and optional external graceful
 /// shutdown channel, keeping `GlobalOpts` construction internal while allowing deterministic
-/// clock-jump / split-frame SSE tests under default features without mutating the host clock.
+/// clock-jump / split-frame SSE tests under `test-doubles` without mutating the host clock.
+#[cfg(feature = "test-doubles")]
 #[allow(
     clippy::too_many_arguments,
     reason = "explicit configuration parameters mirror GlobalOpts without exposing internal CLI types"

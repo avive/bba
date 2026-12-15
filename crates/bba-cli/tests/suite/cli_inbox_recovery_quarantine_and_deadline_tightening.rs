@@ -1725,6 +1725,7 @@ async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
         filter_reason: None,
         retain_until_ms: Some(expired_at),
         server_retain_until_ms: None,
+        clock_step_withheld: false,
         error: "transient failure before expiry".to_string(),
         failed_at_ms: expired_at.saturating_sub(1_000),
     };
