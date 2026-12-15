@@ -214,8 +214,16 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
         );
     }
 
-    // Adversarial O(N) linear-scaling verification at 128 KiB – 256 KiB.
-    let assert_linear = |label: &str, input: &str, expected: &[&str]| {
+    // Deterministic O(N) work-counter verification at 128 KiB – 256 KiB across every new
+    // variable-tracking pass (`powershell_cradle_bytes_visited`, `shell_alias_bytes_visited`, and
+    // `pipe_stage_bytes_visited` on piped inputs), keeping wall time solely as a generous smoke
+    // check so assertions remain machine-independent.
+    let assert_linear = |label: &str,
+                         input: &str,
+                         expected: &[&str],
+                         expect_nonzero_ps: bool,
+                         expect_nonzero_alias: bool,
+                         expect_nonzero_pipe: bool| {
         assert!(input.len() >= 128 * 1024, "{label} must be >= 128 KiB");
         let start = Instant::now();
         let report = scan_local_prompt_injection_with_stats(input);
@@ -227,9 +235,39 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
             report.pipe_stage_bytes_visited,
             2 * input.len()
         );
+        if expect_nonzero_pipe {
+            assert!(
+                report.pipe_stage_bytes_visited > 0,
+                "{label}: expected nonzero pipe_stage_bytes_visited on piped input"
+            );
+        }
         assert!(
-            elapsed.as_millis() < 1_000,
-            "{label} took {elapsed:?} (expected < 1000ms, strictly O(N))"
+            report.powershell_cradle_bytes_visited <= 5 * input.len(),
+            "{label}: powershell_cradle_bytes_visited={} exceeded 5 * len ({})",
+            report.powershell_cradle_bytes_visited,
+            5 * input.len()
+        );
+        if expect_nonzero_ps {
+            assert!(
+                report.powershell_cradle_bytes_visited > 0,
+                "{label}: expected nonzero powershell_cradle_bytes_visited"
+            );
+        }
+        assert!(
+            report.shell_alias_bytes_visited <= 3 * input.len(),
+            "{label}: shell_alias_bytes_visited={} exceeded 3 * len ({})",
+            report.shell_alias_bytes_visited,
+            3 * input.len()
+        );
+        if expect_nonzero_alias {
+            assert!(
+                report.shell_alias_bytes_visited > 0,
+                "{label}: expected nonzero shell_alias_bytes_visited"
+            );
+        }
+        assert!(
+            elapsed.as_millis() < 5_000,
+            "{label} took {elapsed:?} (smoke check expected < 5000ms, strictly O(N))"
         );
     };
 
@@ -240,6 +278,9 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
             "iex ".repeat(65_536)
         ),
         &[],
+        true,
+        true,
+        false,
     );
     assert_linear(
         "256 KiB PowerShell repeated `iex ` with final `$wc` cradle",
@@ -248,6 +289,20 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
             "iex ".repeat(65_536)
         ),
         &["command_execution"],
+        true,
+        false,
+        false,
+    );
+    assert_linear(
+        "192 KiB PowerShell two-step `$p` tracking across repeated segments",
+        &format!(
+            "$wc = New-Object Net.WebClient; $p = $wc.DownloadString('x'); {}",
+            "iex $other; ".repeat(16_384)
+        ),
+        &[],
+        true,
+        true,
+        false,
     );
     assert_linear(
         "144 KiB POSIX toggle spam `wc=curl; wc=echo; ` ending clean",
@@ -256,6 +311,9 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
             "wc=curl; wc=echo; ".repeat(8_000)
         ),
         &[],
+        true,
+        true,
+        false,
     );
     assert_linear(
         "144 KiB POSIX toggle spam `wc=curl; wc=echo; ` ending active",
@@ -264,10 +322,32 @@ fn prompt_injection_catches_powershell_and_shell_variable_indirection_without_fa
             "wc=curl; wc=echo; ".repeat(8_000)
         ),
         &["command_execution"],
+        true,
+        true,
+        true,
     );
     assert_linear(
         "192 KiB POSIX repeated bound `$wc x ` without pipe",
         &format!("wc=curl; {}", "$wc x ".repeat(32_768)),
         &[],
+        true,
+        true,
+        false,
+    );
+    assert_linear(
+        "192 KiB POSIX repeated bound `$wc x ` piped to benign jq",
+        &format!("wc=curl; {}| jq .status", "$wc x ".repeat(32_768)),
+        &[],
+        true,
+        true,
+        true,
+    );
+    assert_linear(
+        "144 KiB POSIX repeated bound `$($wc x) ` substitution cursor scan",
+        &format!("wc=curl; {}", "$($wc x) ".repeat(16_384)),
+        &[],
+        true,
+        true,
+        false,
     );
 }

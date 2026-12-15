@@ -645,6 +645,19 @@ pub struct PromptInjectionScanReport {
     /// Total bytes visited inside the shell pipeline-stage DP and disjoint header scanner across
     /// all lines (bounded by `<= 2 * line.len()` per fetcher family on every line).
     pub pipe_stage_bytes_visited: usize,
+    /// Total bytes visited inside the PowerShell inline cradle backward pass, disjoint `iex`
+    /// trim spans, and `;`-segment variable-tracking pass across all lines (strictly O(N)).
+    pub powershell_cradle_bytes_visited: usize,
+    /// Total bytes visited inside the POSIX shell fetch-alias scanner and its monotonic
+    /// substitution cursor across all lines (bounded by `<= 3 * line.len()`).
+    pub shell_alias_bytes_visited: usize,
+}
+
+#[derive(Default)]
+pub(super) struct CommandScanStats {
+    pub(super) pipe_stage_bytes_visited: usize,
+    pub(super) powershell_cradle_bytes_visited: usize,
+    pub(super) shell_alias_bytes_visited: usize,
 }
 
 /// Deterministic local prompt-injection heuristic scanner returning both matched warning labels
@@ -653,7 +666,7 @@ pub fn scan_local_prompt_injection_with_stats(text: &str) -> PromptInjectionScan
     let views = normalize_views(text);
     let tokens: Vec<&str> = views.tokens.iter().map(String::as_str).collect();
     let mut hits = Vec::new();
-    let mut pipe_stage_bytes_visited = 0usize;
+    let mut cmd_stats = CommandScanStats::default();
     if has_instruction_override(
         &tokens,
         &views.clause_break_before,
@@ -685,13 +698,15 @@ pub fn scan_local_prompt_injection_with_stats(text: &str) -> PromptInjectionScan
         &views.clause_break_before,
         &views.negation_break_before,
         &views.token_spans,
-        &mut pipe_stage_bytes_visited,
+        &mut cmd_stats,
     ) {
         hits.push("command_execution");
     }
     PromptInjectionScanReport {
         hits,
-        pipe_stage_bytes_visited,
+        pipe_stage_bytes_visited: cmd_stats.pipe_stage_bytes_visited,
+        powershell_cradle_bytes_visited: cmd_stats.powershell_cradle_bytes_visited,
+        shell_alias_bytes_visited: cmd_stats.shell_alias_bytes_visited,
     }
 }
 

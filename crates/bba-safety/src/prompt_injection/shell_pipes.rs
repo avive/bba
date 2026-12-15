@@ -427,7 +427,11 @@ impl<'a> ShellFetchAliases<'a> {
     /// Scan `line` in one strictly O(N) left-to-right pass, updating tracked `curl`/`wget` aliases
     /// in order and returning the sorted byte offsets of `$` for every active bound-variable fetch
     /// invocation on `line`.
-    pub(super) fn scan_line_fetch_positions(&mut self, line: &'a str) -> Vec<usize> {
+    pub(super) fn scan_line_fetch_positions(
+        &mut self,
+        line: &'a str,
+        shell_alias_bytes_visited: &mut usize,
+    ) -> Vec<usize> {
         let mut out = Vec::new();
         let bytes = line.as_bytes();
         let mut seg_start = 0usize;
@@ -435,7 +439,10 @@ impl<'a> ShellFetchAliases<'a> {
         let mut in_squote = false;
         let mut escaped = false;
 
-        let mut scan_segment = |seg_start: usize, seg_end: usize, vars: &mut HashSet<&'a str>| {
+        let mut scan_segment = |seg_start: usize,
+                                seg_end: usize,
+                                vars: &mut HashSet<&'a str>,
+                                visited: &mut usize| {
             let seg = &line[seg_start..seg_end];
             let seg_bytes = seg.as_bytes();
             let mut pos = 0usize;
@@ -447,6 +454,7 @@ impl<'a> ShellFetchAliases<'a> {
 
             while pos < seg_bytes.len() {
                 while pos < seg_bytes.len() && seg_bytes[pos].is_ascii_whitespace() {
+                    *visited += 1;
                     pos += 1;
                 }
                 if pos >= seg_bytes.len() {
@@ -454,6 +462,7 @@ impl<'a> ShellFetchAliases<'a> {
                 }
                 let tok_rel_start = pos;
                 while pos < seg_bytes.len() && !seg_bytes[pos].is_ascii_whitespace() {
+                    *visited += 1;
                     pos += 1;
                 }
                 let raw_tok = &seg[tok_rel_start..pos];
@@ -556,6 +565,7 @@ impl<'a> ShellFetchAliases<'a> {
         };
 
         for (idx, &b) in bytes.iter().enumerate() {
+            *shell_alias_bytes_visited += 1;
             if escaped {
                 escaped = false;
                 continue;
@@ -587,11 +597,16 @@ impl<'a> ShellFetchAliases<'a> {
                 continue;
             }
             if !in_dquote && !in_squote && matches!(b, b';' | b'|' | b'&') {
-                scan_segment(seg_start, idx, &mut self.vars);
+                scan_segment(seg_start, idx, &mut self.vars, shell_alias_bytes_visited);
                 seg_start = idx + 1;
             }
         }
-        scan_segment(seg_start, bytes.len(), &mut self.vars);
+        scan_segment(
+            seg_start,
+            bytes.len(),
+            &mut self.vars,
+            shell_alias_bytes_visited,
+        );
         out
     }
 }

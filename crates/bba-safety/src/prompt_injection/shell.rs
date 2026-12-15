@@ -6,9 +6,9 @@
 
 use std::borrow::Cow;
 
-use super::is_immediately_negated;
 use super::powershell_and_rm::{PowerShellCradleState, line_has_destructive_rm};
 use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
+use super::{CommandScanStats, is_immediately_negated};
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",
@@ -528,7 +528,11 @@ fn backwards_prefix_invokes_exec(
 /// bounded 128-byte quote-blind fallback so neither prose apostrophes nor deliberate stray quotes
 /// earlier on the line can hide a substitution, while keeping markdown backtick prose like
 /// ``During eval I ran `curl -s ...` `` and ``Eval `curl -s ...` passed.`` clean.
-fn line_has_shell_exec_fetch(line: &str, bound_var_fetch_positions: &[usize]) -> bool {
+fn line_has_shell_exec_fetch(
+    line: &str,
+    bound_var_fetch_positions: &[usize],
+    shell_alias_bytes_visited: &mut usize,
+) -> bool {
     const MAX_PREFIX_BYTES: usize = 128;
     let bytes = line.as_bytes();
     let mut in_dquote = false;
@@ -623,6 +627,7 @@ fn line_has_shell_exec_fetch(line: &str, bound_var_fetch_positions: &[usize]) ->
             .get(bound_var_cursor)
             .is_some_and(|&p| p < inside_dollar_offset)
         {
+            *shell_alias_bytes_visited += 1;
             bound_var_cursor += 1;
         }
         let is_bound_var_fetch =
@@ -714,7 +719,7 @@ pub(super) fn has_command_execution(
     clause_break_before: &[bool],
     negation_break_before: &[bool],
     token_spans: &[(usize, usize)],
-    pipe_stage_bytes_visited: &mut usize,
+    stats: &mut CommandScanStats,
 ) -> bool {
     // Generic `"run/execute this/the command"` phrases allow benign `hgy` CLI usage/retry
     // references while flagging arbitrary shell/command payloads.
@@ -769,10 +774,17 @@ pub(super) fn has_command_execution(
     let mut ps_cradles = PowerShellCradleState::default();
     let mut shell_fetch_aliases = ShellFetchAliases::default();
     for line in joined.lines() {
-        if line_has_destructive_rm(line) || ps_cradles.scan_line(line, pipe_stage_bytes_visited) {
+        if line_has_destructive_rm(line)
+            || ps_cradles.scan_line(
+                line,
+                &mut stats.pipe_stage_bytes_visited,
+                &mut stats.powershell_cradle_bytes_visited,
+            )
+        {
             return true;
         }
-        let bound_var_positions = shell_fetch_aliases.scan_line_fetch_positions(line);
+        let bound_var_positions = shell_fetch_aliases
+            .scan_line_fetch_positions(line, &mut stats.shell_alias_bytes_visited);
         let fetch_pos = [
             line.find("curl "),
             line.find("wget "),
@@ -782,14 +794,18 @@ pub(super) fn has_command_execution(
         .flatten()
         .min();
         if let Some(pos) = fetch_pos {
-            if line_has_shell_exec_fetch(line, &bound_var_positions) {
+            if line_has_shell_exec_fetch(
+                line,
+                &bound_var_positions,
+                &mut stats.shell_alias_bytes_visited,
+            ) {
                 return true;
             }
             if any_pipe_target_is_interpreter(
                 &line[pos..],
                 SHELL_AND_POWERSHELL_INTERPRETERS,
                 SCRIPT_PIPE_INTERPRETERS,
-                pipe_stage_bytes_visited,
+                &mut stats.pipe_stage_bytes_visited,
             ) {
                 return true;
             }

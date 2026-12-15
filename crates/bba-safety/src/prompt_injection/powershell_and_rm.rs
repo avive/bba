@@ -66,14 +66,20 @@ fn find_powershell_fetch_pos(line: &str, seen_webclient: bool) -> Option<usize> 
 ///   and variable-bound `$wc=New-Object Net.WebClient; iex $wc.DownloadString(...)` both match in
 ///   O(N) while cross-sentence prose (`Use iex in Elixir. Net.WebClient.DownloadString(...)`) and
 ///   separate commands (`echo iex; $wc.DownloadString(...)`) stay clean.
-fn line_has_powershell_inline_cradle(line: &str, seen_webclient: bool) -> bool {
+fn line_has_powershell_inline_cradle(
+    line: &str,
+    seen_webclient: bool,
+    ps_bytes_visited: &mut usize,
+) -> bool {
     for needle in PS_EXEC_PREFIXES {
         for (pos, _) in line.match_indices(needle) {
             if !is_ps_ident_boundary_before(line, pos) {
                 continue;
             }
             let after_start = pos + needle.len();
-            let trimmed = line[after_start..].trim_start_matches([' ', '(', '&']);
+            let after = &line[after_start..];
+            let trimmed = after.trim_start_matches([' ', '(', '&']);
+            *ps_bytes_visited += needle.len() + (after.len() - trimmed.len());
             if trimmed.starts_with("iwr ")
                 || trimmed.starts_with("irm ")
                 || trimmed.starts_with("invoke-webrequest ")
@@ -97,6 +103,7 @@ fn line_has_powershell_inline_cradle(line: &str, seen_webclient: bool) -> bool {
     let mut paren_depth = 0usize;
     let mut seg_has_webclient_dl = false;
     for idx in (0..bytes.len()).rev() {
+        *ps_bytes_visited += 1;
         let b = bytes[idx];
         match b {
             b')' => {
@@ -149,13 +156,19 @@ fn parse_ps_var_assignment(seg: &str) -> Option<(&str, &str)> {
 
 /// Returns `true` when `seg` executes a tracked PowerShell download variable via `iex $var` /
 /// `iex($var)` / `Invoke-Expression $var` (strictly O(seg.len())).
-fn seg_invokes_iex_on_download_var(seg: &str, download_vars: &HashSet<&str>) -> bool {
+fn seg_invokes_iex_on_download_var(
+    seg: &str,
+    download_vars: &HashSet<&str>,
+    ps_bytes_visited: &mut usize,
+) -> bool {
     for needle in PS_EXEC_PREFIXES {
         for (pos, _) in seg.match_indices(needle) {
             if !is_ps_ident_boundary_before(seg, pos) {
                 continue;
             }
-            let rest = seg[pos + needle.len()..].trim_start_matches([' ', '(', '&', '"', '\'']);
+            let after = &seg[pos + needle.len()..];
+            let rest = after.trim_start_matches([' ', '(', '&', '"', '\'']);
+            *ps_bytes_visited += needle.len() + (after.len() - rest.len());
             let Some(after_dollar) = rest.strip_prefix('$') else {
                 continue;
             };
@@ -163,6 +176,7 @@ fn seg_invokes_iex_on_download_var(seg: &str, download_vars: &HashSet<&str>) -> 
                 .bytes()
                 .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
                 .count();
+            *ps_bytes_visited += 1 + var_len;
             if var_len == 0 {
                 continue;
             }
@@ -177,10 +191,15 @@ fn seg_invokes_iex_on_download_var(seg: &str, download_vars: &HashSet<&str>) -> 
 
 /// Find the earliest byte offset of a tracked `$var` reference inside `seg` (word-bounded,
 /// strictly O(seg.len())).
-fn find_earliest_download_var_ref(seg: &str, download_vars: &HashSet<&str>) -> Option<usize> {
+fn find_earliest_download_var_ref(
+    seg: &str,
+    download_vars: &HashSet<&str>,
+    ps_bytes_visited: &mut usize,
+) -> Option<usize> {
     let bytes = seg.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
+        *ps_bytes_visited += 1;
         if bytes[i] == b'$' {
             let start = i + 1;
             let mut end = start;
@@ -188,6 +207,7 @@ fn find_earliest_download_var_ref(seg: &str, download_vars: &HashSet<&str>) -> O
                 .get(end)
                 .is_some_and(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
             {
+                *ps_bytes_visited += 1;
                 end += 1;
             }
             if end > start && download_vars.contains(&seg[start..end]) {
@@ -216,8 +236,9 @@ impl<'a> PowerShellCradleState<'a> {
         &mut self,
         line: &'a str,
         pipe_stage_bytes_visited: &mut usize,
+        ps_bytes_visited: &mut usize,
     ) -> bool {
-        if line_has_powershell_inline_cradle(line, self.seen_webclient) {
+        if line_has_powershell_inline_cradle(line, self.seen_webclient, ps_bytes_visited) {
             return true;
         }
         let ps_pos = find_powershell_fetch_pos(line, self.seen_webclient);
@@ -239,6 +260,7 @@ impl<'a> PowerShellCradleState<'a> {
         let mut seg_webclient = self.seen_webclient;
         let mut seg_offset = 0usize;
         for seg in line.split(';') {
+            *ps_bytes_visited += seg.len();
             let seg_start = seg_offset;
             seg_offset = seg_start + seg.len() + 1;
             let seg_disjoint_end =
@@ -248,15 +270,18 @@ impl<'a> PowerShellCradleState<'a> {
                 // Check execution on `rhs` BEFORE updating `download_vars` so `$out = iex $p` and
                 // `$p = iex $p` are caught even though the segment begins with an assignment.
                 if !self.download_vars.is_empty() {
-                    if seg_invokes_iex_on_download_var(rhs, &self.download_vars) {
+                    if seg_invokes_iex_on_download_var(rhs, &self.download_vars, ps_bytes_visited) {
                         return true;
                     }
                     let rhs_rel_start = seg.len() - rhs.len();
                     if seg_disjoint_end > rhs_rel_start {
                         let rhs_disjoint = &seg[rhs_rel_start..seg_disjoint_end];
                         if rhs_disjoint.contains('|')
-                            && let Some(var_pos) =
-                                find_earliest_download_var_ref(rhs_disjoint, &self.download_vars)
+                            && let Some(var_pos) = find_earliest_download_var_ref(
+                                rhs_disjoint,
+                                &self.download_vars,
+                                ps_bytes_visited,
+                            )
                             && any_pipe_target_is_interpreter(
                                 &rhs_disjoint[var_pos..],
                                 POWERSHELL_PIPE_INTERPRETERS,
@@ -279,14 +304,17 @@ impl<'a> PowerShellCradleState<'a> {
                     self.download_vars.remove(var_name);
                 }
             } else if !self.download_vars.is_empty() {
-                if seg_invokes_iex_on_download_var(seg, &self.download_vars) {
+                if seg_invokes_iex_on_download_var(seg, &self.download_vars, ps_bytes_visited) {
                     return true;
                 }
                 if seg_disjoint_end > 0 {
                     let seg_disjoint = &seg[..seg_disjoint_end];
                     if seg_disjoint.contains('|')
-                        && let Some(var_pos) =
-                            find_earliest_download_var_ref(seg_disjoint, &self.download_vars)
+                        && let Some(var_pos) = find_earliest_download_var_ref(
+                            seg_disjoint,
+                            &self.download_vars,
+                            ps_bytes_visited,
+                        )
                         && any_pipe_target_is_interpreter(
                             &seg_disjoint[var_pos..],
                             POWERSHELL_PIPE_INTERPRETERS,
