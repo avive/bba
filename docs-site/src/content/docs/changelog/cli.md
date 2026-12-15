@@ -25,7 +25,6 @@ Entries from 2026-12-13 are in [CLI changelog archive 6](/changelog/cli-archive-
 - **Removed:** public broadcast channels (founder, 15 December 17:34): `hgy broadcast create|ls|show|update|post|delete`, `--broadcast` and `--clear-broadcasts` on `hgy folder create|update`, and the export section `broadcasts`.
 - **Removed:** the older scheduled-DM envelope. `hgy dm schedule` sends only `BBASDM02`.
 - **Removed:** `hgy keystore compact`, and reading old keystores that stored keys as JSON byte arrays. A keystore is at most 4 MiB, and an RFQ's key is kept only as a seed.
-- **Removed:** the `--signup-token` alias of `hgy verify --token`.
 - **Changed:** a keystore with no bound server origin fails closed, on every command that uses the session and on `hgy account delete --wipe-local`, with `keystore has no bound server origin; run hgy trust-origin --server <url> to bind it explicitly`. Run [`hgy trust-origin`](/cli/trust-origin/) once to bind it.
 - **Changed:** on macOS, a Keychain passphrase entry must be in the form [`hgy keystore keychain save`](/cli/keystore/keychain/save/) writes; an older plain entry fails closed. Save it again to fix it.
 - **Removed:** fallbacks for servers and local files older than v0.1.3:
