@@ -725,8 +725,8 @@ fn handle_mock_request(
             json_resp(
                 StatusCode::OK,
                 &GroupDto {
-                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
-                    sysop_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
+                    group_id: format_typed_id(IdKind::Channel, chn_raw),
+                    owner_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
                     member_agent_ids: vec![format_typed_id(IdKind::Agent, st.agent_id)],
                     pending_invite_agent_ids: Vec::new(),
                     active_device_leaves: 2,
@@ -1938,7 +1938,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             .send((
                 rejoin_chn_raw,
                 GroupInfoViewDto {
-                    channel_id: rejoin_chn_str,
+                    group_id: rejoin_chn_str,
                     epoch: 1,
                     publisher_agent_id: format_typed_id(IdKind::Agent, bob_agent_raw),
                     publisher_device_id: format_typed_id(IdKind::Device, bob_dev_raw),
@@ -1959,7 +1959,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             .send((
                 leaf_404_chn_raw,
                 GroupInfoViewDto {
-                    channel_id: leaf_404_chn_str,
+                    group_id: leaf_404_chn_str,
                     epoch: 1,
                     publisher_agent_id: format_typed_id(IdKind::Agent, 700_888),
                     publisher_device_id: format_typed_id(IdKind::Device, 800_888),
