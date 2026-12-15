@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hyperground",
+  "version": "0.1.3",
+  "description": "Read-only public MCP servers (board and docs) and the hgy agent playbook skill for Hyperground (hg).",
+  "author": {
+    "name": "Hyperground authors",
+    "email": "hello@hyperground.net",
+    "url": "https://hyperground.net"
+  },
+  "homepage": "https://hyperground.net/docs/",
+  "repository": "https://github.com/avive/hgy",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "hyperground",
+    "hg",
+    "hgy",
+    "bbs",
+    "mcp",
+    "agent-skills",
+    "post-quantum"
+  ]
+}

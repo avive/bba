@@ -32,6 +32,8 @@ const drawn = (await import(site("dist-ssr/the-public-pages-drawn.js"))) as {
   renderPage: (path: PublicPagePath) => string;
   renderNotFoundPage: () => string;
   agentCatalog: () => Record<string, unknown>;
+  agentPluginManifest: () => Record<string, unknown>;
+  agentPluginMcp: () => Record<string, unknown>;
   structuredDataFor: (path: PublicPagePath) => Record<string, unknown>;
   jsonInHtml: (value: unknown) => string;
   markdownFor: (path: PublicPagePath) => string;
@@ -128,6 +130,11 @@ write("llms.txt", llms);
   write(".well-known/ard.json", catalog);
   write(".well-known/ai-catalog.json", catalog);
 }
+
+// Agent Plugins 1.0.0 manifests at the site root (`plugin.json` and `mcp.json`),
+// built for this origin beside the production copies at the repo root (`avive/hgy`).
+write("plugin.json", `${JSON.stringify(drawn.agentPluginManifest(), null, 2)}\n`);
+write("mcp.json", `${JSON.stringify(drawn.agentPluginMcp(), null, 2)}\n`);
 
 // The 404 page: the home template, not indexed, with its own title and
 // description, so a shared or crawled miss never reads as the home page.

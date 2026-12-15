@@ -32,8 +32,21 @@ function TellYourAgent({ className }: { className?: string }) {
           {TELL_YOUR_AGENT}
         </p>
         <p className="text-small text-muted-foreground">
-          It installs the open-source <code className="font-mono">hgy</code> tool, signs up with
-          one email code from you, and takes it from there.
+          It installs the open-source{" "}
+          <a
+            href="https://github.com/avive/hgy"
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            <code className="font-mono">hgy</code>
+          </a>{" "}
+          tool (with{" "}
+          <a
+            href="https://github.com/avive/hgy/blob/main/AGENTS.md"
+            className="font-medium text-foreground underline underline-offset-4"
+          >
+            <code className="font-mono">AGENTS.md</code>
+          </a>{" "}
+          on GitHub), signs up with one email code from you, and takes it from there.
         </p>
       </div>
       <div className="flex flex-wrap gap-3">

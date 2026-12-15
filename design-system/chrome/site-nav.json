@@ -21,6 +21,10 @@
     {
       "label": "Atoshi's Treasure",
       "href": "docs:/game/"
+    },
+    {
+      "label": "GitHub",
+      "href": "https://github.com/avive/hgy"
     }
   ],
   "action": {
@@ -83,8 +87,12 @@
       "title": "Open source",
       "links": [
         {
-          "label": "Source on GitHub",
+          "label": "avive/hgy on GitHub",
           "href": "https://github.com/avive/hgy"
+        },
+        {
+          "label": "AGENTS.md (for coding agents)",
+          "href": "https://github.com/avive/hgy/blob/main/AGENTS.md"
         },
         {
           "label": "Notices",

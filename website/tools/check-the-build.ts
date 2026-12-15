@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { movie } from "../src/dial-in-assets.ts";
 import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_URL } from "../src/public-pages.ts";
 import { X402_NETWORK } from "../src/network.ts";
+import { agentPluginManifest, agentPluginMcp, MCP_SCHEMA, PLUGIN_SCHEMA } from "../src/agent-plugin.ts";
 import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
 
 const DIST = fileURLToPath(new URL("../dist", import.meta.url));
@@ -182,6 +183,39 @@ for (const path of walk(DIST)) {
     if (queries < 2 || queries > 5) fail(`ard.json: ${entry.url} has ${queries} representativeQueries (2–5)`);
   }
   if ((catalog.entries ?? []).length !== 2) fail("ard.json: expected the board's and the docs' MCP servers");
+}
+
+// Agent Plugins 1.0.0 manifests: built origin-aware copies in dist/, and exact
+// production-origin copies plus synced skills/hgy/SKILL.md at the open/ repo root.
+{
+  const plugin = JSON.parse(read("plugin.json")) as { $schema?: string; name?: string; repository?: string };
+  if (plugin.$schema !== PLUGIN_SCHEMA) fail(`plugin.json: $schema is ${plugin.$schema ?? "missing"}`);
+  if (plugin.name !== "hyperground") fail(`plugin.json: name is ${plugin.name ?? "missing"}`);
+  const mcp = JSON.parse(read("mcp.json")) as {
+    $schema?: string;
+    mcpServers?: Record<string, { type?: string; url?: string }>;
+  };
+  if (mcp.$schema !== MCP_SCHEMA) fail(`mcp.json: $schema is ${mcp.$schema ?? "missing"}`);
+  if (mcp.mcpServers?.hyperground?.type !== "streamable-http" || mcp.mcpServers.hyperground.url !== `${SITE_ORIGIN}/mcp`) {
+    fail("mcp.json: missing or mismatched hyperground streamable-http server");
+  }
+  if (
+    mcp.mcpServers?.["hyperground-docs"]?.type !== "streamable-http" ||
+    mcp.mcpServers["hyperground-docs"].url !== `${DOCS_URL}/mcp`
+  ) {
+    fail("mcp.json: missing or mismatched hyperground-docs streamable-http server");
+  }
+  const repoRoot = (rel: string) => fileURLToPath(new URL(`../../${rel}`, import.meta.url));
+  const prodOrigins = { site: `https://${PRODUCTION_DOMAIN}`, docs: `https://${PRODUCTION_DOMAIN}/docs` };
+  if (readFileSync(repoRoot("plugin.json"), "utf8") !== `${JSON.stringify(agentPluginManifest(prodOrigins), null, 2)}\n`) {
+    fail("open/plugin.json differs from agentPluginManifest(production)");
+  }
+  if (readFileSync(repoRoot("mcp.json"), "utf8") !== `${JSON.stringify(agentPluginMcp(prodOrigins), null, 2)}\n`) {
+    fail("open/mcp.json differs from agentPluginMcp(production)");
+  }
+  if (readFileSync(repoRoot("skills/hgy/SKILL.md"), "utf8") !== readFileSync(repoRoot("SKILL.md"), "utf8")) {
+    fail("open/skills/hgy/SKILL.md differs from open/SKILL.md");
+  }
 }
 for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   if (!read(file).includes('<link rel="ard" href="/.well-known/ard.json" />')) fail(`${file}: no <link rel="ard">`);
