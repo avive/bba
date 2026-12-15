@@ -3683,12 +3683,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     eval_now_ms,
                 )?;
                 if item.burned_on_read != Some(true) && item.expires_at_ms > eval_now_ms {
+                    let refreshed_expiries = eng.refresh_mls_rule_expiries(
+                        &rec.rule_hashes_hex,
+                        &rec.rule_expiries_ms,
+                        eval_now_ms,
+                    );
                     newly_suppressed_mls_fps.push((
                         fp,
                         inbox_recovery::SuppressedMlsFingerprintRecord {
                             lane: item.lane.clone(),
                             rule_hashes_hex: rec.rule_hashes_hex.clone(),
-                            rule_hash_expiries_ms: rec.rule_hash_expiries_ms.clone(),
+                            rule_expiries_ms: refreshed_expiries,
                             expires_at_ms: item.expires_at_ms,
                         },
                     ));
@@ -3756,7 +3761,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                         inbox_recovery::SuppressedMlsFingerprintRecord {
                                             lane: item.lane.clone(),
                                             rule_hashes_hex: matched.rule_hashes_hex,
-                                            rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
+                                            rule_expiries_ms: matched.rule_expiries_ms,
                                             expires_at_ms: item.expires_at_ms,
                                         },
                                     ));
@@ -3831,7 +3836,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 inbox_recovery::SuppressedMlsFingerprintRecord {
                                     lane: item.lane.clone(),
                                     rule_hashes_hex: matched.rule_hashes_hex,
-                                    rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
+                                    rule_expiries_ms: matched.rule_expiries_ms,
                                     expires_at_ms: item.expires_at_ms,
                                 },
                             ));

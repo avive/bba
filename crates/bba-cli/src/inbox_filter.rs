@@ -23,7 +23,7 @@ use bba_proto::{
 };
 use bba_safety::normalize_single_tag;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize as _, Zeroizing};
@@ -54,9 +54,10 @@ pub struct MatchedMlsMute {
     /// Domain-separated 64-char lowercase hex hashes of up to 16 matching active rules,
     /// prioritizing permanent (`None`) and latest-expiring rules first.
     pub rule_hashes_hex: Vec<String>,
-    /// Rule expiry timestamps (`None` for permanent rules, `Some(unix_ms)` for temporary rules)
-    /// keyed by hash so merging tombstones across reads preserves permanent/latest-expiring rules.
-    pub rule_hash_expiries_ms: BTreeMap<String, Option<u64>>,
+    /// Ranking-only observed rule expiry timestamps (`None` for permanent rules, `Some(unix_ms)`
+    /// for temporary rules) positionally aligned with `rule_hashes_hex` so each 64-char hash is
+    /// stored strictly once.
+    pub rule_expiries_ms: Vec<Option<u64>>,
 }
 
 fn hex_encode_32(bytes: &[u8; 32]) -> String {
@@ -1291,15 +1292,15 @@ impl InboxFilterEngine {
             });
             ranked.truncate(MAX_MATCHED_MLS_RULE_HASHES);
             let mut rule_hashes_hex = Vec::with_capacity(ranked.len());
-            let mut rule_hash_expiries_ms = BTreeMap::new();
+            let mut rule_expiries_ms = Vec::with_capacity(ranked.len());
             for (h, exp) in ranked {
-                rule_hash_expiries_ms.insert(h.clone(), exp);
                 rule_hashes_hex.push(h);
+                rule_expiries_ms.push(exp);
             }
             MatchedMlsMute {
                 reason: r,
                 rule_hashes_hex,
-                rule_hash_expiries_ms,
+                rule_expiries_ms,
             }
         })
     }
@@ -1601,6 +1602,63 @@ impl InboxFilterEngine {
             return Some("muted_keyword");
         }
         None
+    }
+
+    /// Refresh positional ranking-only rule expiries for `rule_hashes_hex` against the currently
+    /// active personal mute state at `now_ms`, upgrading any hash whose mute rule was extended
+    /// (for example temporary -> permanent `None`) while preserving prior observed values for
+    /// hashes not currently active.
+    #[must_use]
+    pub fn refresh_mls_rule_expiries(
+        &self,
+        rule_hashes_hex: &[String],
+        prior_expiries_ms: &[Option<u64>],
+        now_ms: u64,
+    ) -> Vec<Option<u64>> {
+        let mut live_expiries: HashMap<String, Option<u64>> = HashMap::new();
+        let mut record_live = |h: String, exp: Option<u64>| {
+            live_expiries
+                .entry(h)
+                .and_modify(|cur| {
+                    *cur = match (*cur, exp) {
+                        (None, _) | (_, None) => None,
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                    };
+                })
+                .or_insert(exp);
+        };
+        for entry in &self.state.muted_accounts {
+            if entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                record_live(
+                    mls_account_rule_hash_hex(&entry.agent_id),
+                    entry.expires_at_ms,
+                );
+            }
+        }
+        for entry in &self.state.muted_tags {
+            if entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                record_live(mls_tag_rule_hash_hex(&entry.tag), entry.expires_at_ms);
+            }
+        }
+        for entry in &self.state.muted_keywords {
+            if entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                record_live(
+                    mls_keyword_rule_hash_hex(&entry.phrase, entry.case_sensitive),
+                    entry.expires_at_ms,
+                );
+            }
+        }
+        rule_hashes_hex
+            .iter()
+            .enumerate()
+            .map(|(idx, h)| {
+                if let Some(&live_exp) = live_expiries.get(h) {
+                    live_exp
+                } else {
+                    prior_expiries_ms.get(idx).copied().flatten()
+                }
+            })
+            .collect()
     }
 }
 

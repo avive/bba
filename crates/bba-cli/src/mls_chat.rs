@@ -2109,7 +2109,7 @@ pub(crate) async fn run_mls_read(
                         // delivered on the `dm` (`direct_private`) inbox lane.
                         lane: "dm".to_string(),
                         rule_hashes_hex: matched.rule_hashes_hex,
-                        rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
+                        rule_expiries_ms: matched.rule_expiries_ms,
                         expires_at_ms: fp_exp,
                     },
                 ));

@@ -24,8 +24,9 @@
 //!   async item loop so concurrent MLS writers (`hgy dm send` / `hgy channel read`) are not starved.
 
 use bba_cli::inbox_recovery::{
-    InboxRecoveryContext, MAX_SUPPRESSED_MLS_FINGERPRINTS, SuppressedMlsFingerprintRecord,
-    drain_recovered_inbox_items, preflight_inbox_recovery, resolve_inbox_recovery_paths,
+    InboxRecoveryContext, MAX_INBOX_RECOVERY_FILE_BYTES, MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES,
+    MAX_SUPPRESSED_MLS_FINGERPRINTS, SuppressedMlsFingerprintRecord, drain_recovered_inbox_items,
+    preflight_inbox_recovery, resolve_inbox_recovery_paths,
     save_suppressed_inbox_items_with_mls_fingerprints,
     save_suppressed_mls_messages_with_fingerprints,
 };
@@ -51,7 +52,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
 fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
@@ -226,6 +227,14 @@ async fn start_mock_inbox_server(
     cfg: MockInboxServerConfig,
 ) -> Result<(String, oneshot::Sender<()>, JoinSet<MockInboxServerReport>), Box<dyn std::error::Error>>
 {
+    start_mock_inbox_server_with_dynamic_mutes(cfg, None).await
+}
+
+async fn start_mock_inbox_server_with_dynamic_mutes(
+    cfg: MockInboxServerConfig,
+    dynamic_mutes_rx: Option<watch::Receiver<Option<PersonalStateViewDto>>>,
+) -> Result<(String, oneshot::Sender<()>, JoinSet<MockInboxServerReport>), Box<dyn std::error::Error>>
+{
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let base_url = format!("http://{addr}");
@@ -280,10 +289,22 @@ async fn start_mock_inbox_server(
             }
             seen_paths.push(target.clone());
             let inbox_reply_buf;
+            let dynamic_mutes_buf;
             let (status, body): (&str, &[u8]) = if target == "/v1/state/mutes" {
-                match mutes_body.as_deref() {
-                    Some(b) => ("200 OK", b),
-                    None => ("404 Not Found", &not_found_body),
+                if let Some(ref rx) = dynamic_mutes_rx {
+                    let current = rx.borrow().clone();
+                    match current.as_ref().and_then(|v| serde_json::to_vec(v).ok()) {
+                        Some(b) => {
+                            dynamic_mutes_buf = b;
+                            ("200 OK", &dynamic_mutes_buf)
+                        }
+                        None => ("404 Not Found", &not_found_body),
+                    }
+                } else {
+                    match mutes_body.as_deref() {
+                        Some(b) => ("200 OK", b),
+                        None => ("404 Not Found", &not_found_body),
+                    }
                 }
             } else if target == "/v1/state/dm_prefs" {
                 match dm_prefs_body.as_deref() {
@@ -1260,7 +1281,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![kw_hash.clone()],
-                    rule_hash_expiries_ms: BTreeMap::new(),
+                    rule_expiries_ms: Vec::new(),
                     expires_at_ms: far_exp,
                 },
             )],
@@ -1349,7 +1370,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![kw_hash],
-                    rule_hash_expiries_ms: BTreeMap::new(),
+                    rule_expiries_ms: Vec::new(),
                     expires_at_ms: far_exp,
                 },
             )],
@@ -2282,7 +2303,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
 
         // Also verify cross-save merge prioritizes a newly added 17th permanent rule over 16
-        // previously stored temporary rules and retains it after the 16 temporary rules expire.
+        // previously stored temporary rules (evicting the earliest-expiring temporary rule while
+        // preserving historical hashes for live mute re-verification).
         let sub_merge = dir.join("case8a-merge");
         fs::create_dir_all(&sub_merge)?;
         let ks_merge = sub_merge.join("keystore.json");
@@ -2295,12 +2317,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             now_ms: ts,
         };
         let mut tmp16_hashes = Vec::new();
-        let mut tmp16_expiries = BTreeMap::new();
+        let mut tmp16_expiries = Vec::new();
         for i in 1..=16u64 {
-            let h = test_kw_ci_rule_hash_hex(&format!("merge-tmp-{i:02}"));
-            tmp16_expiries.insert(h.clone(), Some(ts + 10_000 + i * 100));
-            tmp16_hashes.push(h);
+            tmp16_hashes.push(test_kw_ci_rule_hash_hex(&format!("merge-tmp-{i:02}")));
+            tmp16_expiries.push(Some(ts + 10_000 + i * 100));
         }
+        let earliest_merge_tmp = tmp16_hashes[0].clone();
         let _ = save_suppressed_inbox_items_with_mls_fingerprints(
             &merge_ctx_1,
             &[],
@@ -2309,14 +2331,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: tmp16_hashes,
-                    rule_hash_expiries_ms: tmp16_expiries,
+                    rule_expiries_ms: tmp16_expiries,
                     expires_at_ms: far_exp,
                 },
             )],
         )
         .map_err(|e| std::io::Error::other(e.body.message))?;
-        let mut perm_expiries = BTreeMap::new();
-        perm_expiries.insert(perm_hash.clone(), None);
         let _ = save_suppressed_inbox_items_with_mls_fingerprints(
             &merge_ctx_1,
             &[],
@@ -2325,13 +2345,15 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![perm_hash.clone()],
-                    rule_hash_expiries_ms: perm_expiries,
+                    rule_expiries_ms: vec![None],
                     expires_at_ms: far_exp,
                 },
             )],
         )
         .map_err(|e| std::io::Error::other(e.body.message))?;
-        // Advance `now_ms` past all 16 temporary rules: permanent rule MUST still survive!
+        // Advance `now_ms` past all 16 temporary rules: historical hashes are NOT pruned before
+        // live mute checks (so an extended temporary mute keeps working), AND the 17th permanent
+        // rule beat the earliest temporary rule inside the 16-hash cap!
         let pf_after_tmp_exp = preflight_inbox_recovery(
             &InboxRecoveryContext {
                 now_ms: ts + 60_000,
@@ -2347,7 +2369,15 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             .suppressed_mls_fingerprints
             .get(&fp_17)
             .ok_or_else(|| std::io::Error::other("permanent merged rule must survive"))?;
-        assert_eq!(rec_merged.rule_hashes_hex, vec![perm_hash.clone()]);
+        assert_eq!(rec_merged.rule_hashes_hex.len(), 16);
+        assert!(
+            rec_merged.rule_hashes_hex.contains(&perm_hash),
+            "17th permanent rule must survive cross-save merge inside 16-hash cap"
+        );
+        assert!(
+            !rec_merged.rule_hashes_hex.contains(&earliest_merge_tmp),
+            "earliest-expiring temporary rule must be trimmed when 17th permanent rule merges"
+        );
 
         // 8b. 4,096 tombstone cap eviction (evicts soonest-to-expire) + fingerprint-only file
         //     surviving `drain_recovered_inbox_items`.
@@ -2369,7 +2399,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![perm_hash.clone()],
-                    rule_hash_expiries_ms: BTreeMap::new(),
+                    rule_expiries_ms: Vec::new(),
                     expires_at_ms: ts + 100_000 + i,
                 },
             ));
@@ -2454,6 +2484,384 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         let _ = stop_sdm.send(());
         let _ = tasks_sdm.join_next().await;
+
+        // 8d. Extending a temporary keyword mute to forever before its original cutoff:
+        //     - Direct `hgy dm read` matches the temporary mute (`now + 1500 ms`), stores the
+        //       tombstone with that observed expiry, and advances Bob's ratchet.
+        //     - Before the cutoff, the user extends the same keyword mute to forever (`None`).
+        //     - After the original cutoff passes, a post-ratchet `hgy --json inbox --lane dm
+        //       --run-hooks` poll MUST still suppress the long-lived message and keep `[watch]`
+        //       hooks silent (never prematurely pruning the hash before live mutes load).
+        //     - Actually unmuting the keyword immediately restores visibility.
+        let sub_ext = dir.join("case8d-mute-extension");
+        fs::create_dir_all(&sub_ext)?;
+        let ks_ext = sub_ext.join("keystore.json");
+        let mls_ext = sub_ext.join("mls-state.enc");
+        let watch_log_ext = sub_ext.join("watch-hook.log");
+        let watch_script_ext = sub_ext.join("watch-hook.sh");
+        let cursor_ext = sub_ext.join("watch-cursor.json");
+        let dlq_ext = sub_ext.join("watch-dlq.jsonl");
+        let hooks_ext = sub_ext.join("hooks.toml");
+        write_mode(
+            &watch_script_ext,
+            format!("#!/bin/sh\necho fired >> \"{}\"\n", watch_log_ext.display()).as_bytes(),
+            0o700,
+        )?;
+        write_mode(
+            &hooks_ext,
+            format!(
+                "[watch]\ndebounce_ms = 0\nmax_concurrent_callbacks = 4\nmax_callbacks_per_min = 60\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\nsuppress_silent = true\n\n[watch.routes.default]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+                cursor_ext.display(),
+                dlq_ext.display(),
+                watch_script_ext.display(),
+                watch_script_ext.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+
+        let mut alice_mls_ext = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_ext = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_ext = bob_mls_ext.create_key_package_bytes(false)?;
+        let mut alice_grp_ext = alice_mls_ext.create_group_for_ds()?;
+        let staged_ext = alice_mls_ext.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_ext,
+            &[(bob_kp_ext.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_ext.merge_pending_commit(&mut alice_grp_ext)?;
+        let gid_ext = match bob_mls_ext.join_from_welcome_bytes(
+            &staged_ext.welcome_bytes,
+            Some(&staged_ext.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+        };
+        let p_ext = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+            body: "Spoiler-Alpha extended mute survives past old cutoff".to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
+        let ct_ext = alice_mls_ext.encrypt_application_bytes(&mut alice_grp_ext, &p_ext)?;
+        let dm_id_ext = format_typed_id(IdKind::Dm, 985_001);
+        let msg_ext_id = format_typed_id(IdKind::Event, 985_101);
+        let inb_ext_id = format_typed_id(IdKind::Event, 985_201);
+        let ext_start = now_ms();
+        let old_cutoff_ms = ext_start + 1_500;
+        let mut temp_mutes = PersonalMutesStateV1::default();
+        temp_mutes.muted_keywords.push(MutedKeywordEntry {
+            phrase: "spoiler-alpha".to_string(),
+            case_sensitive: false,
+            created_at_ms: ext_start,
+            expires_at_ms: Some(old_cutoff_ms),
+        });
+        let temp_mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &temp_mutes)?;
+        let (mutes_tx, mutes_rx) = watch::channel(Some(temp_mutes_view));
+        let dm_view_ext = DmViewDto {
+            dm_id: dm_id_ext.clone(),
+            initiator_agent_id: alice_id.clone(),
+            recipient_agent_id: bob_id.clone(),
+            status: DmStatus::Active,
+            channel_id: Some(chn_id.clone()),
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            accepted_pay_to: None,
+            payment_deadline_ms: None,
+            payment_tx_hash: None,
+            refund_tx_hash: None,
+            auto_delete_ttl_ms: None,
+            cipher_suite: None,
+            encapsulated_key_b64: None,
+            ciphertext_b64: None,
+            device_seals: Vec::new(),
+            created_at_ms: ext_start,
+            updated_at_ms: ext_start,
+            expires_at_ms: far_exp,
+        };
+        let dm_msg_ext = EncryptedChannelMessageViewDto {
+            msg_id: msg_ext_id,
+            mls_epoch: 1,
+            sender_agent_id: alice_id.clone(),
+            silent: false,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct_ext),
+            author_signature_b64: String::new(),
+            created_at_ms: ext_start,
+            expires_at_ms: far_exp,
+            expires_in_ms: Some(86_400_000),
+            delete_after_read_ms: None,
+            protocol_version: Some(2),
+            signed_at_ms: Some(ext_start),
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        let inb_ext = make_mls_inbox_item(
+            &inb_ext_id,
+            "dm",
+            &chn_id,
+            ext_start,
+            far_exp,
+            Some(false),
+            &ct_ext,
+        );
+        let (srv_ext, stop_ext, mut tasks_ext) = start_mock_inbox_server_with_dynamic_mutes(
+            MockInboxServerConfig {
+                mutes_view: None,
+                dm_prefs_view: None,
+                inbox_items: vec![inb_ext],
+                burn_on_read_on_first_get: false,
+                probe_mls_lock_on_dms_get: None,
+                dms_list: vec![dm_view_ext],
+                dm_messages: vec![dm_msg_ext],
+            },
+            Some(mutes_rx),
+        )
+        .await?;
+        let mut ks_ext_state = bob_ks.clone();
+        ks_ext_state
+            .bind_trusted_origin(&srv_ext, true)
+            .map_err(std::io::Error::other)?;
+        ks_ext_state.set_session(
+            &srv_ext,
+            format!("bba_sess_{}", "4".repeat(64)),
+            ext_start + 3_600_000,
+        );
+        save_keystore(&ks_ext, pass.as_bytes(), &ks_ext_state).map_err(std::io::Error::other)?;
+        let lock_ext = acquire_mls_state_lock(&mls_ext).map_err(std::io::Error::other)?;
+        let (mut st_ext, _, _) = load_or_init_mls_state(
+            &mls_ext,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_ext,
+            &bob_signer,
+            ext_start,
+        )
+        .map_err(std::io::Error::other)?;
+        st_ext.key_packages_uploaded = true;
+        let mut gmap_ext = BTreeMap::new();
+        gmap_ext.insert(chn_id.clone(), gid_ext);
+        st_ext
+            .sync_from_client(&bob_mls_ext, &gmap_ext)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls_ext, pass.as_bytes(), &mut st_ext, &lock_ext)
+            .map_err(std::io::Error::other)?;
+        drop(lock_ext);
+
+        // Step 1: Direct `hgy dm read` matches the temporary mute, records the tombstone with
+        // observed rule expiry `old_cutoff_ms`, and advances Bob's ratchet.
+        let out_ext_dm = run_hgy_inbox(
+            &sub_ext,
+            &srv_ext,
+            &ks_ext,
+            &mls_ext,
+            &pass_file,
+            &["dm", "read", &dm_id_ext],
+        )
+        .await?;
+        assert_eq!(out_ext_dm.status.code(), Some(0));
+        assert!(
+            String::from_utf8_lossy(&out_ext_dm.stderr).contains("filtered 1 message(s) locally"),
+            "expected dm read to suppress under temporary mute:\n{}",
+            String::from_utf8_lossy(&out_ext_dm.stderr)
+        );
+
+        // Step 2: Before the old cutoff, extend the same keyword mute to forever (`None`).
+        let mut extended_mutes = PersonalMutesStateV1::default();
+        extended_mutes.muted_keywords.push(MutedKeywordEntry {
+            phrase: "spoiler-alpha".to_string(),
+            case_sensitive: false,
+            created_at_ms: ext_start,
+            expires_at_ms: None,
+        });
+        let extended_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &extended_mutes)?;
+        let _ = mutes_tx.send(Some(extended_view));
+
+        // Step 3: Wait strictly past `old_cutoff_ms`, then poll `hgy --json inbox --run-hooks`.
+        let wait_ms = old_cutoff_ms.saturating_add(50).saturating_sub(now_ms());
+        if wait_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        }
+        let out_ext_after = run_hgy_inbox_with_hooks(
+            &sub_ext,
+            &srv_ext,
+            &ks_ext,
+            &mls_ext,
+            &pass_file,
+            Some(&hooks_ext),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_ext_after.status.code(), Some(0));
+        let arr_ext_after: Vec<Value> = serde_json::from_slice(&out_ext_after.stdout)?;
+        assert!(
+            arr_ext_after.is_empty(),
+            "extended mute must keep post-ratchet message suppressed after original cutoff: {arr_ext_after:?}"
+        );
+        assert!(
+            !watch_log_ext.exists(),
+            "extended mute must keep [watch] hook silent after original cutoff"
+        );
+
+        // Step 4: Actually unmute the keyword -> message immediately appears.
+        let empty_mutes_view = seal_mutes_view(
+            &bob_ks,
+            &bob_id,
+            &bob_dev_id,
+            &PersonalMutesStateV1::default(),
+        )?;
+        let _ = mutes_tx.send(Some(empty_mutes_view));
+        let out_ext_unmuted = run_hgy_inbox(
+            &sub_ext,
+            &srv_ext,
+            &ks_ext,
+            &mls_ext,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_ext_unmuted.status.code(), Some(0));
+        let arr_ext_unmuted: Vec<Value> = serde_json::from_slice(&out_ext_unmuted.stdout)?;
+        assert_eq!(
+            arr_ext_unmuted.len(),
+            1,
+            "actual unmute must immediately stop suppressing post-ratchet message: {arr_ext_unmuted:?}"
+        );
+        assert_eq!(
+            arr_ext_unmuted[0]["event_id"].as_str(),
+            Some(inb_ext_id.as_str())
+        );
+        let _ = stop_ext.send(());
+        let _ = tasks_ext.join_next().await;
+
+        // 8e. Combined near-cap recovery test: 4,096 tombstones × 16 rule hashes each PLUS
+        //     ~10.8 MiB of irreplaceable Tier-1 burned envelopes across 6 sources, followed by
+        //     saving a brand-new burned Tier-1 envelope. Tombstone byte bounding (`1 MiB` cap)
+        //     and single-copy hash storage MUST evict soonest-expiring tombstones before any
+        //     irreplaceable save can fail with `PayloadTooLarge` and keep the sealed recovery file
+        //     strictly under `MAX_INBOX_RECOVERY_FILE_BYTES` (24 MiB).
+        let sub_big = dir.join("case8e-near-cap-bytes");
+        fs::create_dir_all(&sub_big)?;
+        let ks_big = sub_big.join("keystore.json");
+        let big_ctx = InboxRecoveryContext {
+            keystore_path: &ks_big,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev_id,
+            trusted_origin: "http://127.0.0.1:9997",
+            now_ms: ts,
+        };
+        let sixteen_hashes: Vec<String> = (0..16u64)
+            .map(|k| test_kw_ci_rule_hash_hex(&format!("near-cap-rule-{k:02}")))
+            .collect();
+        let sixteen_expiries: Vec<Option<u64>> =
+            (0..16u64).map(|k| Some(ts + 60_000 + k * 1_000)).collect();
+        let mut heavy_fps = Vec::with_capacity(MAX_SUPPRESSED_MLS_FINGERPRINTS);
+        for i in 0..(MAX_SUPPRESSED_MLS_FINGERPRINTS as u64) {
+            heavy_fps.push((
+                format!("{i:064x}"),
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: sixteen_hashes.clone(),
+                    rule_expiries_ms: sixteen_expiries.clone(),
+                    expires_at_ms: ts + 500_000 + i,
+                },
+            ));
+        }
+        // Build 6 distinct sources × ~1.8 MiB (~10.8 MiB total, under both the 2 MiB per-source
+        // share and 12 MiB global Tier-1 budget).
+        let payload_chunk = vec![b'A'; 1_350_000];
+        let mut tier1_rows = Vec::with_capacity(6);
+        for s in 0..6u64 {
+            let src_chn = format_typed_id(IdKind::Channel, 988_000 + s);
+            let ev = make_mls_inbox_item(
+                &format_typed_id(IdKind::Event, 988_100 + s),
+                "dm",
+                &src_chn,
+                ts + s,
+                ts + s,
+                Some(true),
+                &payload_chunk,
+            );
+            tier1_rows.push((ev, "muted_keyword".to_string(), Vec::new()));
+        }
+        let _ =
+            save_suppressed_inbox_items_with_mls_fingerprints(&big_ctx, &tier1_rows, &heavy_fps)
+                .map_err(|e| std::io::Error::other(e.body.message))?;
+
+        // Save one more brand-new burned Tier-1 row on top: MUST succeed without PayloadTooLarge!
+        let new_burn_id = format_typed_id(IdKind::Event, 988_999);
+        let new_burn_chn = format_typed_id(IdKind::Channel, 988_999);
+        let new_burn_item = make_mls_inbox_item(
+            &new_burn_id,
+            "dm",
+            &new_burn_chn,
+            ts + 99,
+            ts + 99,
+            Some(true),
+            &ct_2,
+        );
+        let _ = save_suppressed_inbox_items_with_mls_fingerprints(
+            &big_ctx,
+            &[(new_burn_item, "muted_keyword".to_string(), Vec::new())],
+            &[],
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+
+        let (big_rec_path, _) = resolve_inbox_recovery_paths(&ks_big);
+        let big_file_len = fs::metadata(&big_rec_path)?.len();
+        assert!(
+            big_file_len < MAX_INBOX_RECOVERY_FILE_BYTES,
+            "sealed recovery file ({big_file_len} B) must stay below 24 MiB ceiling"
+        );
+        let pf_big = preflight_inbox_recovery(&big_ctx, "dm", None, true, false)
+            .map_err(|e| std::io::Error::other(e.body.message))?;
+        assert!(
+            pf_big
+                .recovered_for_lane
+                .iter()
+                .any(|e| e.item.event_id == new_burn_id),
+            "brand-new burned Tier-1 item must be retained alongside bounded tombstones"
+        );
+        let fp_serialized_total: usize = pf_big
+            .suppressed_mls_fingerprints
+            .iter()
+            .map(|(fp, rec)| {
+                fp.len()
+                    + 4
+                    + serde_json::to_vec(rec)
+                        .map(|v| v.len())
+                        .unwrap_or(usize::MAX)
+            })
+            .sum();
+        assert!(
+            fp_serialized_total <= MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES,
+            "serialized tombstones ({fp_serialized_total} B) must stay within {MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES}-byte cap"
+        );
+        assert!(
+            !pf_big
+                .suppressed_mls_fingerprints
+                .contains_key(&format!("{:064x}", 0u64)),
+            "soonest-expiring heavy tombstone must be evicted under 1 MiB byte cap"
+        );
+        assert!(
+            pf_big.suppressed_mls_fingerprints.contains_key(&format!(
+                "{:064x}",
+                (MAX_SUPPRESSED_MLS_FINGERPRINTS - 1) as u64
+            )),
+            "latest-expiring heavy tombstone must survive under 1 MiB byte cap"
+        );
     }
 
     let _ = fs::remove_dir_all(&dir);
