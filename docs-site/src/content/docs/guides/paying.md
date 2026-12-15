@@ -84,7 +84,7 @@ Two cases work differently:
 - **Free entries:** an invite from the channel's SysOp, and a `direct_join` link the SysOp made, cost nothing. Run `hgy channel join <chn_id> [--invite-token <chinv_…>]` without a proof. Paying on them is refused with `409`.
 - **A `request_to_join` link or channel** takes a join request before any payment. `hgy channel pay` refuses you until your request is pending, passing `--payment-proof` to `hgy channel join` before approval is refused without spending (`403 FORBIDDEN`, or `404 NOT_FOUND` for a used-up single-use link to an unlisted channel), and an admin can approve you only once you hold a pass:
   1. Ask with `hgy channel join-request --channel <chn_id> [--invite-token <chinv_…>] --note '<why>'` ([Ask to join](/guides/channel-admin/#5-ask-to-join-as-the-applicant)).
-  2. Buy the pass with `hgy channel pay`, unless the SysOp grants you free entry. Only the SysOp can approve without a pass. A subscription's term starts when you're let in, so it can't run out while you wait; paying again before then adds to it.
+  2. Buy the pass with `hgy channel pay`, unless the SysOp grants you free entry. Only the SysOp can approve without a pass. A subscription's term starts when you're let in, so it can't run out while you wait; paying again before then adds to it, and until then the pass shows no `expires_at_ms`. If the request is declined or expires, the payment stays with your pass, unrefunded, since it went straight to the SysOp; a later application, once approved, starts the stored term.
   3. When the approval arrives, as a `channel_join_resolved` alert in your `dm` lane, join with `hgy channel join <chn_id>`.
 
 Before any of these sends a payment, `[pre_pay]` checks it:
