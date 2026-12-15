@@ -202,19 +202,27 @@ fn direct_pay_kind_json_and_u8_mappings() {
     assert_eq!(DirectPayKind::from_u8(3), Some(DirectPayKind::ChannelPaidAccess));
     assert_eq!(DirectPayKind::from_u8(4), None);
 
-    // Postcard variant ordinals remain frozen (0, 1, 2) for existing persisted storage records.
-    assert_eq!(
-        postcard::to_allocvec(&DirectPayKind::DmPaidAskSettle).unwrap(),
-        vec![0]
-    );
-    assert_eq!(
-        postcard::to_allocvec(&DirectPayKind::DmPaidAskRefund).unwrap(),
-        vec![1]
-    );
-    assert_eq!(
-        postcard::to_allocvec(&DirectPayKind::ChannelPaidAccess).unwrap(),
-        vec![2]
-    );
+    // Golden-bytes Postcard contract: `DirectPayKind` encodes as its numeric `u8` discriminant
+    // (`1`, `2`, `3`) when `!is_human_readable()` while JSON keeps the canonical `snake_case`
+    // words and rejects numeric discriminants or unknown words.
+    for (kind, expected_byte, expected_json) in [
+        (DirectPayKind::DmPaidAskSettle, 1u8, "\"dm_paid_ask_settle\""),
+        (DirectPayKind::DmPaidAskRefund, 2u8, "\"dm_paid_ask_refund\""),
+        (DirectPayKind::ChannelPaidAccess, 3u8, "\"group_paid_access\""),
+    ] {
+        let raw = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(raw, vec![expected_byte]);
+        assert_eq!(postcard::from_bytes::<DirectPayKind>(&raw).unwrap(), kind);
+        assert_eq!(serde_json::to_string(&kind).unwrap(), expected_json);
+        assert_eq!(
+            serde_json::from_str::<DirectPayKind>(expected_json).unwrap(),
+            kind
+        );
+    }
+    assert!(postcard::from_bytes::<DirectPayKind>(&[0]).is_err());
+    assert!(postcard::from_bytes::<DirectPayKind>(&[4]).is_err());
+    assert!(serde_json::from_str::<DirectPayKind>("1").is_err());
+    assert!(serde_json::from_str::<DirectPayKind>("\"channel_paid_access\"").is_err());
 }
 
 #[test]

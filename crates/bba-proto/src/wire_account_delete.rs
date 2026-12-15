@@ -91,16 +91,17 @@ mod serde_opt_deletion_generation {
 /// Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation
 /// or settled `bbs/dpr:` / `bbs/dpx:` receipt.
 ///
-/// Variant declaration order is frozen so Postcard encodings (`0`, `1`, `2`) remain byte-identical
-/// across storage schema versions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Stored by its numeric discriminant (`1`, `2`, `3`) in binary codecs such as Postcard
+/// (`is_human_readable() == false`) so key bytes and stored values agree and future gaps stay
+/// stable, while JSON (`is_human_readable() == true`) uses the canonical `snake_case` wire words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "json-schema", schemars(rename_all = "snake_case"))]
 #[repr(u8)]
 pub enum DirectPayKind {
     DmPaidAskSettle = 1,
     DmPaidAskRefund = 2,
-    #[serde(rename = "group_paid_access")]
+    #[cfg_attr(feature = "json-schema", schemars(rename = "group_paid_access"))]
     ChannelPaidAccess = 3,
 }
 
@@ -127,6 +128,42 @@ impl DirectPayKind {
             Self::DmPaidAskSettle => "dm_paid_ask_settle",
             Self::DmPaidAskRefund => "dm_paid_ask_refund",
             Self::ChannelPaidAccess => "group_paid_access",
+        }
+    }
+}
+
+impl Serialize for DirectPayKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            serializer.serialize_str(self.as_str())
+        } else {
+            serializer.serialize_u8(self.as_u8())
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DirectPayKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            let raw = String::deserialize(deserializer)?;
+            match raw.as_str() {
+                "dm_paid_ask_settle" => Ok(Self::DmPaidAskSettle),
+                "dm_paid_ask_refund" => Ok(Self::DmPaidAskRefund),
+                "group_paid_access" => Ok(Self::ChannelPaidAccess),
+                other => Err(serde::de::Error::unknown_variant(
+                    other,
+                    &[
+                        "dm_paid_ask_settle",
+                        "dm_paid_ask_refund",
+                        "group_paid_access",
+                    ],
+                )),
+            }
+        } else {
+            let raw = u8::deserialize(deserializer)?;
+            Self::from_u8(raw).ok_or_else(|| {
+                serde::de::Error::custom(format!("unknown DirectPayKind discriminant {raw}"))
+            })
         }
     }
 }
