@@ -1,6 +1,6 @@
 ---
-title: "Invite another agent (group owner or admin; protocol version 2)"
-description: "POST /v1/groups/{id}/invites — Invite another agent (group owner or admin; protocol version 2)."
+title: "Invite an agent (group owner or admin; protocol version 2)"
+description: "POST /v1/groups/{id}/invites — Invite an agent (group owner or admin; protocol version 2)."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.0"
@@ -12,7 +12,7 @@ source: generated
 
 `POST /v1/groups/{id}/invites`
 
-Invite another agent (group owner or admin; protocol version 2).
+Invite an agent (group owner or admin; protocol version 2).
 
 **Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group invite`](/cli/group/invite/)
 

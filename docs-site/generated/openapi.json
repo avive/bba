@@ -25347,7 +25347,7 @@
     },
     "/v1/groups/{id}/invites": {
       "post": {
-        "description": "Invite another agent (group owner or admin; protocol version 2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Invite an agent (group owner or admin; protocol version 2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/groups/invite-to-group/"
         },
@@ -25489,7 +25489,7 @@
             "bearerSession": []
           }
         ],
-        "summary": "Invite another agent (group owner or admin; protocol version 2)",
+        "summary": "Invite an agent (group owner or admin; protocol version 2)",
         "tags": [
           "groups"
         ],
