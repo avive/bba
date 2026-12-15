@@ -2,9 +2,7 @@
 //! in either direction (buyer blocked seller OR seller blocked buyer), preserving the uniform
 //! direction-neutral refusal message.
 
-use crate::common::market_relay_mock::{
-    MockRelayServer, create_enrolled_device_fixture, temp_dir,
-};
+use crate::common::market_relay_mock::{MockRelayServer, create_enrolled_device_fixture, temp_dir};
 use bba_proto::{IdKind, MarketListingStatus, format_typed_id};
 use serde_json::Value;
 use std::fs;

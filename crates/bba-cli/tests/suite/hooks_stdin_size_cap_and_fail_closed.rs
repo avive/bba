@@ -93,8 +93,8 @@ fn hook_input_encoder_enforces_exact_4_mib_boundary_and_json_escape_expansion() 
 
     // 2. Exact MAX_HOOK_INPUT_BYTES (4,194,304 B) succeeds.
     let exact_cap = build_json_payload_of_exact_serialized_len(MAX_HOOK_INPUT_BYTES);
-    let encoded_exact = encode_bounded_hook_payload(&exact_cap)
-        .expect("exact 4 MiB payload must pass cap");
+    let encoded_exact =
+        encode_bounded_hook_payload(&exact_cap).expect("exact 4 MiB payload must pass cap");
     assert_eq!(encoded_exact.len(), MAX_HOOK_INPUT_BYTES);
 
     // 3. MAX_HOOK_INPUT_BYTES + 1 (4,194,305 B) fails closed with InputTooLarge and is_hang == false.
@@ -272,7 +272,11 @@ async fn command_hook_and_post_decrypt_accept_exact_cap_and_reject_oversized_wit
         "expected cap reason, got: {:?}",
         q_out.hook_error_reason
     );
-    assert!(q_out.fenced_body.contains("[quarantined by post_decrypt hook]"));
+    assert!(
+        q_out
+            .fenced_body
+            .contains("[quarantined by post_decrypt hook]")
+    );
     assert!(
         !q_out.fenced_body.contains(secret_sentinel),
         "quarantined fenced body must never leak oversized plaintext"
@@ -379,7 +383,9 @@ async fn loopback_http_and_unix_socket_watch_routes_enforce_4_mib_cap_before_con
                 let mut req = Vec::new();
                 let _ = stream.read_to_end(&mut req).await;
                 let _ = stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK",
+                    )
                     .await;
             }
         });

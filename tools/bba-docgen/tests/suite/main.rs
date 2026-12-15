@@ -1,8 +1,8 @@
+mod agents_md_docs_index_matches_docs_tree;
 mod committed_generated_artifacts_match_fresh_generation;
 mod committed_signing_vectors_verify_and_match_canonical_bytes;
 mod every_catalog_type_names_a_bba_proto_schema;
 mod every_public_route_has_cli_coverage_or_reasoned_exemption;
-mod generated_openapi_is_well_formed;
 mod examples_validate_against_schemas;
+mod generated_openapi_is_well_formed;
 mod mcp_server_card_matches_pinned_schema;
-mod agents_md_docs_index_matches_docs_tree;

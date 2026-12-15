@@ -10,9 +10,7 @@
 //! errors or HTTP `5xx`) never auto-retry and exit `1` with `retryable: false`.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::hooks_runtime::{
-    enforce_pre_send_hook, load_hooks_config_for_read_opts, now_unix_ms,
-};
+use crate::hooks_runtime::{enforce_pre_send_hook, load_hooks_config_for_read_opts, now_unix_ms};
 use crate::inbox_decrypt::InboxDecryptContext;
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
 use crate::keystore::{LocalKeystoreState, load_keystore};
@@ -52,7 +50,9 @@ pub(crate) async fn cmd_market_relay(
         "send" => cmd_market_relay_send(opts, parser).await,
         "reply" => cmd_market_relay_reply(opts, parser).await,
         "read" => cmd_market_relay_read(opts, parser).await,
-        "milestone" => crate::cmd_market_relay_milestone::cmd_market_relay_milestone(opts, parser).await,
+        "milestone" => {
+            crate::cmd_market_relay_milestone::cmd_market_relay_milestone(opts, parser).await
+        }
         other => Err(bad_input(format!(
             "unknown market relay action `{other}` (use send|reply|read|milestone)"
         ))),
@@ -279,14 +279,12 @@ async fn cmd_market_relay_send(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let sender_agent_id = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)"))?;
-    let sender_device_id = ks
-        .device_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing device_id in keystore (run `hgy signup` + `hgy verify`)"))?;
+    let sender_agent_id = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)")
+    })?;
+    let sender_device_id = ks.device_id.clone().ok_or_else(|| {
+        keystore_err("missing device_id in keystore (run `hgy signup` + `hgy verify`)")
+    })?;
     let sender_agent_raw = parse_typed_id(IdKind::Agent, &sender_agent_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let sender_device_raw = parse_typed_id(IdKind::Device, &sender_device_id)
@@ -523,22 +521,20 @@ async fn cmd_market_relay_reply(
     if let Some(lookup_err) = dec.sender_key_lookup_error {
         return Err(lookup_err);
     }
-    let (verified_sender_agent_id, verified_sender_device_id) =
-        if dec.sender_verified == Some(true)
-            && let (Some(agt), Some(dev)) = (dec.sender_agent_id, dec.sender_device_id)
-        {
-            (agt, dev)
-        } else {
-            let mut err = CliError::local(
-                ErrorCode::InvalidSignature,
-                format!(
-                    "listing relay `{canonical_evt_id}` cannot be cryptographically attributed to an active sender device"
-                ),
-            );
-            err.body.hint =
-                Some("ask the sender to write again from an active device".to_string());
-            return Err(err);
-        };
+    let (verified_sender_agent_id, verified_sender_device_id) = if dec.sender_verified == Some(true)
+        && let (Some(agt), Some(dev)) = (dec.sender_agent_id, dec.sender_device_id)
+    {
+        (agt, dev)
+    } else {
+        let mut err = CliError::local(
+            ErrorCode::InvalidSignature,
+            format!(
+                "listing relay `{canonical_evt_id}` cannot be cryptographically attributed to an active sender device"
+            ),
+        );
+        err.body.hint = Some("ask the sender to write again from an active device".to_string());
+        return Err(err);
+    };
 
     if verified_sender_agent_id == sender_agent_id {
         return Err(CliError::local(

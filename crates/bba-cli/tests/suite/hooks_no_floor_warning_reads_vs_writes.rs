@@ -32,8 +32,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         create_enrolled_device_fixture(&dir, "seller", 711, 7101, "seller_warn", &server.url)
             .await?;
     let buyer =
-        create_enrolled_device_fixture(&dir, "buyer", 712, 7102, "buyer_warn", &server.url)
-            .await?;
+        create_enrolled_device_fixture(&dir, "buyer", 712, 7102, "buyer_warn", &server.url).await?;
     server.register_device(&seller, "seller_warn").await;
     server.register_device(&buyer, "buyer_warn").await;
 

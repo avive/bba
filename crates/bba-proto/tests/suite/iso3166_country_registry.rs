@@ -2,8 +2,8 @@
 //! and additive `GeoPlaceRecord` / `SavedSearchPlaceFilter` helpers.
 
 use bba_proto::{
-    is_valid_iso3166_alpha2, normalize_iso3166_alpha2, GeoPlaceRecord, SavedSearchPlaceFilter,
-    ISO3166_ALPHA2_CODES,
+    GeoPlaceRecord, ISO3166_ALPHA2_CODES, SavedSearchPlaceFilter, is_valid_iso3166_alpha2,
+    normalize_iso3166_alpha2,
 };
 
 #[test]
@@ -26,17 +26,24 @@ fn iso3166_alpha2_registry_is_complete_sorted_unique_and_strict() {
     }
 
     // Spot-check canonical assigned codes and reject lowercase, obsolete, reserved, and malformed inputs.
-    for valid in ["US", "FR", "PT", "GB", "DE", "JP", "BR", "BQ", "CW", "SX", "SS", "TL", "TW"] {
+    for valid in [
+        "US", "FR", "PT", "GB", "DE", "JP", "BR", "BQ", "CW", "SX", "SS", "TL", "TW",
+    ] {
         assert!(is_valid_iso3166_alpha2(valid));
     }
-    for invalid in ["us", "UK", "XX", "ZZ", "AN", "CS", "YU", "TP", "USA", "1", "12", "", "U "] {
+    for invalid in [
+        "us", "UK", "XX", "ZZ", "AN", "CS", "YU", "TP", "USA", "1", "12", "", "U ",
+    ] {
         assert!(
             !is_valid_iso3166_alpha2(invalid),
             "expected {invalid:?} to fail strict alpha-2 validation"
         );
     }
 
-    assert_eq!(normalize_iso3166_alpha2("  pt "), Ok(Some("PT".to_string())));
+    assert_eq!(
+        normalize_iso3166_alpha2("  pt "),
+        Ok(Some("PT".to_string()))
+    );
     assert_eq!(normalize_iso3166_alpha2("fr"), Ok(Some("FR".to_string())));
     assert_eq!(normalize_iso3166_alpha2("   "), Ok(None));
     assert_eq!(normalize_iso3166_alpha2(""), Ok(None));

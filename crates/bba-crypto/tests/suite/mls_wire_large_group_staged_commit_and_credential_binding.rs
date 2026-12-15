@@ -11,12 +11,12 @@
 
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MAX_MLS_GROUP_COMMIT_BYTES,
-    MAX_MLS_MEMBER_COMMIT_BYTES,
-    MlsAgentClient, RootIdentity, inspect_and_verify_external_commit,
+    MAX_MLS_MEMBER_COMMIT_BYTES, MlsAgentClient, RootIdentity, inspect_and_verify_external_commit,
     inspect_and_verify_member_commit, inspect_mls_commit_message, inspect_mls_external_commit,
     inspect_mls_group_info, inspect_mls_group_info_context_sha384,
     inspect_mls_group_info_state_sha384, inspect_mls_group_info_with_tree, inspect_mls_key_package,
-    inspect_mls_key_packages_batch, mls_group_info_state_sha384, verify_mls_tree_leaves_credentials,
+    inspect_mls_key_packages_batch, mls_group_info_state_sha384,
+    verify_mls_tree_leaves_credentials,
 };
 use openmls::prelude::RatchetTreeIn;
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _};
@@ -2273,7 +2273,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
 /// - After rejecting the poisoned commit, the honest SysOp cleanly evicts the malicious peer.
 #[test]
 fn rejects_group_context_extensions_required_capabilities_poisoning_across_commits_group_info_and_welcome()
-{
+ {
     use bba_crypto::BBA_PQ_MLS_CIPHERSUITE;
     use openmls::prelude::*;
 
@@ -2379,15 +2379,14 @@ fn rejects_group_context_extensions_required_capabilities_poisoning_across_commi
             .unwrap();
 
     // Malicious co-admin commits `GroupContextExtensions(RequiredCapabilities([Custom(0xFFFF)], [X509]))`!
-    let poison_ext: Extensions<openmls::prelude::GroupContext> =
-        Extensions::single(Extension::RequiredCapabilities(
-            RequiredCapabilitiesExtension::new(
-                &[],
-                &[ProposalType::Custom(0xFFFF)],
-                &[CredentialType::X509],
-            ),
-        ))
-        .unwrap();
+    let poison_ext: Extensions<openmls::prelude::GroupContext> = Extensions::single(
+        Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+            &[],
+            &[ProposalType::Custom(0xFFFF)],
+            &[CredentialType::X509],
+        )),
+    )
+    .unwrap();
     let (poison_commit_msg, _poison_welcome_opt, _poison_gi_opt) = coadmin_grp
         .update_group_context_extensions(&coadmin_prov, poison_ext, &coadmin_signer)
         .unwrap();
@@ -2486,13 +2485,10 @@ fn rejects_group_context_extensions_required_capabilities_poisoning_across_commi
         .tls_serialize_detached()
         .unwrap();
 
-    let err_solo_gi = inspect_mls_group_info_with_tree(
-        &poisoned_solo_gi,
-        Some(&poisoned_solo_tree),
-        None,
-    )
-    .unwrap_err()
-    .to_string();
+    let err_solo_gi =
+        inspect_mls_group_info_with_tree(&poisoned_solo_gi, Some(&poisoned_solo_tree), None)
+            .unwrap_err()
+            .to_string();
     assert!(
         err_solo_gi.contains("GroupContext extensions are forbidden"),
         "inspect_mls_group_info_with_tree must reject GroupContext extensions: {err_solo_gi}"
@@ -2756,7 +2752,10 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
     // Join `hostile_admin` using a raw `BbaMlsProvider` so it can bypass `bba-crypto` sender
     // checks and call `commit_builder().leaf_node_lifetime_policy(Skip)` directly.
     let hostile_prov = bba_crypto::BbaMlsProvider::new().unwrap();
-    hostile_client.sig_keys.store(hostile_prov.storage()).unwrap();
+    hostile_client
+        .sig_keys
+        .store(hostile_prov.storage())
+        .unwrap();
     let hostile_signer = hostile_client.sig_keys.signer(hostile_prov.crypto());
     let hostile_kp = KeyPackage::builder()
         .build(
@@ -2794,10 +2793,9 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
         MlsMessageBodyIn::Welcome(w) => w,
         other => panic!("expected Welcome, got {other:?}"),
     };
-    let tree_in = openmls::treesync::RatchetTreeIn::tls_deserialize_exact(
-        &add_hostile.ratchet_tree_bytes,
-    )
-    .unwrap();
+    let tree_in =
+        openmls::treesync::RatchetTreeIn::tls_deserialize_exact(&add_hostile.ratchet_tree_bytes)
+            .unwrap();
     let join_cfg = MlsGroupJoinConfig::builder()
         .wire_format_policy(openmls::prelude::PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
         .use_ratchet_tree_extension(false)
@@ -2901,13 +2899,14 @@ fn expired_existing_leaf_lifetime_never_freezes_group_info_external_commit_welco
         resolve2,
     ) {
         Ok(_) => {
-            panic!("join_from_welcome_bytes MUST reject a Welcome whose matched KeyPackage is expired")
+            panic!(
+                "join_from_welcome_bytes MUST reject a Welcome whose matched KeyPackage is expired"
+            )
         }
         Err(e) => e,
     };
     assert!(
-        err_welcome.to_string().contains("lifetime")
-            || err_welcome.to_string().contains("Expired"),
+        err_welcome.to_string().contains("lifetime") || err_welcome.to_string().contains("Expired"),
         "expected KeyPackage lifetime error, got: {err_welcome}"
     );
     // 7c. DS new-leaf lifetime verification MUST reject the newly added expired leaf, while
@@ -3084,7 +3083,9 @@ fn welcome_expected_group_id_mismatch_refuses_before_join_or_key_package_burn() 
     let ct = alice
         .encrypt_application_bytes(&mut group_a, b"group_a intact after mismatch refusal")
         .unwrap();
-    let pt = bob.decrypt_application_bytes(&mut bob_group_a, &ct).unwrap();
+    let pt = bob
+        .decrypt_application_bytes(&mut bob_group_a, &ct)
+        .unwrap();
     assert_eq!(pt, b"group_a intact after mismatch refusal");
 }
 
@@ -3093,8 +3094,8 @@ fn member_commit_public_wire_format_and_server_verification() {
     use bba_crypto::BbaMlsProvider;
     use openmls::prelude::{
         Extension, Extensions, GroupId, MlsGroup, MlsGroupJoinConfig, MlsMessageOut,
-        OpenMlsProvider as _, RequiredCapabilitiesExtension, PURE_CIPHERTEXT_WIRE_FORMAT_POLICY,
-        PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
+        OpenMlsProvider as _, PURE_CIPHERTEXT_WIRE_FORMAT_POLICY,
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY, RequiredCapabilitiesExtension,
     };
     use openmls_basic_credential::SignatureKeyPair;
 
@@ -3134,10 +3135,22 @@ fn member_commit_public_wire_format_and_server_verification() {
     };
 
     let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
-    registry.insert((alice_aid, alice_did), alice_expected.device_signing_pubkey.clone());
-    registry.insert((bob_aid, bob_did), bob_expected.device_signing_pubkey.clone());
-    registry.insert((carol_aid, carol_did), carol_expected.device_signing_pubkey.clone());
-    registry.insert((dave_aid, dave_did), dave_expected.device_signing_pubkey.clone());
+    registry.insert(
+        (alice_aid, alice_did),
+        alice_expected.device_signing_pubkey.clone(),
+    );
+    registry.insert(
+        (bob_aid, bob_did),
+        bob_expected.device_signing_pubkey.clone(),
+    );
+    registry.insert(
+        (carol_aid, carol_did),
+        carol_expected.device_signing_pubkey.clone(),
+    );
+    registry.insert(
+        (dave_aid, dave_did),
+        dave_expected.device_signing_pubkey.clone(),
+    );
     let resolve = |aid: u64, did: u64| registry.get(&(aid, did)).cloned();
 
     let mut alice = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer).unwrap();
@@ -3228,7 +3241,8 @@ fn member_commit_public_wire_format_and_server_verification() {
         "Application messages must always remain encrypted PrivateMessage (0x0002)"
     );
     assert_eq!(
-        bob.decrypt_application_bytes(&mut bob_grp, &app_ct).unwrap(),
+        bob.decrypt_application_bytes(&mut bob_grp, &app_ct)
+            .unwrap(),
         b"secret-app-payload"
     );
 
@@ -3345,7 +3359,8 @@ fn member_commit_public_wire_format_and_server_verification() {
         let mut eph_grp = MlsGroup::load(eph_prov.storage(), &GroupId::from_slice(&gid))
             .unwrap()
             .unwrap();
-        let sig_keys = SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
+        let sig_keys =
+            SignatureKeyPair::tls_deserialize_exact(&alice_snap_ep2.sig_keys_bytes).unwrap();
         let mls_signer = sig_keys.signer(eph_prov.crypto());
         let gce_exts = Extensions::single(Extension::RequiredCapabilities(
             RequiredCapabilitiesExtension::default(),
@@ -3651,7 +3666,10 @@ fn lost_mls_state_same_device_external_commit_rejoin_deterministic_and_legacy_ra
     let alice_signer = RootIdentity::generate().unwrap();
     let bob_signer = RootIdentity::generate().unwrap();
     let mut registry: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
-    registry.insert((alice_aid, alice_did), alice_signer.public_key_bytes().to_vec());
+    registry.insert(
+        (alice_aid, alice_did),
+        alice_signer.public_key_bytes().to_vec(),
+    );
     registry.insert((bob_aid, bob_did), bob_signer.public_key_bytes().to_vec());
     let resolve = |agt: u64, dev: u64| registry.get(&(agt, dev)).cloned();
     let bob_expected = ExpectedMlsDeviceIdentity {
@@ -3707,7 +3725,9 @@ fn lost_mls_state_same_device_external_commit_rejoin_deterministic_and_legacy_ra
         Some(&staged_rejoin.ratchet_tree_bytes),
         &bob_expected,
     )
-    .expect("server inspector must accept same-device rejoin External Commit without duplicate leaf");
+    .expect(
+        "server inspector must accept same-device rejoin External Commit without duplicate leaf",
+    );
     assert!(
         verified_ext.removed_self_leaf,
         "same-device External Commit must remove prior self leaf"
@@ -3771,7 +3791,10 @@ fn lost_mls_state_same_device_external_commit_rejoin_deterministic_and_legacy_ra
     let mut alice_leg_grp = alice_leg.create_group_for_ds().unwrap();
     let legacy_kp = bob_legacy.create_key_package_bytes(false).unwrap();
     let _staged_leg_add = alice_leg
-        .stage_add_members_from_key_package_bytes(&mut alice_leg_grp, &[(&legacy_kp, &bob_expected)])
+        .stage_add_members_from_key_package_bytes(
+            &mut alice_leg_grp,
+            &[(&legacy_kp, &bob_expected)],
+        )
         .unwrap();
     alice_leg.merge_pending_commit(&mut alice_leg_grp).unwrap();
     drop(bob_legacy); // Lost pre-fix `mls-state.enc`!

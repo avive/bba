@@ -1165,10 +1165,7 @@ fn verify_force_replace_target_unlocked(path: &Path, passphrase: &[u8]) -> Resul
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                return Err(format!(
-                    "refusing symlink keystore path {}",
-                    path.display()
-                ));
+                return Err(format!("refusing symlink keystore path {}", path.display()));
             }
             if !meta.file_type().is_file() {
                 return Err(format!(
@@ -1429,7 +1426,8 @@ fn wipe_keystore_if_owned_unlocked(
     {
         return Ok(LocalFileWipeOutcome::SkippedForeign);
     }
-    std::fs::remove_file(path).map_err(|e| format!("remove owned keystore {}: {e}", path.display()))?;
+    std::fs::remove_file(path)
+        .map_err(|e| format!("remove owned keystore {}: {e}", path.display()))?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         sync_parent_dir(parent);
     }

@@ -9,13 +9,13 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, EncryptedGroupMessageViewDto,
-    ExternalCommitRequestDto, GroupInfoViewDto, IdKind, LivingDocEditPolicy,
-    LivingDocPolicyViewDto, LivingDocSummaryDto, LivingDocViewDto, MlsCommitViewDto,
-    MlsWelcomeViewDto, GroupDto, PublicDeviceKeyDto, PutGroupInfoRequestDto,
-    PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SealedInboxItemDto,
-    SendGroupMessageResponseDto, SendEncryptedGroupMsgDto, UploadKeyPackagesResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AuthSessionResponseDto, CipherSuiteId, EncryptedGroupMessageViewDto, ExternalCommitRequestDto,
+    GroupDto, GroupInfoViewDto, IdKind, LivingDocEditPolicy, LivingDocPolicyViewDto,
+    LivingDocSummaryDto, LivingDocViewDto, MlsCommitViewDto, MlsWelcomeViewDto, PublicDeviceKeyDto,
+    PutGroupInfoRequestDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
+    SealedInboxItemDto, SendEncryptedGroupMsgDto, SendGroupMessageResponseDto,
+    UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -197,8 +197,15 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         setup_agent(&dir, "bob", bob_aid, bob_did, &pass_file, pass_str).await?;
     let (carol_dir, carol_ks, carol_aid_s, carol_did_s, carol_pk) =
         setup_agent(&dir, "carol", carol_aid, carol_did, &pass_file, pass_str).await?;
-    let (charlie_dir, charlie_ks, charlie_aid_s, charlie_did_s, charlie_pk) =
-        setup_agent(&dir, "charlie", charlie_aid, charlie_did, &pass_file, pass_str).await?;
+    let (charlie_dir, charlie_ks, charlie_aid_s, charlie_did_s, charlie_pk) = setup_agent(
+        &dir,
+        "charlie",
+        charlie_aid,
+        charlie_did,
+        &pass_file,
+        pass_str,
+    )
+    .await?;
 
     let chn_a = 970_101u64;
     let chn_b = 970_102u64;
@@ -931,13 +938,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &alice_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_a_s,
-            "--name",
-            "plan.md",
+            "--json", "doc", "get", "--group", &chn_a_s, "--name", "plan.md",
         ],
     )
     .await?;
@@ -990,13 +991,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &bob_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_a_s,
-            "--name",
-            "plan.md",
+            "--json", "doc", "get", "--group", &chn_a_s, "--name", "plan.md",
         ],
     )
     .await?;
@@ -1044,7 +1039,13 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     // Steady-state check: a SECOND `hgy group read` by Alice makes ZERO `/docs` HTTP calls!
     let doc_hits_before = inspect(&cmd_tx, move |st| {
         let ch = &st.channels[&chn_a];
-        json!(ch.docs_list_hits + ch.docs_get_hits + ch.docs_put_hits + ch.policy_get_hits + ch.policy_put_hits)
+        json!(
+            ch.docs_list_hits
+                + ch.docs_get_hits
+                + ch.docs_put_hits
+                + ch.policy_get_hits
+                + ch.policy_put_hits
+        )
     })
     .await?;
     assert_eq!(
@@ -1062,7 +1063,13 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     );
     let doc_hits_after = inspect(&cmd_tx, move |st| {
         let ch = &st.channels[&chn_a];
-        json!(ch.docs_list_hits + ch.docs_get_hits + ch.docs_put_hits + ch.policy_get_hits + ch.policy_put_hits)
+        json!(
+            ch.docs_list_hits
+                + ch.docs_get_hits
+                + ch.docs_put_hits
+                + ch.policy_get_hits
+                + ch.policy_put_hits
+        )
     })
     .await?;
     assert_eq!(
@@ -1168,13 +1175,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &bob_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_b_s,
-            "--name",
-            "brief.md",
+            "--json", "doc", "get", "--group", &chn_b_s, "--name", "brief.md",
         ],
     )
     .await?;
@@ -1266,20 +1267,15 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         Some(0)
     );
 
-    let chn_c_puts_before = inspect(&cmd_tx, move |st| json!(st.channels[&chn_c].docs_put_hits)).await?;
+    let chn_c_puts_before =
+        inspect(&cmd_tx, move |st| json!(st.channels[&chn_c].docs_put_hits)).await?;
     let alice_reads_bob_doc = run_hgy(
         &alice_dir,
         &server_url,
         &alice_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_c_s,
-            "--name",
-            "bob.md",
+            "--json", "doc", "get", "--group", &chn_c_s, "--name", "bob.md",
         ],
     )
     .await?;
@@ -1294,7 +1290,8 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             .as_str()
             .is_some_and(|s| s.contains("Bob Epoch-1 Doc"))
     );
-    let chn_c_puts_after = inspect(&cmd_tx, move |st| json!(st.channels[&chn_c].docs_put_hits)).await?;
+    let chn_c_puts_after =
+        inspect(&cmd_tx, move |st| json!(st.channels[&chn_c].docs_put_hits)).await?;
     assert_eq!(
         chn_c_puts_before, chn_c_puts_after,
         "read-only doc get must never PUT alice.md during epoch 0 -> 1 advance"
@@ -1379,13 +1376,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &bob_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_d_s,
-            "--name",
-            "notes.md",
+            "--json", "doc", "get", "--group", &chn_d_s, "--name", "notes.md",
         ],
     )
     .await?;
@@ -1556,13 +1547,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &bob_ks,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_c_s,
-            "--name",
-            "alice.md",
+            "--json", "doc", "get", "--group", &chn_c_s, "--name", "alice.md",
         ],
     )
     .await?;
@@ -1705,7 +1690,10 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         Some(0)
     );
 
-    let msg_hits_before = inspect(&cmd_tx, move |st| json!(st.channels[&chn_e].messages_get_hits)).await?;
+    let msg_hits_before = inspect(&cmd_tx, move |st| {
+        json!(st.channels[&chn_e].messages_get_hits)
+    })
+    .await?;
     let alice_inbox_multi = run_hgy(
         &alice_dir,
         &server_url,
@@ -1737,7 +1725,10 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         json!([chn_e_s.as_str()]),
         "multi-member commit 1 -> 2 must still defer under default sync-mls: {alice_sync_multi_json}"
     );
-    let msg_hits_after = inspect(&cmd_tx, move |st| json!(st.channels[&chn_e].messages_get_hits)).await?;
+    let msg_hits_after = inspect(&cmd_tx, move |st| {
+        json!(st.channels[&chn_e].messages_get_hits)
+    })
+    .await?;
     assert_eq!(
         msg_hits_before, msg_hits_after,
         "neither hgy inbox nor sync-mls may call GET /messages on grp_e"
@@ -1777,14 +1768,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &alice_ks,
         &pass_file,
-        &[
-            "--json",
-            "group",
-            "read",
-            &chn_e_s,
-            "--since",
-            &next_since,
-        ],
+        &["--json", "group", "read", &chn_e_s, "--since", &next_since],
     )
     .await?;
     assert_eq!(alice_read_e2.status.code(), Some(0));
@@ -1817,9 +1801,9 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     let carol_ep1_json: Value = serde_json::from_slice(&carol_ep1_doc.stdout)?;
     assert_eq!(carol_ep1_json["mls_epoch"].as_u64(), Some(2));
     assert!(
-        carol_ep1_json["fenced"]
-            .as_str()
-            .is_some_and(|s| s.contains("Must survive unread-safe deferral then re-seal to epoch 2"))
+        carol_ep1_json["fenced"].as_str().is_some_and(
+            |s| s.contains("Must survive unread-safe deferral then re-seal to epoch 2")
+        )
     );
 
     // -------------------------------------------------------------------------

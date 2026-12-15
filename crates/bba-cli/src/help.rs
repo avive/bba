@@ -130,8 +130,7 @@ fn flag_details(f: &FlagSpec) -> String {
 }
 
 fn render_text_overview() -> String {
-    let mut out =
-        format!("hgy {CLI_VERSION}: the Hyperground CLI (open source, auditable)\n\n");
+    let mut out = format!("hgy {CLI_VERSION}: the Hyperground CLI (open source, auditable)\n\n");
     out.push_str("Usage: hgy [global flags] <command> [args] [flags]\n\nGlobal flags:\n");
     for f in commands::GLOBAL_FLAGS {
         out.push_str(&format!("  {}\n", flag_details(f)));
@@ -199,7 +198,11 @@ fn render_text_command(c: &CommandSpec) -> String {
             .max()
             .unwrap_or(0);
         for ch in children {
-            out.push_str(&format!("  {:<width$}  {}\n", ch.path.join(" "), ch.summary));
+            out.push_str(&format!(
+                "  {:<width$}  {}\n",
+                ch.path.join(" "),
+                ch.summary
+            ));
         }
     }
     if !c.api.is_empty() {

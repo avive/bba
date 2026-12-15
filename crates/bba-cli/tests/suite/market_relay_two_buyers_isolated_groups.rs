@@ -2,9 +2,7 @@
 //! under `hgy market relay read`, keeping each buyer's messages, IDs, devices, and usernames
 //! strictly separated.
 
-use crate::common::market_relay_mock::{
-    MockRelayServer, create_enrolled_device_fixture, temp_dir,
-};
+use crate::common::market_relay_mock::{MockRelayServer, create_enrolled_device_fixture, temp_dir};
 use bba_proto::{IdKind, MarketListingStatus, format_typed_id};
 use serde_json::Value;
 use std::fs;
@@ -115,7 +113,10 @@ async fn market_relay_two_buyers_isolated_groups() -> Result<(), Box<dyn std::er
     let stats = server.stats().await;
     assert!(
         !stats.inbox_queries.is_empty()
-            && stats.inbox_queries.iter().all(|q| q.contains("lane=market")),
+            && stats
+                .inbox_queries
+                .iter()
+                .all(|q| q.contains("lane=market")),
         "every relay read inbox query must carry lane=market: {:?}",
         stats.inbox_queries
     );

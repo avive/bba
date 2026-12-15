@@ -75,7 +75,9 @@ fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
         | "identity.revoke_device"
         | "identity.revoke_device_via_post"
         | "identity.issue_recovery_challenge"
-        | "identity.recover_device" => Some(("/guides/devices/", "Add, revoke and recover devices")),
+        | "identity.recover_device" => {
+            Some(("/guides/devices/", "Add, revoke and recover devices"))
+        }
         "groups.list_living_docs"
         | "groups.get_living_doc"
         | "groups.put_living_doc"
@@ -457,7 +459,8 @@ fn render_endpoint(
              - `mode` (`raw` | `facts_only`, optional, default `raw`) — `raw` wraps peer prose in a fresh 128-bit `<bba-untrusted-data>` NonceFence; `facts_only` emits structured platform facts with zero peer prose.\n\n",
         );
     }
-    let is_idempotent = r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path);
+    let is_idempotent =
+        r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path);
     let mut header_lines = Vec::new();
     if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
         header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).");
@@ -579,7 +582,10 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         ("title", yaml_str(&format!("hgy {name}"))),
         ("description", yaml_str(summary)),
         ("kind", "cli-command".into()),
-        ("status", c["status"].as_str().unwrap_or(LIVE.as_str()).into()),
+        (
+            "status",
+            c["status"].as_str().unwrap_or(LIVE.as_str()).into(),
+        ),
         (
             "since",
             yaml_str(&format!("hgy {}", c["since"].as_str().unwrap_or("0.1.0"))),

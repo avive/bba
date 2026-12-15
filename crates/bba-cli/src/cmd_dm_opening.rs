@@ -9,7 +9,9 @@ use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::mls_chat::MlsChatTarget;
 use crate::{GlobalOpts, keystore_err, require_passphrase};
 use bba_crypto::open_dm_request;
-use bba_proto::{DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind, b64_decode, parse_typed_id};
+use bba_proto::{
+    DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind, b64_decode, parse_typed_id,
+};
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
 use serde_json::{Value, json};
 
@@ -92,14 +94,16 @@ pub(crate) async fn decrypt_and_render_dm_opening(
                 s.ciphertext_b64.as_str(),
             )
         })
-        .or(match (
-            dm.cipher_suite,
-            dm.encapsulated_key_b64.as_deref(),
-            dm.ciphertext_b64.as_deref(),
-        ) {
-            (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
-            _ => None,
-        });
+        .or(
+            match (
+                dm.cipher_suite,
+                dm.encapsulated_key_b64.as_deref(),
+                dm.ciphertext_b64.as_deref(),
+            ) {
+                (Some(suite), Some(ek), Some(ct)) => Some((suite, ek, ct)),
+                _ => None,
+            },
+        );
     let Some((suite, ek_b64, ct_b64)) = matching_seal else {
         return Ok(None);
     };
@@ -200,7 +204,10 @@ pub(crate) fn write_dm_opening_text(
         Some(st) => format!("opening request, status={st}"),
         None => "opening request".to_string(),
     };
-    writeln!(out, "{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n")
+    writeln!(
+        out,
+        "{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n"
+    )
 }
 
 fn dm_status_label(status: DmStatus) -> &'static str {

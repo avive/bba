@@ -75,7 +75,13 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     }
 
     let info_desc = doc["info"]["description"].as_str().unwrap_or_default();
-    for needle in ["Deprecation", "Sunset", "90-day", "Retry-After", "RateLimit"] {
+    for needle in [
+        "Deprecation",
+        "Sunset",
+        "90-day",
+        "Retry-After",
+        "RateLimit",
+    ] {
         if !info_desc.contains(needle) {
             problems.push(format!("info.description missing {needle:?}"));
         }
@@ -115,16 +121,14 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                 ps.iter()
                     .any(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
             });
-            let has_idem_resp = op["responses"]
-                .as_object()
-                .is_some_and(|resps| {
-                    resps.iter().any(|(code, r)| {
-                        code.starts_with('2')
-                            && r["headers"]
-                                .as_object()
-                                .is_some_and(|h| h.contains_key("Idempotency-Replayed"))
-                    })
-                });
+            let has_idem_resp = op["responses"].as_object().is_some_and(|resps| {
+                resps.iter().any(|(code, r)| {
+                    code.starts_with('2')
+                        && r["headers"]
+                            .as_object()
+                            .is_some_and(|h| h.contains_key("Idempotency-Replayed"))
+                })
+            });
             if has_idem_param != has_idem_resp {
                 problems.push(format!(
                     "{ctx}: Idempotency-Key param ({has_idem_param}) != Idempotency-Replayed header ({has_idem_resp})"
@@ -162,8 +166,12 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     if idempotent_in_openapi != expected_idem {
         problems.push(format!(
             "Idempotency-Key routes mismatch: only in OpenAPI {:?}, missing from OpenAPI {:?}",
-            idempotent_in_openapi.difference(&expected_idem).collect::<Vec<_>>(),
-            expected_idem.difference(&idempotent_in_openapi).collect::<Vec<_>>(),
+            idempotent_in_openapi
+                .difference(&expected_idem)
+                .collect::<Vec<_>>(),
+            expected_idem
+                .difference(&idempotent_in_openapi)
+                .collect::<Vec<_>>(),
         ));
     }
 
@@ -196,9 +204,16 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                     desc.len()
                 ));
             }
-            for flag in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+            for flag in [
+                "readOnlyHint",
+                "destructiveHint",
+                "idempotentHint",
+                "openWorldHint",
+            ] {
                 if !tool["annotations"][flag].is_boolean() {
-                    problems.push(format!("{label}/{name}: annotations.{flag} missing boolean"));
+                    problems.push(format!(
+                        "{label}/{name}: annotations.{flag} missing boolean"
+                    ));
                 }
             }
             if let Some(props) = tool["inputSchema"]["properties"].as_object() {
@@ -207,7 +222,9 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                         .as_str()
                         .is_none_or(|d| d.trim().is_empty())
                     {
-                        problems.push(format!("{label}/{name}: input param {pname} missing description"));
+                        problems.push(format!(
+                            "{label}/{name}: input param {pname} missing description"
+                        ));
                     }
                 }
             }
@@ -398,10 +415,11 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
     // Cross-check `ErrorCode` planned enum values bidirectionally against `PLANNED_ERRORS` via `wire_name()`.
-    let planned_err_map: std::collections::BTreeMap<&str, &str> = bba_docgen::planned::PLANNED_ERRORS
-        .iter()
-        .map(|&(code, since)| (code.wire_name(), since))
-        .collect();
+    let planned_err_map: std::collections::BTreeMap<&str, &str> =
+        bba_docgen::planned::PLANNED_ERRORS
+            .iter()
+            .map(|&(code, since)| (code.wire_name(), since))
+            .collect();
     let planned_ec_enum_map: std::collections::BTreeMap<&str, &str> =
         bba_docgen::planned::PLANNED_ENUM_VALUES
             .iter()
@@ -495,9 +513,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         let md = find_page(&rel)?;
         let expected_line_prefix = format!("- `{field_name}` (");
         let expected_tag = format!(", planned · {since})");
-        let matched = md
-            .lines()
-            .find(|l| l.starts_with(&expected_line_prefix));
+        let matched = md.lines().find(|l| l.starts_with(&expected_line_prefix));
         if matched.is_none_or(|l| !l.contains(&expected_tag)) {
             problems.push(format!(
                 "{rel}: rendered field `{field_name}` missing `{expected_tag}` (found: {matched:?})"
@@ -505,8 +521,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
     // Stable neighboring field controls on live DTOs carrying planned fields.
-    for (schema_name, stable_field) in [("DmViewDto", "dm_id"), ("GroupAccessPassDto", "tx_hash")]
-    {
+    for (schema_name, stable_field) in [("DmViewDto", "dm_id"), ("GroupAccessPassDto", "tx_hash")] {
         let rel = format!(
             "api/schemas/{}.md",
             bba_docgen::schema_docs::schema_slug(schema_name)
@@ -528,9 +543,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         let md = find_page(&rel)?;
         let expected = format!("- `{val}` *(planned · {since})*");
         if !md.lines().any(|l| l.starts_with(&expected)) {
-            problems.push(format!(
-                "{rel}: rendered enum value missing `{expected}`"
-            ));
+            problems.push(format!("{rel}: rendered enum value missing `{expected}`"));
         }
     }
     // Stable neighboring enum value control on `ErrorCode`.
@@ -559,7 +572,8 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     }
     if wh_page.contains("[`hgy webhook verify-key`](/cli/webhook/verify-key/) *(planned") {
         problems.push(
-            "api/inbox/get-webhook-signing-key.md must not tag stable CLI command as planned".into(),
+            "api/inbox/get-webhook-signing-key.md must not tag stable CLI command as planned"
+                .into(),
         );
     }
 
@@ -690,7 +704,9 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     }
     for &schema_name in &v2_request_names {
         let Some(schema_val) = schemas.get(schema_name) else {
-            problems.push(format!("v2 request schema {schema_name} missing from OpenAPI"));
+            problems.push(format!(
+                "v2 request schema {schema_name} missing from OpenAPI"
+            ));
             continue;
         };
         let props = schema_val["properties"]
@@ -931,9 +947,18 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
     for (rel, forbidden) in [
-        ("api/schemas/create-post-request-dto.md", "bba-board-post-v1"),
-        ("api/schemas/create-reply-request-dto.md", "must be omitted for v1"),
-        ("api/schemas/send-dm-message-request-dto.md", "bba-channel-msg-v1"),
+        (
+            "api/schemas/create-post-request-dto.md",
+            "bba-board-post-v1",
+        ),
+        (
+            "api/schemas/create-reply-request-dto.md",
+            "must be omitted for v1",
+        ),
+        (
+            "api/schemas/send-dm-message-request-dto.md",
+            "bba-channel-msg-v1",
+        ),
         ("api/schemas/send-encrypted-group-msg-dto.md", "on v1"),
     ] {
         let md = find_page(rel)?;

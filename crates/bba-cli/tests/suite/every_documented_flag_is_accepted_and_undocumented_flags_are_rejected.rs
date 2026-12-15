@@ -197,7 +197,11 @@ fn every_documented_flag_is_accepted_and_undocumented_flags_are_rejected() -> st
         ),
         (&["--bogus"], "--bogus", "hgy --help"),
         (&["-z"], "-z", "hgy --help"),
-        (&["market", "sold", "--bogus"], "--bogus", "hgy market sold --help"),
+        (
+            &["market", "sold", "--bogus"],
+            "--bogus",
+            "hgy market sold --help",
+        ),
         (
             &["market", "filled", "--bogus"],
             "--bogus",

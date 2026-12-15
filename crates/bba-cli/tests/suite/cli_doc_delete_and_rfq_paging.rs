@@ -22,10 +22,10 @@ use bba_proto::{
     AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
     AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId, DeleteLivingDocRequestDto,
     DeleteLivingDocResponseDto, IdKind, LivingDocSummaryDto, LivingDocViewDto, MarketSection,
-    MlsWelcomeViewDto,
-    PendingStreamEvictionDto, RfqListQuery, RfqViewDto, RollbackLivingDocRequestDto,
-    ToFollowersAdmissionPolicy, ToFollowersEvictionReason, ToFollowersStreamDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    MlsWelcomeViewDto, PendingStreamEvictionDto, RfqListQuery, RfqViewDto,
+    RollbackLivingDocRequestDto, ToFollowersAdmissionPolicy, ToFollowersEvictionReason,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -114,7 +114,11 @@ fn json_resp(
     headers: Vec<(&'static str, String)>,
     body: &impl serde::Serialize,
 ) -> (StatusCode, Vec<(&'static str, String)>, Vec<u8>) {
-    (status, headers, serde_json::to_vec(body).unwrap_or_default())
+    (
+        status,
+        headers,
+        serde_json::to_vec(body).unwrap_or_default(),
+    )
 }
 
 fn err_resp(
@@ -166,7 +170,9 @@ fn handle_mock_request(
         ("POST", "/v1/auth/challenge") => {
             let dto: AuthChallengeRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
             let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
@@ -190,10 +196,16 @@ fn handle_mock_request(
         ("POST", "/v1/auth/session") => {
             let dto: AuthSessionRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let Some(chal_bytes) = st.auth_challenges.remove(&dto.challenge_id) else {
-                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing challenge");
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "missing challenge",
+                );
             };
             let canonical = canonical_auth_challenge_bytes(
                 dto.protocol_version,
@@ -222,7 +234,9 @@ fn handle_mock_request(
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") && p.ends_with("/history") => {
+        ("GET", p)
+            if p.starts_with("/v1/groups/") && p.contains("/docs/") && p.ends_with("/history") =>
+        {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
@@ -324,7 +338,9 @@ fn handle_mock_request(
             }
             let dto: DeleteLivingDocRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2 {
                 return err_resp(
@@ -342,7 +358,10 @@ fn handle_mock_request(
             }
             let expected_head_arr: Option<[u8; 48]> = match dto.expected_head_sha384_b64.as_deref()
             {
-                Some(b64) => match b64_decode(b64).ok().and_then(|v| <[u8; 48]>::try_from(v).ok()) {
+                Some(b64) => match b64_decode(b64)
+                    .ok()
+                    .and_then(|v| <[u8; 48]>::try_from(v).ok())
+                {
                     Some(arr) => Some(arr),
                     None => {
                         return err_resp(
@@ -511,9 +530,8 @@ fn handle_mock_request(
                 .map(|w| (w.group_id.clone(), w.epoch));
             st.acked_welcome_ids.push(wid.clone());
             st.pending_welcomes.retain(|w| w.welcome_id != wid);
-            let (channel_id, epoch) = meta.unwrap_or_else(|| {
-                (format_typed_id(IdKind::Channel, st.channel_id), 0)
-            });
+            let (channel_id, epoch) =
+                meta.unwrap_or_else(|| (format_typed_id(IdKind::Channel, st.channel_id), 0));
             json_resp(
                 StatusCode::OK,
                 Vec::new(),
@@ -653,8 +671,13 @@ async fn spawn_mock_server(
                 continue;
             }
             let body_slice = &buf[body_start..body_start + content_len];
-            let (status, extra_headers, resp_body) =
-                handle_mock_request(&method, &target, auth_hdr.as_deref(), body_slice, &mut state);
+            let (status, extra_headers, resp_body) = handle_mock_request(
+                &method,
+                &target,
+                auth_hdr.as_deref(),
+                body_slice,
+                &mut state,
+            );
             let mut head = format!(
                 "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
                 status.as_u16(),
@@ -889,7 +912,9 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
+        &[
+            "device", "bind", "--agent", &agent_str, "--device", &dev_str,
+        ],
     )
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
@@ -996,13 +1021,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &ks_path,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_str,
-            "--name",
-            "notes.md",
+            "--json", "doc", "get", "--group", &chn_str, "--name", "notes.md",
         ],
     )
     .await?;
@@ -1172,7 +1191,9 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         )?
         .state;
         assert!(
-            reloaded.get_doc_snapshot(&chn_str, "recreated.md", 1).is_none(),
+            reloaded
+                .get_doc_snapshot(&chn_str, "recreated.md", 1)
+                .is_none(),
             "bba doc delete must evict deleted doc from local mls-state.enc"
         );
     }
@@ -1412,8 +1433,8 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
 -> Result<(), Box<dyn std::error::Error>> {
     use bba_crypto::mls_group_info_bundle_digest_sha384;
     use bba_proto::{
-        AgentDeviceKeysDto, ExternalCommitRequestDto, GroupInfoViewDto, LivingDocEditPolicy,
-        LivingDocPolicyViewDto, MlsCommitViewDto, GroupDto, PublicDeviceKeyDto,
+        AgentDeviceKeysDto, ExternalCommitRequestDto, GroupDto, GroupInfoViewDto,
+        LivingDocEditPolicy, LivingDocPolicyViewDto, MlsCommitViewDto, PublicDeviceKeyDto,
         PutGroupInfoRequestDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
         UploadKeyPackagesResponseDto,
     };
@@ -1990,11 +2011,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             "Notes edit policy v1",
             "# Member Notes\nStill resealed when policy PUT is 403",
         ),
-        (
-            "cas-race.md",
-            "CAS policy v1",
-            "# CAS Doc v1",
-        ),
+        ("cas-race.md", "CAS policy v1", "# CAS Doc v1"),
     ] {
         let out_pol = run_bba(
             &alice_dir,
@@ -2052,13 +2069,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &server_url,
         &bob_ks_path,
         &pass_file,
-        &[
-            "group",
-            "join",
-            &chn_str,
-            "--invite-token",
-            &invite_token,
-        ],
+        &["group", "join", &chn_str, "--invite-token", &invite_token],
     )
     .await?;
     assert_eq!(
@@ -2235,13 +2246,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &bob_ks_path,
         &pass_file,
         &[
-            "--json",
-            "doc",
-            "get",
-            "--group",
-            &chn_str,
-            "--name",
-            "spec.md",
+            "--json", "doc", "get", "--group", &chn_str, "--name", "spec.md",
         ],
     )
     .await?;

@@ -9,17 +9,17 @@ use crate::client::{BbaHttpClient, CliError};
 use crate::cmd_social::screen_outbound_arg;
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str, parse_arg_err,
-    require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
+    parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_webhook_delete_v2_bytes, canonical_webhook_put_v2_bytes, random_bytes,
-    WebhookPutV2SignInput,
+    WebhookPutV2SignInput, canonical_webhook_delete_v2_bytes, canonical_webhook_put_v2_bytes,
+    random_bytes,
 };
 use bba_proto::{
-    b64_encode, parse_typed_id, CipherSuiteId, DeleteWebhookRequestDto, DeleteWebhookResponseDto,
-    ErrorCode, IdKind, InboxLane, PutWebhookRequestDto, WebhookConfigViewDto,
-    WebhookSigningKeysResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, DeleteWebhookRequestDto, DeleteWebhookResponseDto, ErrorCode, IdKind, InboxLane,
+    PutWebhookRequestDto, WIRE_PROTOCOL_VERSION_V2, WebhookConfigViewDto,
+    WebhookSigningKeysResponseDto, b64_encode, parse_typed_id,
 };
 use bba_safety::validate_webhook_url;
 use lexopt::prelude::*;
@@ -82,10 +82,7 @@ async fn cmd_webhook_set(
                         ))
                     })?;
                 if !seen_lanes.insert(lane) {
-                    return Err(bad_input(format!(
-                        "duplicate --lane `{}`",
-                        lane.as_name()
-                    )));
+                    return Err(bad_input(format!("duplicate --lane `{}`", lane.as_name())));
                 }
                 lanes.push(lane);
             }
@@ -244,7 +241,8 @@ async fn cmd_webhook_delete(
 
     let ts = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_webhook_delete_v2_bytes(CipherSuiteId::MlDsa87, agent_raw, ts, &nonce);
+    let sign_bytes =
+        canonical_webhook_delete_v2_bytes(CipherSuiteId::MlDsa87, agent_raw, ts, &nonce);
     let dev = ks.device_signer().map_err(keystore_err)?;
     let sig = dev
         .sign_bytes(&sign_bytes)
@@ -260,7 +258,13 @@ async fn cmd_webhook_delete(
 
     let client = BbaHttpClient::from_opts(opts);
     let resp: DeleteWebhookResponseDto = client
-        .authed_post_json("/v1/webhooks/delete", &req, &mut ks, &opts.keystore_path, pass)
+        .authed_post_json(
+            "/v1/webhooks/delete",
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await?;
 
     if opts.json_output {
@@ -295,9 +299,8 @@ async fn cmd_webhook_verify_key(
     )
     .await?;
     let client = BbaHttpClient::from_opts(opts);
-    let resp: WebhookSigningKeysResponseDto = client
-        .get_json("/v1/webhooks/signing-key", None)
-        .await?;
+    let resp: WebhookSigningKeysResponseDto =
+        client.get_json("/v1/webhooks/signing-key", None).await?;
 
     if opts.json_output {
         println!(

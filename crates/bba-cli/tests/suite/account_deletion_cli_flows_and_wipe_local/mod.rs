@@ -19,13 +19,12 @@ mod flows_and_validation;
 mod tty_and_interactive;
 mod wipe_local_and_locks;
 
-
 use bba_crypto::{
     AccountDeletionReceiptV1SignInput, RootIdentity, account_delete_token_sha384,
     canonical_account_delete_cancel_v2_bytes, canonical_account_delete_confirm_v2_bytes,
     canonical_account_delete_request_v2_bytes, canonical_account_delete_retry_notice_v2_bytes,
-    canonical_account_deletion_receipt_request_v1_bytes, canonical_account_deletion_receipt_v1_bytes,
-    verify_ml_dsa_87,
+    canonical_account_deletion_receipt_request_v1_bytes,
+    canonical_account_deletion_receipt_v1_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
     AccountDeletionReceiptDto, AccountDeletionReceiptRequestDto, AccountDeletionReceiptState,
@@ -33,8 +32,7 @@ use bba_proto::{
     CancelAccountDeletionResponseDto, CipherSuiteId, ConfirmAccountDeletionRequestDto,
     RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
     RetryAccountDeletionNoticeRequestDto, WebhookPublicKeyDto, WebhookSigningKeysResponseDto,
-    b64_decode, b64_encode,
-    parse_deletion_generation,
+    b64_decode, b64_encode, parse_deletion_generation,
 };
 use std::fs;
 use std::path::{Path, PathBuf};

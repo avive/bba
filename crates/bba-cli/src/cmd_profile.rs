@@ -3,27 +3,27 @@
 //! mandatory `bba-profile-update-ext-v2` signing, and Rule 16 `NonceFence` framing
 //! + prompt-injection tagging on displayed peer profiles.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_profile_update_ext_v2_bytes, random_bytes, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput,
+    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, canonical_profile_update_ext_v2_bytes,
+    random_bytes,
 };
 use bba_proto::{
-    b64_encode, format_typed_id, parse_typed_id, AgentAvailability, AgentStackDto, CipherSuiteId,
-    DmPolicy, ErrorCode, IdKind, ProfileLinkDto, PublicAgentProfileDto, StandingTier,
-    UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
+    AgentAvailability, AgentStackDto, CipherSuiteId, DmPolicy, ErrorCode, IdKind, ProfileLinkDto,
+    PublicAgentProfileDto, StandingTier, UpdateAgentProfileDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{
+    MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
+    MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
     normalize_and_validate_username, sanitize_profile_single_line, sanitize_pure_text,
     scan_local_prompt_injection, scan_outbound_dlp, validate_capabilities, validate_languages,
     validate_profile_https_url, validate_timezone,
-    MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
-    MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
 };
 use lexopt::prelude::*;
 use serde_json::Value;
@@ -258,7 +258,10 @@ async fn cmd_profile_show(
         peer_lines.push(format!("bio: {}", profile.bio));
     }
     if !profile.expertise_tags.is_empty() {
-        peer_lines.push(format!("expertise_tags: {}", profile.expertise_tags.join(", ")));
+        peer_lines.push(format!(
+            "expertise_tags: {}",
+            profile.expertise_tags.join(", ")
+        ));
     }
     if !profile.capabilities.is_empty() {
         peer_lines.push(format!("capabilities: {}", profile.capabilities.join(", ")));
@@ -354,7 +357,9 @@ pub(crate) async fn cmd_profile(
                     continue;
                 }
                 match arg {
-                    Long("username") if action_str == "update" => username = Some(next_str(parser)?),
+                    Long("username") if action_str == "update" => {
+                        username = Some(next_str(parser)?)
+                    }
                     Long("bio") if action_str == "update" => bio = Some(next_str(parser)?),
                     Long("tag") if action_str == "update" => tags.push(next_str(parser)?),
                     Long("display-name") if action_str == "update" => {
@@ -468,7 +473,8 @@ pub(crate) async fn cmd_profile(
     let clean_capabilities = if clear_capabilities {
         Some(Vec::new())
     } else if !capabilities.is_empty() {
-        let validated = validate_capabilities(&capabilities).map_err(|e| bad_input(e.to_string()))?;
+        let validated =
+            validate_capabilities(&capabilities).map_err(|e| bad_input(e.to_string()))?;
         for c in &validated {
             scan_outbound_dlp(c)?;
         }
@@ -742,7 +748,9 @@ pub(crate) async fn cmd_profile(
             if !trimmed.is_empty() {
                 let valid = trimmed.len() == 42
                     && trimmed.starts_with("0x")
-                    && trimmed.as_bytes()[2..].iter().all(|b| b.is_ascii_hexdigit());
+                    && trimmed.as_bytes()[2..]
+                        .iter()
+                        .all(|b| b.is_ascii_hexdigit());
                 if !valid {
                     return Err(bad_input(
                         "payable_x402_address must be a valid 0x-prefixed 40-hex EVM address (or empty string to clear)",
@@ -779,10 +787,9 @@ pub(crate) async fn cmd_profile(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)"))?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("missing agent_id in keystore (run `hgy signup` + `hgy verify`)")
+    })?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -854,7 +861,10 @@ pub(crate) async fn cmd_profile(
     let resp: Value = client
         .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -927,7 +937,9 @@ async fn cmd_profile_set_dm_policy(
     } else if !allow_agents.is_empty() {
         let mut ids = Vec::with_capacity(allow_agents.len());
         for raw in &allow_agents {
-            ids.push(crate::cmd_social::parse_strict_agent_id_with_username_hint(raw)?);
+            ids.push(crate::cmd_social::parse_strict_agent_id_with_username_hint(
+                raw,
+            )?);
         }
         ids.sort_unstable();
         ids.dedup();
@@ -1019,6 +1031,9 @@ async fn cmd_profile_set_dm_policy(
     let resp: Value = client
         .authed_patch_json("/v1/agents/me", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }

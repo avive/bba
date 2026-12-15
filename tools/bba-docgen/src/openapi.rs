@@ -607,9 +607,7 @@ pub fn v2_only_request_schema_names() -> BTreeSet<&'static str> {
     }
     versions_by_dto
         .into_iter()
-        .filter_map(|(name, vers)| {
-            (vers.len() == 1 && vers.contains(&[2u16][..])).then_some(name)
-        })
+        .filter_map(|(name, vers)| (vers.len() == 1 && vers.contains(&[2u16][..])).then_some(name))
         .collect()
 }
 

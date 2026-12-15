@@ -76,11 +76,7 @@ pub struct AgentDeviceFixture {
 }
 
 impl AgentDeviceFixture {
-    pub async fn run_bba(
-        &self,
-        server_url: &str,
-        args: &[&str],
-    ) -> std::io::Result<Output> {
+    pub async fn run_bba(&self, server_url: &str, args: &[&str]) -> std::io::Result<Output> {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
         cmd.args(args)
             .env_clear()
@@ -170,12 +166,13 @@ pub async fn create_enrolled_device_fixture(
     })
     .map_err(std::io::Error::other)?;
 
-    let ks = load_keystore(&keystore_path, TEST_PASSPHRASE.as_bytes())
-        .map_err(std::io::Error::other)?;
+    let ks =
+        load_keystore(&keystore_path, TEST_PASSPHRASE.as_bytes()).map_err(std::io::Error::other)?;
     let root_seed = ks
         .root_seed
         .ok_or_else(|| std::io::Error::other("missing root_seed"))?;
-    let root = RootIdentity::from_seed(root_seed).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let root =
+        RootIdentity::from_seed(root_seed).map_err(|e| std::io::Error::other(e.to_string()))?;
     let root_pubkey_b64 = b64_encode(root.public_key_bytes());
 
     let signing_pk = ks
@@ -354,9 +351,11 @@ impl MockRelayServer {
 
     pub async fn set_username(&self, agent_id: &str, username: &str) {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .admin_tx
-            .send(AdminOp::SetUsername(agent_id.to_string(), username.to_string(), tx));
+        let _ = self.admin_tx.send(AdminOp::SetUsername(
+            agent_id.to_string(),
+            username.to_string(),
+            tx,
+        ));
         let _ = rx.await;
     }
 
@@ -372,9 +371,11 @@ impl MockRelayServer {
 
     pub async fn set_listing_status(&self, listing_id: &str, status: MarketListingStatus) {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .admin_tx
-            .send(AdminOp::SetListingStatus(listing_id.to_string(), status, tx));
+        let _ = self.admin_tx.send(AdminOp::SetListingStatus(
+            listing_id.to_string(),
+            status,
+            tx,
+        ));
         let _ = rx.await;
     }
 
@@ -388,17 +389,21 @@ impl MockRelayServer {
 
     pub async fn add_block(&self, blocker: &str, blocked: &str) {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .admin_tx
-            .send(AdminOp::AddBlock(blocker.to_string(), blocked.to_string(), tx));
+        let _ = self.admin_tx.send(AdminOp::AddBlock(
+            blocker.to_string(),
+            blocked.to_string(),
+            tx,
+        ));
         let _ = rx.await;
     }
 
     pub async fn push_inbox_item(&self, recipient_agent_id: &str, item: SealedInboxItemDto) {
         let (tx, rx) = oneshot::channel();
-        let _ = self
-            .admin_tx
-            .send(AdminOp::PushInboxItem(recipient_agent_id.to_string(), item, tx));
+        let _ = self.admin_tx.send(AdminOp::PushInboxItem(
+            recipient_agent_id.to_string(),
+            item,
+            tx,
+        ));
         let _ = rx.await;
     }
 
@@ -618,7 +623,11 @@ fn json_resp(
     headers: Vec<(&'static str, String)>,
     body: &impl serde::Serialize,
 ) -> MockHttpAction {
-    MockHttpAction::Respond(status, headers, serde_json::to_vec(body).unwrap_or_default())
+    MockHttpAction::Respond(
+        status,
+        headers,
+        serde_json::to_vec(body).unwrap_or_default(),
+    )
 }
 
 fn err_resp(status: StatusCode, code: &str, msg: &str, retryable: bool) -> MockHttpAction {
@@ -718,7 +727,12 @@ fn handle_http_request(
 
     if method == "POST" && path == "/v1/auth/challenge" {
         let Ok(req) = serde_json::from_slice::<AuthChallengeRequestDto>(body_bytes) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad challenge req", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "bad challenge req",
+                false,
+            );
         };
         let chal_id = format!("chal-{}", st.next_token_seq);
         st.next_token_seq += 1;
@@ -740,27 +754,52 @@ fn handle_http_request(
 
     if method == "POST" && path == "/v1/auth/session" {
         let Ok(req) = serde_json::from_slice::<AuthSessionRequestDto>(body_bytes) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad session req", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "bad session req",
+                false,
+            );
         };
         let Some((agt_id, dev_id, chal_bytes)) = st.challenges.remove(&req.challenge_id) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown challenge", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "unknown challenge",
+                false,
+            );
         };
         let Some(agent) = st.agents.get(&agt_id) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown agent", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "unknown agent",
+                false,
+            );
         };
         let Some(dev) = agent
             .devices
             .iter()
             .find(|d| d.device_id == dev_id && d.active)
         else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown device", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "unknown device",
+                false,
+            );
         };
         let (Ok(agt_raw), Ok(dev_raw), Ok(sig_bytes)) = (
             parse_typed_id(IdKind::Agent, &agt_id),
             parse_typed_id(IdKind::Device, &dev_id),
             b64_decode(&req.device_signature_b64),
         ) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "INVALID_SIGNATURE", "bad sig", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_SIGNATURE",
+                "bad sig",
+                false,
+            );
         };
         let sign_bytes = canonical_auth_challenge_bytes(
             req.protocol_version,
@@ -771,7 +810,12 @@ fn handle_http_request(
             &chal_bytes,
         );
         if verify_ml_dsa_87(&dev.signing_pk, &sign_bytes, &sig_bytes).is_err() {
-            return err_resp(StatusCode::UNAUTHORIZED, "INVALID_SIGNATURE", "invalid challenge sig", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_SIGNATURE",
+                "invalid challenge sig",
+                false,
+            );
         }
         let tok = format!("tok-{}", st.next_token_seq);
         st.next_token_seq += 1;
@@ -814,7 +858,12 @@ fn handle_http_request(
             }
         }
         let Some(listing) = st.listings.get(mkt_id) else {
-            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+            return err_resp(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "listing not found",
+                false,
+            );
         };
         return json_resp(
             StatusCode::OK,
@@ -848,7 +897,12 @@ fn handle_http_request(
 
     if method == "GET" && path.starts_with("/v1/agents/") && path.ends_with("/keys") {
         let Some((reader_agt_id, _)) = st.auth_session(auth_hdr) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         };
         let agt_id = &path["/v1/agents/".len()..path.len() - "/keys".len()];
         st.stats.keys_fetch_count += 1;
@@ -878,10 +932,7 @@ fn handle_http_request(
             }
         }
         if let Some(limit) = st.keys_rate_limit {
-            let count = st
-                .keys_reads_by_reader
-                .entry(reader_agt_id)
-                .or_insert(0);
+            let count = st.keys_reads_by_reader.entry(reader_agt_id).or_insert(0);
             *count += 1;
             if *count > limit {
                 return err_resp(
@@ -955,15 +1006,22 @@ fn handle_http_request(
 
     if method == "GET" && path.starts_with("/v1/state/") {
         if st.auth_session(auth_hdr).is_none() {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         }
-        return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "state slot not set", false);
+        return err_resp(
+            StatusCode::NOT_FOUND,
+            "NOT_FOUND",
+            "state slot not set",
+            false,
+        );
     }
 
-    if method == "POST"
-        && path.starts_with("/v1/market/listings/")
-        && path.ends_with("/relay")
-    {
+    if method == "POST" && path.starts_with("/v1/market/listings/") && path.ends_with("/relay") {
         st.stats.relay_post_count += 1;
         match st.relay_fault.clone() {
             RelayPostFault::DropTcpAfterRead => return MockHttpAction::DropTcp,
@@ -989,14 +1047,29 @@ fn handle_http_request(
         }
 
         let Some((sender_agt_id, sender_dev_id)) = st.auth_session(auth_hdr) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         };
         let mkt_id = &path["/v1/market/listings/".len()..path.len() - "/relay".len()];
         let Ok(listing_raw) = parse_typed_id(IdKind::Market, mkt_id) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_ID_PREFIX", "bad mkt id", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_ID_PREFIX",
+                "bad mkt id",
+                false,
+            );
         };
         let Ok(req) = serde_json::from_slice::<MarketRelayMessageDto>(body_bytes) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad relay body", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "bad relay body",
+                false,
+            );
         };
         assert_eq!(
             req.protocol_version, WIRE_PROTOCOL_VERSION_V2,
@@ -1011,17 +1084,27 @@ fn handle_http_request(
             req.signed_at_ms,
             req.client_nonce_b64.as_deref(),
         ) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "missing v2 fields", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "missing v2 fields",
+                false,
+            );
         };
         let Ok(nonce) = b64_decode(nonce_b64) else {
             return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad nonce", false);
         };
-        let Some(sender_dev) = st
-            .agents
-            .get(&sender_agt_id)
-            .and_then(|a| a.devices.iter().find(|d| d.device_id == sender_dev_id && d.active))
-        else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "unknown device", false);
+        let Some(sender_dev) = st.agents.get(&sender_agt_id).and_then(|a| {
+            a.devices
+                .iter()
+                .find(|d| d.device_id == sender_dev_id && d.active)
+        }) else {
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "unknown device",
+                false,
+            );
         };
 
         let to_agent_opt = req.to_agent_id.clone();
@@ -1073,7 +1156,12 @@ fn handle_http_request(
         }
 
         let Some(listing) = st.listings.get(mkt_id).cloned() else {
-            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+            return err_resp(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "listing not found",
+                false,
+            );
         };
         match listing.status {
             MarketListingStatus::Sold => {
@@ -1093,7 +1181,12 @@ fn handle_http_request(
                 );
             }
             MarketListingStatus::Deleted => {
-                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+                return err_resp(
+                    StatusCode::NOT_FOUND,
+                    "NOT_FOUND",
+                    "listing not found",
+                    false,
+                );
             }
             MarketListingStatus::Active | MarketListingStatus::Stale => {}
         }
@@ -1180,7 +1273,12 @@ fn handle_http_request(
 
     if method == "GET" && path == "/v1/inbox" {
         let Some((agent_id, _)) = st.auth_session(auth_hdr) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         };
         st.stats.inbox_queries.push(raw_target.to_string());
         let mut requested_lane = InboxLane::SocialThreads;
@@ -1241,19 +1339,31 @@ fn handle_http_request(
         return json_resp(StatusCode::OK, headers, &page);
     }
 
-    if method == "POST"
-        && path.starts_with("/v1/market/listings/")
-        && path.ends_with("/status")
-    {
+    if method == "POST" && path.starts_with("/v1/market/listings/") && path.ends_with("/status") {
         if st.auth_session(auth_hdr).is_none() {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         }
         let mkt_id = &path["/v1/market/listings/".len()..path.len() - "/status".len()];
         let Ok(req_dto) = serde_json::from_slice::<UpdateMarketStatusDto>(body_bytes) else {
-            return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad status json", false);
+            return err_resp(
+                StatusCode::BAD_REQUEST,
+                "INVALID_INPUT",
+                "bad status json",
+                false,
+            );
         };
         let Some(listing) = st.listings.get_mut(mkt_id) else {
-            return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "listing not found", false);
+            return err_resp(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                "listing not found",
+                false,
+            );
         };
         listing.status = req_dto.status;
         return json_resp(
@@ -1288,7 +1398,12 @@ fn handle_http_request(
 
     if method == "GET" && path == "/v1/dms" {
         if st.auth_session(auth_hdr).is_none() {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         }
         return json_resp(
             StatusCode::OK,
@@ -1302,7 +1417,12 @@ fn handle_http_request(
 
     if method == "POST" && path == "/v1/mls/key-packages" {
         let Some((_, device_id)) = st.auth_session(auth_hdr) else {
-            return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "auth required", false);
+            return err_resp(
+                StatusCode::UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "auth required",
+                false,
+            );
         };
         st.stats.key_package_uploads += 1;
         return json_resp(

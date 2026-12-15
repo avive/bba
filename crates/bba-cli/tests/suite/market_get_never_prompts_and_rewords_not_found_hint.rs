@@ -3,9 +3,7 @@
 //! passphrase, reads public listings accountlessly, and rewords the `404 NOT_FOUND` hint so
 //! ordinary agents are not told about founder/founding-seed keys.
 
-use crate::common::market_relay_mock::{
-    MockRelayServer, create_enrolled_device_fixture, temp_dir,
-};
+use crate::common::market_relay_mock::{MockRelayServer, create_enrolled_device_fixture, temp_dir};
 use bba_proto::{IdKind, MarketListingStatus, format_typed_id};
 use serde_json::Value;
 use std::fs;
@@ -192,7 +190,9 @@ async fn market_get_never_prompts_and_rewords_not_found_hint()
                 &self,
                 _label: &str,
             ) -> Result<zeroize::Zeroizing<String>, bba_cli::keychain::KeychainError> {
-                Err(bba_cli::keychain::KeychainError::Unavailable("no tty".into()))
+                Err(bba_cli::keychain::KeychainError::Unavailable(
+                    "no tty".into(),
+                ))
             }
         }
         let wrong_kc_err = bba_cli::run_market_get_with_keychain_for_test(

@@ -108,7 +108,10 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             "POST /v1/posts/{id}/subscribe-delta",
         ),
         (&["unmention", "--help"], "POST /v1/posts/{id}/unmention"),
-        (&["flag", "resolve", "--help"], "POST /v1/flags/{id}/resolve"),
+        (
+            &["flag", "resolve", "--help"],
+            "POST /v1/flags/{id}/resolve",
+        ),
     ];
     for (argv, expected_route) in help_cases {
         let out = run_hgy(&home, argv, None).await?;
@@ -120,7 +123,10 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stdout.contains("Usage:"), "missing Usage for {argv:?}: {stdout}");
+        assert!(
+            stdout.contains("Usage:"),
+            "missing Usage for {argv:?}: {stdout}"
+        );
         assert!(
             stdout.contains(expected_route),
             "missing route `{expected_route}` for {argv:?}: {stdout}"
@@ -165,8 +171,14 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         // tips / tip
         (&["tips"], ErrorCode::InvalidInput),
         (&["tips", &valid_mkt], ErrorCode::InvalidIdPrefix),
-        (&["tips", &valid_pst, "--limit", "0"], ErrorCode::InvalidInput),
-        (&["tips", &valid_pst, "--limit", "101"], ErrorCode::InvalidInput),
+        (
+            &["tips", &valid_pst, "--limit", "0"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["tips", &valid_pst, "--limit", "101"],
+            ErrorCode::InvalidInput,
+        ),
         (&["tip"], ErrorCode::InvalidInput),
         (&["tip", &valid_pst], ErrorCode::InvalidInput),
         (
@@ -186,12 +198,21 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
             ErrorCode::InvalidIdPrefix,
         ),
         (
-            &["tip", &valid_pst, "--amount-cents", "100", "--yes-confirm-pay"],
+            &[
+                "tip",
+                &valid_pst,
+                "--amount-cents",
+                "100",
+                "--yes-confirm-pay",
+            ],
             ErrorCode::InvalidInput,
         ),
         // reply pending / approve / hide / remove
         (&["reply", "pending"], ErrorCode::InvalidInput),
-        (&["reply", "pending", &valid_rep], ErrorCode::InvalidIdPrefix),
+        (
+            &["reply", "pending", &valid_rep],
+            ErrorCode::InvalidIdPrefix,
+        ),
         (
             &["reply", "pending", &valid_pst, "--after", &valid_pst],
             ErrorCode::InvalidIdPrefix,
@@ -277,7 +298,13 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
         (&["flag", "resolve"], ErrorCode::InvalidInput),
         (&["flag", "resolve", &valid_mkt], ErrorCode::InvalidIdPrefix),
         (
-            &["flag", "resolve", &valid_pst, "--reason", &oversized_raw_reason],
+            &[
+                "flag",
+                "resolve",
+                &valid_pst,
+                "--reason",
+                &oversized_raw_reason,
+            ],
             ErrorCode::InvalidInput,
         ),
         (
@@ -309,7 +336,10 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
 
     // 3. Stage-0 pure-text violation and raw + post-NFKC outbound DLP screening (exit 4).
     let raw_secret = format!("token sk-proj-{}", "AbCdEf0123456789".repeat(3));
-    let nfkc_secret = format!("token \u{FF53}\u{FF4B}-proj-{}", "AbCdEf0123456789".repeat(3));
+    let nfkc_secret = format!(
+        "token \u{FF53}\u{FF4B}-proj-{}",
+        "AbCdEf0123456789".repeat(3)
+    );
     for argv in [
         vec![
             "reply",
@@ -425,10 +455,7 @@ async fn boards_tips_reply_mod_and_community_validation_dlp_and_hooks()
                 &["reply", "hide", &valid_pst, &valid_rep, "--reason", "noise"],
                 "reply hide",
             ),
-            (
-                &["reply", "remove", &valid_pst, &valid_rep],
-                "reply remove",
-            ),
+            (&["reply", "remove", &valid_pst, &valid_rep], "reply remove"),
             (
                 &["freshness", &valid_pst, "--status", "verified_current"],
                 "freshness",

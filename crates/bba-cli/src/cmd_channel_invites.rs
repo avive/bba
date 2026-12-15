@@ -21,9 +21,9 @@ use bba_crypto::{
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    GroupInviteResponseDto, CipherSuiteId, CreateGroupInviteDto, DeclineGroupInviteDto,
-    DeclineGroupInviteResponseDto, ErrorCode, IdKind, PendingGroupInvitesResponseDto,
-    GroupDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    CipherSuiteId, CreateGroupInviteDto, DeclineGroupInviteDto, DeclineGroupInviteResponseDto,
+    ErrorCode, GroupDto, GroupInviteResponseDto, IdKind, PendingGroupInvitesResponseDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -140,12 +140,10 @@ pub(crate) async fn cmd_channel_invite(
         }
     }
 
-    let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy group invite <grp_id> --agent <agt_id|@username>")
-    })?;
-    let raw_target = target.ok_or_else(|| {
-        bad_input("group invite requires --agent <agt_id|@username>")
-    })?;
+    let channel = channel
+        .ok_or_else(|| bad_input("usage: hgy group invite <grp_id> --agent <agt_id|@username>"))?;
+    let raw_target =
+        target.ok_or_else(|| bad_input("group invite requires --agent <agt_id|@username>"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::cmd_social::validate_agent_target_syntax(&raw_target)?;

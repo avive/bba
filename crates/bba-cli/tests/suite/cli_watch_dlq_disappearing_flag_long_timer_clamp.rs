@@ -30,9 +30,7 @@ use bba_cli::hooks_state::{
 use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_crypto::{HpkePublicKey, PqHpkeBox};
-use bba_proto::{
-    ApiErrorBody, ErrorCode, IdKind, SealedInboxItemDto, b64_encode, format_typed_id,
-};
+use bba_proto::{ApiErrorBody, ErrorCode, IdKind, SealedInboxItemDto, b64_encode, format_typed_id};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -439,8 +437,7 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     let alice_id = format_typed_id(IdKind::Agent, 99_101);
     let bob_id = format_typed_id(IdKind::Agent, 99_102);
     let bob_dev_id = format_typed_id(IdKind::Device, 99_202);
-    let mut bob_ks =
-        LocalKeystoreState::generate("bob-r40-e2e").map_err(std::io::Error::other)?;
+    let mut bob_ks = LocalKeystoreState::generate("bob-r40-e2e").map_err(std::io::Error::other)?;
     bob_ks.agent_id = Some(bob_id.clone());
     bob_ks.device_id = Some(bob_dev_id.clone());
 
@@ -734,16 +731,14 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     );
 
     // Confirm all 5 items were delivered strictly ONCE on first receipt before failing into DLQ.
-    let first_deliveries =
-        fs::read_to_string(&cb_log).map_err(|e| format!("read cb_log {}: {e}", cb_log.display()))?;
+    let first_deliveries = fs::read_to_string(&cb_log)
+        .map_err(|e| format!("read cb_log {}: {e}", cb_log.display()))?;
     let first_delivery_events: Vec<String> = first_deliveries
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let v: Value = serde_json::from_str(l)?;
-            Ok::<String, serde_json::Error>(
-                v["event_id"].as_str().unwrap_or_default().to_string(),
-            )
+            Ok::<String, serde_json::Error>(v["event_id"].as_str().unwrap_or_default().to_string())
         })
         .collect::<Result<_, _>>()?;
     assert_eq!(
@@ -766,8 +761,8 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     }
 
     // Inspect persisted `watch-dlq.jsonl` rows directly.
-    let dlq_raw =
-        fs::read_to_string(&dlq_path).map_err(|e| format!("read dlq {}: {e}", dlq_path.display()))?;
+    let dlq_raw = fs::read_to_string(&dlq_path)
+        .map_err(|e| format!("read dlq {}: {e}", dlq_path.display()))?;
     let dlq_rows: Vec<WatchDlqEntry> = dlq_raw
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -957,9 +952,7 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let v: Value = serde_json::from_str(l)?;
-            Ok::<String, serde_json::Error>(
-                v["event_id"].as_str().unwrap_or_default().to_string(),
-            )
+            Ok::<String, serde_json::Error>(v["event_id"].as_str().unwrap_or_default().to_string())
         })
         .collect::<Result<_, _>>()?;
     assert_eq!(
@@ -969,7 +962,10 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     );
     for (label, id) in [
         ("expired 48h disappearing", &evt_inbox_disappearing),
-        ("expired zero-expiry disappearing", &evt_inbox_zero_exp_disappearing),
+        (
+            "expired zero-expiry disappearing",
+            &evt_inbox_zero_exp_disappearing,
+        ),
         ("expired 7d disappearing", &evt_watch_disappearing),
     ] {
         assert_eq!(

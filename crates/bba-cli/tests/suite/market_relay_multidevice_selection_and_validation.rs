@@ -64,7 +64,11 @@ async fn market_relay_multidevice_selection_and_validation()
 
     let listing_id = format_typed_id(IdKind::Market, 1101);
     server
-        .register_listing(&listing_id, &seller_high.agent_id, MarketListingStatus::Active)
+        .register_listing(
+            &listing_id,
+            &seller_high.agent_id,
+            MarketListingStatus::Active,
+        )
         .await;
 
     // 1. Default send selects the lowest active device (`seller_low`), skipping revoked `dev_rev=5`.

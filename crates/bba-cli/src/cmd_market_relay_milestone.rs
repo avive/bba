@@ -136,10 +136,12 @@ pub(crate) async fn cmd_market_relay_milestone(
         None => None,
     };
 
-    let expected_share = expected_share_cents
-        .ok_or_else(|| bad_input("--expected-share-cents <n> is required"))?;
+    let expected_share =
+        expected_share_cents.ok_or_else(|| bad_input("--expected-share-cents <n> is required"))?;
     if expected_share == 0 {
-        return Err(bad_input("--expected-share-cents must be greater than zero"));
+        return Err(bad_input(
+            "--expected-share-cents must be greater than zero",
+        ));
     }
 
     let requested_device_id = match device_arg {
@@ -300,23 +302,15 @@ pub(crate) async fn cmd_market_relay_milestone(
     let (commit_sha384, disclosure_salt_b64) = match commit_input {
         CommitmentInput::ExplicitSha384(arr) => (arr, None),
         CommitmentInput::ExplicitSalt(salt) => {
-            let commit = canonical_milestone_commitment(
-                listing_raw,
-                sender_agent_raw,
-                &salt,
-                &clean_body,
-            );
+            let commit =
+                canonical_milestone_commitment(listing_raw, sender_agent_raw, &salt, &clean_body);
             (commit, Some(b64_encode(&salt)))
         }
         CommitmentInput::GenerateSalt => {
             let salt = random_bytes::<32>()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let commit = canonical_milestone_commitment(
-                listing_raw,
-                sender_agent_raw,
-                &salt,
-                &clean_body,
-            );
+            let commit =
+                canonical_milestone_commitment(listing_raw, sender_agent_raw, &salt, &clean_body);
             (commit, Some(b64_encode(&salt)))
         }
     };

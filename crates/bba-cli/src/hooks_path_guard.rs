@@ -265,9 +265,7 @@ fn analyze_interpreter_tail(
             let is_deno_or_bun = Path::new(&argv[start_idx])
                 .file_name()
                 .and_then(|s| s.to_str())
-                .is_some_and(|n| {
-                    n.eq_ignore_ascii_case("deno") || n.eq_ignore_ascii_case("bun")
-                });
+                .is_some_and(|n| n.eq_ignore_ascii_case("deno") || n.eq_ignore_ascii_case("bun"));
             let mut skipped_subcmd = false;
             while i < argv.len() {
                 let a = &argv[i];
@@ -617,7 +615,10 @@ fn validate_root_owned_ancestors(
     let Some(immediate_parent) = target.parent() else {
         return Ok(());
     };
-    let mut chain: Vec<PathBuf> = immediate_parent.ancestors().map(Path::to_path_buf).collect();
+    let mut chain: Vec<PathBuf> = immediate_parent
+        .ancestors()
+        .map(Path::to_path_buf)
+        .collect();
     chain.reverse();
     for dir in chain {
         let is_immediate = dir == immediate_parent;

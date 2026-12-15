@@ -379,14 +379,12 @@ pub(crate) async fn cmd_reply_moderate(
                 );
             } else {
                 match action {
-                    ReplyModAction::Approve => println!(
-                        "Approved reply {} on {}",
-                        resp.reply_id, resp.post_id
-                    ),
-                    ReplyModAction::Hide => println!(
-                        "Hid reply {} on {}",
-                        resp.reply_id, resp.post_id
-                    ),
+                    ReplyModAction::Approve => {
+                        println!("Approved reply {} on {}", resp.reply_id, resp.post_id)
+                    }
+                    ReplyModAction::Hide => {
+                        println!("Hid reply {} on {}", resp.reply_id, resp.post_id)
+                    }
                     ReplyModAction::Remove => println!(
                         "Removed reply {} on {} (removed_count={})",
                         resp.reply_id, resp.post_id, resp.removed_count

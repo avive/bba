@@ -15,9 +15,7 @@ use bba_cli::mls_state::{
     canonical_group_id, device_groups_dir, load_or_init_mls_state,
 };
 use bba_crypto::{ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity, random_bytes, sha384};
-use bba_proto::{
-    CipherSuiteId, IdKind, MlsCommitViewDto, b64_encode, format_typed_id,
-};
+use bba_proto::{CipherSuiteId, IdKind, MlsCommitViewDto, b64_encode, format_typed_id};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -293,12 +291,10 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
         gmap.insert(chn_id.clone(), gid);
         loaded.persist_self_groups_locked(&gmap, pass, 10_000, &lock)?;
 
-        let staged = loaded
-            .client
-            .stage_add_members_from_key_package_bytes(
-                &mut group,
-                &[(bob_kp.as_slice(), &bob_expected)],
-            )?;
+        let staged = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut group,
+            &[(bob_kp.as_slice(), &bob_expected)],
+        )?;
         staged_commit_bytes = staged.commit_bytes.clone();
         let pending = PendingLocalMlsCommit {
             channel_id: chn_id.clone(),
@@ -455,7 +451,9 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
     );
     let non_cas_rival_sc = Arc::new(MockScenario {
         post_status: "HTTP/1.1 400 Bad Request",
-        post_body: "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}".to_string(),
+        post_body:
+            "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}"
+                .to_string(),
         recheck_commits_json: non_cas_rival_json,
         get_commits_count: AtomicUsize::new(0),
         post_commit_count: AtomicUsize::new(0),
@@ -516,7 +514,9 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
     )])?;
     let self_won_sc = Arc::new(MockScenario {
         post_status: "HTTP/1.1 400 Bad Request",
-        post_body: "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}".to_string(),
+        post_body:
+            "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}"
+                .to_string(),
         recheck_commits_json: self_won_json,
         get_commits_count: AtomicUsize::new(0),
         post_commit_count: AtomicUsize::new(0),

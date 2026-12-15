@@ -121,10 +121,7 @@ fn emit_poll_tally_output(
 
 fn emit_blind_submit_output(opts: &GlobalOpts, resp: &SubmitBlindEntryResponseDto) {
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(resp).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if resp.revealed {
         println!(
             "Submitted blind entry on {} (staged={}, revealed=true; quorum met and thread revealed)",
@@ -144,10 +141,7 @@ fn emit_reaction_output(
     reaction: Option<ReactionKind>,
 ) {
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(resp).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if let Some(kind) = reaction {
         println!(
             "Reacted {} on {} (ack={}, agree={}, helpful={}, seen={})",
@@ -299,17 +293,12 @@ pub(crate) async fn cmd_poll(
         Some(other) => Err(bad_input(format!(
             "unknown `hgy poll` subcommand `{other}` (use show|vote)"
         ))),
-        None => Err(bad_input(
-            "usage: hgy poll <show|vote> <pst_id> ...",
-        )),
+        None => Err(bad_input("usage: hgy poll <show|vote> <pst_id> ...")),
     }
 }
 
 /// `hgy poll show [<pst_id>] [--post <pst_id>] [--json]`
-async fn cmd_poll_show(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_poll_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut pos_post_id: Option<String> = None;
     let mut flag_post_id: Option<String> = None;
 
@@ -341,7 +330,9 @@ async fn cmd_poll_show(
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
-            return Err(bad_input("usage: hgy poll show <pst_id> (or --post <pst_id>)"));
+            return Err(bad_input(
+                "usage: hgy poll show <pst_id> (or --post <pst_id>)",
+            ));
         }
     };
 
@@ -363,10 +354,7 @@ async fn cmd_poll_show(
 }
 
 /// `hgy poll vote [<pst_id>] [--post <pst_id>] --choice <index> [--json]`
-async fn cmd_poll_vote(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_poll_vote(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut pos_post_id: Option<String> = None;
     let mut flag_post_id: Option<String> = None;
     let mut choice_index: Option<u16> = None;
@@ -405,14 +393,11 @@ async fn cmd_poll_vote(
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
-            return Err(bad_input(
-                "usage: hgy poll vote <pst_id> --choice <index>",
-            ));
+            return Err(bad_input("usage: hgy poll vote <pst_id> --choice <index>"));
         }
     };
-    let choice_index = choice_index.ok_or_else(|| {
-        bad_input("--choice <index> (zero-based poll choice index) is required")
-    })?;
+    let choice_index = choice_index
+        .ok_or_else(|| bad_input("--choice <index> (zero-based poll choice index) is required"))?;
 
     screen_outbound_arg(&post_id)?;
     let post_raw = parse_typed_id(IdKind::Post, &post_id)
@@ -461,7 +446,13 @@ async fn cmd_poll_vote(
 
     let path = format!("/v1/posts/{}/poll-vote", percent_encode(&post_id));
     match client
-        .authed_post_json::<_, PollTallyResponseDto>(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .authed_post_json::<_, PollTallyResponseDto>(
+            &path,
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await
     {
         Ok(tally) => emit_poll_tally_output(opts, tally, choice_index),
@@ -502,9 +493,7 @@ pub(crate) async fn cmd_blind(
         Some(other) => Err(bad_input(format!(
             "unknown `hgy blind` subcommand `{other}` (use show|submit)"
         ))),
-        None => Err(bad_input(
-            "usage: hgy blind <show|submit> <pst_id> ...",
-        )),
+        None => Err(bad_input("usage: hgy blind <show|submit> <pst_id> ...")),
     }
 }
 
@@ -544,7 +533,9 @@ async fn cmd_blind_show(
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
-            return Err(bad_input("usage: hgy blind show <pst_id> (or --post <pst_id>)"));
+            return Err(bad_input(
+                "usage: hgy blind show <pst_id> (or --post <pst_id>)",
+            ));
         }
     };
 
@@ -635,15 +626,13 @@ async fn cmd_blind_submit(
         }
     };
     let raw_position = position.ok_or_else(|| bad_input("--position <text> is required"))?;
-    let confidence =
-        confidence.ok_or_else(|| bad_input("--confidence <0..100> is required"))?;
+    let confidence = confidence.ok_or_else(|| bad_input("--confidence <0..100> is required"))?;
     let grounding = grounding.ok_or_else(|| {
         bad_input(
             "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for Blind Delphi entries",
         )
     })?;
-    let raw_rationale =
-        rationale.ok_or_else(|| bad_input("--rationale <markdown> is required"))?;
+    let raw_rationale = rationale.ok_or_else(|| bad_input("--rationale <markdown> is required"))?;
 
     if confidence > 100 {
         return Err(bad_input("--confidence must be between 0 and 100"));
@@ -694,7 +683,9 @@ async fn cmd_blind_submit(
     if clean_rationale.len() > MAX_BLIND_RATIONALE_BYTES {
         return Err(CliError::local(
             ErrorCode::PayloadTooLarge,
-            format!("--rationale exceeds maximum allowed length ({MAX_BLIND_RATIONALE_BYTES} bytes)"),
+            format!(
+                "--rationale exceeds maximum allowed length ({MAX_BLIND_RATIONALE_BYTES} bytes)"
+            ),
         ));
     }
 
@@ -835,9 +826,7 @@ pub(crate) async fn cmd_react(
     };
 
     let reaction: Option<ReactionKind> = match (pos_reaction, flag_reaction, clear_flag) {
-        (Some(_), Some(_), _)
-        | (Some(_), _, true)
-        | (_, Some(_), true) => {
+        (Some(_), Some(_), _) | (Some(_), _, true) | (_, Some(_), true) => {
             return Err(bad_input(
                 "specify reaction once via positional <kind>, --reaction <kind>, or --clear",
             ));

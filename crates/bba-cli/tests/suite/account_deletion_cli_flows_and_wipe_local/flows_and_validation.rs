@@ -4,12 +4,12 @@ use bba_cli::keystore::{LocalKeystoreState, save_keystore, write_root_backup_fil
 use bba_cli::mls_state::{LocalMlsStateV2, acquire_mls_state_lock, save_mls_state_locked};
 #[cfg(feature = "test-doubles")]
 use bba_proto::AccountDeletionState;
+#[cfg(feature = "test-doubles")]
+use bba_proto::RequestAccountDeletionResponseDto;
 use bba_proto::{
     AccountDeletionStatusDto, CancelAccountDeletionResponseDto, IdKind, WipeLocalAccountMode,
     WipeLocalAccountResultDto, format_typed_id,
 };
-#[cfg(feature = "test-doubles")]
-use bba_proto::RequestAccountDeletionResponseDto;
 use std::fs;
 use std::sync::atomic::Ordering;
 
@@ -261,7 +261,10 @@ async fn account_delete_flag_refusals_status_cancel_and_verified_wipe_local()
     assert!(!ks_path.exists(), "owned keystore must be removed");
     assert!(!mls_path.exists(), "owned mls-state must be removed");
     assert!(!cursor_path.exists(), "owned watch-cursor must be removed");
-    assert!(dlq_path.exists(), "shared DLQ with foreign rows must remain");
+    assert!(
+        dlq_path.exists(),
+        "shared DLQ with foreign rows must remain"
+    );
     let remaining_dlq = fs::read_to_string(&dlq_path)?;
     assert!(!remaining_dlq.contains(&agent_id));
     assert!(remaining_dlq.contains(&foreign_agent));
@@ -306,13 +309,9 @@ async fn account_delete_two_step_202_503_retry_notice_and_force_unverified_wipe(
         .public_key_bytes()
         .to_vec();
 
-    let (server_url, ctrl, mut srv_tasks) = spawn_account_delete_mock(
-        agent_raw,
-        agent_id.clone(),
-        "bob_k18".to_string(),
-        root_pk,
-    )
-    .await?;
+    let (server_url, ctrl, mut srv_tasks) =
+        spawn_account_delete_mock(agent_raw, agent_id.clone(), "bob_k18".to_string(), root_pk)
+            .await?;
 
     ks.agent_id = Some(agent_id.clone());
     ks.device_id = Some(device_id.clone());
@@ -579,7 +578,6 @@ async fn account_delete_two_step_202_503_retry_notice_and_force_unverified_wipe(
     Ok(())
 }
 
-
 /// `hgy account delete` email validation shares the exact strict
 /// signup validator matching `bba-server`'s `mailer::validate_and_canonicalize_email` (rejecting
 /// `+` plus addresses, `'` apostrophes, header punctuation, double dots, and numeric TLDs locally
@@ -592,10 +590,7 @@ async fn account_delete_email_validation_matches_server_signup_rules()
     let floor_home = dir.join("floor-home");
     let floor_toml = floor_home.join(".config/hgy/hooks.toml");
     write_mode(&floor_toml, b"[account]\nallow = [\"delete\"]\n", 0o600)?;
-    let floor_env = [(
-        "BBA_TEST_PASSWD_HOME",
-        floor_home.to_str().ok_or("utf8")?,
-    )];
+    let floor_env = [("BBA_TEST_PASSWD_HOME", floor_home.to_str().ok_or("utf8")?)];
 
     let pass = b"email-parity-pass";
     let pass_file = dir.join("pass");
@@ -613,13 +608,8 @@ async fn account_delete_email_validation_matches_server_signup_rules()
         .map_err(|e| e.to_string())?
         .public_key_bytes()
         .to_vec();
-    let (server_url, ctrl, mut srv_tasks) = spawn_account_delete_mock(
-        agent_raw,
-        agent_id,
-        "email_alice".to_string(),
-        root_pk,
-    )
-    .await?;
+    let (server_url, ctrl, mut srv_tasks) =
+        spawn_account_delete_mock(agent_raw, agent_id, "email_alice".to_string(), root_pk).await?;
     ks.bind_trusted_origin(&server_url, false)
         .map_err(|e| e.to_string())?;
     ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
@@ -726,10 +716,7 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         .as_bytes(),
         0o600,
     )?;
-    let floor_env = [(
-        "BBA_TEST_PASSWD_HOME",
-        floor_home.to_str().ok_or("utf8")?,
-    )];
+    let floor_env = [("BBA_TEST_PASSWD_HOME", floor_home.to_str().ok_or("utf8")?)];
 
     let pass = b"retry-guard-pass";
     let pass_file = dir.join("pass");
@@ -747,13 +734,8 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         .map_err(|e| e.to_string())?
         .public_key_bytes()
         .to_vec();
-    let (server_url, ctrl, mut srv_tasks) = spawn_account_delete_mock(
-        agent_raw,
-        agent_id,
-        "retry_alice".to_string(),
-        root_pk,
-    )
-    .await?;
+    let (server_url, ctrl, mut srv_tasks) =
+        spawn_account_delete_mock(agent_raw, agent_id, "retry_alice".to_string(), root_pk).await?;
     ks.bind_trusted_origin(&server_url, false)
         .map_err(|e| e.to_string())?;
     ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
@@ -768,7 +750,14 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         Some(&ks_path),
         Some(&pass_file),
         &floor_env,
-        &["account", "delete", "--retry-notice", "--generation", "7", "--json"],
+        &[
+            "account",
+            "delete",
+            "--retry-notice",
+            "--generation",
+            "7",
+            "--json",
+        ],
         None,
     )
     .await?;
@@ -789,7 +778,14 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         Some(&ks_path),
         Some(&pass_file),
         &floor_env,
-        &["account", "delete", "--retry-notice", "--generation", "7", "--json"],
+        &[
+            "account",
+            "delete",
+            "--retry-notice",
+            "--generation",
+            "7",
+            "--json",
+        ],
         None,
     )
     .await?;
@@ -799,7 +795,10 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         "Pending state must fail with CONFLICT: {}",
         String::from_utf8_lossy(&out_pending.stderr)
     );
-    assert!(!hook_sentinel.exists(), "hook must not run in Pending state");
+    assert!(
+        !hook_sentinel.exists(),
+        "hook must not run in Pending state"
+    );
     assert_eq!(ctrl.retry_notice_count.load(Ordering::SeqCst), 0);
 
     // 3. State `NoticePending` (gen 7) with stale explicit `--generation 6` -> exit 1 (`CONFLICT`), zero hook, zero POST.
@@ -810,7 +809,14 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         Some(&ks_path),
         Some(&pass_file),
         &floor_env,
-        &["account", "delete", "--retry-notice", "--generation", "6", "--json"],
+        &[
+            "account",
+            "delete",
+            "--retry-notice",
+            "--generation",
+            "6",
+            "--json",
+        ],
         None,
     )
     .await?;
@@ -820,7 +826,10 @@ async fn retry_notice_rejects_ineligible_state_and_stale_generation_before_hook_
         "stale explicit generation must fail with CONFLICT: {}",
         String::from_utf8_lossy(&out_stale.stderr)
     );
-    assert!(!hook_sentinel.exists(), "hook must not run on stale explicit generation");
+    assert!(
+        !hook_sentinel.exists(),
+        "hook must not run on stale explicit generation"
+    );
     assert_eq!(ctrl.retry_notice_count.load(Ordering::SeqCst), 0);
 
     // 4. Positive control: `NoticePending` with matching `--generation 7` runs hook once and posts once.

@@ -6,8 +6,7 @@ use crate::hooks_config::{AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonC
 use crate::hooks_runtime::load_hooks_config_for_opts;
 use crate::hooks_runtime::{
     WatchDlqAppendOutcome, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry,
-    dispatch_watch_route, generate_dlq_entry_id,
-    normalize_origin_key, now_unix_ms,
+    dispatch_watch_route, generate_dlq_entry_id, normalize_origin_key, now_unix_ms,
 };
 use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
@@ -803,10 +802,7 @@ async fn cmd_watch_inner(
             trusted_origin: &recovery_origin,
             now_ms: now_unix_ms(),
         };
-        let first_lane = canonical_lanes
-            .first()
-            .map(String::as_str)
-            .unwrap_or("dm");
+        let first_lane = canonical_lanes.first().map(String::as_str).unwrap_or("dm");
         let pf = crate::inbox_recovery::preflight_inbox_recovery_cached(
             &rec_ctx,
             first_lane,
@@ -1090,9 +1086,8 @@ async fn cmd_watch_inner(
             }
         };
 
-        let sse_server_clock = crate::client::parse_http_date_header_ms(resp.headers()).map(|d| {
-            crate::client::ServerClockAnchor::from_unix_ms_with_wall(d, wall_now_ms())
-        });
+        let sse_server_clock = crate::client::parse_http_date_header_ms(resp.headers())
+            .map(|d| crate::client::ServerClockAnchor::from_unix_ms_with_wall(d, wall_now_ms()));
         if let Some(anchor) = sse_server_clock {
             let connect_now = wall_now_ms();
             let connect_srv = anchor.now_ms_at_wall(connect_now);
@@ -1514,12 +1509,13 @@ async fn cmd_watch_inner(
                             trusted_origin: &orig,
                             now_ms: save_now_ms,
                         };
-                        let res = crate::inbox_recovery::save_suppressed_inbox_items_with_cursors_cached(
-                            &rec_ctx,
-                            &[(item_clone, reason_str, Vec::new())],
-                            save_server_now_ms,
-                            Some(&mut cache_for_job),
-                        );
+                        let res =
+                            crate::inbox_recovery::save_suppressed_inbox_items_with_cursors_cached(
+                                &rec_ctx,
+                                &[(item_clone, reason_str, Vec::new())],
+                                save_server_now_ms,
+                                Some(&mut cache_for_job),
+                            );
                         (res, cache_for_job)
                     })
                     .await;

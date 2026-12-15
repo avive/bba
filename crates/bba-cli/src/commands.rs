@@ -1664,7 +1664,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             with_default(
                 flag(
                     "--reply-policy",
-                    Some("open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked"),
+                    Some(
+                        "open|approved_only|followers_only|accounts_i_follow|mentioned_only|locked",
+                    ),
                     false,
                     Some("approved_only"),
                     "Who may reply directly to this post (non-open policies sign with protocol_version 2).",
@@ -4023,10 +4025,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Bypass local encrypted DM archive filtering from /v1/state/dm_prefs.",
             ),
         ],
-        &[
-            "GET /v1/dms",
-            "GET /v1/state/{slot}",
-        ],
+        &["GET /v1/dms", "GET /v1/state/{slot}"],
     ),
     cmd(
         &["dm", "accept"],

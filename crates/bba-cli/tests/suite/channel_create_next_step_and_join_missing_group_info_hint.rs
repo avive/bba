@@ -15,7 +15,7 @@
 
 use bba_cli::keystore::update_keystore;
 use bba_proto::{
-    ApiErrorBody, ErrorCode, GroupInfoViewDto, IdKind, LivingDocEditPolicy, GroupDto,
+    ApiErrorBody, ErrorCode, GroupDto, GroupInfoViewDto, IdKind, LivingDocEditPolicy,
     PutGroupInfoRequestDto, UploadKeyPackagesResponseDto, format_typed_id,
 };
 use http::StatusCode;
@@ -111,7 +111,9 @@ async fn mock_set_fail_put_group_info(
     tx.send(MockControl::SetFailPutGroupInfo(fail, ack_tx))
         .await
         .map_err(|_| "send fail_put_group_info control")?;
-    ack_rx.await.map_err(|_| "receive fail_put_group_info ack".into())
+    ack_rx
+        .await
+        .map_err(|_| "receive fail_put_group_info ack".into())
 }
 
 async fn mock_stats(

@@ -311,7 +311,9 @@ async fn market_relay_reply_errors_revoked_device_and_uncertain_delivery()
     server.set_relay_fault(RelayPostFault::None).await;
 
     // 6. Bilateral block -> exit 3 (`FORBIDDEN`).
-    server.add_block(&buyer_dev2.agent_id, &seller.agent_id).await;
+    server
+        .add_block(&buyer_dev2.agent_id, &seller.agent_id)
+        .await;
     let blk_out = seller
         .run_bba(
             &server.url,

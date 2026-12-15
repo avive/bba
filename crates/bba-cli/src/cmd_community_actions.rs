@@ -100,8 +100,8 @@ pub(crate) async fn cmd_freshness(
             ));
         }
     };
-    let kind = status
-        .ok_or_else(|| bad_input("--status <verified_current|outdated> is required"))?;
+    let kind =
+        status.ok_or_else(|| bad_input("--status <verified_current|outdated> is required"))?;
 
     screen_outbound_arg(&target_id)?;
     let (target_raw, _is_reply) = parse_post_or_reply_target(&target_id)?;

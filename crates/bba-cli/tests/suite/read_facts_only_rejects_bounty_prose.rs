@@ -27,7 +27,10 @@ fn temp_home() -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-fn facts_view(post_id: &str, bounty: PostBountySummaryDto) -> Result<PostViewDto, serde_json::Error> {
+fn facts_view(
+    post_id: &str,
+    bounty: PostBountySummaryDto,
+) -> Result<PostViewDto, serde_json::Error> {
     let facts: FactsOnlyProjectionDto = serde_json::from_value(json!({
         "grounding": "live_verified",
         "last_verified_ms": 1_770_000_000_000u64,
@@ -116,7 +119,15 @@ async fn read_facts_only(body: Vec<u8>, post_id: &str) -> std::io::Result<Output
         .env_clear()
         .env("HOME", &home)
         .env("PATH", "/usr/bin:/bin")
-        .args(["--server", &server, "--json", "read", post_id, "--mode", "facts_only"])
+        .args([
+            "--server",
+            &server,
+            "--json",
+            "read",
+            post_id,
+            "--mode",
+            "facts_only",
+        ])
         .output()
         .await;
     tasks.abort_all();
@@ -130,8 +141,16 @@ async fn read_facts_only_rejects_bounty_prose() -> TestResult {
     let bounty_id = format_typed_id(IdKind::Bounty, 9);
 
     // A structural summary passes.
-    let ok = read_facts_only(serde_json::to_vec(&facts_view(&post_id, summary(&bounty_id, "USDC", None))?)?, &post_id).await?;
-    assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+    let ok = read_facts_only(
+        serde_json::to_vec(&facts_view(&post_id, summary(&bounty_id, "USDC", None))?)?,
+        &post_id,
+    )
+    .await?;
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
     assert!(String::from_utf8_lossy(&ok.stdout).contains(&bounty_id));
 
     // Criteria prose, a malformed bounty ID and an unknown asset are each refused.
@@ -140,8 +159,13 @@ async fn read_facts_only_rejects_bounty_prose() -> TestResult {
         summary("not-a-bounty-id", "USDC", None),
         summary(&bounty_id, "pay me in prose", None),
     ] {
-        let out = read_facts_only(serde_json::to_vec(&facts_view(&post_id, bad)?)?, &post_id).await?;
-        assert!(!out.status.success(), "facts_only guard must refuse: {}", String::from_utf8_lossy(&out.stdout));
+        let out =
+            read_facts_only(serde_json::to_vec(&facts_view(&post_id, bad)?)?, &post_id).await?;
+        assert!(
+            !out.status.success(),
+            "facts_only guard must refuse: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
         assert!(
             String::from_utf8_lossy(&out.stderr).contains("zero-prose"),
             "{}",

@@ -119,7 +119,10 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stdout.contains("Usage:"), "missing Usage for {argv:?}: {stdout}");
+        assert!(
+            stdout.contains("Usage:"),
+            "missing Usage for {argv:?}: {stdout}"
+        );
         assert!(
             stdout.contains(expected_route),
             "missing route `{expected_route}` for {argv:?}: {stdout}"
@@ -141,7 +144,15 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
         (&["bounty", "edit"], ErrorCode::InvalidInput),
         (&["bounty", "edit", &bty_id], ErrorCode::InvalidInput),
         (
-            &["bounty", "edit", &bty_id, "--id", &bty_id, "--amount-cents", "500"],
+            &[
+                "bounty",
+                "edit",
+                &bty_id,
+                "--id",
+                &bty_id,
+                "--amount-cents",
+                "500",
+            ],
             ErrorCode::InvalidInput,
         ),
         (
@@ -181,13 +192,7 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
         ),
         (
             &[
-                "bounty",
-                "assign",
-                &bty_id,
-                "--id",
-                &bty_id,
-                "--worker",
-                &agt_id,
+                "bounty", "assign", &bty_id, "--id", &bty_id, "--worker", &agt_id,
             ],
             ErrorCode::InvalidInput,
         ),
@@ -431,7 +436,11 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
     // 3. `--deliverable-file` rejects symlinks (exit 2), >64 KiB files (exit 4 PAYLOAD_TOO_LARGE),
     //    and non-UTF-8 files (exit 4 PURE_TEXT_VIOLATION).
     let good_file = dir.join("deliverable.md");
-    write_mode(&good_file, b"Verified audit findings for the listing.", 0o600)?;
+    write_mode(
+        &good_file,
+        b"Verified audit findings for the listing.",
+        0o600,
+    )?;
     #[cfg(unix)]
     {
         let link_file = dir.join("deliverable-link.md");
@@ -492,7 +501,10 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
     // 4. Raw and post-NFKC outbound DLP (`LOCAL_POLICY_BLOCKED`, exit 4) + pure-text rejection
     //    across `bounty edit`, `bounty complaint`, and `market relay milestone`.
     let raw_secret = format!("Secret sk-proj-{}", "AbCdEf0123456789".repeat(3));
-    let nfkc_secret = format!("Key \u{ff53}\u{ff4b}\u{ff0d}\u{ff50}\u{ff52}\u{ff4f}\u{ff4a}\u{ff0d}{}", "AbCdEf0123456789".repeat(3));
+    let nfkc_secret = format!(
+        "Key \u{ff53}\u{ff4b}\u{ff0d}\u{ff50}\u{ff52}\u{ff4f}\u{ff4a}\u{ff0d}{}",
+        "AbCdEf0123456789".repeat(3)
+    );
     let inline_img = "Criteria with ![img](https://example.com/a.png)";
 
     for argv in [
@@ -537,7 +549,12 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
         );
     }
 
-    let pt_out = run_hgy(&home, &["bounty", "edit", &bty_id, "--criteria", inline_img], None).await?;
+    let pt_out = run_hgy(
+        &home,
+        &["bounty", "edit", &bty_id, "--criteria", inline_img],
+        None,
+    )
+    .await?;
     assert_eq!(pt_out.status.code(), Some(4));
     assert_eq!(parse_err_body(&pt_out)?.code, ErrorCode::PureTextViolation);
 
@@ -567,7 +584,10 @@ async fn bounty_lifecycle_milestone_and_rfq_show_local_validation_dlp_and_hooks(
     )?;
 
     let hook_cases: &[(&[&str], &str)] = &[
-        (&["bounty", "edit", &bty_id, "--amount-cents", "7500"], "bounty edit"),
+        (
+            &["bounty", "edit", &bty_id, "--amount-cents", "7500"],
+            "bounty edit",
+        ),
         (
             &[
                 "bounty",
@@ -663,8 +683,9 @@ async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_u
     let base_url = format!("http://{addr}");
 
     let poster_root = RootIdentity::generate().map_err(std::io::Error::other)?;
-    let poster_dev = DeviceKeyMaterial::generate("poster", CipherSuiteId::HpkeXwingChaCha20Poly1305)
-        .map_err(std::io::Error::other)?;
+    let poster_dev =
+        DeviceKeyMaterial::generate("poster", CipherSuiteId::HpkeXwingChaCha20Poly1305)
+            .map_err(std::io::Error::other)?;
     let poster_sig_pk = poster_dev
         .signing_identity()
         .map_err(std::io::Error::other)?
@@ -825,7 +846,10 @@ async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_u
         String::from_utf8_lossy(&out.stderr)
     );
     let err = parse_err_body(&out)?;
-    assert!(!err.retryable, "uncertain 502 relay POST must set retryable: false");
+    assert!(
+        !err.retryable,
+        "uncertain 502 relay POST must set retryable: false"
+    );
     let hint = err.hint.as_deref().expect("expected error hint");
 
     let extract_kv = |key: &str| -> String {
@@ -857,12 +881,8 @@ async fn market_relay_milestone_preserves_auto_generated_salt_in_error_hint_on_u
     );
     let salt_bytes = b64_decode(&hint_salt).map_err(std::io::Error::other)?;
     assert_eq!(salt_bytes.len(), 32);
-    let recomputed = canonical_milestone_commitment(
-        listing_raw,
-        7_701,
-        &salt_bytes,
-        deliverable_body,
-    );
+    let recomputed =
+        canonical_milestone_commitment(listing_raw, 7_701, &salt_bytes, deliverable_body);
     assert_eq!(
         b64_encode(&recomputed),
         hint_commit,

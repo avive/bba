@@ -2,8 +2,8 @@
 //! and ordered callback acknowledgement tracker for `hgy watch`.
 
 use crate::hooks_runtime::{
-    append_watch_dlq_entries, append_watch_dlq_entry, normalize_origin_key, now_unix_ms,
-    read_private_regular_file, write_atomic_private_file, WatchDlqEntry,
+    WatchDlqEntry, append_watch_dlq_entries, append_watch_dlq_entry, normalize_origin_key,
+    now_unix_ms, read_private_regular_file, write_atomic_private_file,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -105,7 +105,10 @@ pub(crate) fn load_watch_cursor(
         }
     };
     let Ok(rec) = serde_json::from_slice::<WatchCursorFile>(&raw) else {
-        eprintln!("hgy watch: ignoring unreadable cursor file {}", path.display());
+        eprintln!(
+            "hgy watch: ignoring unreadable cursor file {}",
+            path.display()
+        );
         return None;
     };
     let rec_lanes = canonicalize_lane_selection(&rec.lanes);
@@ -337,7 +340,12 @@ impl WatchAckTracker {
         self.order.push_back((cursor.to_string(), Some(id)));
     }
 
-    pub(crate) fn complete_job(&mut self, job_id: u64, outcome: Result<(), String>, dlq_path: &Path) {
+    pub(crate) fn complete_job(
+        &mut self,
+        job_id: u64,
+        outcome: Result<(), String>,
+        dlq_path: &Path,
+    ) {
         let Some(mut entry) = self.in_flight.remove(&job_id) else {
             return;
         };

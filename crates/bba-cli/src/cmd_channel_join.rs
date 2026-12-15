@@ -1,28 +1,27 @@
 //! Channel join-request queue CLI handlers (`hgy group join-request|join-requests|approve-join|decline-join`),
 //! enforcing PQ-HPKE multi-device admin sealing on join notes and `NonceFence` + prompt-injection scanning on review.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel::set_channel_arg;
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
+    CHANNEL_JOIN_NOTE_HPKE_INFO, HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem,
     canonical_channel_join_request_v2_bytes, canonical_channel_join_resolve_comp_v2_bytes,
     canonical_channel_join_resolve_v2_bytes, channel_join_note_aead_aad, random_bytes,
-    HpkePrivateKey, HpkePublicKey, PqHpkeBox, SavedDeviceSealSignItem,
-    CHANNEL_JOIN_NOTE_HPKE_INFO,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
-    GroupDirectoryCardDto, GroupJoinRequestsResponseDto, CipherSuiteId,
-    CreateGroupJoinRequestDto, DeviceInboxSealDto, ErrorCode, IdKind, JoinRequestResolution,
+    AgentDeviceKeysDto, CipherSuiteId, CreateGroupJoinRequestDto, DeviceInboxSealDto, ErrorCode,
+    GroupDirectoryCardDto, GroupJoinRequestsResponseDto, IdKind, JoinRequestResolution,
     ResolveGroupJoinRequestDto, ResolveGroupJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -189,11 +188,7 @@ pub(crate) async fn cmd_channel_join_request(
                 }
             };
             if keys.active_devices.is_empty() {
-                let role = if idx == 0 {
-                    "group owner"
-                } else {
-                    "admin"
-                };
+                let role = if idx == 0 { "group owner" } else { "admin" };
                 eprintln!(
                     "warning: {role} `{admin_id}` has zero active devices; that admin will not be able to decrypt --note"
                 );
@@ -299,7 +294,10 @@ pub(crate) async fn cmd_channel_join_request(
         )
         .await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
     } else {
         let chn = resp["group_id"].as_str().unwrap_or(&channel);
         let applicant = resp["applicant_agent_id"].as_str().unwrap_or("unknown");
@@ -368,8 +366,7 @@ pub(crate) async fn cmd_channel_join_requests(
                     let enc = b64_decode(&seal.encapsulated_key_b64).ok()?;
                     let ct = b64_decode(&seal.ciphertext_b64).ok()?;
                     let hpke = PqHpkeBox::for_suite(seal.cipher_suite).ok()?;
-                    let aad =
-                        channel_join_note_aead_aad(&canonical_channel, &r.applicant_agent_id);
+                    let aad = channel_join_note_aead_aad(&canonical_channel, &r.applicant_agent_id);
                     hpke.open_oneshot(
                         &enc,
                         &HpkePrivateKey::new(ks.device.hpke_private_key.clone()),
@@ -380,9 +377,10 @@ pub(crate) async fn cmd_channel_join_requests(
                     .ok()
                 })();
                 if let Some(plain) = decrypted {
-                    let text = sanitize_pure_text(&String::from_utf8_lossy(&plain)).unwrap_or_else(
-                        |_| "[quarantined: join note failed pure-text validation]".into(),
-                    );
+                    let text =
+                        sanitize_pure_text(&String::from_utf8_lossy(&plain)).unwrap_or_else(|_| {
+                            "[quarantined: join note failed pure-text validation]".into()
+                        });
                     let pi_warnings = scan_local_prompt_injection(&text);
                     let note_src = format!("{}:note", r.applicant_agent_id);
                     let pd = crate::hooks_runtime::apply_post_decrypt_hook(
@@ -520,7 +518,10 @@ pub(crate) async fn cmd_channel_resolve_join(
         )
         .await?;
     if opts.json_output {
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
     } else if resp.comped {
         println!(
             "Resolved join request for {} in {} (resolution={}, comp=true)",

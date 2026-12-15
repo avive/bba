@@ -15,9 +15,9 @@ use bba_crypto::{
     canonical_channel_topic_create_v2_bytes, canonical_channel_topic_update_v2_bytes,
 };
 use bba_proto::{
-    GroupTopicDto, CipherSuiteId, CreateGroupTopicRequestDto, ErrorCode, IdKind,
-    UpdateGroupTopicRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    normalize_channel_topic_slug, parse_typed_id,
+    CipherSuiteId, CreateGroupTopicRequestDto, ErrorCode, GroupTopicDto, IdKind,
+    UpdateGroupTopicRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, normalize_channel_topic_slug,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;

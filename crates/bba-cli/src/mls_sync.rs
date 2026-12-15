@@ -26,13 +26,12 @@ use bba_crypto::{
     verify_ml_dsa_87,
 };
 use bba_proto::{
-    AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
-    GroupMemberKeysPageDto, GroupPayMode, CipherSuiteId, DmListResponseDto, ErrorCode,
-    GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto,
-    MlsWelcomeUploadDto, MlsWelcomeViewDto, GroupDto, PublicAgentDeviceKeyDto,
-    PutGroupInfoRequestDto, UploadKeyPackageItemDto, UploadKeyPackagesRequestDto,
-    UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto, CipherSuiteId,
+    DmListResponseDto, ErrorCode, GroupDto, GroupInfoViewDto, GroupMemberKeysPageDto, GroupPayMode,
+    HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto, MlsWelcomeUploadDto,
+    MlsWelcomeViewDto, PublicAgentDeviceKeyDto, PutGroupInfoRequestDto, UploadKeyPackageItemDto,
+    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -1462,12 +1461,8 @@ impl MlsSession {
         }
 
         if !has_staged {
-            let disk_at_current = disk_file
-                .as_ref()
-                .filter(|f| f.expected_epoch == local_ep);
-            let header_at_current = header
-                .as_ref()
-                .filter(|h| h.expected_epoch == local_ep);
+            let disk_at_current = disk_file.as_ref().filter(|f| f.expected_epoch == local_ep);
+            let header_at_current = header.as_ref().filter(|h| h.expected_epoch == local_ep);
 
             // Both `header` and `.pending.enc` target `local_ep + 1` with conflicting digests while
             // OpenMLS staged state is absent: ambiguous evidence — refuse fail-closed without
@@ -1582,12 +1577,8 @@ impl MlsSession {
 
         // Case 1: OpenMLS holds NO live staged commit (`group.pending_commit().is_none()`).
         if !has_staged {
-            let disk_at_current = disk_file
-                .as_ref()
-                .filter(|f| f.expected_epoch == local_ep);
-            let header_at_current = header
-                .as_ref()
-                .filter(|h| h.expected_epoch == local_ep);
+            let disk_at_current = disk_file.as_ref().filter(|f| f.expected_epoch == local_ep);
+            let header_at_current = header.as_ref().filter(|h| h.expected_epoch == local_ep);
 
             // Strictly behind `local_ep` on every present marker AND zero live OpenMLS staged
             // commit: safe to clean up already-superseded metadata.
@@ -1762,9 +1753,7 @@ impl MlsSession {
                         && b64_decode(&at_next.commit_ciphertext_b64)
                             .ok()
                             .and_then(|raw| {
-                                self.mls
-                                    .commit_matches_pending_commit(&group, &raw)
-                                    .ok()
+                                self.mls.commit_matches_pending_commit(&group, &raw).ok()
                             })
                             .unwrap_or(false);
                     if matches_staged {
@@ -1776,9 +1765,7 @@ impl MlsSession {
                             group.epoch().as_u64(),
                         );
                         self.finish_merged_pending_commit_with_payload(
-                            channel_id,
-                            passphrase,
-                            None,
+                            channel_id, passphrase, None,
                         )?;
                         return Ok(true);
                     }
@@ -1904,8 +1891,10 @@ impl MlsSession {
                 self.mls
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                self.state
-                    .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
+                self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                    channel_id,
+                    group.epoch().as_u64(),
+                );
                 self.finish_merged_pending_commit_with_payload(
                     channel_id,
                     passphrase,
@@ -1999,8 +1988,10 @@ impl MlsSession {
                 self.mls
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                self.state
-                    .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
+                self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                    channel_id,
+                    group.epoch().as_u64(),
+                );
                 self.finish_merged_pending_commit_with_payload(
                     channel_id,
                     passphrase,
@@ -2024,16 +2015,14 @@ impl MlsSession {
                 )
                 .await
                 {
-                        Ok(v) => v,
-                        Err(get_err) => {
-                            self.clear_doc_pins_on_commit_log_access_loss(
-                                passphrase,
-                                channel_id,
-                                &get_err,
-                            );
-                            return Err(get_err);
-                        }
-                    };
+                    Ok(v) => v,
+                    Err(get_err) => {
+                        self.clear_doc_pins_on_commit_log_access_loss(
+                            passphrase, channel_id, &get_err,
+                        );
+                        return Err(get_err);
+                    }
+                };
                 match inspect_target_epoch(&recheck) {
                     Some(true) => {
                         self.mls.merge_pending_commit(&mut group).map_err(|e| {
@@ -2157,9 +2146,7 @@ impl MlsSession {
                     },
                     Err(get_err) => {
                         self.clear_doc_pins_on_commit_log_access_loss(
-                            passphrase,
-                            channel_id,
-                            &get_err,
+                            passphrase, channel_id, &get_err,
                         );
                         if get_err.parsed_from_api_error
                             && matches!(get_err.server_http_status, Some(402..=404))
@@ -2226,7 +2213,9 @@ impl MlsSession {
                     .is_some_and(|at_target| {
                         at_target.committer_device_id == self.self_device_id
                             && b64_decode(&at_target.commit_ciphertext_b64)
-                                .map(|raw| sha384(&raw).as_slice() == pending.commit_sha384.as_slice())
+                                .map(|raw| {
+                                    sha384(&raw).as_slice() == pending.commit_sha384.as_slice()
+                                })
                                 .unwrap_or(false)
                     });
                 if is_ours {
@@ -3114,7 +3103,9 @@ impl MlsSession {
                         if err.parsed_from_api_error
                             && matches!(
                                 err.body.code,
-                                ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::Conflict
+                                ErrorCode::Forbidden
+                                    | ErrorCode::InvalidInput
+                                    | ErrorCode::Conflict
                             ) =>
                     {
                         let attempts = self.state.record_welcome_transient_failure(&w.welcome_id);
@@ -4785,7 +4776,8 @@ impl MlsSession {
                     {
                         Ok(mut wres) => {
                             if wres.adopted > 0
-                                && let Some(mut adopted_grp) = self.load_channel_group(channel_id)?
+                                && let Some(mut adopted_grp) =
+                                    self.load_channel_group(channel_id)?
                                 && adopted_grp.is_active()
                             {
                                 self.apply_staged_doc_pending_marks(channel_id, &staged_doc_marks);
@@ -5209,7 +5201,8 @@ impl MlsSession {
             Err(err)
                 if err.parsed_from_api_error
                     && err.body.code == ErrorCode::NotFound
-                    && allow_bootstrap => {
+                    && allow_bootstrap =>
+            {
                 match self
                     .bootstrap_channel_epoch0(client, ks, opts, passphrase, channel_id)
                     .await

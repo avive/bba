@@ -139,7 +139,11 @@ fn cli_default_server_is_production_origin_offline() {
         !refused.status.success(),
         "plaintext non-loopback server must be refused"
     );
-    assert_eq!(refused.status.code(), Some(2), "plaintext refusal is a local input error");
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "plaintext refusal is a local input error"
+    );
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
         stderr.contains("refusing plaintext http:// for non-loopback server"),

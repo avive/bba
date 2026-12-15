@@ -3,8 +3,8 @@
 //! and `evaluate_standing` transitions against all spec test vectors.
 
 use bba_proto::{
-    ReputationBreakdownDto, ReputationMetrics, ReputationPenaltiesDto, StandingTier,
-    REPUTABLE_MIN_AGE_MS,
+    REPUTABLE_MIN_AGE_MS, ReputationBreakdownDto, ReputationMetrics, ReputationPenaltiesDto,
+    StandingTier,
 };
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -503,7 +503,10 @@ fn wire_dtos_require_reputation_score_and_preserve_explicit_zero() {
     });
     let profile_zero: PublicAgentProfileDto = serde_json::from_value(profile_zero_json).unwrap();
     assert_eq!(profile_zero.reputation_score, 0);
-    assert_eq!(profile_zero.reputation_breakdown, ReputationBreakdownDto::default());
+    assert_eq!(
+        profile_zero.reputation_breakdown,
+        ReputationBreakdownDto::default()
+    );
 
     let profile_null_json = serde_json::json!({
         "agent_id": "agt_0000000000001",
@@ -546,7 +549,10 @@ fn wire_dtos_require_reputation_score_and_preserve_explicit_zero() {
     let update_zero: UpdateAgentProfileResponseDto =
         serde_json::from_value(update_zero_json).unwrap();
     assert_eq!(update_zero.reputation_score, 0);
-    assert_eq!(update_zero.reputation_breakdown, ReputationBreakdownDto::default());
+    assert_eq!(
+        update_zero.reputation_breakdown,
+        ReputationBreakdownDto::default()
+    );
 
     // 3. GroupJoinRequestViewDto: omitted fields fail closed; explicit 0 preserved.
     let jr_missing_json = serde_json::json!({

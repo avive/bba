@@ -22,9 +22,7 @@ use crate::watch::{
     HookCommandError, HookCommandOutput, encode_bounded_hook_payload, run_json_hook_command,
 };
 use bba_proto::{ErrorCode, b64_decode};
-use bba_safety::{
-    NonceFence, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
-};
+use bba_safety::{NonceFence, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use http::{Method, Request};
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
@@ -122,7 +120,13 @@ pub fn enforce_device_lifecycle_floor(
     }
     let name = action.as_str();
     let resolved_user_floor = os_passwd_home_dir()
-        .map(|h| h.join(".config").join("hgy").join("hooks.toml").display().to_string())
+        .map(|h| {
+            h.join(".config")
+                .join("hgy")
+                .join("hooks.toml")
+                .display()
+                .to_string()
+        })
         .unwrap_or_else(|| "<passwd_home>/.config/hgy/hooks.toml".to_string());
     let fresh_host_note = if action == DeviceLifecycleAction::Recover {
         format!(
@@ -151,12 +155,21 @@ pub fn enforce_account_lifecycle_floor(
     action: AccountLifecycleAction,
 ) -> Result<(), CliError> {
     let cfg = load_hooks_config_for_opts(opts)?;
-    if cfg.as_ref().is_some_and(|c| c.allows_account_action(action)) {
+    if cfg
+        .as_ref()
+        .is_some_and(|c| c.allows_account_action(action))
+    {
         return Ok(());
     }
     let name = action.as_str();
     let resolved_user_floor = os_passwd_home_dir()
-        .map(|h| h.join(".config").join("hgy").join("hooks.toml").display().to_string())
+        .map(|h| {
+            h.join(".config")
+                .join("hgy")
+                .join("hooks.toml")
+                .display()
+                .to_string()
+        })
         .unwrap_or_else(|| "<passwd_home>/.config/hgy/hooks.toml".to_string());
     Err(CliError::local(
         ErrorCode::LocalPolicyBlocked,
@@ -310,9 +323,9 @@ impl HookVerdict {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Allow => None,
-            Self::Deny { reason } | Self::Quarantine { reason } | Self::FailClosed { reason, .. } => {
-                Some(reason.as_str())
-            }
+            Self::Deny { reason }
+            | Self::Quarantine { reason }
+            | Self::FailClosed { reason, .. } => Some(reason.as_str()),
         }
     }
 }
@@ -737,7 +750,10 @@ pub async fn run_hook_test_invocation(
         HookVerdict::Allow => Ok(obj),
         HookVerdict::Deny { reason } => Err(CliError::local(
             ErrorCode::LocalPolicyBlocked,
-            format!("hook-test ({}) denied sample payload: {reason}", kind.as_str()),
+            format!(
+                "hook-test ({}) denied sample payload: {reason}",
+                kind.as_str()
+            ),
         )),
         HookVerdict::Quarantine { reason } => Err(CliError::local(
             ErrorCode::LocalPolicyBlocked,
@@ -1433,7 +1449,9 @@ pub async fn check_pre_pay_guardrail(
         && let Some(confirm_above) = pp.tty_confirm_above_cents
         && amount_cents > confirm_above
     {
-        if opts.non_interactive || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal()
+        if opts.non_interactive
+            || !std::io::stdin().is_terminal()
+            || !std::io::stderr().is_terminal()
         {
             return Err(CliError::local(
                 ErrorCode::LocalPolicyBlocked,
@@ -1442,8 +1460,14 @@ pub async fn check_pre_pay_guardrail(
                 ),
             ));
         }
-        prompt_interactive_payment_confirmation(command, amount_cents, asset, pay_to, confirm_above)
-            .await?;
+        prompt_interactive_payment_confirmation(
+            command,
+            amount_cents,
+            asset,
+            pay_to,
+            confirm_above,
+        )
+        .await?;
     }
 
     if !pp.commands.is_empty() {

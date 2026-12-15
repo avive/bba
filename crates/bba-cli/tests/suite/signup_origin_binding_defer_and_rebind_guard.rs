@@ -344,7 +344,9 @@ async fn mock_count(tx: &mpsc::Sender<MockControl>) -> Result<usize, Box<dyn std
     reply_rx.await.map_err(|_| "receive count".into())
 }
 
-async fn mock_clear_count(tx: &mpsc::Sender<MockControl>) -> Result<(), Box<dyn std::error::Error>> {
+async fn mock_clear_count(
+    tx: &mpsc::Sender<MockControl>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (reply_tx, reply_rx) = oneshot::channel();
     tx.send(MockControl::ClearCount(reply_tx))
         .await
@@ -436,8 +438,8 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     let dropped_err = parse_err_body(&dropped_resp)?;
     assert_eq!(dropped_err.code, ErrorCode::ServiceUnavailable);
     assert_eq!(dropped_err.hint.as_deref(), Some(expected_transport_hint));
-    let state_after_drop =
-        load_keystore(&ks_a, pass_str.as_bytes()).map_err(|e| format!("load ks_a after drop: {e}"))?;
+    let state_after_drop = load_keystore(&ks_a, pass_str.as_bytes())
+        .map_err(|e| format!("load ks_a after drop: {e}"))?;
     assert_eq!(
         state_after_drop.effective_trusted_origin(),
         None,
@@ -462,8 +464,8 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     )
     .await?;
     assert_eq!(failed_503.status.code(), Some(1));
-    let state_after_503 =
-        load_keystore(&ks_a, pass_str.as_bytes()).map_err(|e| format!("load ks_a after 503: {e}"))?;
+    let state_after_503 = load_keystore(&ks_a, pass_str.as_bytes())
+        .map_err(|e| format!("load ks_a after 503: {e}"))?;
     assert_eq!(
         state_after_503.effective_trusted_origin(),
         None,
@@ -498,8 +500,8 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         )),
         "expected printed verify command with non-default --server: {ok_stdout}"
     );
-    let state_after_ok =
-        load_keystore(&ks_a, pass_str.as_bytes()).map_err(|e| format!("load ks_a after ok: {e}"))?;
+    let state_after_ok = load_keystore(&ks_a, pass_str.as_bytes())
+        .map_err(|e| format!("load ks_a after ok: {e}"))?;
     assert_eq!(
         state_after_ok.effective_trusted_origin(),
         Some(mock_url.as_str()),
@@ -540,7 +542,13 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         Some(&mock_url),
         &ks_a,
         &pass_file,
-        &["verify", "--signup-token", "bad token!", "--code", "ABCD2345"],
+        &[
+            "verify",
+            "--signup-token",
+            "bad token!",
+            "--code",
+            "ABCD2345",
+        ],
     )
     .await?;
     assert_eq!(bad_alias_verify.status.code(), Some(2));
@@ -596,7 +604,14 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     assert_eq!(init_b.status.code(), Some(0));
 
     let bound_other = "http://127.0.0.1:19991";
-    let trust_b = run_bba(&dir, Some(bound_other), &ks_b, &pass_file, &["trust-origin"]).await?;
+    let trust_b = run_bba(
+        &dir,
+        Some(bound_other),
+        &ks_b,
+        &pass_file,
+        &["trust-origin"],
+    )
+    .await?;
     assert_eq!(trust_b.status.code(), Some(0));
 
     mock_clear_count(&ctrl_tx).await?;

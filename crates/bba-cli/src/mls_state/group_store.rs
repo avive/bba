@@ -460,10 +460,7 @@ fn seal_binary_container<T: Serialize>(
     overflow_hint: &str,
 ) -> Result<Vec<u8>, MlsStateError> {
     let plain = Zeroizing::new(postcard::to_allocvec(value).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("serialize {label}: {e}"),
-        )
+        MlsStateError::new(ErrorCode::InternalError, format!("serialize {label}: {e}"))
     })?);
     let (nonce, ct) = aes256_gcm_seal(subkey, aad, &plain)
         .map_err(|e| MlsStateError::new(ErrorCode::InternalError, format!("seal {label}: {e}")))?;
@@ -577,7 +574,10 @@ pub struct MlsGroupStore {
 
 impl MlsGroupStore {
     /// Construct a device-scoped per-group store bound to `state`'s `external_store_key`.
-    pub fn from_state(mls_state_path: &Path, state: &LocalMlsStateV2) -> Result<Self, MlsStateError> {
+    pub fn from_state(
+        mls_state_path: &Path,
+        state: &LocalMlsStateV2,
+    ) -> Result<Self, MlsStateError> {
         Self::new(
             mls_state_path,
             &state.agent_id,
@@ -740,7 +740,11 @@ impl MlsGroupStore {
         .into_bytes()
     }
 
-    fn derive_subkey(&self, salt: &[u8], info: &[u8]) -> Result<Zeroizing<[u8; 32]>, MlsStateError> {
+    fn derive_subkey(
+        &self,
+        salt: &[u8],
+        info: &[u8],
+    ) -> Result<Zeroizing<[u8; 32]>, MlsStateError> {
         derive_external_store_subkey(&self.external_store_key, salt, info)
             .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))
     }
@@ -866,10 +870,8 @@ impl MlsGroupStore {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                let _ = std::fs::set_permissions(
-                    &target_path,
-                    std::fs::Permissions::from_mode(0o600),
-                );
+                let _ =
+                    std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o600));
             }
             quarantined_count += 1;
             quarantined_bytes = quarantined_bytes.saturating_add(meta.len());
@@ -880,9 +882,12 @@ impl MlsGroupStore {
         Ok((quarantined_count, quarantined_bytes))
     }
 
-    fn read_index_file_raw(&self) -> Result<Option<ContainerOpenOutcome<ChannelGroupIndexFileV1>>, MlsStateError> {
+    fn read_index_file_raw(
+        &self,
+    ) -> Result<Option<ContainerOpenOutcome<ChannelGroupIndexFileV1>>, MlsStateError> {
         let path = self.index_path();
-        let Some(raw) = read_bounded_secret_file(&path, MAX_GROUP_INDEX_FILE_BYTES, "mls group index")?
+        let Some(raw) =
+            read_bounded_secret_file(&path, MAX_GROUP_INDEX_FILE_BYTES, "mls group index")?
         else {
             return Ok(None);
         };
@@ -1190,7 +1195,8 @@ impl MlsGroupStore {
         &self,
     ) -> Result<Option<ContainerOpenOutcome<CoreStateTxFileV1>>, MlsStateError> {
         let path = self.core_tx_path();
-        let Some(raw) = read_bounded_secret_file(&path, MAX_CORE_TX_FILE_BYTES, "mls core transaction")?
+        let Some(raw) =
+            read_bounded_secret_file(&path, MAX_CORE_TX_FILE_BYTES, "mls core transaction")?
         else {
             return Ok(None);
         };
@@ -1998,9 +2004,7 @@ impl MlsGroupStore {
             group_id: group_file.group.group_id.clone(),
             entries: group_file.group.entries.clone(),
         };
-        let overlay_ref = overlay
-            .as_ref()
-            .map(|(k, v)| (k.as_slice(), v.as_slice()));
+        let overlay_ref = overlay.as_ref().map(|(k, v)| (k.as_slice(), v.as_slice()));
         mls.insert_group_snapshot(&snap, overlay_ref)
             .map_err(|e| MlsStateError::new(ErrorCode::InvalidInput, e.to_string()))?;
         let grp = mls
@@ -2068,10 +2072,7 @@ impl MlsGroupStore {
                     continue;
                 }
                 let canon = canonical_group_id(chn_id)?;
-                let indexed_same_gid = index
-                    .groups
-                    .get(&canon)
-                    .is_some_and(|p| p.group_id == *gid);
+                let indexed_same_gid = index.groups.get(&canon).is_some_and(|p| p.group_id == *gid);
                 if !dirty_ids.contains(gid) && indexed_same_gid {
                     continue;
                 }
@@ -2486,7 +2487,10 @@ impl MlsGroupStore {
         dead_code,
         reason = "reserved for the upcoming --reset-local-state staging slice"
     )]
-    pub(crate) fn reset_container_params(&self, canon_grp: &str) -> (&'static [u8; 8], &'static [u8], Vec<u8>) {
+    pub(crate) fn reset_container_params(
+        &self,
+        canon_grp: &str,
+    ) -> (&'static [u8; 8], &'static [u8], Vec<u8>) {
         (
             MAGIC_GROUP_RESET_V1,
             HKDF_SALT_GROUP_RESET_V1,
@@ -2542,11 +2546,7 @@ impl MlsGroupStore {
     /// Cryptographically verify that a recognized group-store file under `<dev_id>/` belongs to
     /// this exact `MlsGroupStore` (`key_fp`, AEAD tag under derived subkey + scoped AAD,
     /// `schema_version`, `(agent_id, device_id, normalized trusted_origin)`, and `group_id_typed`).
-    fn verify_owned_recognized_file(
-        &self,
-        path: &Path,
-        kind: &RecognizedGroupStoreFile,
-    ) -> bool {
+    fn verify_owned_recognized_file(&self, path: &Path, kind: &RecognizedGroupStoreFile) -> bool {
         let expected_origin_norm = crate::hooks_state::normalize_origin_key(&self.trusted_origin);
         match kind {
             RecognizedGroupStoreFile::Index => {
@@ -2615,8 +2615,8 @@ impl MlsGroupStore {
                 else {
                     return false;
                 };
-                let Ok(subkey) = self
-                    .derive_subkey(HKDF_SALT_GROUP_STATE_V1, &self.group_hkdf_info(canon_grp))
+                let Ok(subkey) =
+                    self.derive_subkey(HKDF_SALT_GROUP_STATE_V1, &self.group_hkdf_info(canon_grp))
                 else {
                     return false;
                 };
@@ -2709,15 +2709,13 @@ impl MlsGroupStore {
                 )
             }
             RecognizedGroupStoreFile::GroupReset(canon_grp) => {
-                let Ok(Some(raw)) = read_bounded_secret_file(
-                    path,
-                    MAX_GROUP_RESET_FILE_BYTES,
-                    "mls group reset",
-                ) else {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_GROUP_RESET_FILE_BYTES, "mls group reset")
+                else {
                     return false;
                 };
-                let Ok(subkey) = self
-                    .derive_subkey(HKDF_SALT_GROUP_RESET_V1, &self.group_hkdf_info(canon_grp))
+                let Ok(subkey) =
+                    self.derive_subkey(HKDF_SALT_GROUP_RESET_V1, &self.group_hkdf_info(canon_grp))
                 else {
                     return false;
                 };

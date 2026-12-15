@@ -50,8 +50,17 @@ pub fn mcp_card_namespace(docs_base_url: &str) -> String {
         .next()
         .unwrap_or_default();
     let labels: Vec<&str> = host.split('.').collect();
-    let registrable = if labels.len() > 2 { &labels[1..] } else { &labels[..] };
-    registrable.iter().rev().copied().collect::<Vec<_>>().join(".")
+    let registrable = if labels.len() > 2 {
+        &labels[1..]
+    } else {
+        &labels[..]
+    };
+    registrable
+        .iter()
+        .rev()
+        .copied()
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Extract the bare `scheme://host[:port]` origin from an origin or base URL such as

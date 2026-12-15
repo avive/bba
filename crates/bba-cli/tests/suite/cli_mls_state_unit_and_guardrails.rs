@@ -452,7 +452,9 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         "pinning > 12 MiB within one channel must fail cleanly via non-destructive pre-check"
     );
     assert!(
-        state.get_doc_snapshot(&chn_other, "bystander.md", 1).is_some(),
+        state
+            .get_doc_snapshot(&chn_other, "bystander.md", 1)
+            .is_some(),
         "refused single-channel pinned overflow must NOT evict other channels' cached docs"
     );
     let total_bytes_after_pin: usize = state
@@ -588,7 +590,9 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 Some(dig),
             );
             if i < 8 {
-                sat_loaded.state.mark_doc_pending_rewrap(&chn, &doc_name, false);
+                sat_loaded
+                    .state
+                    .mark_doc_pending_rewrap(&chn, &doc_name, false);
             }
         }
         // 24 MiB irreplaceable burn-on-read pending undecrypted across 3 channels (3 x 8 MiB)
@@ -596,9 +600,11 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         let mut expected_irreplaceable = 0usize;
         for c_idx in 0..3u64 {
             let chn_sat = format_typed_id(IdKind::Channel, 43_000 + c_idx);
-            sat_loaded
-                .state
-                .record_unfiltered_read_watermark(&chn_sat, 2, 70_000 + c_idx * 100 + 30);
+            sat_loaded.state.record_unfiltered_read_watermark(
+                &chn_sat,
+                2,
+                70_000 + c_idx * 100 + 30,
+            );
             for m_idx in 0..31u64 {
                 let dto = EncryptedGroupMessageViewDto {
                     msg_id: format_typed_id(IdKind::Event, 70_000 + c_idx * 100 + m_idx),
@@ -1168,9 +1174,18 @@ fn mls_state_rejects_legacy_schema_v1_fail_closed_naming_path() {
     }
 
     let lock = acquire_mls_state_lock(&state_path).expect("lock");
-    let err = load_or_init_mls_state(&state_path, pass, &agent, &dev, origin, &signer, 2_000, &lock)
-        .err()
-        .expect("schema_version = 1 must fail closed without migration");
+    let err = load_or_init_mls_state(
+        &state_path,
+        pass,
+        &agent,
+        &dev,
+        origin,
+        &signer,
+        2_000,
+        &lock,
+    )
+    .err()
+    .expect("schema_version = 1 must fail closed without migration");
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert_eq!(err.code.cli_exit_code(), 2);
     assert!(
@@ -1486,10 +1501,7 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
     // 15-minute expiry drops even genuine `dar = 0` burned rows behind a blocked epoch.
     assert!(
         state
-            .pending_undecrypted_for_channel(
-                &chn_fd,
-                base_now + PENDING_UNDECRYPTED_RETRY_TTL_MS
-            )
+            .pending_undecrypted_for_channel(&chn_fd, base_now + PENDING_UNDECRYPTED_RETRY_TTL_MS)
             .is_empty(),
         "burned dar=0 row behind blocked epoch must expire after fixed 15-minute window"
     );

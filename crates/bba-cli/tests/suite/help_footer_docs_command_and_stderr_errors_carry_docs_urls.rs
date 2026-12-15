@@ -127,11 +127,7 @@ fn help_footer_docs_command_and_stderr_errors_carry_docs_urls()
             "market relay",
             "market relay send",
         ),
-        (
-            vec!["docs", "inbox", "retent"],
-            "inbox",
-            "inbox retention",
-        ),
+        (vec!["docs", "inbox", "retent"], "inbox", "inbox retention"),
     ] {
         let out = bba(&args)?;
         assert_eq!(out.status.code(), Some(2), "expected exit 2 for {args:?}");

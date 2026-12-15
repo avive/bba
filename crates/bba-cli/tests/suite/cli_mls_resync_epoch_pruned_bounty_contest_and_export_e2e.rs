@@ -32,13 +32,12 @@ use bba_proto::{
     AckMlsWelcomeResponseDto, AgentDeviceKeysDto, AgentExportPageDto, AuthChallengeRequestDto,
     AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, BountyComplaintDto,
     BountyComplaintJudgmentDto, BountyComplaintResponseDto, BountyStatus, BountySurface,
-    BountyViewDto, GroupMemberKeyEntryDto, GroupMemberKeysPageDto, CipherSuiteId,
-    DeleteLivingDocResponseDto, DeviceInboxSealDto, DmListResponseDto,
-    DmStatus, DmViewDto, EncryptedGroupMessageViewDto, ExportSection, ExternalCommitRequestDto,
-    GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocSummaryDto,
-    LivingDocViewDto,
-    MarketListingStatus, MarketListingViewDto, MarketSection, MlsCommitViewDto, MlsWelcomeViewDto,
-    GroupDto, PublicAgentDeviceKeyDto, PublicDeviceKeyDto, ResolveFlagDto,
+    BountyViewDto, CipherSuiteId, DeleteLivingDocResponseDto, DeviceInboxSealDto,
+    DmListResponseDto, DmStatus, DmViewDto, EncryptedGroupMessageViewDto, ExportSection,
+    ExternalCommitRequestDto, GroupDto, GroupInfoViewDto, GroupMemberKeyEntryDto,
+    GroupMemberKeysPageDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocSummaryDto,
+    LivingDocViewDto, MarketListingStatus, MarketListingViewDto, MarketSection, MlsCommitViewDto,
+    MlsWelcomeViewDto, PublicAgentDeviceKeyDto, PublicDeviceKeyDto, ResolveFlagDto,
     ResolveFlagResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
     parse_typed_id,
 };
@@ -180,7 +179,11 @@ fn json_resp(
     headers: Vec<(&'static str, String)>,
     body: &impl serde::Serialize,
 ) -> (StatusCode, Vec<(&'static str, String)>, Vec<u8>) {
-    (status, headers, serde_json::to_vec(body).unwrap_or_default())
+    (
+        status,
+        headers,
+        serde_json::to_vec(body).unwrap_or_default(),
+    )
 }
 
 fn err_resp(
@@ -214,7 +217,9 @@ fn handle_mock(
         ("POST", "/v1/auth/challenge") => {
             let dto: AuthChallengeRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
             let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
@@ -238,10 +243,16 @@ fn handle_mock(
         ("POST", "/v1/auth/session") => {
             let dto: AuthSessionRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let Some(chal_bytes) = st.auth_challenges.remove(&dto.challenge_id) else {
-                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing challenge");
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "missing challenge",
+                );
             };
             let canonical = canonical_auth_challenge_bytes(
                 dto.protocol_version,
@@ -274,7 +285,9 @@ fn handle_mock(
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let aid_str = p.trim_start_matches("/v1/agents/").trim_end_matches("/keys");
+            let aid_str = p
+                .trim_start_matches("/v1/agents/")
+                .trim_end_matches("/keys");
             let aid = parse_typed_id(IdKind::Agent, aid_str).unwrap_or(0);
             st.keys_lookup_agents.push(aid);
             if aid == st.bogus_agent_id {
@@ -389,8 +402,8 @@ fn handle_mock(
                 .map(|w| (w.group_id.clone(), w.epoch));
             st.acked_welcomes.push(wid.clone());
             st.pending_welcomes.retain(|w| w.welcome_id != wid);
-            let (channel_id, epoch) = meta
-                .unwrap_or_else(|| (format_typed_id(IdKind::Channel, st.spoof_chn), 0));
+            let (channel_id, epoch) =
+                meta.unwrap_or_else(|| (format_typed_id(IdKind::Channel, st.spoof_chn), 0));
             json_resp(
                 StatusCode::OK,
                 Vec::new(),
@@ -468,11 +481,8 @@ fn handle_mock(
             let after = query
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("after=").map(str::to_string));
-            st.member_keys_page_hits.push((
-                chn_raw,
-                after.clone(),
-                invite_hdr.map(str::to_string),
-            ));
+            st.member_keys_page_hits
+                .push((chn_raw, after.clone(), invite_hdr.map(str::to_string)));
             // Paginate 1 entry per page using real `dev_...` cursors WITH an empty intermediate
             // gap page so tests verify both bare `dev_` cursor advancement and empty-gap loops.
             let gap_cursor = format_typed_id(IdKind::Device, 830_900);
@@ -540,10 +550,16 @@ fn handle_mock(
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             let req: ExternalCommitRequestDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let Some(cur_gi) = st.group_infos.get(&chn_raw).cloned() else {
-                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel group-info missing");
+                return err_resp(
+                    StatusCode::NOT_FOUND,
+                    "NOT_FOUND",
+                    "channel group-info missing",
+                );
             };
             if req.expected_epoch != cur_gi.epoch {
                 return err_resp(
@@ -553,10 +569,18 @@ fn handle_mock(
                 );
             }
             let Ok(ext_bytes) = b64_decode(&req.external_commit_b64) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad external_commit_b64");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "bad external_commit_b64",
+                );
             };
             let Ok(gi_bytes) = b64_decode(&req.new_group_info_b64) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad new_group_info_b64");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "bad new_group_info_b64",
+                );
             };
             let tree_bytes = match req.new_ratchet_tree_b64.as_deref() {
                 Some(b64) => match b64_decode(b64) {
@@ -572,7 +596,11 @@ fn handle_mock(
                 None => None,
             };
             let Ok(nonce_bytes) = b64_decode(&req.client_nonce_b64) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad client_nonce_b64");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "bad client_nonce_b64",
+                );
             };
             let outer_sign = canonical_mls_external_commit_v2_bytes(&ExternalCommitV2SignInput {
                 suite: req.signature_suite,
@@ -697,7 +725,11 @@ fn handle_mock(
                 .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/messages");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
-            let msgs = st.channel_messages.get(&chn_raw).cloned().unwrap_or_default();
+            let msgs = st
+                .channel_messages
+                .get(&chn_raw)
+                .cloned()
+                .unwrap_or_default();
             json_resp(StatusCode::OK, Vec::new(), &msgs)
         }
         ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/docs") => {
@@ -761,7 +793,9 @@ fn handle_mock(
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             let req_val: Value = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             let Some(live) = st.docs.get(&(chn_raw, doc_name.to_string())) else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc missing");
@@ -807,7 +841,11 @@ fn handle_mock(
                 }
                 return json_resp(StatusCode::OK, Vec::new(), &st.review_queue_listings);
             }
-            json_resp(StatusCode::OK, Vec::new(), &Vec::<MarketListingViewDto>::new())
+            json_resp(
+                StatusCode::OK,
+                Vec::new(),
+                &Vec::<MarketListingViewDto>::new(),
+            )
         }
         ("GET", p) if p.starts_with("/v1/market/listings/") => {
             // Held listings are 404 to anonymous callers and return full tier (with markdown_body)
@@ -817,7 +855,11 @@ fn handle_mock(
             }
             let mkt_str = p.trim_start_matches("/v1/market/listings/");
             let Ok(mkt_raw) = parse_typed_id(IdKind::Market, mkt_str) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_ID_PREFIX", "bad market id");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_ID_PREFIX",
+                    "bad market id",
+                );
             };
             if let Some(full) = st.full_market_listings.get(&mkt_raw) {
                 json_resp(StatusCode::OK, Vec::new(), full)
@@ -833,17 +875,27 @@ fn handle_mock(
                 .trim_start_matches("/v1/flags/")
                 .trim_end_matches("/resolve");
             let Ok(mkt_raw) = parse_typed_id(IdKind::Market, target_str) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_ID_PREFIX", "bad market id");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_ID_PREFIX",
+                    "bad market id",
+                );
             };
             let dto: ResolveFlagDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2 {
                 return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "v2 required");
             }
             let Some(ts) = dto.signed_at_ms else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "missing signed_at_ms");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "missing signed_at_ms",
+                );
             };
             let nonce = dto
                 .client_nonce_b64
@@ -910,7 +962,9 @@ fn handle_mock(
             }
             let dto: BountyComplaintDto = match serde_json::from_slice(body_bytes) {
                 Ok(v) => v,
-                Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string()),
+                Err(e) => {
+                    return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e.to_string());
+                }
             };
             if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2
                 || !dto.contest
@@ -925,7 +979,11 @@ fn handle_mock(
                 );
             }
             let Some(ts) = dto.signed_at_ms else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "missing signed_at_ms");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "missing signed_at_ms",
+                );
             };
             let nonce = dto
                 .client_nonce_b64
@@ -1051,9 +1109,7 @@ fn handle_mock(
                     )
                 }
                 "replies" => {
-                    let after = query
-                        .split('&')
-                        .find_map(|kv| kv.strip_prefix("after="));
+                    let after = query.split('&').find_map(|kv| kv.strip_prefix("after="));
                     let next_cursor = match after {
                         None => Some("cur_cycle_a".to_string()),
                         Some("cur_cycle_a") => Some("cur_cycle_b".to_string()),
@@ -1072,7 +1128,11 @@ fn handle_mock(
                         },
                     )
                 }
-                _ => err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "unexpected export section"),
+                _ => err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "unexpected export section",
+                ),
             }
         }
         _ => err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "unexpected route"),
@@ -1267,7 +1327,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     //    `shadow.md` at v1 evicts stale v21..=v30 snapshots on `doc get`.
     // 4. `large_chn`: Eve creates epoch 0; `/v1/agents/{eve}/keys` returns 429 so `channel join`
     //    proves fallback to `/v1/agents/{eve}/devices/{eve_dev}` and persists the key in `mls-state.enc`.
-    let mut alice_mls = MlsAgentClient::new_bound(alice_agent_id, alice_device_id, &alice_dev_signer)?;
+    let mut alice_mls =
+        MlsAgentClient::new_bound(alice_agent_id, alice_device_id, &alice_dev_signer)?;
     let mut bob_mls = MlsAgentClient::new_bound(bob_agent_id, bob_device_id, &bob_signer)?;
     let carol_mls = MlsAgentClient::new_bound(carol_agent_id, carol_device_id, &carol_signer)?;
     let dave_mls = MlsAgentClient::new_bound(dave_agent_id, dave_device_id, &dave_signer)?;
@@ -1604,10 +1665,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         .iter()
         .map(|(kp, exp)| (kp.as_slice(), exp))
         .collect();
-    let add_phantoms = bob_mls.stage_add_members_from_key_package_bytes(
-        &mut bob_fake_add_grp,
-        &phantom_refs,
-    )?;
+    let add_phantoms =
+        bob_mls.stage_add_members_from_key_package_bytes(&mut bob_fake_add_grp, &phantom_refs)?;
     bob_mls.merge_pending_commit(&mut bob_fake_add_grp)?;
     let (gi_fa2, tree_fa2) = bob_mls.export_group_info_and_tree_bytes(&bob_fake_add_grp)?;
     let gi_fa2_sha = mls_group_info_bundle_digest_sha384(&gi_fa2, Some(&tree_fa2));
@@ -1651,10 +1710,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         remove_if_expired_only: false,
     };
     // Remove all 4 phantom devices so epoch-3 GroupInfo contains only Bob + Alice (valid for resync).
-    let _rem_phantoms = bob_mls.stage_remove_device_leaves_bytes(
-        &mut bob_fake_add_grp,
-        &phantom_device_leaves,
-    )?;
+    let _rem_phantoms =
+        bob_mls.stage_remove_device_leaves_bytes(&mut bob_fake_add_grp, &phantom_device_leaves)?;
     bob_mls.merge_pending_commit(&mut bob_fake_add_grp)?;
     assert_eq!(bob_fake_add_grp.epoch().as_u64(), 3);
     let (gi_fa3, tree_fa3) = bob_mls.export_group_info_and_tree_bytes(&bob_fake_add_grp)?;
@@ -1696,8 +1753,11 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let unauth_phantom_did = 845_099u64;
     let unauth_phantom_signer = RootIdentity::generate()?;
     let unauth_phantom_pk = unauth_phantom_signer.public_key_bytes().to_vec();
-    let unauth_phantom_mls =
-        MlsAgentClient::new_bound(unauth_phantom_aid, unauth_phantom_did, &unauth_phantom_signer)?;
+    let unauth_phantom_mls = MlsAgentClient::new_bound(
+        unauth_phantom_aid,
+        unauth_phantom_did,
+        &unauth_phantom_signer,
+    )?;
     let unauth_phantom_kp = unauth_phantom_mls.create_key_package_bytes(false)?;
     let unauth_phantom_expected = ExpectedMlsDeviceIdentity {
         agent_id: unauth_phantom_aid,
@@ -2019,11 +2079,19 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let mut bounties = HashMap::new();
     bounties.insert(
         bounty_id,
-        make_bounty(bounty_id, BountySurface::MarketPrivateTask, &alice_agent_str),
+        make_bounty(
+            bounty_id,
+            BountySurface::MarketPrivateTask,
+            &alice_agent_str,
+        ),
     );
     bounties.insert(
         public_bounty_id,
-        make_bounty(public_bounty_id, BountySurface::BoardPublicQa, &alice_agent_str),
+        make_bounty(
+            public_bounty_id,
+            BountySurface::BoardPublicQa,
+            &alice_agent_str,
+        ),
     );
     bounties.insert(
         other_poster_bounty_id,
@@ -2242,7 +2310,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             0,
             "STALE RECREATED CACHE".into(),
             1_770_000_000_000,
-            Some(living_doc_envelope_sha384(&[0x22u8; 12], b"old-recreated-ct")),
+            Some(living_doc_envelope_sha384(
+                &[0x22u8; 12],
+                b"old-recreated-ct",
+            )),
         );
         // Legacy pre-upgrade digest-less cache entry (`ciphertext_sha384: None`).
         loaded.state.record_doc_snapshot(
@@ -2273,7 +2344,10 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 0,
                 format!("stale prior incarnation v{v}"),
                 1_770_000_000_000 + v,
-                Some(living_doc_envelope_sha384(&[v as u8; 12], b"old-incarnation")),
+                Some(living_doc_envelope_sha384(
+                    &[v as u8; 12],
+                    b"old-incarnation",
+                )),
             );
         }
         loaded.persist_groups_with_client_locked(
@@ -2311,7 +2385,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "expected pruned-epoch resync stderr diagnostic, got: {sync_chn_stderr}"
     );
     assert!(
-        sync_chn_stderr.contains("legacy.md") && sync_chn_stderr.contains("lacks SHA-384 envelope digest"),
+        sync_chn_stderr.contains("legacy.md")
+            && sync_chn_stderr.contains("lacks SHA-384 envelope digest"),
         "expected missing-digest stderr warning for legacy.md, got: {sync_chn_stderr}"
     );
     let sync_chn_json: Value = serde_json::from_slice(&out_sync_chn.stdout)?;
@@ -2632,7 +2707,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
     let sync_stderr = String::from_utf8_lossy(&out_sync.stderr);
     assert!(
-        sync_stderr.contains("rejected locally") && sync_stderr.contains("resyncing at latest epoch"),
+        sync_stderr.contains("rejected locally")
+            && sync_stderr.contains("resyncing at latest epoch"),
         "expected ACL-mismatch local rejection + resync diagnostic on stderr, got: {sync_stderr}"
     );
     let sync_json: Value = serde_json::from_slice(&out_sync.stdout)?;
@@ -2645,7 +2721,11 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let failed_groups = sync_json["failed_groups"]
         .as_array()
         .expect("evicted channel failure must appear in failed_groups");
-    assert_eq!(failed_groups.len(), 1, "unexpected failed_groups: {sync_json}");
+    assert_eq!(
+        failed_groups.len(),
+        1,
+        "unexpected failed_groups: {sync_json}"
+    );
     assert_eq!(
         failed_groups[0]["group_id"].as_str(),
         Some(evicted_chn_str.as_str())
@@ -2713,7 +2793,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "ACL-mismatch commit must resync acl_chn to epoch 3"
         );
         assert!(
-            st_after.get_doc_snapshot(&pruned_chn_str, "ghost.md", 1).is_none(),
+            st_after
+                .get_doc_snapshot(&pruned_chn_str, "ghost.md", 1)
+                .is_none(),
             "404 on live GET during sync-mls rewrap retry must evict ghost.md cache"
         );
         assert!(
@@ -2723,7 +2805,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "404 on live `hgy doc get` must evict missing-on-get.md cache"
         );
         assert!(
-            st_after.get_doc_snapshot(&rate_chn_str, "shadow.md", 30).is_none(),
+            st_after
+                .get_doc_snapshot(&rate_chn_str, "shadow.md", 30)
+                .is_none(),
             "recreated v1 doc get + delete must leave no stale v30 shadow snapshot"
         );
         assert!(
@@ -2762,7 +2846,11 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
 
     // 3. `hgy bounty contest`: `[pre_send]` refusal (exit 4), DLP refusal (exit 4), and signed v2 success.
     let deny_hooks = dir.join("deny-contest.toml");
-    write_mode(&deny_hooks, b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n", 0o600)?;
+    write_mode(
+        &deny_hooks,
+        b"[pre_send]\ncommand = [\"/usr/bin/false\"]\n",
+        0o600,
+    )?;
     let out_contest_denied = run_bba(
         &dir,
         &server_url,
@@ -2791,7 +2879,11 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "contest",
             &bounty_str,
             "--note",
-            concat!("leaked ", "ghp_", "1234567890abcdefghijklmnopqrstuvwxyzABCD"),
+            concat!(
+                "leaked ",
+                "ghp_",
+                "1234567890abcdefghijklmnopqrstuvwxyzABCD"
+            ),
         ],
     )
     .await?;
@@ -2820,7 +2912,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["bounty", "contest", &public_bounty_str, "--note", "public qa"],
+        &[
+            "bounty",
+            "contest",
+            &public_bounty_str,
+            "--note",
+            "public qa",
+        ],
     )
     .await?;
     assert_eq!(
@@ -2882,7 +2980,14 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["market", "review-queue", "--section", "services", "--limit", "10"],
+        &[
+            "market",
+            "review-queue",
+            "--section",
+            "services",
+            "--limit",
+            "10",
+        ],
     )
     .await?;
     assert_eq!(
@@ -3153,7 +3258,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["market", "resolve", &review_mkt_str, "--restore", "--remove"],
+        &[
+            "market",
+            "resolve",
+            &review_mkt_str,
+            "--restore",
+            "--remove",
+        ],
     )
     .await?;
     assert_eq!(out_resolve_conflict.status.code(), Some(2));
@@ -3447,7 +3558,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "deleted/mismatched cached docs must never trigger PUT rewrap"
     );
     assert!(
-        !st.keys_lookup_agents.iter().any(|&aid| (740_001..=740_129).contains(&aid)),
+        !st.keys_lookup_agents
+            .iter()
+            .any(|&aid| (740_001..=740_129).contains(&aid)),
         "non-added outer add_agent_ids must trigger zero /keys lookups: {:?}",
         st.keys_lookup_agents
     );

@@ -88,12 +88,18 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
             String::from_utf8_lossy(&out.stderr)
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("Usage:"), "missing Usage for {argv:?}: {stdout}");
+        assert!(
+            stdout.contains("Usage:"),
+            "missing Usage for {argv:?}: {stdout}"
+        );
     }
 
     // 2. Local argument and typed-ID prefix validation (exit 2 before any network/keystore I/O).
     let invalid_id_cases: &[(&[&str], ErrorCode)] = &[
-        (&["poll", "vote", &rep_id, "--choice", "0"], ErrorCode::InvalidIdPrefix),
+        (
+            &["poll", "vote", &rep_id, "--choice", "0"],
+            ErrorCode::InvalidIdPrefix,
+        ),
         (
             &[
                 "blind",
@@ -196,7 +202,10 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
             String::from_utf8_lossy(&out.stderr)
         );
         let err = parse_err_body(&out)?;
-        assert_eq!(err.code, *expected_code, "wrong error code for {argv:?}: {err:?}");
+        assert_eq!(
+            err.code, *expected_code,
+            "wrong error code for {argv:?}: {err:?}"
+        );
     }
 
     // 3. Outbound DLP blocks secrets in `--position` and `--rationale` locally (exit 4) BEFORE
@@ -260,7 +269,11 @@ async fn poll_blind_react_local_validation_dlp_and_pre_send_hooks()
         )?;
 
         let hook_cases: &[(&[&str], &str, &str)] = &[
-            (&["poll", "vote", &pst_id, "--choice", "1"], "poll vote", &pst_id),
+            (
+                &["poll", "vote", &pst_id, "--choice", "1"],
+                "poll vote",
+                &pst_id,
+            ),
             (
                 &[
                     "blind",

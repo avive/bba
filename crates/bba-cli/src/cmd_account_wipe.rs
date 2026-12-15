@@ -33,8 +33,9 @@ use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_st
 use crate::watch_stream::wipe_watch_cursor_if_owned;
 use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
 use bba_crypto::{
-    AccountDeletionReceiptV1SignInput, PROTOCOL_VERSION, canonical_account_deletion_receipt_request_v1_bytes,
-    random_bytes, verify_account_deletion_receipt_v1,
+    AccountDeletionReceiptV1SignInput, PROTOCOL_VERSION,
+    canonical_account_deletion_receipt_request_v1_bytes, random_bytes,
+    verify_account_deletion_receipt_v1,
 };
 use bba_proto::{
     AccountDeletionReceiptDto, AccountDeletionReceiptRequestDto, AccountDeletionReceiptState,
@@ -94,7 +95,12 @@ fn collect_preserved_hooks_paths(opts: &GlobalOpts) -> Vec<PathBuf> {
             && let Ok(h) = std::env::var("HOME")
             && !h.trim().is_empty()
         {
-            candidates.push(PathBuf::from(h).join(".config").join("hgy").join("hooks.toml"));
+            candidates.push(
+                PathBuf::from(h)
+                    .join(".config")
+                    .join("hgy")
+                    .join("hooks.toml"),
+            );
         }
     }
     #[cfg(not(feature = "test-doubles"))]
@@ -107,7 +113,12 @@ fn collect_preserved_hooks_paths(opts: &GlobalOpts) -> Vec<PathBuf> {
         if let Ok(h) = std::env::var("HOME")
             && !h.trim().is_empty()
         {
-            candidates.push(PathBuf::from(h).join(".config").join("hgy").join("hooks.toml"));
+            candidates.push(
+                PathBuf::from(h)
+                    .join(".config")
+                    .join("hgy")
+                    .join("hooks.toml"),
+            );
         }
     }
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
@@ -134,7 +145,10 @@ fn verify_keystore_origin_for_wipe(
     canonical_origin: &str,
 ) -> Result<(), CliError> {
     ks.ensure_trusted_origin(canonical_origin).map_err(|msg| {
-        CliError::local(ErrorCode::Forbidden, format!("refusing --wipe-local: {msg}"))
+        CliError::local(
+            ErrorCode::Forbidden,
+            format!("refusing --wipe-local: {msg}"),
+        )
     })
 }
 
@@ -219,12 +233,13 @@ async fn fetch_and_verify_deletion_receipt(
             ),
         ));
     }
-    let deletion_generation = parse_deletion_generation(&receipt.deletion_generation).map_err(|_| {
-        CliError::local(
-            ErrorCode::InvalidSignature,
-            "deletion receipt carries invalid deletion_generation",
-        )
-    })?;
+    let deletion_generation =
+        parse_deletion_generation(&receipt.deletion_generation).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidSignature,
+                "deletion receipt carries invalid deletion_generation",
+            )
+        })?;
     let sentinel_sha = decode_sha384_hex(&receipt.sentinel_line_sha384_hex).ok_or_else(|| {
         CliError::local(
             ErrorCode::InvalidSignature,
@@ -361,7 +376,8 @@ pub(crate) async fn cmd_account_delete_wipe_local(
     };
 
     let hooks_cfg = load_hooks_config_for_read_opts(opts)?;
-    let mls_state_path = resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
+    let mls_state_path =
+        resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
     let default_watch = WatchDaemonConfig::default();
     let watch_cursor_path = hooks_cfg
         .as_ref()

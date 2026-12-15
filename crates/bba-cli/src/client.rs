@@ -620,12 +620,13 @@ pub(crate) fn validate_docs_url(raw: &str) -> Result<String, CliError> {
         None => (rest, ""),
     };
     let origin_raw = format!("{raw_scheme}://{authority}");
-    let canonical_origin = crate::hooks_state::canonicalize_server_origin(&origin_raw).map_err(|e| {
-        CliError::local(
-            ErrorCode::InvalidInput,
-            e.replace("server URL", "HGY_DOCS_URL"),
-        )
-    })?;
+    let canonical_origin =
+        crate::hooks_state::canonicalize_server_origin(&origin_raw).map_err(|e| {
+            CliError::local(
+                ErrorCode::InvalidInput,
+                e.replace("server URL", "HGY_DOCS_URL"),
+            )
+        })?;
     let canon_rest = canonical_origin
         .split_once("://")
         .map(|(_, r)| r)
@@ -695,9 +696,9 @@ pub(crate) fn validate_docs_url(raw: &str) -> Result<String, CliError> {
             if seg.is_empty()
                 || seg == "."
                 || seg == ".."
-                || !seg.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
-                })
+                || !seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
             {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -1081,14 +1082,13 @@ impl BbaHttpClient {
             ));
         }
         if !status.is_success() {
-            let bytes =
-                read_bounded_body_with_cap(
-                    resp.into_body(),
-                    self.timeout,
-                    self.timeout,
-                    MAX_RESPONSE_BYTES,
-                )
-                    .await?;
+            let bytes = read_bounded_body_with_cap(
+                resp.into_body(),
+                self.timeout,
+                self.timeout,
+                MAX_RESPONSE_BYTES,
+            )
+            .await?;
             if let Ok(err) = serde_json::from_slice::<ApiErrorBody>(&bytes) {
                 return Err(CliError::from_api_with_payment_required(err, None));
             }
@@ -1226,7 +1226,12 @@ impl BbaHttpClient {
         passphrase: &[u8],
     ) -> Result<(T, HeaderMap), CliError> {
         let (parsed, headers, _) = self
-            .authed_get_json_with_response_headers_and_clock(path_and_query, ks, ks_path, passphrase)
+            .authed_get_json_with_response_headers_and_clock(
+                path_and_query,
+                ks,
+                ks_path,
+                passphrase,
+            )
             .await?;
         Ok((parsed, headers))
     }

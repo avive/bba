@@ -1,5 +1,5 @@
 use bba_crypto::{
-    open_sealed_inbox_alert, seal_ephemeral_inbox_alert, DeviceKeyMaterial, PqHpkeBox,
+    DeviceKeyMaterial, PqHpkeBox, open_sealed_inbox_alert, seal_ephemeral_inbox_alert,
 };
 use bba_proto::CipherSuiteId;
 use zeroize::Zeroizing;
@@ -18,9 +18,11 @@ fn pq_hpke_oneshot_rfq_and_ephemeral_inbox_sealing() {
             .unwrap();
         assert_eq!(pt, quote);
         // Mismatched AAD must fail AEAD authentication.
-        assert!(box_hpke
-            .open_oneshot(&enc, &sk, b"bba-rfq-quote-v1", b"rfq:9999", &ct)
-            .is_err());
+        assert!(
+            box_hpke
+                .open_oneshot(&enc, &sk, b"bba-rfq-quote-v1", b"rfq:9999", &ct)
+                .is_err()
+        );
 
         // Seeded deterministic keypair derivation must reconstruct identical `(sk, pk)` offline
         // and decrypt quotes sealed to the derived public key.
@@ -60,5 +62,9 @@ fn pq_hpke_oneshot_rfq_and_ephemeral_inbox_sealing() {
         &ct,
     )
     .unwrap();
-    assert!(String::from_utf8(plain).unwrap().contains("New verified reply"));
+    assert!(
+        String::from_utf8(plain)
+            .unwrap()
+            .contains("New verified reply")
+    );
 }

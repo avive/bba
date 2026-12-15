@@ -22,16 +22,13 @@
 //!    `POST /v1/mls/key-packages` returns `503`.
 
 use bba_cli::keystore::load_keystore;
-use bba_cli::mls_state::{
-    acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked,
-};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
 use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
     AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
-    AuthSessionRequestDto, AuthSessionResponseDto, DmListResponseDto,
-    EncryptedGroupMessageViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
-    UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    AuthSessionRequestDto, AuthSessionResponseDto, DmListResponseDto, EncryptedGroupMessageViewDto,
+    IdKind, MlsCommitViewDto, MlsWelcomeViewDto, UploadKeyPackagesRequestDto,
+    UploadKeyPackagesResponseDto, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::json;
@@ -605,7 +602,11 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         String::from_utf8_lossy(&out_a1.stderr)
     );
     let uploads_a1 = take_uploads(&ctrl_a).await?;
-    assert_eq!(uploads_a1.len(), 1, "expected 1 failed renewal upload attempt");
+    assert_eq!(
+        uploads_a1.len(),
+        1,
+        "expected 1 failed renewal upload attempt"
+    );
     assert_eq!(uploads_a1[0].items.len(), 5);
     let first_renewal_items = uploads_a1[0].items.clone();
     let first_renewal_nonce = uploads_a1[0].client_nonce_b64.clone();
@@ -954,7 +955,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         loaded.state.key_packages_uploaded = true;
         loaded.state.pending_key_packages_upload = None;
         loaded.state.sync_core_from_client(&loaded.client)?;
-        assert_eq!(loaded.client.local_key_package_inventory_at(now_secs), (0, 0, 0));
+        assert_eq!(
+            loaded.client.local_key_package_inventory_at(now_secs),
+            (0, 0, 0)
+        );
         save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut loaded.state, &lock)?;
     }
     let out_c1 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
@@ -997,7 +1001,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         loaded.state.key_packages_uploaded = true;
         loaded.state.pending_key_packages_upload = None;
         loaded.state.sync_core_from_client(&loaded.client)?;
-        assert_eq!(loaded.client.local_key_package_inventory_at(now_secs), (5, 0, 0));
+        assert_eq!(
+            loaded.client.local_key_package_inventory_at(now_secs),
+            (5, 0, 0)
+        );
         save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut loaded.state, &lock)?;
     }
     let out_c2 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;

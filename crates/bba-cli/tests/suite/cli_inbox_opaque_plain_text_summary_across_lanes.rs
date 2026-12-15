@@ -15,9 +15,9 @@ use bba_crypto::{
     seal_ephemeral_inbox_alert,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, GroupAccessPassDto, GroupPayMode, CipherSuiteId, DmListResponseDto,
-    DmStatus, DmViewDto, IdKind, PublicDeviceKeyDto, SealedInboxItemDto,
-    UploadKeyPackagesResponseDto, b64_encode, format_typed_id,
+    AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto, GroupAccessPassDto,
+    GroupPayMode, IdKind, PublicDeviceKeyDto, SealedInboxItemDto, UploadKeyPackagesResponseDto,
+    b64_encode, format_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -367,26 +367,26 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     let mls_ct_b64 = b64_encode(&vec![0xA5u8; 3_840]);
     let ts_val = now.saturating_sub(2_000);
 
-    let make_non_mls_opaque = |event_id: &str,
-                               lane: &str,
-                               kind: Option<&str>,
-                               context_id: Option<&str>| SealedInboxItemDto {
-        event_id: event_id.to_string(),
-        lane: lane.to_string(),
-        silent: false,
-        created_at_ms: ts_val,
-        expires_at_ms: future_exp,
-        cipher_suite: ks_loaded.device.hpke_suite,
-        encapsulated_key_b64: String::new(),
-        ciphertext_b64: non_mls_ct_b64.clone(),
-        device_seals: Vec::new(),
-        envelope_kind: kind.map(str::to_string),
-        context_id: context_id.map(str::to_string),
-        dm_initiator_agent_id: None,
-        dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
-    };
+    let make_non_mls_opaque =
+        |event_id: &str, lane: &str, kind: Option<&str>, context_id: Option<&str>| {
+            SealedInboxItemDto {
+                event_id: event_id.to_string(),
+                lane: lane.to_string(),
+                silent: false,
+                created_at_ms: ts_val,
+                expires_at_ms: future_exp,
+                cipher_suite: ks_loaded.device.hpke_suite,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: non_mls_ct_b64.clone(),
+                device_seals: Vec::new(),
+                envelope_kind: kind.map(str::to_string),
+                context_id: context_id.map(str::to_string),
+                dm_initiator_agent_id: None,
+                dm_recipient_agent_id: None,
+                burned_on_read: None,
+                disappearing: None,
+            }
+        };
 
     let dm_items = vec![
         // MLS envelope with a LONG hard expiry (matching an early reader in a multi-member
@@ -406,8 +406,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: Some(room_chn.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
+            burned_on_read: None,
+            disappearing: None,
         },
         // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
         make_non_mls_opaque(
@@ -438,8 +438,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: Some(room_chn.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
+            burned_on_read: None,
+            disappearing: None,
         },
     ];
     let social_items = vec![make_non_mls_opaque(
@@ -475,8 +475,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: Some(market_id.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
+            burned_on_read: None,
+            disappearing: None,
         },
         SealedInboxItemDto {
             event_id: evt_market_relay_unverified.clone(),
@@ -492,8 +492,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: Some(market_id.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
+            burned_on_read: None,
+            disappearing: None,
         },
         SealedInboxItemDto {
             event_id: evt_rfq_quote_verified.clone(),
@@ -509,8 +509,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             context_id: Some(rfq_id.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
-        burned_on_read: None,
-        disappearing: None,
+            burned_on_read: None,
+            disappearing: None,
         },
     ];
     let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
@@ -796,7 +796,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert_eq!(mkt_json_out.status.code(), Some(0));
     let mkt_json: Vec<Value> = serde_json::from_slice(&mkt_json_out.stdout)?;
     assert_eq!(mkt_json.len(), 4);
-    assert_eq!(mkt_json[0]["ciphertext_b64"].as_str(), Some(non_mls_ct_b64.as_str()));
+    assert_eq!(
+        mkt_json[0]["ciphertext_b64"].as_str(),
+        Some(non_mls_ct_b64.as_str())
+    );
     assert_eq!(mkt_json[1]["sender_verified"], json!(true));
     assert_eq!(mkt_json[1]["sender_agent_id"], json!(peer_agent_id));
     assert_eq!(mkt_json[2]["sender_verified"], json!(false));

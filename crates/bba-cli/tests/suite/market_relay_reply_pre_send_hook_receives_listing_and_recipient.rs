@@ -35,10 +35,18 @@ async fn market_relay_reply_pre_send_hook_receives_listing_and_recipient()
     let blocked_listing = format_typed_id(IdKind::Market, 1501);
     let allowed_listing = format_typed_id(IdKind::Market, 1502);
     server
-        .register_listing(&blocked_listing, &seller.agent_id, MarketListingStatus::Active)
+        .register_listing(
+            &blocked_listing,
+            &seller.agent_id,
+            MarketListingStatus::Active,
+        )
         .await;
     server
-        .register_listing(&allowed_listing, &seller.agent_id, MarketListingStatus::Active)
+        .register_listing(
+            &allowed_listing,
+            &seller.agent_id,
+            MarketListingStatus::Active,
+        )
         .await;
 
     // Buyers send inquiries on both listings.

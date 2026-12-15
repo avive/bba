@@ -87,7 +87,8 @@ impl ServerClockAnchor {
     /// Deterministic wall-clock variant of [`Self::now_ms`] for testing sleep and clock steps.
     #[must_use]
     pub fn now_ms_at_wall(&self, wall_now_ms: u64) -> u64 {
-        let instant_elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let instant_elapsed =
+            u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
         let wall_forward_elapsed = wall_now_ms.saturating_sub(self.anchored_wall_ms);
         self.base_date_ms
             .saturating_add(instant_elapsed.max(wall_forward_elapsed))
@@ -98,7 +99,8 @@ impl ServerClockAnchor {
     /// such as `hgy watch` to reconnect and re-anchor a fresh HTTP `Date` header.
     #[must_use]
     pub fn has_sleep_or_wall_jump(&self, wall_now_ms: u64) -> bool {
-        let instant_elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let instant_elapsed =
+            u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
         if wall_now_ms < self.anchored_wall_ms {
             return self.anchored_wall_ms - wall_now_ms > SLEEP_OR_WALL_JUMP_THRESHOLD_MS;
         }

@@ -3,7 +3,7 @@ use bba_cli::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_l
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::resolve_authoritative_payment_details;
 use bba_proto::{
-    GroupAccessPassDto, GroupPayMode, DmStatus, DmViewDto, IdKind, TerminalReceiptReason,
+    DmStatus, DmViewDto, GroupAccessPassDto, GroupPayMode, IdKind, TerminalReceiptReason,
     b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
@@ -270,12 +270,10 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
     let chn_id = format_typed_id(IdKind::Channel, 53_004);
     let dm_id = format_typed_id(IdKind::Dm, 53_005);
 
-    let dm_pr = b64_encode(
-        b"{\"success\":true,\"transaction\":\"0xdddd1111222233334444555566667777\"}",
-    );
-    let chn_pr = b64_encode(
-        b"{\"success\":true,\"transaction\":\"0xcccc88889999aaaabbbbccccddddeeee\"}",
-    );
+    let dm_pr =
+        b64_encode(b"{\"success\":true,\"transaction\":\"0xdddd1111222233334444555566667777\"}");
+    let chn_pr =
+        b64_encode(b"{\"success\":true,\"transaction\":\"0xcccc88889999aaaabbbbccccddddeeee\"}");
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -387,7 +385,14 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
         &ks_path,
         &pass_file,
         &hooks_path,
-        &["dm", "settle", &dm_id, "--proof", &proof_dm_settle, "--json"],
+        &[
+            "dm",
+            "settle",
+            &dm_id,
+            "--proof",
+            &proof_dm_settle,
+            "--json",
+        ],
     )
     .await?;
     let _ = fs::remove_dir(&ledger_path);
@@ -645,10 +650,18 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
     let jan_entries = unit_val["entries"]["2027-01"]
         .as_object()
         .ok_or("missing 2027-01 entries")?;
-    assert_eq!(dec_entries.len(), 2, "2026-12 must hold both A and B: {dec_entries:?}");
+    assert_eq!(
+        dec_entries.len(),
+        2,
+        "2026-12 must hold both A and B: {dec_entries:?}"
+    );
     assert_eq!(dec_entries.get(auth_a).and_then(Value::as_u64), Some(500));
     assert_eq!(dec_entries.get(auth_b).and_then(Value::as_u64), Some(400));
-    assert_eq!(jan_entries.len(), 2, "2027-01 must hold ONLY January's own payments: {jan_entries:?}");
+    assert_eq!(
+        jan_entries.len(),
+        2,
+        "2027-01 must hold ONLY January's own payments: {jan_entries:?}"
+    );
     assert!(jan_entries.get(auth_a).is_none());
     assert!(jan_entries.get(auth_b).is_none());
     assert!(
@@ -803,16 +816,12 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
 
     let e2e_val: Value = serde_json::from_str(&fs::read_to_string(&e2e_ledger)?)?;
     assert_eq!(
-        e2e_val["entries"][&prev_month]
-            .as_object()
-            .map(|m| m.len()),
+        e2e_val["entries"][&prev_month].as_object().map(|m| m.len()),
         Some(1),
         "prev_month must keep strictly 1 entry: {e2e_val}"
     );
     assert_eq!(
-        e2e_val["entries"][&cur_month]
-            .as_object()
-            .map(|m| m.len()),
+        e2e_val["entries"][&cur_month].as_object().map(|m| m.len()),
         Some(1),
         "cur_month must NOT be charged a second time: {e2e_val}"
     );

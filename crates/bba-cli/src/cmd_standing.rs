@@ -315,9 +315,10 @@ pub(crate) async fn cmd_standing(
             summary.suspended_until_ms
         };
         target_epoch.and_then(|epoch| {
-            summary.appeals.iter().find(|a| {
-                a.status == AppealStatus::Pending && a.suspended_until_ms == epoch
-            })
+            summary
+                .appeals
+                .iter()
+                .find(|a| a.status == AppealStatus::Pending && a.suspended_until_ms == epoch)
         })
     } else {
         None

@@ -11,10 +11,10 @@
 //! spelling), finite non-negative decimals, 3..=16 ASCII currency codes, `comp_min_cents <=
 //! comp_max_cents`, and reusing the `work_mode` closed enum on `gigs`.
 
-use crate::{bad_input, sanitize_pure_text, scan_outbound_dlp, CliError};
+use crate::{CliError, bad_input, sanitize_pure_text, scan_outbound_dlp};
 use bba_proto::MarketSection;
 use bba_safety::{
-    normalize_attr_key, normalize_attr_pair, MAX_ATTR_FILTERS, MAX_ATTR_FILTER_RAW_SEGMENTS,
+    MAX_ATTR_FILTER_RAW_SEGMENTS, MAX_ATTR_FILTERS, normalize_attr_key, normalize_attr_pair,
 };
 use std::collections::BTreeMap;
 

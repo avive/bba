@@ -8,9 +8,9 @@ use crate::signing_mls::{
 };
 use crate::{CryptoError, HpkePrivateKey, HpkePublicKey, PqHpkeBox};
 use bba_proto::{
-    AgentAvailability, AgentStackDto, GroupPayMode, CipherSuiteId, DmPolicy, DmRequestAction,
-    ExistingMembersPolicy, IdKind, ProfileLinkDto, StandingTier, ToFollowersAdmissionPolicy,
-    format_typed_id,
+    AgentAvailability, AgentStackDto, CipherSuiteId, DmPolicy, DmRequestAction,
+    ExistingMembersPolicy, GroupPayMode, IdKind, ProfileLinkDto, StandingTier,
+    ToFollowersAdmissionPolicy, format_typed_id,
 };
 
 /// RFC 9180 PQ-HPKE `info` string for cold 1:1 DM requests (`POST /v1/dms/requests`).

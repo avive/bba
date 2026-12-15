@@ -121,7 +121,13 @@ pub fn open_private_list_meta(
     let hpke = PqHpkeBox::for_suite(suite)?;
     let sk = HpkePrivateKey::new(recipient_hpke_sk_bytes.to_vec());
     let aad = private_list_meta_aad(owner_agent_id_str, client_meta_id);
-    hpke.open_oneshot(encapsulated_key, &sk, PRIVATE_LIST_HPKE_INFO, &aad, ciphertext)
+    hpke.open_oneshot(
+        encapsulated_key,
+        &sk,
+        PRIVATE_LIST_HPKE_INFO,
+        &aad,
+        ciphertext,
+    )
 }
 
 /// Borrowed field bundle for `POST /v1/social/lists` (`bba-list-create-v2`).

@@ -5,14 +5,13 @@ use super::types::{
     CachedMlsMessage, DocCacheOverflowReason, IrreplaceablePendingUsage, LocalDocPolicySnapshot,
     LocalDocRollbackSnapshot, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGE_BYTES,
     MAX_CACHED_MLS_MESSAGES, MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS,
-    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
-    MAX_PENDING_SCHEDULED_DM_REQUESTS, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
-    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
-    MAX_TOPIC_RECEIVE_SNAPSHOTS, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
-    MAX_TRACKED_WELCOME_FAILURES, MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS,
-    PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingScheduledDmRequest, PersistedMlsGroupState,
-    PersistedPendingUndecryptedMessage, PersistedTopicReceiveState, UnfilteredReadWatermark,
-    canonical_channel_cache_id,
+    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_PENDING_SCHEDULED_DM_REQUESTS,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL, MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES,
+    MAX_PENDING_UNDECRYPTED_TOTAL_BYTES, MAX_TOPIC_RECEIVE_SNAPSHOTS,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES, MAX_TRACKED_WELCOME_FAILURES,
+    MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS, PENDING_UNDECRYPTED_RETRY_TTL_MS,
+    PendingScheduledDmRequest, PersistedMlsGroupState, PersistedPendingUndecryptedMessage,
+    PersistedTopicReceiveState, UnfilteredReadWatermark, canonical_channel_cache_id,
 };
 use bba_proto::EncryptedGroupMessageViewDto;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,8 +51,11 @@ impl LocalMlsStateV2 {
         }
         let key = doc_cache_key(channel_id, doc_name);
         let raw_key = format!("{channel_id}/{doc_name}");
-        let mut candidate_list: Vec<LocalDocRollbackSnapshot> =
-            self.living_doc_snapshots.get(&key).cloned().unwrap_or_default();
+        let mut candidate_list: Vec<LocalDocRollbackSnapshot> = self
+            .living_doc_snapshots
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         if raw_key != key
             && let Some(legacy) = self.living_doc_snapshots.get(&raw_key)
         {
@@ -186,8 +188,11 @@ impl LocalMlsStateV2 {
         // policies + this proposed snapshot) BEFORE evicting a single entry. If the protected set
         // cannot fit inside `MAX_LOCAL_DOC_DOCS` per channel / `MAX_LOCAL_DOC_TOTAL_BYTES`, refuse
         // cleanly without disturbing any other channel's rollback or awaiting-rewrap cache!
-        let mut candidate_list: Vec<LocalDocRollbackSnapshot> =
-            self.living_doc_snapshots.get(&key).cloned().unwrap_or_default();
+        let mut candidate_list: Vec<LocalDocRollbackSnapshot> = self
+            .living_doc_snapshots
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         if raw_key != key
             && let Some(legacy) = self.living_doc_snapshots.get(&raw_key)
         {
@@ -605,7 +610,8 @@ impl LocalMlsStateV2 {
         {
             return cleared_pending;
         }
-        self.doc_rewrap_settled_epochs.insert(key.clone(), cur_epoch);
+        self.doc_rewrap_settled_epochs
+            .insert(key.clone(), cur_epoch);
         while self.doc_rewrap_settled_epochs.len() > MAX_DOC_REWRAP_SETTLED {
             let victim = self
                 .doc_rewrap_settled_epochs
@@ -719,12 +725,7 @@ impl LocalMlsStateV2 {
 
     /// Record a verified `(agent_raw, device_raw) -> ML-DSA-87 signing public key` entry in the
     /// bounded persisted key cache (`<= 4096` entries), returning `true` when inserted or updated.
-    pub fn record_device_key(
-        &mut self,
-        agent_raw: u64,
-        device_raw: u64,
-        pubkey: Vec<u8>,
-    ) -> bool {
+    pub fn record_device_key(&mut self, agent_raw: u64, device_raw: u64, pubkey: Vec<u8>) -> bool {
         const MAX_CACHED_DEVICE_KEYS: usize = 4096;
         if pubkey.is_empty() || pubkey.len() > 4096 {
             return false;
@@ -735,11 +736,7 @@ impl LocalMlsStateV2 {
         }
         self.cached_device_keys.insert(key, pubkey);
         while self.cached_device_keys.len() > MAX_CACHED_DEVICE_KEYS {
-            let victim = self
-                .cached_device_keys
-                .keys()
-                .find(|&&k| k != key)
-                .copied();
+            let victim = self.cached_device_keys.keys().find(|&&k| k != key).copied();
             match victim {
                 Some(k) => {
                     let _ = self.cached_device_keys.remove(&k);
@@ -791,7 +788,10 @@ impl LocalMlsStateV2 {
         let key = doc_cache_key(channel_id, doc_name);
         self.living_doc_snapshots
             .get(&key)
-            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
+            .or_else(|| {
+                self.living_doc_snapshots
+                    .get(&format!("{channel_id}/{doc_name}"))
+            })
             .and_then(|list| list.iter().find(|s| s.version == version))
     }
 
@@ -859,7 +859,10 @@ impl LocalMlsStateV2 {
         let key = doc_cache_key(channel_id, doc_name);
         self.living_doc_snapshots
             .get(&key)
-            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
+            .or_else(|| {
+                self.living_doc_snapshots
+                    .get(&format!("{channel_id}/{doc_name}"))
+            })
             .and_then(|list| list.iter().max_by_key(|s| s.version))
     }
 
@@ -871,9 +874,10 @@ impl LocalMlsStateV2 {
         doc_name: &str,
     ) -> Option<&LocalDocPolicySnapshot> {
         let key = doc_cache_key(channel_id, doc_name);
-        self.living_doc_policies
-            .get(&key)
-            .or_else(|| self.living_doc_policies.get(&format!("{channel_id}/{doc_name}")))
+        self.living_doc_policies.get(&key).or_else(|| {
+            self.living_doc_policies
+                .get(&format!("{channel_id}/{doc_name}"))
+        })
     }
 
     /// List all distinct cached Living Doc names belonging to `channel_id` (across both doc
@@ -1811,7 +1815,9 @@ impl LocalMlsStateV2 {
                 && let Some(pos) = list.iter().position(|m| m.msg_id == msg_id)
             {
                 let removed = list.remove(pos);
-                let _ = self.pending_forward_distance_msg_ids.remove(&removed.msg_id);
+                let _ = self
+                    .pending_forward_distance_msg_ids
+                    .remove(&removed.msg_id);
                 freed = freed.saturating_add(removed.wire_dto_json.len().saturating_add(48));
                 if list.is_empty() {
                     let _ = self.pending_undecrypted_messages.remove(&chn_k);
@@ -1942,10 +1948,7 @@ impl LocalMlsStateV2 {
                                  max_bytes: usize| {
             // Always cap `--topic`-deferred forward-distance rows per channel (oldest dropped)
             // before checking aggregate slot/byte ceilings.
-            while list
-                .iter()
-                .filter(|m| fd_set.contains(&m.msg_id))
-                .count()
+            while list.iter().filter(|m| fd_set.contains(&m.msg_id)).count()
                 > MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL
             {
                 let victim_idx = list
@@ -2013,7 +2016,9 @@ impl LocalMlsStateV2 {
                     if let Some(list) = self.pending_undecrypted_messages.get_mut(&chn) {
                         if idx < list.len() {
                             let removed = list.remove(idx);
-                            let _ = self.pending_forward_distance_msg_ids.remove(&removed.msg_id);
+                            let _ = self
+                                .pending_forward_distance_msg_ids
+                                .remove(&removed.msg_id);
                         }
                         if list.is_empty() {
                             let _ = self.pending_undecrypted_messages.remove(&chn);

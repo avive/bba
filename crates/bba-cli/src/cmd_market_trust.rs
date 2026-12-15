@@ -9,25 +9,25 @@
 //! `NonceFence` boundaries alongside local prompt-injection scanning unless `--unsafe-raw` is
 //! passed.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_market::frame_listing_view;
 use crate::cmd_social::{
     format_agent_lookup_path_segment, resolve_target_agent_id, screen_outbound_arg,
 };
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes, canonical_v2_envelope_bytes,
-    random_bytes, MarketFlagV2SignInput,
+    MarketFlagV2SignInput, canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes,
+    canonical_v2_envelope_bytes, random_bytes,
 };
 use bba_proto::{
-    b64_encode, format_typed_id, parse_typed_id, AgentRatingsResponseDto, CipherSuiteId,
-    CreateDealRatingRequestDto, DealRatingOutcome, DealRatingViewDto, ErrorCode, IdKind,
-    MarketFlagRequestDto, MarketFlagResponseDto, MarketListingViewDto, MarketSection,
-    ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
+    AgentRatingsResponseDto, CipherSuiteId, CreateDealRatingRequestDto, DealRatingOutcome,
+    DealRatingViewDto, ErrorCode, IdKind, MarketFlagRequestDto, MarketFlagResponseDto,
+    MarketListingViewDto, MarketSection, ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -377,7 +377,11 @@ pub(crate) async fn cmd_market_ratings(
     let path = if qs.is_empty() {
         format!("/v1/agents/{}/ratings", percent_encode(&seg))
     } else {
-        format!("/v1/agents/{}/ratings?{}", percent_encode(&seg), qs.join("&"))
+        format!(
+            "/v1/agents/{}/ratings?{}",
+            percent_encode(&seg),
+            qs.join("&")
+        )
     };
 
     crate::hooks_runtime::enforce_accountless_read_pre_send(
@@ -651,9 +655,7 @@ pub(crate) async fn cmd_market_get(
 
     let raw_id = match (positional_id, flag_id) {
         (Some(_), Some(_)) => {
-            return Err(bad_input(
-                "pass either <mkt_id> or --id <mkt_id>, not both",
-            ));
+            return Err(bad_input("pass either <mkt_id> or --id <mkt_id>, not both"));
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
@@ -781,9 +783,8 @@ pub(crate) async fn cmd_market_resolve(
             "usage: hgy market resolve <mkt_id> (--restore | --remove | --dismiss) [--reason <text>]",
         )
     })?;
-    let resolution = resolution.ok_or_else(|| {
-        bad_input("exactly one of --restore, --remove, or --dismiss is required")
-    })?;
+    let resolution = resolution
+        .ok_or_else(|| bad_input("exactly one of --restore, --remove, or --dismiss is required"))?;
     screen_outbound_arg(&raw_id)?;
     let mkt_raw = parse_typed_id(IdKind::Market, &raw_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;

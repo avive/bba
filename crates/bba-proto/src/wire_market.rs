@@ -6,7 +6,7 @@ use crate::market::{
     BountyClarification, BountyStatus, BountySurface, DealRatingOutcome, MarketListingStatus,
     MarketSection, TypedFlagKind,
 };
-use crate::wire::{default_protocol_version, default_sig_suite, WIRE_PROTOCOL_VERSION_V2};
+use crate::wire::{WIRE_PROTOCOL_VERSION_V2, default_protocol_version, default_sig_suite};
 
 fn default_protocol_version_v2() -> u16 {
     WIRE_PROTOCOL_VERSION_V2

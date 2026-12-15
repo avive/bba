@@ -162,8 +162,7 @@ pub fn seal_inbox_recovery_cached(
         let mut candidate_digest = Zeroizing::new([0u8; 48]);
         compute_pass_hmac_into(&c.hmac_key, passphrase, &mut candidate_digest);
         if pass_digest_ct_eq(&c.pass_digest, &candidate_digest) {
-            let (nonce, ciphertext) =
-                aes256_gcm_seal(&c.key, INBOX_RECOVERY_AAD, secret_payload)?;
+            let (nonce, ciphertext) = aes256_gcm_seal(&c.key, INBOX_RECOVERY_AAD, secret_payload)?;
             c.writes_with_salt = c.writes_with_salt.saturating_add(1);
             return Ok(SealedKeystore {
                 suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
@@ -221,7 +220,12 @@ pub fn open_inbox_recovery_cached(
         let mut candidate_digest = Zeroizing::new([0u8; 48]);
         compute_pass_hmac_into(&c.hmac_key, passphrase, &mut candidate_digest);
         if pass_digest_ct_eq(&c.pass_digest, &candidate_digest) {
-            return aes256_gcm_open(&c.key, &sealed.nonce, INBOX_RECOVERY_AAD, &sealed.ciphertext);
+            return aes256_gcm_open(
+                &c.key,
+                &sealed.nonce,
+                INBOX_RECOVERY_AAD,
+                &sealed.ciphertext,
+            );
         }
     }
     let mut derived_key = Zeroizing::new([0u8; 32]);

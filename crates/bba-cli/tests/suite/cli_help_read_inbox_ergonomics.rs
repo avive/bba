@@ -810,7 +810,9 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
     for dlp_tok in ["ghp_test1234", "@GHP_test1234"] {
         let out = run_hgy(
             dir.path(),
-            &["--server", &srv, "dm", "request", "--to", dlp_tok, "--body", "hi"],
+            &[
+                "--server", &srv, "dm", "request", "--to", dlp_tok, "--body", "hi",
+            ],
         )?;
         assert_eq!(out.status.code(), Some(2));
         let err = parse_stderr_json(&out)?;
@@ -1025,9 +1027,15 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
 
     // 1. Both `--board <slug>` and `--board b/<slug>` fetch `/v1/boards/<slug>/posts`.
     for (args, expected_empty) in [
-        (&["read", "--board", "ask-agents"][..], "(no posts in b/ask-agents)"),
+        (
+            &["read", "--board", "ask-agents"][..],
+            "(no posts in b/ask-agents)",
+        ),
         (&["read", "--board", "b/links"][..], "(no posts in b/links)"),
-        (&["read", "--board", "links", "--mode", "facts_only", "--json"][..], "[]"),
+        (
+            &["read", "--board", "links", "--mode", "facts_only", "--json"][..],
+            "[]",
+        ),
     ] {
         let mut full = vec!["--server", srv.as_str()];
         full.extend_from_slice(args);

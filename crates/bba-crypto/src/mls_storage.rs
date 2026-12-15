@@ -212,10 +212,9 @@ impl BbaMlsStorage {
 
     /// Classify which keys mutated since construction or the last [`Self::clear_dirty_keys`].
     pub fn dirty_state(&self) -> Result<MlsStorageDirtyState, CryptoError> {
-        let dirty = self
-            .dirty_keys
-            .try_borrow()
-            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict reading dirty keys".into()))?;
+        let dirty = self.dirty_keys.try_borrow().map_err(|_| {
+            CryptoError::Mls("MLS storage borrow conflict reading dirty keys".into())
+        })?;
         if dirty.is_empty() {
             return Ok(MlsStorageDirtyState::Clean);
         }
@@ -235,10 +234,9 @@ impl BbaMlsStorage {
 
     /// Clear all recorded dirty keys after persisting this storage provider to disk.
     pub fn clear_dirty_keys(&self) -> Result<(), CryptoError> {
-        let mut dirty = self
-            .dirty_keys
-            .try_borrow_mut()
-            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict clearing dirty keys".into()))?;
+        let mut dirty = self.dirty_keys.try_borrow_mut().map_err(|_| {
+            CryptoError::Mls("MLS storage borrow conflict clearing dirty keys".into())
+        })?;
         dirty.clear();
         Ok(())
     }
@@ -247,16 +245,16 @@ impl BbaMlsStorage {
     /// storage provider so routine sends/reads can persist `<grp_id>.secrets.enc` without
     /// rewriting the full ratchet tree.
     pub fn export_message_secrets_entry(&self) -> Result<Option<MlsStorageEntry>, CryptoError> {
-        let values = self
-            .values
-            .try_borrow()
-            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict exporting message secrets".into()))?;
+        let values = self.values.try_borrow().map_err(|_| {
+            CryptoError::Mls("MLS storage borrow conflict exporting message secrets".into())
+        })?;
         let mut found: Option<(Vec<u8>, Vec<u8>)> = None;
         for (k, v) in values.iter() {
             if is_message_secrets_storage_key(k) {
                 if found.is_some() {
                     return Err(CryptoError::Mls(
-                        "isolated group MLS storage contains multiple MessageSecrets entries".into(),
+                        "isolated group MLS storage contains multiple MessageSecrets entries"
+                            .into(),
                     ));
                 }
                 found = Some((k.clone(), v.clone()));
@@ -282,10 +280,9 @@ impl BbaMlsStorage {
                 "refusing to overlay MessageSecrets value without 0x01 Postcard codec tag".into(),
             ));
         }
-        let mut values = self
-            .values
-            .try_borrow_mut()
-            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict overlaying message secrets".into()))?;
+        let mut values = self.values.try_borrow_mut().map_err(|_| {
+            CryptoError::Mls("MLS storage borrow conflict overlaying message secrets".into())
+        })?;
         if let Some(mut prev) = values.insert(key, value) {
             prev.zeroize();
         }

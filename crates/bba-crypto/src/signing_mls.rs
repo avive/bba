@@ -5,7 +5,7 @@
 
 use crate::signing::{begin_header, push_lp};
 use bba_proto::{
-    GroupInviteLinkMode, CipherSuiteId, DirectoryJoinMode, JoinRequestResolution,
+    CipherSuiteId, DirectoryJoinMode, GroupInviteLinkMode, JoinRequestResolution,
     LivingDocAccessMode, LivingDocEditPolicy,
 };
 

@@ -473,7 +473,10 @@ pub struct LoadedMlsState {
 
 impl LoadedMlsState {
     /// Lazily load one group (`<grp_id>.enc` + optional `.secrets.enc` overlay) into `self.client`.
-    pub fn load_channel_group(&mut self, channel_id: &str) -> Result<Option<MlsGroup>, MlsStateError> {
+    pub fn load_channel_group(
+        &mut self,
+        channel_id: &str,
+    ) -> Result<Option<MlsGroup>, MlsStateError> {
         let (grp, _reconciled) = self.group_store.load_group_lazy(
             &mut self.group_index,
             &mut self.client,
@@ -629,7 +632,8 @@ pub fn load_or_init_mls_state(
         .filter(|(_, entry)| entry.is_active && !entry.forgetting)
         .map(|(chn_id, _)| canonical_channel_cache_id(chn_id))
         .collect();
-    let cleared_stale_marks = state.clear_pending_doc_rewraps_for_inactive_channels(&active_channels);
+    let cleared_stale_marks =
+        state.clear_pending_doc_rewraps_for_inactive_channels(&active_channels);
     if cleared_stale_marks > 0 {
         eprintln!(
             "hgy doc: cleared {cleared_stale_marks} awaiting-rewrap mark(s) for inactive or removed groups on load"

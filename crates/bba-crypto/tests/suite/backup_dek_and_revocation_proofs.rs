@@ -136,13 +136,8 @@ fn revocation_proof_and_canonical_manifest_signing_verify_and_reject_tamper() {
         .is_err()
     );
     // `revoke_v1` requires strictly `PROTOCOL_VERSION` (1); v2 fails closed.
-    let revoke_v2_payload = canonical_device_revoke_bytes(
-        2,
-        CipherSuiteId::MlDsa87,
-        42,
-        99,
-        1_750_000_000_000,
-    );
+    let revoke_v2_payload =
+        canonical_device_revoke_bytes(2, CipherSuiteId::MlDsa87, 42, 99, 1_750_000_000_000);
     let revoke_v2_sig = root.sign_bytes(&revoke_v2_payload).unwrap();
     assert!(
         verify_revocation_proof_payload(

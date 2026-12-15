@@ -58,8 +58,7 @@ fn write_file_0600(path: &Path, bytes: &[u8]) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .expect("chmod 0600");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod 0600");
     }
 }
 
@@ -181,19 +180,33 @@ fn lazy_group_load_and_secrets_fast_path_vs_full_group_rewrite() {
     assert!(grp_b_path.exists());
     assert!(!grp_a_secrets_path.exists());
     assert!(!grp_b_secrets_path.exists());
-    assert_eq!(&std::fs::read(&index_path).expect("read idx")[..8], MAGIC_GROUP_INDEX_V1);
-    assert_eq!(&std::fs::read(&grp_a_path).expect("read grp a")[..8], MAGIC_GROUP_STATE_V1);
+    assert_eq!(
+        &std::fs::read(&index_path).expect("read idx")[..8],
+        MAGIC_GROUP_INDEX_V1
+    );
+    assert_eq!(
+        &std::fs::read(&grp_a_path).expect("read grp a")[..8],
+        MAGIC_GROUP_STATE_V1
+    );
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(
-            std::fs::metadata(&dev_dir).expect("stat dir").permissions().mode() & 0o777,
+            std::fs::metadata(&dev_dir)
+                .expect("stat dir")
+                .permissions()
+                .mode()
+                & 0o777,
             0o700
         );
         for p in [&index_path, &grp_a_path, &grp_b_path] {
             assert_eq!(
-                std::fs::metadata(p).expect("stat file").permissions().mode() & 0o777,
+                std::fs::metadata(p)
+                    .expect("stat file")
+                    .permissions()
+                    .mode()
+                    & 0o777,
                 0o600
             );
         }
@@ -313,7 +326,8 @@ fn lazy_group_load_and_secrets_fast_path_vs_full_group_rewrite() {
     // 3. Epoch advance (add Carol) triggers full `<grp_a>.enc` rewrite (`state_generation = 2`,
     //    `ratchet_generation = 0`) and unlinks stale `<grp_a>.secrets.enc` while `<grp_b>.enc`
     //    STILL stays byte-for-byte unchanged!
-    let carol_mls = MlsAgentClient::new_bound(carol_raw, carol_dev_raw, &carol_signer).expect("carol");
+    let carol_mls =
+        MlsAgentClient::new_bound(carol_raw, carol_dev_raw, &carol_signer).expect("carol");
     let carol_kp = carol_mls.create_key_package_bytes(false).expect("carol kp");
     let carol_expected = ExpectedMlsDeviceIdentity {
         agent_id: carol_raw,
@@ -375,7 +389,10 @@ fn lazy_group_load_and_secrets_fast_path_vs_full_group_rewrite() {
 }
 
 #[test]
-#[allow(clippy::expect_used, reason = "key fingerprint and tamper test assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "key fingerprint and tamper test assertions"
+)]
 fn key_fingerprint_mismatch_quarantine_vs_fail_closed_and_tamper_unauthorized() {
     let dir = TestDir::new("mls-per-group-key-fp");
     let state_path = dir.path().join("mls-state.enc");
@@ -550,7 +567,10 @@ fn key_fingerprint_mismatch_quarantine_vs_fail_closed_and_tamper_unauthorized() 
 }
 
 #[test]
-#[allow(clippy::expect_used, reason = "rollback and reconciliation test assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "rollback and reconciliation test assertions"
+)]
 fn rollback_detection_fail_closed_vs_forward_reconciliation_and_missing_index_rebuild() {
     let dir = TestDir::new("mls-per-group-rollback");
     let state_path = dir.path().join("mls-state.enc");
@@ -653,7 +673,10 @@ fn rollback_detection_fail_closed_vs_forward_reconciliation_and_missing_index_re
             .expect("grp present");
         let _ = loaded
             .client
-            .stage_add_members_from_key_package_bytes(&mut grp, &[(peer_kp.as_slice(), &peer_expected)])
+            .stage_add_members_from_key_package_bytes(
+                &mut grp,
+                &[(peer_kp.as_slice(), &peer_expected)],
+            )
             .expect("stage add");
         loaded
             .client
@@ -720,7 +743,11 @@ fn rollback_detection_fail_closed_vs_forward_reconciliation_and_missing_index_re
         .expect("BEHIND index.enc must fail closed");
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.code.cli_exit_code(), 2);
-        assert!(err.message.contains("rollback"), "unexpected error: {}", err.message);
+        assert!(
+            err.message.contains("rollback"),
+            "unexpected error: {}",
+            err.message
+        );
     }
 
     // 3b. AHEAD `index.enc` (`idx_gen = 3` vs `state.group_index_generation = 2`) -> reconciles upward!
@@ -766,7 +793,11 @@ fn rollback_detection_fail_closed_vs_forward_reconciliation_and_missing_index_re
             .expect_err("BEHIND <grp>.enc must fail closed");
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.code.cli_exit_code(), 2);
-        assert!(err.message.contains("rollback"), "unexpected error: {}", err.message);
+        assert!(
+            err.message.contains("rollback"),
+            "unexpected error: {}",
+            err.message
+        );
     }
 
     // 3d. Missing `<grp>.enc` for non-forgetting indexed group -> fail closed!
@@ -882,7 +913,10 @@ fn rollback_detection_fail_closed_vs_forward_reconciliation_and_missing_index_re
 }
 
 #[test]
-#[allow(clippy::expect_used, reason = "pending commit, recovery, and wipe test assertions")]
+#[allow(
+    clippy::expect_used,
+    reason = "pending commit, recovery, and wipe test assertions"
+)]
 fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation() {
     let dir = TestDir::new("mls-per-group-lifecycle");
     let state_path = dir.path().join("mls-state.enc");
@@ -943,7 +977,9 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
                 )],
             )
             .expect("stage add");
-        bob_mls.merge_pending_commit(&mut bob_grp).expect("merge add");
+        bob_mls
+            .merge_pending_commit(&mut bob_grp)
+            .expect("merge add");
         let mut grp_inactive = match loaded
             .client
             .join_from_welcome_bytes(&add.welcome_bytes, Some(&add.ratchet_tree_bytes), |a, d| {
@@ -963,7 +999,9 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
         let rem = bob_mls
             .stage_remove_device_leaves_bytes(&mut bob_grp, &[(agent_raw, dev1_raw)])
             .expect("stage rem");
-        bob_mls.merge_pending_commit(&mut bob_grp).expect("merge rem");
+        bob_mls
+            .merge_pending_commit(&mut bob_grp)
+            .expect("merge rem");
         loaded
             .client
             .merge_commit_bytes(&mut grp_inactive, &rem.commit_bytes, |a, d| {
@@ -979,7 +1017,10 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
         assert!(!grp_inactive.is_active());
 
         let mut gmap = BTreeMap::new();
-        gmap.insert(chn_active.clone(), grp_active.group_id().as_slice().to_vec());
+        gmap.insert(
+            chn_active.clone(),
+            grp_active.group_id().as_slice().to_vec(),
+        );
         gmap.insert(
             chn_inactive.clone(),
             grp_inactive.group_id().as_slice().to_vec(),
@@ -1047,7 +1088,10 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
             &lock,
         )
         .expect("reload sweeps orphan tmp");
-        assert!(!orphan_tmp.exists(), "orphan .tmp file must be swept on load");
+        assert!(
+            !orphan_tmp.exists(),
+            "orphan .tmp file must be swept on load"
+        );
         assert!(dev1_dir.join("index.enc").exists());
     }
 
@@ -1110,13 +1154,16 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
 
     // 3. `wipe_mls_state_if_owned` for `dev2` removes `mls-state.enc` AND `<dev2>/`, while
     //    leaving `<dev1>/` completely untouched!
-    let wipe_report = wipe_mls_state_if_owned(&state_path, pass, &agent_id, &dev2_id, origin)
-        .expect("wipe dev2");
+    let wipe_report =
+        wipe_mls_state_if_owned(&state_path, pass, &agent_id, &dev2_id, origin).expect("wipe dev2");
     assert_eq!(wipe_report.outcome, LocalFileWipeOutcome::Removed);
     assert!(!wipe_report.removed_group_files.is_empty());
     assert!(wipe_report.skipped_group_paths.is_empty());
     assert!(!state_path.exists());
-    assert!(!dev2_dir.exists(), "owned <dev2>/ directory must be removed");
+    assert!(
+        !dev2_dir.exists(),
+        "owned <dev2>/ directory must be removed"
+    );
     assert!(
         dev1_dir.join("index.enc").exists()
             && dev1_dir.join(format!("{canon_active}.enc")).exists(),

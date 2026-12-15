@@ -111,12 +111,13 @@ fn five_thousand_real_ml_dsa_87_signup_and_login_bodies_have_zero_dlp_hits() -> 
         scan_outbound_dlp(signup_text).map_err(|e| {
             format!("iteration {i}: raw scan_outbound_dlp false-positived on SignupRequestDto: {e}")
         })?;
-        scan_unauthed_request_body_dlp(&Method::POST, "/v1/signup/request", &signup_json)
-            .map_err(|e| {
+        scan_unauthed_request_body_dlp(&Method::POST, "/v1/signup/request", &signup_json).map_err(
+            |e| {
                 format!(
                     "iteration {i}: scan_unauthed_request_body_dlp failed on SignupRequestDto: {e}"
                 )
-            })?;
+            },
+        )?;
 
         let mut chal_bytes = [0u8; 32];
         chal_bytes[..8].copy_from_slice(&(i as u64).to_le_bytes());
@@ -240,9 +241,16 @@ async fn failing_base64_signature_shape_passes_and_user_field_secrets_remain_blo
     let crafted_sig_b64 = b64_encode(&raw_sig);
     assert!(
         crafted_sig_b64.contains(concat!("AKIA", "AAAAAAAAAAAAAAAA")),
-        concat!("regression fixture must actually contain `", "AKIA", "AAAAAAAAAAAAAAAA`")
+        concat!(
+            "regression fixture must actually contain `",
+            "AKIA",
+            "AAAAAAAAAAAAAAAA`"
+        )
     );
-    assert_eq!(b64_decode(&crafted_sig_b64)?.len(), ML_DSA_87_SIGNATURE_BYTES);
+    assert_eq!(
+        b64_decode(&crafted_sig_b64)?.len(),
+        ML_DSA_87_SIGNATURE_BYTES
+    );
 
     let root = RootIdentity::generate()?;
     let device = DeviceKeyMaterial::generate("primary", CipherSuiteId::HpkeXwingChaCha20Poly1305)?;

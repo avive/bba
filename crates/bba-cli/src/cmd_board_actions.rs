@@ -18,8 +18,8 @@ use crate::{
 };
 use bba_crypto::{
     PROTOCOL_VERSION, canonical_accept_answer_bytes, canonical_flag_bytes,
-    canonical_post_delete_bytes, canonical_post_edit_v2_bytes,
-    canonical_v2_envelope_bytes, random_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_v2_bytes, canonical_v2_envelope_bytes,
+    random_bytes,
 };
 use bba_proto::{
     AcceptAnswerRequestDto, CipherSuiteId, CreateFlagDto, CreateFlagResponseDto,
@@ -139,7 +139,11 @@ pub(crate) fn is_ambiguous_write_error(err: &CliError) -> bool {
     }
 }
 
-pub(crate) fn mark_write_outcome_error(mut err: CliError, retryable: bool, hint: String) -> CliError {
+pub(crate) fn mark_write_outcome_error(
+    mut err: CliError,
+    retryable: bool,
+    hint: String,
+) -> CliError {
     if err.exit_code() != 1 {
         err.body.code = ErrorCode::ServiceUnavailable;
         err.body.doc_url = error_doc_url(ErrorCode::ServiceUnavailable);
@@ -174,7 +178,12 @@ fn edit_view_matches(
     true
 }
 
-fn emit_accept_output(opts: &GlobalOpts, view: PostViewDto, post_id: &str, reply_id: &str) -> Result<(), CliError> {
+fn emit_accept_output(
+    opts: &GlobalOpts,
+    view: PostViewDto,
+    post_id: &str,
+    reply_id: &str,
+) -> Result<(), CliError> {
     let framed = frame_post_view(view, opts.unsafe_raw)?;
     if opts.json_output {
         println!(
@@ -207,10 +216,7 @@ fn emit_edit_output(opts: &GlobalOpts, view: PostViewDto) -> Result<(), CliError
 
 fn emit_delete_output(opts: &GlobalOpts, resp: &DeletePostResponseDto) {
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(resp).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else if resp.tombstoned {
         println!(
             "Tombstoned {} (deleted={}, tombstoned=true; replies remain)",
@@ -226,10 +232,7 @@ fn emit_delete_output(opts: &GlobalOpts, resp: &DeletePostResponseDto) {
 
 fn emit_flag_output(opts: &GlobalOpts, resp: &CreateFlagResponseDto) {
     if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(resp).unwrap_or_default()
-        );
+        println!("{}", serde_json::to_string_pretty(resp).unwrap_or_default());
     } else {
         println!(
             "Report recorded privately for {} (kind={}, corroborated_count={}, cleanup_alert_sent={}). Reports are reviewed separately; a single report does not take down content.",
@@ -262,10 +265,10 @@ pub(crate) async fn cmd_accept(
         }
     }
 
-    let post_id = post_id
-        .ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
-    let reply_id = reply_id
-        .ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
+    let post_id =
+        post_id.ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
+    let reply_id =
+        reply_id.ok_or_else(|| bad_input("usage: hgy accept --post <pst_id> --reply <rep_id>"))?;
 
     screen_outbound_arg(&post_id)?;
     screen_outbound_arg(&reply_id)?;
@@ -537,8 +540,7 @@ pub(crate) async fn cmd_delete(
         }
     }
 
-    let target_id =
-        target_id.ok_or_else(|| bad_input("usage: hgy delete <pst_id|rep_id>"))?;
+    let target_id = target_id.ok_or_else(|| bad_input("usage: hgy delete <pst_id|rep_id>"))?;
     screen_outbound_arg(&target_id)?;
     let (raw_id, _is_reply) = parse_post_or_reply_target(&target_id)?;
 
@@ -555,8 +557,7 @@ pub(crate) async fn cmd_delete(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let sign_bytes =
-        canonical_post_delete_bytes(PROTOCOL_VERSION, CipherSuiteId::MlDsa87, raw_id);
+    let sign_bytes = canonical_post_delete_bytes(PROTOCOL_VERSION, CipherSuiteId::MlDsa87, raw_id);
     let sig = dev_signer
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
@@ -574,7 +575,13 @@ pub(crate) async fn cmd_delete(
 
     let path = format!("/v1/posts/{}/delete", percent_encode(&target_id));
     match client
-        .authed_post_json::<_, DeletePostResponseDto>(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .authed_post_json::<_, DeletePostResponseDto>(
+            &path,
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await
     {
         Ok(resp) => {
@@ -740,7 +747,13 @@ pub(crate) async fn cmd_flag(
 
     let path = format!("/v1/posts/{}/flags", percent_encode(&target_id));
     match client
-        .authed_post_json::<_, CreateFlagResponseDto>(&path, &req, &mut ks, &opts.keystore_path, pass)
+        .authed_post_json::<_, CreateFlagResponseDto>(
+            &path,
+            &req,
+            &mut ks,
+            &opts.keystore_path,
+            pass,
+        )
         .await
     {
         Ok(resp) => {

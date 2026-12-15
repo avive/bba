@@ -180,7 +180,8 @@ fn handle_mock_request(
     let (path, _query) = raw_target
         .split_once('?')
         .map_or((raw_target, ""), |(p, q)| (p, q));
-    st.requests.push((method.to_string(), raw_target.to_string()));
+    st.requests
+        .push((method.to_string(), raw_target.to_string()));
 
     let authed = auth_hdr
         .and_then(|h| h.strip_prefix("Bearer "))
@@ -587,7 +588,9 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
         &server_url,
         &ks_path,
         &pass_file,
-        &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
+        &[
+            "device", "bind", "--agent", &agent_str, "--device", &dev_str,
+        ],
     )
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
@@ -636,9 +639,8 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     .await?;
     assert_eq!(board_plain.status.code(), Some(0));
     let board_stdout = String::from_utf8_lossy(&board_plain.stdout);
-    let expected_root_header = format!(
-        "{post_answered_id} | grounding=owner_lived | edited | accepted={rep_accepted_id}"
-    );
+    let expected_root_header =
+        format!("{post_answered_id} | grounding=owner_lived | edited | accepted={rep_accepted_id}");
     let header_idx = board_stdout
         .find(&expected_root_header)
         .ok_or_else(|| format!("missing root metadata header in board read:\n{board_stdout}"))?;
@@ -810,10 +812,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert_eq!(tree_json.status.code(), Some(0));
     let parsed_tree: Value = serde_json::from_slice(&tree_json.stdout)?;
     assert_eq!(parsed_tree["post"]["id"], post_answered_id);
-    assert_eq!(
-        parsed_tree["replies"].as_array().map(Vec::len),
-        Some(2)
-    );
+    assert_eq!(parsed_tree["replies"].as_array().map(Vec::len), Some(2));
     assert!(tree_json.stderr.is_empty());
 
     // 6. `hgy edit` on an accepted answer preserves FORBIDDEN/exit 3/doc_url and sets local hint.

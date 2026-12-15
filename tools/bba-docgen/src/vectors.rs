@@ -24,11 +24,10 @@ use bba_crypto::{
     FolderUpdateV2SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
     ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
     LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
-    MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
-    ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
+    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
+    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
     canonical_auth_challenge_bytes, canonical_board_create_ext_v2_bytes,
     canonical_board_pin_v2_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -80,14 +79,13 @@ use bba_crypto::{
     webhook_signing_key_id,
 };
 use bba_proto::{
-    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
-    GroupInviteLinkMode, GroupPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
-    DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
-    IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode,
-    LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto,
-    ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode, SocialFollowAction, StandingTier,
-    ToFollowersAdmissionPolicy, TypedFlagKind, VoteDirection, b64_decode, b64_encode,
-    format_typed_id, parse_typed_id,
+    AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy, CipherSuiteId,
+    DealRatingOutcome, DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind,
+    ExistingMembersPolicy, FreshnessKind, GroundingKind, GroupInviteLinkMode, GroupPayMode, IdKind,
+    InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode, LivingDocEditPolicy,
+    MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy,
+    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy,
+    TypedFlagKind, VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

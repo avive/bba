@@ -121,8 +121,7 @@ where
 {
     for attempt in 0..3 {
         let now_ms = now_unix_ms();
-        let (mut state, version) =
-            fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
+        let (mut state, version) = fetch_personal_dm_prefs_state(client, ks, ks_path, pass).await?;
         state.prune_expired(now_ms);
         apply(&mut state, now_ms)?;
         match put_personal_dm_prefs_state(client, ks, ks_path, pass, &mut state, version, now_ms)

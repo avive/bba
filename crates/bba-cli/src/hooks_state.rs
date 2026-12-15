@@ -79,9 +79,7 @@ pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
         }
     } else if let Some((h, p_str)) = authority.rsplit_once(':') {
         if h.contains(':') {
-            return Err(format!(
-                "server URL `{trimmed}` has unbracketed IPv6 host"
-            ));
+            return Err(format!("server URL `{trimmed}` has unbracketed IPv6 host"));
         }
         (h.to_ascii_lowercase(), Some(p_str))
     } else {
@@ -94,9 +92,7 @@ pub fn canonicalize_server_origin(server_url: &str) -> Result<String, String> {
         None => String::new(),
         Some(p_str) => {
             if p_str.is_empty() || !p_str.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(format!(
-                    "server URL `{trimmed}` has invalid port `{p_str}`"
-                ));
+                return Err(format!("server URL `{trimmed}` has invalid port `{p_str}`"));
             }
             let port: u16 = p_str
                 .parse()
@@ -333,7 +329,10 @@ fn acquire_private_lock_with_suffix(
     let pre_meta = match fs::symlink_metadata(&lock_path) {
         Ok(m) => {
             if m.file_type().is_symlink() {
-                return Err(format!("refusing symlink lock file {}", lock_path.display()));
+                return Err(format!(
+                    "refusing symlink lock file {}",
+                    lock_path.display()
+                ));
             }
             if !m.file_type().is_file() {
                 return Err(format!(
@@ -464,8 +463,7 @@ fn load_spend_ledger_unlocked(path: &Path) -> Result<SpendLedgerFile, String> {
     let Some(raw) = read_private_regular_file(path, "spend ledger", MAX_SPEND_LEDGER_BYTES)? else {
         return Ok(SpendLedgerFile::default());
     };
-    serde_json::from_slice(&raw)
-        .map_err(|e| format!("parse spend ledger {}: {e}", path.display()))
+    serde_json::from_slice(&raw).map_err(|e| format!("parse spend ledger {}: {e}", path.display()))
 }
 
 fn save_spend_ledger_unlocked(path: &Path, ledger: &SpendLedgerFile) -> Result<(), String> {
@@ -768,7 +766,9 @@ impl PrePayLedgerReceipt {
                     };
                     if !entry_key.is_empty() {
                         let month_map = ledger.entries.entry(target_month.clone()).or_default();
-                        month_map.entry(entry_key.clone()).or_insert(self.amount_cents);
+                        month_map
+                            .entry(entry_key.clone())
+                            .or_insert(self.amount_cents);
                         ledger
                             .settled_auth_keys
                             .entry(target_month)
@@ -1007,12 +1007,9 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
                 let local_dl = max_window.min(translated_exp);
                 let server_dl = match server_max {
                     Some(m) => Some(m.min(expires_at_ms)),
-                    None if created_at_ms > 0 => Some(
-                        expires_at_ms.min(
-                            created_at_ms
-                                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
-                        ),
-                    ),
+                    None if created_at_ms > 0 => Some(expires_at_ms.min(
+                        created_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
+                    )),
                     None => None,
                 };
                 (Some(local_dl), server_dl)
@@ -1035,13 +1032,13 @@ pub fn dlq_entry_effective_retain_until_ms(
     current_server_now_ms: Option<u64>,
 ) -> Option<u64> {
     let local_deadline = match entry.entry_kind {
-        WatchDlqEntryKind::SuppressedRecoveryOnly => Some(entry.retain_until_ms.unwrap_or_else(
-            || {
+        WatchDlqEntryKind::SuppressedRecoveryOnly => {
+            Some(entry.retain_until_ms.unwrap_or_else(|| {
                 entry
                     .failed_at_ms
                     .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
-            },
-        )),
+            }))
+        }
         WatchDlqEntryKind::CallbackFailure => entry.retain_until_ms.map(|dl| {
             if entry.server_retain_until_ms.is_none() {
                 dl.min(
@@ -1348,7 +1345,14 @@ pub fn claim_watch_dlq_batch(
     agent_id: &str,
     device_id: &str,
 ) -> Result<WatchDlqReplayClaim, String> {
-    claim_watch_dlq_batch_at_server_time(path, server_url, agent_id, device_id, dlq_now_unix_ms(), None)
+    claim_watch_dlq_batch_at_server_time(
+        path,
+        server_url,
+        agent_id,
+        device_id,
+        dlq_now_unix_ms(),
+        None,
+    )
 }
 
 /// Deterministic-clock variant of [`claim_watch_dlq_batch`] for unit and replay testing.
@@ -1426,8 +1430,11 @@ pub fn claim_watch_dlq_batch_at_server_time(
                 }
                 if entry.entry_kind == WatchDlqEntryKind::SuppressedRecoveryOnly {
                     skipped_recovery_only += 1;
-                } else if is_withheld_dlq_entry_for_clock_step(&entry, now_ms, current_server_now_ms)
-                {
+                } else if is_withheld_dlq_entry_for_clock_step(
+                    &entry,
+                    now_ms,
+                    current_server_now_ms,
+                ) {
                     if !entry.clock_step_withheld {
                         entry.clock_step_withheld = true;
                         needs_rewrite = true;
@@ -1613,7 +1620,8 @@ pub fn wipe_watch_dlq_for_account(
             });
         }
         if kept_lines.is_empty() {
-            fs::remove_file(path).map_err(|e| format!("remove empty DLQ file {}: {e}", path.display()))?;
+            fs::remove_file(path)
+                .map_err(|e| format!("remove empty DLQ file {}: {e}", path.display()))?;
             return Ok(WatchDlqWipeOutcome {
                 existed: true,
                 removed_file: true,

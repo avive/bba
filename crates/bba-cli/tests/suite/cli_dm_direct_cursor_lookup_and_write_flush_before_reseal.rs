@@ -7,9 +7,7 @@
 //!    the committed version from callers.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{
-    acquire_mls_state_lock, load_or_init_mls_state, resolve_mls_state_path,
-};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, resolve_mls_state_path};
 use bba_proto::{
     DmListResponseDto, DmStatus, DmViewDto, IdKind, LivingDocViewDto, b64_encode, format_typed_id,
 };
@@ -64,11 +62,7 @@ fn setup_enrolled_keystore(
         .unwrap_or_default()
         .as_millis() as u64
         + 3_600_000;
-    ks.set_session(
-        base_url,
-        format!("bba_sess_{}", "b".repeat(64)),
-        far_future,
-    );
+    ks.set_session(base_url, format!("bba_sess_{}", "b".repeat(64)), far_future);
     save_keystore(ks_path, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
     Ok(ks)
 }
@@ -237,7 +231,11 @@ async fn dm_read_send_and_mute_resolve_dm_id_via_direct_before_plus_one_cursor()
 
     // 2. `hgy dm send <dm_42> --body hello` resolves via `GET /v1/dms?view=active&limit=1&before=<dm_43>`.
     let send_out = run_cli(&["--json", "dm", "send", &target_dm, "--body", "hello"]).await?;
-    assert_eq!(send_out.status.code(), Some(5), "expected NOT_FOUND on empty active lookup");
+    assert_eq!(
+        send_out.status.code(),
+        Some(5),
+        "expected NOT_FOUND on empty active lookup"
+    );
 
     // 3. `hgy dm mute <dm_42>` resolves channel ID via `GET /v1/dms?view=active&limit=1&before=<dm_43>`.
     let _mute_out = run_cli(&["--json", "dm", "mute", &target_dm]).await?;

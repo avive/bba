@@ -39,13 +39,8 @@ async fn account_delete_piped_email_stdin_prompts_on_controlling_tty_and_termina
         .map_err(|e| e.to_string())?
         .public_key_bytes()
         .to_vec();
-    let (server_url, ctrl, mut srv_tasks) = spawn_account_delete_mock(
-        agent_raw,
-        agent_id,
-        "tty_alice".to_string(),
-        root_pk,
-    )
-    .await?;
+    let (server_url, ctrl, mut srv_tasks) =
+        spawn_account_delete_mock(agent_raw, agent_id, "tty_alice".to_string(), root_pk).await?;
     ks.bind_trusted_origin(&server_url, false)
         .map_err(|e| e.to_string())?;
     ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
@@ -249,13 +244,9 @@ async fn account_delete_interactive_tty_202_guidance_omits_stdout_token_flag_and
         .map_err(|e| e.to_string())?
         .public_key_bytes()
         .to_vec();
-    let (server_url, ctrl, mut srv_tasks) = spawn_account_delete_mock(
-        agent_raw,
-        agent_id,
-        "tty_202_alice".to_string(),
-        root_pk,
-    )
-    .await?;
+    let (server_url, ctrl, mut srv_tasks) =
+        spawn_account_delete_mock(agent_raw, agent_id, "tty_202_alice".to_string(), root_pk)
+            .await?;
     // Force Step 1 `/v1/agents/me/delete/request` to return HTTP 202 Accepted.
     ctrl.request_mode.store(1, Ordering::SeqCst);
 
@@ -350,7 +341,8 @@ sys.exit(rc)
     assert_eq!(ctrl.request_count.load(Ordering::SeqCst), 1);
     assert_eq!(ctrl.confirm_count.load(Ordering::SeqCst), 1);
     assert!(
-        pty_out.contains("HTTP 202 Accepted") && pty_out.contains("enter the code at the prompt below"),
+        pty_out.contains("HTTP 202 Accepted")
+            && pty_out.contains("enter the code at the prompt below"),
         "interactive 202 output must guide user to the prompt below, got: {pty_out}"
     );
     assert!(

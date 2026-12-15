@@ -1,6 +1,4 @@
-use super::{
-    make_proof_json, read_full_http_request, run_hgy, temp_dir, write_mode,
-};
+use super::{make_proof_json, read_full_http_request, run_hgy, temp_dir, write_mode};
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
     AuthChallengeResponseDto, GroupAccessPassDto, GroupPayMode, IdKind, TerminalReceiptReason,
@@ -162,7 +160,10 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
     }
     assert_eq!(
         reqs1,
-        vec![("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())],
+        vec![(
+            "POST".to_string(),
+            "/v1/payments/direct/receipt-lookup".to_string()
+        )],
         "non-JSON 404 must stop after receipt-lookup without calling /access/pay"
     );
 
@@ -193,7 +194,10 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
     }
     assert_eq!(
         reqs2,
-        vec![("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())],
+        vec![(
+            "POST".to_string(),
+            "/v1/payments/direct/receipt-lookup".to_string()
+        )],
         "mismatched 503/NOT_FOUND must stop after receipt-lookup without calling /access/pay"
     );
 
@@ -225,11 +229,17 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         reqs3.push(r);
     }
     assert_eq!(
-        reqs3.iter().filter(|(_, p)| p == "/v1/payments/direct/receipt-lookup").count(),
+        reqs3
+            .iter()
+            .filter(|(_, p)| p == "/v1/payments/direct/receipt-lookup")
+            .count(),
         1
     );
     assert_eq!(
-        reqs3.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        reqs3
+            .iter()
+            .filter(|(_, p)| p.ends_with("/access/pay"))
+            .count(),
         1,
         "genuine parsed API 404 NOT_FOUND must open the fresh-payment branch: {reqs3:?}"
     );
@@ -238,7 +248,6 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
-
 
 /// Structured `404 NOT_FOUND` responses returned by prerequisite or `401 SESSION_EXPIRED`-refresh
 /// `/v1/auth/challenge` (for example a missing or revoked device) MUST NOT satisfy
@@ -549,7 +558,9 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         reqs3.push(r);
     }
     assert!(
-        reqs3.iter().all(|(_, p)| !p.ends_with("/access/pay") && !p.contains("/mls/")),
+        reqs3
+            .iter()
+            .all(|(_, p)| !p.ends_with("/access/pay") && !p.contains("/mls/")),
         "auth-refresh 404 must not dispatch /access/pay or MLS calls: {reqs3:?}"
     );
 

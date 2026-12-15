@@ -381,10 +381,9 @@ async fn cmd_device_add(
     }
 
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`"))?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`")
+    })?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
@@ -661,8 +660,9 @@ async fn cmd_device_revoke(
 
     enforce_device_lifecycle_floor(opts, DeviceLifecycleAction::Revoke)?;
 
-    let raw_device = device_id
-        .ok_or_else(|| bad_input("usage: hgy device revoke <dev_id> [--root-backup-file <0600-path>]"))?;
+    let raw_device = device_id.ok_or_else(|| {
+        bad_input("usage: hgy device revoke <dev_id> [--root-backup-file <0600-path>]")
+    })?;
     let target_device_raw = parse_typed_id(IdKind::Device, &raw_device)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_device = format_typed_id(IdKind::Device, target_device_raw);
@@ -681,10 +681,9 @@ async fn cmd_device_revoke(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let agent_id_str = ks
-        .agent_id
-        .clone()
-        .ok_or_else(|| keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`"))?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("keystore is not enrolled; run `hgy signup` and `hgy verify`")
+    })?;
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let root = load_root_identity(Some(&ks), root_backup_file.as_deref())?;
@@ -924,10 +923,7 @@ async fn cmd_device_recover(
         }
     };
 
-    if existing_keystore_exists
-        && !keep_device_key
-        && out_keystore.is_none()
-        && !overwrite_keystore
+    if existing_keystore_exists && !keep_device_key && out_keystore.is_none() && !overwrite_keystore
     {
         return Err(bad_input(format!(
             "refusing to overwrite existing keystore {} in place while rotating device keys (this would destroy the previous device's PQ-HPKE private key); pass --out-keystore <new-path> --out-passphrase-file <0600-path> (add --keep-old-device to keep the old device active on the server) to leave the existing keystore file intact, --overwrite-keystore to replace it in place and atomically revoke the old device, or --keep-device-key to retain the existing device keypair",
@@ -1230,7 +1226,12 @@ async fn cmd_device_recover(
         })
     };
 
-    let req = build_recover_req(chal.challenge_id, &chal_bytes, revoke_raw, revoke_str.clone())?;
+    let req = build_recover_req(
+        chal.challenge_id,
+        &chal_bytes,
+        revoke_raw,
+        revoke_str.clone(),
+    )?;
 
     let target_keystore_path: PathBuf = out_keystore
         .clone()
@@ -1366,7 +1367,11 @@ async fn cmd_device_recover(
         Err(err)
             if auto_revoked_previous
                 && err.body.code == ErrorCode::Conflict
-                && err.body.message.to_ascii_lowercase().contains("already revoked") =>
+                && err
+                    .body
+                    .message
+                    .to_ascii_lowercase()
+                    .contains("already revoked") =>
         {
             // When the auto-selected previous device was already revoked (for example right after
             // `hgy device revoke <self>` or remote revocation on another machine), fetch a fresh
@@ -1403,7 +1408,11 @@ async fn cmd_device_recover(
                     revoke_str.clone(),
                 )?;
                 client
-                    .post_json::<_, SignupVerifyResponseDto>("/v1/devices/recover", &retry_req, None)
+                    .post_json::<_, SignupVerifyResponseDto>(
+                        "/v1/devices/recover",
+                        &retry_req,
+                        None,
+                    )
                     .await
             }
             .await
@@ -1512,7 +1521,11 @@ async fn cmd_device_recover(
             ks.agent_id = Some(resp.agent_id.clone());
             ks.device_id = Some(resp.device_id.clone());
             ks.username = resp.username.clone();
-            ks.set_session(&opts.server_url, resp.session_token, resp.session_expires_at_ms);
+            ks.set_session(
+                &opts.server_url,
+                resp.session_token,
+                resp.session_expires_at_ms,
+            );
             (
                 save_keystore(&target_keystore_path, &target_pass, ks),
                 format!(

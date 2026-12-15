@@ -82,10 +82,7 @@ fn http_date_header_imf_fixdate_parsing_and_rejection_matrix() {
         DATE,
         HeaderValue::from_static("Mon, 14 Dec 2026 23:20:00 GMT"),
     );
-    assert_eq!(
-        parse_http_date_header_ms(&headers),
-        Some(1_797_290_400_000)
-    );
+    assert_eq!(parse_http_date_header_ms(&headers), Some(1_797_290_400_000));
     let anchor = ServerClockAnchor::from_headers(&headers).expect("anchor from Date header");
     assert_eq!(anchor.base_date_ms(), 1_797_290_400_000);
     assert!(anchor.now_ms() >= 1_797_290_400_000);
@@ -95,7 +92,10 @@ fn http_date_header_imf_fixdate_parsing_and_rejection_matrix() {
     // One-time skew warning flips `warned` only when |local - server| > 60 s.
     let mut warned = false;
     warn_if_large_clock_skew("test: ", 1_000_000, 1_060_000, &mut warned);
-    assert!(!warned, "exactly 60 s skew must not trigger large-skew warning");
+    assert!(
+        !warned,
+        "exactly 60 s skew must not trigger large-skew warning"
+    );
     warn_if_large_clock_skew("test: ", 1_000_000, 1_060_001, &mut warned);
     assert!(warned, "> 60 s skew must flip warned once");
 

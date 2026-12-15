@@ -18,11 +18,10 @@ use bba_crypto::{
     canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
 };
 use bba_proto::{
-    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, CipherSuiteId,
-    ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy, IdKind,
-    PayGroupAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
-    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
-    parse_typed_id,
+    CipherSuiteId, ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy,
+    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, IdKind, PayGroupAccessRequestDto,
+    PendingStreamEvictionDto, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -291,7 +290,9 @@ async fn resolve_stream_view(
     opts: &GlobalOpts,
     target_opt: Option<&str>,
 ) -> Result<ToFollowersStreamDto, CliError> {
-    let explicit_seg = target_opt.map(format_agent_lookup_path_segment).transpose()?;
+    let explicit_seg = target_opt
+        .map(format_agent_lookup_path_segment)
+        .transpose()?;
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let lookup_seg = match explicit_seg {
@@ -443,28 +444,27 @@ async fn cmd_stream_join(
     // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
     // network resolution (`GET /to-followers`) or keystore decryption whenever `--payment-proof`
     // is supplied.
-    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref proof) =
-        payment_proof
-    {
-        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
-            &opts.server_url,
-            proof,
-            amount_cents_override,
-            false,
-        )?;
-        crate::hooks_runtime::check_pre_pay_guardrail(
-            opts,
-            "social stream join",
-            &target,
-            resolved_pay.amount_cents,
-            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
-            resolved_pay.pay_to.as_deref().unwrap_or(&target),
-            &resolved_pay.auth_key,
-        )
-        .await?
-    } else {
-        None
-    });
+    let mut pre_pay_guard =
+        crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref proof) = payment_proof {
+            let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+                &opts.server_url,
+                proof,
+                amount_cents_override,
+                false,
+            )?;
+            crate::hooks_runtime::check_pre_pay_guardrail(
+                opts,
+                "social stream join",
+                &target,
+                resolved_pay.amount_cents,
+                resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+                resolved_pay.pay_to.as_deref().unwrap_or(&target),
+                &resolved_pay.auth_key,
+            )
+            .await?
+        } else {
+            None
+        });
 
     let retry_without_proof = format!("hgy social stream join {target}");
     let client = BbaHttpClient::from_opts(opts);
@@ -854,7 +854,10 @@ async fn cmd_stream_join(
     }
     let _ = std::io::Write::write_fmt(
         &mut std::io::stdout(),
-        format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+        format_args!(
+            "{}\n",
+            serde_json::to_string_pretty(&out).unwrap_or_default()
+        ),
     );
     Ok(())
 }
@@ -1016,7 +1019,10 @@ async fn cmd_stream_evict_pending(
             apply_global_flag(opts, gf, parser)?;
             continue;
         }
-        return Err(crate::unexpected_arg_err("social stream evict-pending", arg));
+        return Err(crate::unexpected_arg_err(
+            "social stream evict-pending",
+            arg,
+        ));
     }
 
     let pass = require_passphrase(opts)?;
@@ -1136,7 +1142,10 @@ async fn cmd_stream_evict_pending(
     }
     let _ = std::io::Write::write_fmt(
         &mut std::io::stdout(),
-        format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+        format_args!(
+            "{}\n",
+            serde_json::to_string_pretty(&out).unwrap_or_default()
+        ),
     );
     Ok(())
 }

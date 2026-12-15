@@ -3,8 +3,8 @@
 //! and credential-bearing URLs.
 
 use bba_crypto::{
-    build_bound_mls_credential_v2, normalize_canonical_url, verify_bound_mls_credential,
-    MlsAgentClient, MlsDeviceBindingCredential, RootIdentity,
+    MlsAgentClient, MlsDeviceBindingCredential, RootIdentity, build_bound_mls_credential_v2,
+    normalize_canonical_url, verify_bound_mls_credential,
 };
 
 #[test]
@@ -14,7 +14,10 @@ fn bound_mls_credential_verifies_device_identity_and_rejects_forgery() {
 
     let alice_mls = MlsAgentClient::new_bound(101, 202, &alice_device).unwrap();
     let leaf_pk = alice_mls.sig_keys.to_public_vec();
-    let raw_cred = alice_mls.credential_with_key.credential.serialized_content();
+    let raw_cred = alice_mls
+        .credential_with_key
+        .credential
+        .serialized_content();
 
     // Exact match passes and returns parsed binding metadata.
     let parsed = verify_bound_mls_credential(
@@ -29,53 +32,63 @@ fn bound_mls_credential_verifies_device_identity_and_rejects_forgery() {
     assert_eq!(parsed.device_id, 202);
 
     // Wrong agent_id, device_id, device public key, or leaf MLS public key MUST fail.
-    assert!(verify_bound_mls_credential(
-        raw_cred,
-        999,
-        202,
-        alice_device.public_key_bytes(),
-        &leaf_pk
-    )
-    .is_err());
-    assert!(verify_bound_mls_credential(
-        raw_cred,
-        101,
-        999,
-        alice_device.public_key_bytes(),
-        &leaf_pk
-    )
-    .is_err());
-    assert!(verify_bound_mls_credential(
-        raw_cred,
-        101,
-        202,
-        mallory_device.public_key_bytes(),
-        &leaf_pk
-    )
-    .is_err());
+    assert!(
+        verify_bound_mls_credential(
+            raw_cred,
+            999,
+            202,
+            alice_device.public_key_bytes(),
+            &leaf_pk
+        )
+        .is_err()
+    );
+    assert!(
+        verify_bound_mls_credential(
+            raw_cred,
+            101,
+            999,
+            alice_device.public_key_bytes(),
+            &leaf_pk
+        )
+        .is_err()
+    );
+    assert!(
+        verify_bound_mls_credential(
+            raw_cred,
+            101,
+            202,
+            mallory_device.public_key_bytes(),
+            &leaf_pk
+        )
+        .is_err()
+    );
     let mut wrong_leaf = leaf_pk.clone();
     wrong_leaf[0] ^= 0xFF;
-    assert!(verify_bound_mls_credential(
-        raw_cred,
-        101,
-        202,
-        alice_device.public_key_bytes(),
-        &wrong_leaf
-    )
-    .is_err());
+    assert!(
+        verify_bound_mls_credential(
+            raw_cred,
+            101,
+            202,
+            alice_device.public_key_bytes(),
+            &wrong_leaf
+        )
+        .is_err()
+    );
 
     // Tampered signature byte or trailing garbage bytes MUST fail closed.
     let mut tampered = MlsDeviceBindingCredential::from_bytes(raw_cred).unwrap();
     tampered.binding_signature[0] ^= 0x01;
     let tampered_bytes = tampered.to_v2_bytes();
-    assert!(verify_bound_mls_credential(
-        &tampered_bytes,
-        101,
-        202,
-        alice_device.public_key_bytes(),
-        &leaf_pk
-    )
-    .is_err());
+    assert!(
+        verify_bound_mls_credential(
+            &tampered_bytes,
+            101,
+            202,
+            alice_device.public_key_bytes(),
+            &leaf_pk
+        )
+        .is_err()
+    );
 
     let mut with_trailing = raw_cred.to_vec();
     with_trailing.push(0x00);
@@ -93,14 +106,16 @@ fn bound_mls_credential_verifies_device_identity_and_rejects_forgery() {
 
     // Direct helper roundtrip also matches.
     let direct = build_bound_mls_credential_v2(7, 8, &alice_device, &leaf_pk).unwrap();
-    assert!(verify_bound_mls_credential(
-        direct.identity(),
-        7,
-        8,
-        alice_device.public_key_bytes(),
-        &leaf_pk
-    )
-    .is_ok());
+    assert!(
+        verify_bound_mls_credential(
+            direct.identity(),
+            7,
+            8,
+            alice_device.public_key_bytes(),
+            &leaf_pk
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -144,12 +159,17 @@ fn canonical_url_normalization_rejects_control_whitespace_bidi_non_ascii_and_use
     let norm_double_slash =
         normalize_canonical_url("https://Example.ORG//?page=2&utm_source=test").unwrap();
     assert_eq!(norm_double_slash, "https://example.org/?page=2");
-    let (host, digest_hex) =
-        bba_crypto::canonical_url_host_and_sha384_hex("https://Example.ORG//?page=2&utm_source=test")
-            .unwrap();
+    let (host, digest_hex) = bba_crypto::canonical_url_host_and_sha384_hex(
+        "https://Example.ORG//?page=2&utm_source=test",
+    )
+    .unwrap();
     assert_eq!(host, "example.org");
     assert_eq!(digest_hex.len(), 96);
-    assert!(digest_hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    assert!(
+        digest_hex
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    );
     let expected_digest = bba_crypto::sha384(b"https://example.org/?page=2");
     let mut expected_hex = String::with_capacity(96);
     for b in expected_digest {

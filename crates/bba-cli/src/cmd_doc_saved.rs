@@ -255,10 +255,7 @@ fn is_safe_doc_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
 }
 
-async fn cmd_doc_list(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut positional_channel: Option<String> = None;
     let mut flag_channel: Option<String> = None;
 
@@ -625,7 +622,9 @@ pub(crate) async fn cmd_doc(
                         let derived = session
                             .mls
                             .derive_living_doc_key(&group, channel_raw, &name)
-                            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                            .map_err(|e| {
+                                CliError::local(ErrorCode::InternalError, e.to_string())
+                            })?;
                         resolved.key = zeroize::Zeroizing::new(derived);
                         resolved.mls_epoch = group.epoch().as_u64();
                     }
@@ -633,14 +632,18 @@ pub(crate) async fn cmd_doc(
             }
             if resolved.session.is_some() && view.mls_epoch != resolved.mls_epoch {
                 let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
-                    !s.state
-                        .is_doc_rewrap_settled_at_epoch(&channel, &name, false, resolved.mls_epoch)
-                        && s.state
-                            .get_doc_snapshot(&channel, &name, view.version)
-                            .is_some_and(|snap| {
-                                snap.mls_epoch == view.mls_epoch
-                                    && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
-                            })
+                    !s.state.is_doc_rewrap_settled_at_epoch(
+                        &channel,
+                        &name,
+                        false,
+                        resolved.mls_epoch,
+                    ) && s
+                        .state
+                        .get_doc_snapshot(&channel, &name, view.version)
+                        .is_some_and(|snap| {
+                            snap.mls_epoch == view.mls_epoch
+                                && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
+                        })
                 });
                 let mut err = if view.mls_epoch < resolved.mls_epoch {
                     CliError::local(
@@ -774,12 +777,11 @@ pub(crate) async fn cmd_doc(
                         opts,
                     )
                     .await?;
-                    let pol_src =
-                        crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
-                            &channel,
-                            &name,
-                            pol.policy_version,
-                        );
+                    let pol_src = crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
+                        &channel,
+                        &name,
+                        pol.policy_version,
+                    );
                     let pol_warn_refs: Vec<&str> =
                         pol_warnings.iter().map(String::as_str).collect();
                     let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
@@ -835,10 +837,9 @@ pub(crate) async fn cmd_doc(
                         .as_ref()
                         .map(|p| p.mls_epoch)
                         .unwrap_or(view.mls_epoch);
-                    let pol_digest = view
-                        .policy
-                        .as_ref()
-                        .and_then(|p| living_doc_envelope_b64_sha384(&p.nonce_b64, &p.ciphertext_b64));
+                    let pol_digest = view.policy.as_ref().and_then(|p| {
+                        living_doc_envelope_b64_sha384(&p.nonce_b64, &p.ciphertext_b64)
+                    });
                     session.state.record_doc_policy(
                         &channel,
                         &name,
@@ -1164,7 +1165,9 @@ pub(crate) async fn cmd_doc(
                         let derived = session
                             .mls
                             .derive_living_doc_key(&group, channel_raw, &name)
-                            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                            .map_err(|e| {
+                                CliError::local(ErrorCode::InternalError, e.to_string())
+                            })?;
                         resolved.key = zeroize::Zeroizing::new(derived);
                         resolved.mls_epoch = group.epoch().as_u64();
                     }
@@ -1172,13 +1175,16 @@ pub(crate) async fn cmd_doc(
             }
             if resolved.session.is_some() && pol.mls_epoch != resolved.mls_epoch {
                 let has_own_retryable_cache = resolved.session.as_ref().is_some_and(|s| {
-                    !s.state
-                        .is_doc_rewrap_settled_at_epoch(&channel, &name, true, resolved.mls_epoch)
-                        && s.state.get_doc_policy(&channel, &name).is_some_and(|snap| {
-                            snap.policy_version == pol.policy_version
-                                && snap.mls_epoch == pol.mls_epoch
-                                && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
-                        })
+                    !s.state.is_doc_rewrap_settled_at_epoch(
+                        &channel,
+                        &name,
+                        true,
+                        resolved.mls_epoch,
+                    ) && s.state.get_doc_policy(&channel, &name).is_some_and(|snap| {
+                        snap.policy_version == pol.policy_version
+                            && snap.mls_epoch == pol.mls_epoch
+                            && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
+                    })
                 });
                 let mut err = if pol.mls_epoch < resolved.mls_epoch {
                     CliError::local(
@@ -1253,7 +1259,8 @@ pub(crate) async fn cmd_doc(
                 && !quarantined
                 && policy_pure_text_valid
             {
-                let pol_digest = living_doc_envelope_b64_sha384(&pol.nonce_b64, &pol.ciphertext_b64);
+                let pol_digest =
+                    living_doc_envelope_b64_sha384(&pol.nonce_b64, &pol.ciphertext_b64);
                 session.state.record_doc_policy(
                     &channel,
                     &name,
@@ -1391,8 +1398,10 @@ pub(crate) async fn cmd_doc(
             let mls_path =
                 resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
 
-            let expected_head_digest: Option<[u8; 48]> = match (expected_version, explicit_head_digest)
-            {
+            let expected_head_digest: Option<[u8; 48]> = match (
+                expected_version,
+                explicit_head_digest,
+            ) {
                 (Some(_), Some(arr)) => Some(arr),
                 (Some(exp_ver), None) => {
                     // Require a locally cached head digest captured at the original read in

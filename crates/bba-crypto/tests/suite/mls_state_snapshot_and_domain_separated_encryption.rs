@@ -35,15 +35,24 @@ fn mls_state_encryption_domain_separates_from_keystore_and_roundtrips_openmls_sn
         "mls-state opener must refuse keystore ciphertext due to domain-separated AAD"
     );
     assert!(
-        matches!(open_inbox_recovery(pass, &sealed_mls), Err(CryptoError::AeadOpen)),
+        matches!(
+            open_inbox_recovery(pass, &sealed_mls),
+            Err(CryptoError::AeadOpen)
+        ),
         "inbox-recovery opener must refuse mls-state ciphertext due to domain-separated AAD"
     );
     assert!(
-        matches!(open_inbox_recovery(pass, &sealed_ks), Err(CryptoError::AeadOpen)),
+        matches!(
+            open_inbox_recovery(pass, &sealed_ks),
+            Err(CryptoError::AeadOpen)
+        ),
         "inbox-recovery opener must refuse keystore ciphertext due to domain-separated AAD"
     );
     assert!(
-        matches!(open_mls_state(pass, &sealed_rec), Err(CryptoError::AeadOpen)),
+        matches!(
+            open_mls_state(pass, &sealed_rec),
+            Err(CryptoError::AeadOpen)
+        ),
         "mls-state opener must refuse inbox-recovery ciphertext due to domain-separated AAD"
     );
     assert!(

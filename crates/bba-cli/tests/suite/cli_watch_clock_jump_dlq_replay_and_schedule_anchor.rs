@@ -25,13 +25,13 @@ use bba_crypto::{
 };
 #[cfg(all(unix, feature = "test-doubles"))]
 use bba_crypto::{HpkePublicKey, PqHpkeBox};
+#[cfg(all(unix, feature = "test-doubles"))]
+use bba_proto::SealedInboxItemDto;
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind,
     PersonalMutesStateV1, PersonalStateViewDto, ScheduledDmViewDto, WIRE_PROTOCOL_VERSION_V2,
     b64_encode, format_typed_id,
 };
-#[cfg(all(unix, feature = "test-doubles"))]
-use bba_proto::SealedInboxItemDto;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -430,7 +430,10 @@ async fn watch_sse_split_frame_clock_jump_delivers_once_before_deferred_reconnec
         "deferred reconnect must carry Last-Event-ID of the completed split event"
     );
     let deliveries = fs::read_to_string(&cb_log).unwrap_or_default();
-    let lines: Vec<&str> = deliveries.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<&str> = deliveries
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
     assert_eq!(
         lines.len(),
         1,
@@ -442,7 +445,11 @@ async fn watch_sse_split_frame_clock_jump_delivers_once_before_deferred_reconnec
         lines[0]
     );
     assert!(
-        !dlq_path.exists() || fs::read_to_string(&dlq_path).unwrap_or_default().trim().is_empty(),
+        !dlq_path.exists()
+            || fs::read_to_string(&dlq_path)
+                .unwrap_or_default()
+                .trim()
+                .is_empty(),
         "DLQ must remain empty after clean split-frame delivery"
     );
 
@@ -716,7 +723,10 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
     );
     assert!(cb_out.contains("LIVE_DISAPPEARING_CONTROL_MUST_DELIVER"));
     assert!(cb_out.contains("ORDINARY_UNTIMED_CONTROL_MUST_DELIVER"));
-    assert!(!dlq_path.exists(), "DLQ file must be unlinked once drained/pruned");
+    assert!(
+        !dlq_path.exists(),
+        "DLQ file must be unlinked once drained/pruned"
+    );
 
     // Case B: Offline `--replay-dlq` (unreachable server + `now < failed_at_ms`) withholds BOTH
     // server-annotated and legacy expiring rows fail-closed while replaying ordinary untimed row!
@@ -927,19 +937,35 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
 
         // Offline replay #1 at 12:03 (no probe): only untimed row claimed; all 3 timed rows withheld.
         let c1 = claim_watch_dlq_batch_at_server_time(
-            &d_dlq, &base_url, &bob_id, &bob_dev_id, t_1203, None,
+            &d_dlq,
+            &base_url,
+            &bob_id,
+            &bob_dev_id,
+            t_1203,
+            None,
         )?;
         assert_eq!(c1.matched.len(), 1);
         assert_eq!(c1.matched[0].entry_id, "dlq_d_untimed");
         assert_eq!(c1.skipped_clock_withheld, 3);
         let mut done_ids = HashSet::new();
         done_ids.insert("dlq_d_untimed".to_string());
-        commit_watch_dlq_replay_at_server_time(&d_dlq, &base_url, &done_ids, &HashMap::new(), None)?;
+        commit_watch_dlq_replay_at_server_time(
+            &d_dlq,
+            &base_url,
+            &done_ids,
+            &HashMap::new(),
+            None,
+        )?;
 
         // Offline replay #2 at 12:11 (caught up past failed_at_ms = 12:10, still no probe):
         // ALL 3 timed rows remain withheld (zero dispatch!).
         let c2 = claim_watch_dlq_batch_at_server_time(
-            &d_dlq, &base_url, &bob_id, &bob_dev_id, t_1211, None,
+            &d_dlq,
+            &base_url,
+            &bob_id,
+            &bob_dev_id,
+            t_1211,
+            None,
         )?;
         assert!(
             c2.matched.is_empty(),
@@ -976,7 +1002,12 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             0o600,
         )?;
         let c_direct = claim_watch_dlq_batch_at_server_time(
-            &d_direct, &base_url, &bob_id, &bob_dev_id, t_1211, None,
+            &d_direct,
+            &base_url,
+            &bob_id,
+            &bob_dev_id,
+            t_1211,
+            None,
         )?;
         assert!(c_direct.matched.is_empty());
         assert_eq!(c_direct.skipped_clock_withheld, 2);
@@ -1185,7 +1216,11 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             String::from_utf8_lossy(&replay_a.stderr)
         );
         let replay_a_json: Value = serde_json::from_slice(&replay_a.stdout)?;
-        assert_eq!(replay_a_json["replayed"].as_u64(), Some(1), "{replay_a_json}");
+        assert_eq!(
+            replay_a_json["replayed"].as_u64(),
+            Some(1),
+            "{replay_a_json}"
+        );
         assert_eq!(
             replay_a_json["pruned_expired_callback_failures"].as_u64(),
             Some(1),

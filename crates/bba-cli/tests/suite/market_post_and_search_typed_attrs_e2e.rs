@@ -12,18 +12,18 @@
 //!   and DLP secrets fail closed locally with clear section-aware errors and zero HTTP traffic.
 
 use bba_crypto::{
-    canonical_auth_challenge_bytes, canonical_market_create_v2_bytes, geo_deg_to_e6,
-    verify_ml_dsa_87, MarketCreateV2SignInput,
+    MarketCreateV2SignInput, canonical_auth_challenge_bytes, canonical_market_create_v2_bytes,
+    geo_deg_to_e6, verify_ml_dsa_87,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, ApiErrorBody,
-    AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
+    ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
     AuthSessionResponseDto, CreateMarketListingDto, ErrorCode, IdKind, MarketListingStatus,
-    MarketListingViewDto, MarketSection, WIRE_PROTOCOL_VERSION_V2,
+    MarketListingViewDto, MarketSection, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use bba_safety::{normalize_attr_pair, parse_attr_filter_segments};
 use http::StatusCode;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -174,7 +174,8 @@ fn handle_mock_request(
     let (path, query) = raw_target
         .split_once('?')
         .map_or((raw_target, ""), |(p, q)| (p, q));
-    st.requests.push((method.to_string(), raw_target.to_string()));
+    st.requests
+        .push((method.to_string(), raw_target.to_string()));
 
     let authed = auth_hdr
         .and_then(|h| h.strip_prefix("Bearer "))
@@ -183,7 +184,11 @@ fn handle_mock_request(
     match (method, path) {
         ("POST", "/v1/auth/challenge") => {
             let Ok(dto) = serde_json::from_slice::<AuthChallengeRequestDto>(body_bytes) else {
-                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad challenge req");
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "bad challenge req",
+                );
             };
             let aid = parse_typed_id(IdKind::Agent, &dto.agent_id).unwrap_or(0);
             let did = parse_typed_id(IdKind::Device, &dto.device_id).unwrap_or(0);
@@ -208,7 +213,11 @@ fn handle_mock_request(
                 return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", "bad session req");
             };
             let Some(chal_bytes) = st.auth_challenges.remove(&dto.challenge_id) else {
-                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing challenge");
+                return err_resp(
+                    StatusCode::UNAUTHORIZED,
+                    "UNAUTHORIZED",
+                    "missing challenge",
+                );
             };
             let canonical = canonical_auth_challenge_bytes(
                 dto.protocol_version,
@@ -349,7 +358,9 @@ fn handle_mock_request(
                     "section" => {
                         let dec = match percent_decode(v) {
                             Ok(s) => s,
-                            Err(e) => return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e),
+                            Err(e) => {
+                                return err_resp(StatusCode::BAD_REQUEST, "INVALID_INPUT", &e);
+                            }
                         };
                         section_filter = MarketSection::from_slug(&dec);
                     }
@@ -557,7 +568,9 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
         &ks_path,
         &pass_file,
         None,
-        &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
+        &[
+            "device", "bind", "--agent", &agent_str, "--device", &dev_str,
+        ],
     )
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
@@ -641,7 +654,10 @@ async fn market_post_and_search_typed_attrs_e2e() -> Result<(), Box<dyn std::err
 
     // Verify `[pre_send]` hook received the validated `attributes` map.
     let hook_payload: Value = serde_json::from_str(&fs::read_to_string(&hook_capture)?)?;
-    assert_eq!(hook_payload["fields"]["attributes"]["condition"], "like-new");
+    assert_eq!(
+        hook_payload["fields"]["attributes"]["condition"],
+        "like-new"
+    );
     assert_eq!(hook_payload["fields"]["attributes"]["model"], "BES870:XL");
     assert_eq!(hook_payload["fields"]["attributes"]["currency"], "USD");
 

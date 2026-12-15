@@ -181,7 +181,8 @@ fn living_doc_delete_v2_canonical_bytes_match_layout_and_verify_ml_dsa_87()
     );
 
     // Real ML-DSA-87 sign/verify roundtrip; mutating `expected_head_sha384` invalidates signature.
-    let device = DeviceKeyMaterial::generate("admin-box", CipherSuiteId::HpkeXwingChaCha20Poly1305)?;
+    let device =
+        DeviceKeyMaterial::generate("admin-box", CipherSuiteId::HpkeXwingChaCha20Poly1305)?;
     let signer = device.signing_identity()?;
     let sig = signer.sign_bytes(&bytes_some_seven)?;
     verify_ml_dsa_87(signer.public_key_bytes(), &bytes_some_seven, &sig)?;

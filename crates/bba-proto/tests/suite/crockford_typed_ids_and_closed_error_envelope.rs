@@ -1,6 +1,7 @@
 use bba_proto::{
-    decode_crockford_u64, encode_crockford_u64, parse_typed_id, ApiErrorBody, ErrorCode, IdKind,
-    IdParseError, MonotonicIdGen, ReputationMetrics, StandingTier, TypedId, REPUTABLE_MIN_AGE_MS,
+    ApiErrorBody, ErrorCode, IdKind, IdParseError, MonotonicIdGen, REPUTABLE_MIN_AGE_MS,
+    ReputationMetrics, StandingTier, TypedId, decode_crockford_u64, encode_crockford_u64,
+    parse_typed_id,
 };
 use std::str::FromStr;
 
@@ -40,7 +41,10 @@ fn crockford_typed_id_roundtrip_overflow_and_strict_prefix_validation() {
     // Wrong prefix must fail validation cleanly.
     assert!(matches!(
         parse_typed_id(IdKind::Post, &s_a),
-        Err(IdParseError::WrongPrefix { expected: "pst_", .. })
+        Err(IdParseError::WrongPrefix {
+            expected: "pst_",
+            ..
+        })
     ));
     // Bare integer or UUID must fail cleanly.
     assert!(TypedId::from_str("12345678").is_err());

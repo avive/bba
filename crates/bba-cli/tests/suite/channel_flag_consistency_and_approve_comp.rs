@@ -16,7 +16,7 @@ use bba_crypto::{
     verify_ml_dsa_87,
 };
 use bba_proto::{
-    ApiErrorBody, GroupDirectoryCardDto, CipherSuiteId, DirectoryJoinMode, ErrorCode, IdKind,
+    ApiErrorBody, CipherSuiteId, DirectoryJoinMode, ErrorCode, GroupDirectoryCardDto, IdKind,
     JoinRequestResolution, LivingDocEditPolicy, ResolveGroupJoinRequestDto,
     ResolveGroupJoinRequestResponseDto, b64_decode, format_typed_id, parse_typed_id,
 };
@@ -81,10 +81,7 @@ fn parse_err_body(out: &Output) -> Result<ApiErrorBody, Box<dyn std::error::Erro
     })
 }
 
-fn assert_invalid_id_prefix(
-    label: &str,
-    out: &Output,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn assert_invalid_id_prefix(label: &str, out: &Output) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
         out.status.code(),
         Some(2),
@@ -212,11 +209,27 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
     //    and rejects passing BOTH (in either order) or repeating `--group` with exit 2!
     let single_channel_cmds: Vec<(&str, Vec<&str>, Vec<&str>)> = vec![
         ("directory", vec!["group", "directory"], vec![]),
-        ("update", vec!["group", "update"], vec!["--slow-mode-secs", "5"]),
+        (
+            "update",
+            vec!["group", "update"],
+            vec!["--slow-mode-secs", "5"],
+        ),
         ("pay", vec!["group", "pay"], vec![]),
-        ("expired-subscribers", vec!["group", "expired-subscribers"], vec![]),
-        ("add-member", vec!["group", "add-member"], vec!["--agent", &agt_1]),
-        ("remove-member", vec!["group", "remove-member"], vec!["--agent", &agt_1]),
+        (
+            "expired-subscribers",
+            vec!["group", "expired-subscribers"],
+            vec![],
+        ),
+        (
+            "add-member",
+            vec!["group", "add-member"],
+            vec!["--agent", &agt_1],
+        ),
+        (
+            "remove-member",
+            vec!["group", "remove-member"],
+            vec!["--agent", &agt_1],
+        ),
         ("send", vec!["group", "send"], vec!["--body", "hello"]),
         ("read", vec!["group", "read"], vec![]),
         ("topic ls", vec!["group", "topic", "ls"], vec![]),
@@ -225,8 +238,16 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         ("audit", vec!["group", "audit"], vec![]),
         ("join-request", vec!["group", "join-request"], vec![]),
         ("join-requests", vec!["group", "join-requests"], vec![]),
-        ("approve-join", vec!["group", "approve-join"], vec!["--agent", &agt_1]),
-        ("decline-join", vec!["group", "decline-join"], vec!["--agent", &agt_1]),
+        (
+            "approve-join",
+            vec!["group", "approve-join"],
+            vec!["--agent", &agt_1],
+        ),
+        (
+            "decline-join",
+            vec!["group", "decline-join"],
+            vec!["--agent", &agt_1],
+        ),
     ];
 
     for (name, prefix, suffix) in &single_channel_cmds {
@@ -265,26 +286,57 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         (
             "react",
             vec!["group", "react", bad_chn, &evt_1, "agree"],
-            vec!["group", "react", "--group", bad_chn, "--target", &evt_1, "--reaction", "agree"],
-            vec!["group", "react", &chn_1, "--group", &chn_2, "--target", &evt_1, "--reaction", "agree"],
+            vec![
+                "group",
+                "react",
+                "--group",
+                bad_chn,
+                "--target",
+                &evt_1,
+                "--reaction",
+                "agree",
+            ],
+            vec![
+                "group",
+                "react",
+                &chn_1,
+                "--group",
+                &chn_2,
+                "--target",
+                &evt_1,
+                "--reaction",
+                "agree",
+            ],
         ),
         (
             "topic create",
             vec!["group", "topic", "create", bad_chn, "ops"],
-            vec!["group", "topic", "create", "--group", bad_chn, "--slug", "ops"],
-            vec!["group", "topic", "create", &chn_1, "--group", &chn_2, "--slug", "ops"],
+            vec![
+                "group", "topic", "create", "--group", bad_chn, "--slug", "ops",
+            ],
+            vec![
+                "group", "topic", "create", &chn_1, "--group", &chn_2, "--slug", "ops",
+            ],
         ),
         (
             "topic close",
             vec!["group", "topic", "close", bad_chn, "ops"],
-            vec!["group", "topic", "close", "--group", bad_chn, "--slug", "ops"],
-            vec!["group", "topic", "close", &chn_1, "--group", &chn_2, "--slug", "ops"],
+            vec![
+                "group", "topic", "close", "--group", bad_chn, "--slug", "ops",
+            ],
+            vec![
+                "group", "topic", "close", &chn_1, "--group", &chn_2, "--slug", "ops",
+            ],
         ),
         (
             "topic reopen",
             vec!["group", "topic", "reopen", bad_chn, "ops"],
-            vec!["group", "topic", "reopen", "--group", bad_chn, "--slug", "ops"],
-            vec!["group", "topic", "reopen", &chn_1, "--group", &chn_2, "--slug", "ops"],
+            vec![
+                "group", "topic", "reopen", "--group", bad_chn, "--slug", "ops",
+            ],
+            vec![
+                "group", "topic", "reopen", &chn_1, "--group", &chn_2, "--slug", "ops",
+            ],
         ),
     ] {
         let out_pos = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &pos_args).await?;
@@ -297,9 +349,18 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
 
     // 3. `--member` / `--agent` aliases work across `channel create`, `add-member`, and `remove-member`.
     for (label, args) in [
-        ("create --agent", vec!["group", "create", "--agent", "not_an_agent"]),
-        ("add-member --member", vec!["group", "add-member", &chn_1, "--member", "not_an_agent"]),
-        ("remove-member --member", vec!["group", "remove-member", &chn_1, "--member", "not_an_agent"]),
+        (
+            "create --agent",
+            vec!["group", "create", "--agent", "not_an_agent"],
+        ),
+        (
+            "add-member --member",
+            vec!["group", "add-member", &chn_1, "--member", "not_an_agent"],
+        ),
+        (
+            "remove-member --member",
+            vec!["group", "remove-member", &chn_1, "--member", "not_an_agent"],
+        ),
     ] {
         let out = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &args).await?;
         assert_invalid_id_prefix(label, &out)?;

@@ -19,10 +19,7 @@ fn isolated_home() -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "bba-cli-cmd-help-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("bba-cli-cmd-help-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -251,26 +248,17 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
             vec!["help", "market", "relay", "reply"],
             vec!["market", "relay", "reply", "-h"],
         ),
-        (
-            vec!["help", "inbox"],
-            vec!["inbox", "-h"],
-        ),
+        (vec!["help", "inbox"], vec!["inbox", "-h"]),
         (
             vec!["help", "inbox", "filter", "status"],
             vec!["inbox", "filter", "status", "-h"],
         ),
-        (
-            vec!["help", "market"],
-            vec!["market", "--help"],
-        ),
+        (vec!["help", "market"], vec!["market", "--help"]),
         (
             vec!["help", "market", "relay"],
             vec!["market", "relay", "--help"],
         ),
-        (
-            vec!["help", "guide"],
-            vec!["guide", "-h"],
-        ),
+        (vec!["help", "guide"], vec!["guide", "-h"]),
         (
             vec!["help", "post"],
             vec!["--server", "https://example.com", "post", "--help"],
@@ -359,7 +347,14 @@ fn command_help_flag_matches_help_subcommand() -> Result<(), Box<dyn std::error:
         vec!["market", "nonexistent", "--help"],
         vec!["--passphrase", "secret", "post", "--help"],
         vec!["post", "--passphrase", "secret", "--help"],
-        vec!["post", "--board", "devtools", "--title=--help", "--body", "hi"],
+        vec![
+            "post",
+            "--board",
+            "devtools",
+            "--title=--help",
+            "--body",
+            "hi",
+        ],
         vec!["post", "--", "--help"],
     ] {
         let out = run_bba(&home, &bad_argv)?;

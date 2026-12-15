@@ -4,11 +4,11 @@
 //! Commit message framing inspection, and full server-side External Commit transition verification.
 
 use crate::{
-    sha384, verify_bound_mls_credential, CryptoError, ExpectedMlsDeviceIdentity,
-    MlsDeviceBindingCredential, BBA_PQ_MLS_CIPHERSUITE,
+    BBA_PQ_MLS_CIPHERSUITE, CryptoError, ExpectedMlsDeviceIdentity, MlsDeviceBindingCredential,
+    sha384, verify_bound_mls_credential,
 };
 use openmls::group::LeafNodeLifetimePolicy;
-use openmls::messages::{group_info::GroupInfo, proposals::Proposal, ConfirmationTag};
+use openmls::messages::{ConfirmationTag, group_info::GroupInfo, proposals::Proposal};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _, VLBytes};
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
@@ -128,10 +128,7 @@ impl<'a> WireCursor<'a> {
     }
 }
 
-fn validate_extensions_wire(
-    ext_bytes: &[u8],
-    allow_ratchet_tree: bool,
-) -> Result<(), CryptoError> {
+fn validate_extensions_wire(ext_bytes: &[u8], allow_ratchet_tree: bool) -> Result<(), CryptoError> {
     let mut ext_cur = WireCursor::new(ext_bytes);
     let mut ext_count = 0usize;
     while !ext_cur.is_empty() {
@@ -186,7 +183,7 @@ fn skip_leaf_node_wire(cur: &mut WireCursor<'_>) -> Result<(), CryptoError> {
         1 => {
             let _ = cur.read_exact(16)?; // Lifetime { not_before: u64, not_after: u64 }
         }
-        2 => {} // update
+        2 => {}               // update
         3 => cur.skip_vec()?, // commit parent_hash<V>
         other => {
             return Err(CryptoError::Mls(format!(
@@ -383,7 +380,9 @@ pub struct ParsedWelcomeWire<'a> {
 /// (`wire_format == 0x0003`), rejecting non-Welcome messages (e.g. `GroupInfo` blank-node bombs
 /// smuggled into a Welcome slot) and unbounded `EncryptedGroupSecrets` vectors (`> 2,000` entries)
 /// BEFORE `MlsMessageIn::tls_deserialize_exact` runs.
-pub fn validate_welcome_wire_bounds<'a>(raw: &'a [u8]) -> Result<ParsedWelcomeWire<'a>, CryptoError> {
+pub fn validate_welcome_wire_bounds<'a>(
+    raw: &'a [u8],
+) -> Result<ParsedWelcomeWire<'a>, CryptoError> {
     let mut cur = WireCursor::new(raw);
     let wire_ver = cur.read_u16()?;
     if wire_ver != 0x0001 {
@@ -1078,8 +1077,13 @@ fn inspect_mls_key_package_with_provider(
         .leaf_node()
         .encryption_key()
         .tls_serialize_detached()
-        .map_err(|e| CryptoError::Mls(format!("serialize KeyPackage leaf encryption_key failed: {e:?}")))?;
-    let leaf_enc_pk = extract_leading_hpke_key_bytes(&leaf_enc_tls, "KeyPackage leaf encryption_key")?;
+        .map_err(|e| {
+            CryptoError::Mls(format!(
+                "serialize KeyPackage leaf encryption_key failed: {e:?}"
+            ))
+        })?;
+    let leaf_enc_pk =
+        extract_leading_hpke_key_bytes(&leaf_enc_tls, "KeyPackage leaf encryption_key")?;
     validate_hpke_public_key(
         provider.crypto(),
         kp.ciphersuite(),
@@ -1249,9 +1253,7 @@ fn load_verified_public_group(
         .extensions()
         .external_pub()
         .ok_or_else(|| {
-            CryptoError::Mls(
-                "GroupInfo is missing required RFC 9420 external_pub extension".into(),
-            )
+            CryptoError::Mls("GroupInfo is missing required RFC 9420 external_pub extension".into())
         })?
         .external_pub();
     let suite = public_group.ciphersuite();
@@ -1267,9 +1269,14 @@ fn load_verified_public_group(
     // secret-blind and does not verify private-key ownership).
     let exported_tree = public_group.export_ratchet_tree();
     for leaf in exported_tree.leaves() {
-        let leaf_enc_tls = leaf.encryption_key().tls_serialize_detached().map_err(|e| {
-            CryptoError::Mls(format!("serialize RatchetTree leaf encryption_key failed: {e:?}"))
-        })?;
+        let leaf_enc_tls = leaf
+            .encryption_key()
+            .tls_serialize_detached()
+            .map_err(|e| {
+                CryptoError::Mls(format!(
+                    "serialize RatchetTree leaf encryption_key failed: {e:?}"
+                ))
+            })?;
         let leaf_enc_pk =
             extract_leading_hpke_key_bytes(&leaf_enc_tls, "RatchetTree leaf encryption_key")?;
         validate_hpke_public_key(
@@ -1423,14 +1430,14 @@ fn collect_unique_member_leaves(
             )));
         }
         let key_package_lifetime =
-            public_group.leaf(member.index).and_then(|leaf| {
-                match leaf.leaf_node_source() {
+            public_group
+                .leaf(member.index)
+                .and_then(|leaf| match leaf.leaf_node_source() {
                     openmls::treesync::LeafNodeSource::KeyPackage(lt) => {
                         Some((lt.not_before(), lt.not_after()))
                     }
                     _ => None,
-                }
-            });
+                });
         devices.push(pair);
         leaves.push(MlsTreeLeafCredential {
             agent_id: parsed.agent_id,
@@ -2003,7 +2010,8 @@ pub fn inspect_and_verify_member_commit(
     }
     for upd in staged.update_proposals() {
         let leaf = upd.update_proposal().leaf_node();
-        let updated = MlsDeviceBindingCredential::from_bytes(leaf.credential().serialized_content())?;
+        let updated =
+            MlsDeviceBindingCredential::from_bytes(leaf.credential().serialized_content())?;
         let Sender::Member(prop_sender_idx) = upd.sender() else {
             return Err(CryptoError::Mls(
                 "member Commit Update proposal must come from an existing group member".into(),

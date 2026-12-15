@@ -211,15 +211,15 @@ pub fn open_multi_device_personal_state(
     let val: serde_json::Value = serde_json::from_slice(ciphertext)
         .map_err(|e| PersonalStateError::InvalidEnvelope(e.to_string()))?;
     let obj = val.as_object().ok_or_else(|| {
-        PersonalStateError::InvalidEnvelope("multi-device personal state must be a JSON object".into())
+        PersonalStateError::InvalidEnvelope(
+            "multi-device personal state must be a JSON object".into(),
+        )
     })?;
     let version_tag = obj
         .get("v")
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| {
-            PersonalStateError::InvalidEnvelope(
-                "multi-device envelope `v` must be integer".into(),
-            )
+            PersonalStateError::InvalidEnvelope("multi-device envelope `v` must be integer".into())
         })?;
     if version_tag != 1 {
         return Err(PersonalStateError::InvalidEnvelope(format!(

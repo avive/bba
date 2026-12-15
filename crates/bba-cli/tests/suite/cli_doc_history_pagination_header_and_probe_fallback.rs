@@ -329,7 +329,11 @@ async fn doc_history_honors_has_more_header_and_exercises_legacy_probe_branches(
             "stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(paths.len(), 1, "expected 1 request with no legacy probe, saw {paths:?}");
+        assert_eq!(
+            paths.len(),
+            1,
+            "expected 1 request with no legacy probe, saw {paths:?}"
+        );
         let v: Value = serde_json::from_slice(&out.stdout)?;
         assert!(
             v.get("next_before_version").is_none(),

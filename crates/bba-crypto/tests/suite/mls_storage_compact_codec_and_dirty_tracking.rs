@@ -3,11 +3,11 @@
 
 use bba_crypto::{
     BBA_PQ_MLS_CIPHERSUITE, BbaMlsProvider, BbaMlsStorage, ExpectedMlsDeviceIdentity,
-    MLS_STORAGE_CODEC_JSON_V1, MLS_STORAGE_CODEC_POSTCARD_V1, MlsAgentClient,
-    MlsStorageDirtyState, PersistedMlsGroupSnapshot, RootIdentity, WelcomeJoinOutcome,
-    aes256_gcm_open, aes256_gcm_seal, constant_time_eq_bytes, decode_tagged_storage_value,
-    derive_external_store_key_fingerprint, derive_external_store_subkey, encode_json_storage_value,
-    encode_postcard_storage_value, random_bytes,
+    MLS_STORAGE_CODEC_JSON_V1, MLS_STORAGE_CODEC_POSTCARD_V1, MlsAgentClient, MlsStorageDirtyState,
+    PersistedMlsGroupSnapshot, RootIdentity, WelcomeJoinOutcome, aes256_gcm_open, aes256_gcm_seal,
+    constant_time_eq_bytes, decode_tagged_storage_value, derive_external_store_key_fingerprint,
+    derive_external_store_subkey, encode_json_storage_value, encode_postcard_storage_value,
+    random_bytes,
 };
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
@@ -70,11 +70,8 @@ fn mls_storage_golden_all_18_entities_and_fail_closed_codec_checks()
     let mut prop_group = MlsGroup::load(prop_provider.storage(), alice_group.group_id())?
         .ok_or("missing reloaded proposal group")?;
     let signer = alice.sig_keys.signer(prop_provider.crypto());
-    let (_prop_msg, _prop_ref) = prop_group.propose_self_update(
-        &prop_provider,
-        &signer,
-        LeafNodeParameters::default(),
-    )?;
+    let (_prop_msg, _prop_ref) =
+        prop_group.propose_self_update(&prop_provider, &signer, LeafNodeParameters::default())?;
 
     let ext_psk = ExternalPsk::new(b"golden-external-psk-id".to_vec());
     let psk_id = PreSharedKeyId::new(
@@ -99,11 +96,8 @@ fn mls_storage_golden_all_18_entities_and_fail_closed_codec_checks()
         &past_cfg,
         alice.credential_with_key.clone(),
     )?;
-    let _self_upd = past_group.self_update(
-        &past_provider,
-        &past_signer,
-        LeafNodeParameters::default(),
-    )?;
+    let _self_upd =
+        past_group.self_update(&past_provider, &past_signer, LeafNodeParameters::default())?;
     past_group.merge_pending_commit(&past_provider)?;
 
     let prop_entries = prop_provider.storage().export_entries()?;
@@ -192,7 +186,10 @@ fn mls_storage_golden_all_18_entities_and_fail_closed_codec_checks()
     let _psk_prop = reloaded_grp.propose_pre_shared_key(&reloaded, &reloaded_signer, psk_id)?;
     let _committed = reloaded_grp.commit_to_pending_proposals(&reloaded, &reloaded_signer)?;
     reloaded_grp.merge_pending_commit(&reloaded)?;
-    assert_eq!(reloaded_grp.epoch().as_u64(), alice_group.epoch().as_u64() + 1);
+    assert_eq!(
+        reloaded_grp.epoch().as_u64(),
+        alice_group.epoch().as_u64() + 1
+    );
 
     let reloaded_past = BbaMlsProvider::from_entries(past_entries.clone())?;
     let reloaded_past_grp = MlsGroup::load(reloaded_past.storage(), past_group.group_id())?
@@ -331,8 +328,8 @@ fn mls_storage_dirty_tracking_message_secrets_overlay_and_hkdf_derivation()
     let mut alice_reloaded_grp = alice_reloaded
         .load_group(&gid)?
         .ok_or("load alice reloaded grp")?;
-    let ct2 =
-        alice_reloaded.encrypt_application_bytes(&mut alice_reloaded_grp, b"second after overlay")?;
+    let ct2 = alice_reloaded
+        .encrypt_application_bytes(&mut alice_reloaded_grp, b"second after overlay")?;
     assert_eq!(
         alice_reloaded.group_dirty_state(&gid)?,
         Some(MlsStorageDirtyState::MessageSecretsOnly)
@@ -525,8 +522,12 @@ fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
     };
 
     let ext_key = random_bytes::<32>()?;
-    let key_fp =
-        derive_external_store_key_fingerprint(&ext_key, "agt_bench", "dev_bench", "https://hg.net")?;
+    let key_fp = derive_external_store_key_fingerprint(
+        &ext_key,
+        "agt_bench",
+        "dev_bench",
+        "https://hg.net",
+    )?;
     let subkey = derive_external_store_subkey(
         &ext_key,
         b"bba-mls-group-hkdf-v1",
@@ -604,8 +605,7 @@ fn mls_storage_real_2000_distinct_device_group_save_reload_roundtrip()
         let mut owned_batch: Vec<(Vec<u8>, ExpectedMlsDeviceIdentity)> =
             Vec::with_capacity(batch_end - next_idx);
         for i in next_idx..batch_end {
-            let (_s, c, exp) =
-                make_bound_client(10_000 + i as u64, 20_000 + i as u64, &mut keys)?;
+            let (_s, c, exp) = make_bound_client(10_000 + i as u64, 20_000 + i as u64, &mut keys)?;
             let kp = c.create_key_package_bytes(false)?;
             owned_batch.push((kp, exp));
         }

@@ -9,12 +9,12 @@
 //!    pass `doc_name` straight to `hgy doc get --name`, while non-conforming server-returned names
 //!    are wrapped in `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
+use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
     AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
     AuthSessionResponseDto, ErrorCode, IdKind, LivingDocSummaryDto, b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
 };
-use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -247,9 +247,7 @@ async fn spawn_doc_ls_mock(
             }
 
             if method == "GET" && path.starts_with("/v1/groups/") && path.ends_with("/docs") {
-                let expected = session_token
-                    .as_ref()
-                    .map(|t| format!("Bearer {t}"));
+                let expected = session_token.as_ref().map(|t| format!("Bearer {t}"));
                 if expected.is_none() || auth_hdr != expected {
                     let err = serde_json::to_string(&bba_proto::ApiErrorBody::new(
                         ErrorCode::Unauthorized,
@@ -340,7 +338,14 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
             "INVALID_INPUT",
         ),
         (
-            &["doc", "ls", "--group", &chn_populated, "--group", &chn_empty],
+            &[
+                "doc",
+                "ls",
+                "--group",
+                &chn_populated,
+                "--group",
+                &chn_empty,
+            ],
             "INVALID_INPUT",
         ),
         (&["doc", "ls", &chn_populated, "--unknown"], "INVALID_INPUT"),
@@ -429,7 +434,9 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         &srv,
         &ks_path,
         &pass_file,
-        &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
+        &[
+            "device", "bind", "--agent", &agent_str, "--device", &dev_str,
+        ],
     )
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
@@ -455,14 +462,28 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         String::from_utf8_lossy(&out_plain.stderr)
     );
     let plain = String::from_utf8_lossy(&out_plain.stdout);
-    assert!(plain.contains("README.md  head=v2@e1  policy=v1@e1  updated_at_ms=1770000001000"), "{plain}");
-    assert!(plain.contains("notes/plan.md  head=v1@e0  updated_at_ms=1770000002000"), "{plain}");
-    assert!(plain.contains("policy-only.md  head=none  policy=v3@e2  updated_at_ms=1770000003000"), "{plain}");
     assert!(
-        plain.contains(&format!("Read a doc: hgy doc get --group {chn_populated} --name=<doc>")),
+        plain.contains("README.md  head=v2@e1  policy=v1@e1  updated_at_ms=1770000001000"),
         "{plain}"
     );
-    assert!(!plain.contains("<bba-untrusted-data"), "valid doc names must stay directly usable:\n{plain}");
+    assert!(
+        plain.contains("notes/plan.md  head=v1@e0  updated_at_ms=1770000002000"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("policy-only.md  head=none  policy=v3@e2  updated_at_ms=1770000003000"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains(&format!(
+            "Read a doc: hgy doc get --group {chn_populated} --name=<doc>"
+        )),
+        "{plain}"
+    );
+    assert!(
+        !plain.contains("<bba-untrusted-data"),
+        "valid doc names must stay directly usable:\n{plain}"
+    );
 
     // 3. Alias `hgy doc list --group <chn_id> --json` returns clean JSON array.
     let out_json = run_hgy(

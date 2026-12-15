@@ -54,8 +54,7 @@ async fn fetch_export_page_with_backoff(
         {
             Ok(page) => return Ok(page),
             Err(err)
-                if err.body.code == ErrorCode::RateLimited
-                    && attempt < MAX_EXPORT_429_RETRIES =>
+                if err.body.code == ErrorCode::RateLimited && attempt < MAX_EXPORT_429_RETRIES =>
             {
                 let default_ms = 500u64.saturating_mul(1u64 << attempt);
                 let delay_ms = err
@@ -596,17 +595,20 @@ pub(crate) async fn cmd_export(
                 ),
                 None => format!("/v1/agents/me/export?section={sec_name}&limit=100"),
             };
-            let page: AgentExportPageDto =
-                match fetch_export_page_with_backoff(&client, &path, &mut ks, opts, pass).await {
-                    Ok(p) => p,
-                    Err(mut err) => {
-                        err.body = err.body.with_hint(format!(
+            let page: AgentExportPageDto = match fetch_export_page_with_backoff(
+                &client, &path, &mut ks, opts, pass,
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(mut err) => {
+                    err.body = err.body.with_hint(format!(
                             "export stopped on section `{sec_name}` before completion; manifest.json was not written — clear partial files in {} before retrying",
                             out_dir.display()
                         ));
-                        return Err(err);
-                    }
-                };
+                    return Err(err);
+                }
+            };
             if let Some(items) = page.data.as_array() {
                 for item in items {
                     writer.write_json_line(item)?;

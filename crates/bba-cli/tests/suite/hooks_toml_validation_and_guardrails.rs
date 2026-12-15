@@ -5,8 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
@@ -118,7 +118,11 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
         ],
     )
     .await?;
-    assert_eq!(out.status.code(), Some(2), "missing explicit hooks.toml must exit 2");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "missing explicit hooks.toml must exit 2"
+    );
 
     // 2. Symlink hooks.toml -> exit 2.
     #[cfg(unix)]
@@ -214,13 +218,20 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
         ],
     )
     .await?;
-    assert_eq!(out.status.code(), Some(2), "oversized hooks.toml must exit 2");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "oversized hooks.toml must exit 2"
+    );
 
     // 5. Invalid schema / unknown sections / unknown keys / non-loopback http_url / bad unix_socket -> exit 2.
     let bad_configs: &[(&str, &str)] = &[
         ("unknown-section", "[evil]\ncommand = [\"/bin/true\"]\n"),
         ("unknown-key", "[watch]\nnot_a_real_key = 42\n"),
-        ("unknown-route", "[watch.routes.on_evil]\ncommand = [\"/bin/true\"]\n"),
+        (
+            "unknown-route",
+            "[watch.routes.on_evil]\ncommand = [\"/bin/true\"]\n",
+        ),
         ("empty-command", "[pre_send]\ncommand = []\n"),
         (
             "relative-command",
@@ -270,10 +281,7 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             "dup-section",
             "[watch]\ndebounce_ms = 100\n[watch]\ndebounce_ms = 200\n",
         ),
-        (
-            "dup-key",
-            "[watch]\ndebounce_ms = 100\ndebounce_ms = 200\n",
-        ),
+        ("dup-key", "[watch]\ndebounce_ms = 100\ndebounce_ms = 200\n"),
         (
             "relative-shell-script",
             "[pre_send]\ncommand = [\"/bin/sh\", \"hook.sh\"]\n",
@@ -302,10 +310,7 @@ async fn hooks_toml_rejects_unsafe_files_and_invalid_schemas_fail_closed()
             "tilde-arg",
             "[pre_send]\ncommand = [\"/usr/bin/true\", \"~/hook.sh\"]\n",
         ),
-        (
-            "devices-missing-allow",
-            "[devices]\n",
-        ),
+        ("devices-missing-allow", "[devices]\n"),
         (
             "devices-unknown-action",
             "[devices]\nallow = [\"add\", \"nuke\"]\n",
@@ -525,11 +530,27 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ("malformed-json", &bad_json_script, "valid JSON"),
         ("non-obj-json", &non_obj_script, "JSON object"),
         ("non-bool-allow", &non_bool_script, "boolean"),
-        ("empty-obj-missing-allow", &empty_obj_script, "boolean `allow`"),
-        ("wrong-case-allow", &wrong_case_allow_script, "boolean `allow`"),
+        (
+            "empty-obj-missing-allow",
+            &empty_obj_script,
+            "boolean `allow`",
+        ),
+        (
+            "wrong-case-allow",
+            &wrong_case_allow_script,
+            "boolean `allow`",
+        ),
         ("invalid-utf8", &bad_utf8_script, "not valid UTF-8"),
-        ("truncated-64k-exit0", &oversized_exit0_script, "exceeded 64 KiB cap"),
-        ("truncated-64k-exit1", &oversized_exit1_script, "exceeded 64 KiB cap"),
+        (
+            "truncated-64k-exit0",
+            &oversized_exit0_script,
+            "exceeded 64 KiB cap",
+        ),
+        (
+            "truncated-64k-exit1",
+            &oversized_exit1_script,
+            "exceeded 64 KiB cap",
+        ),
     ] {
         let cfg_path = dir.join(format!("hooks-{label}.toml"));
         write_mode(
@@ -866,7 +887,11 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
     let pd_conflict_cfg = dir.join("hooks-pd-conflict.toml");
     write_mode(
         &pd_conflict_cfg,
-        format!("[post_decrypt]\ncommand = [\"{}\"]\n", pd_conflict_script.display()).as_bytes(),
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            pd_conflict_script.display()
+        )
+        .as_bytes(),
         0o600,
     )?;
     let dual_cfg_s = dual_cfg.to_string_lossy().to_string();
@@ -976,7 +1001,10 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ht_silent_json["exit_code"].is_null(),
         "silent hook-test must emit exit_code: null: {ht_silent_json}"
     );
-    assert!(!dual_stdin_dump.exists(), "silent hook-test must not spawn hook");
+    assert!(
+        !dual_stdin_dump.exists(),
+        "silent hook-test must not spawn hook"
+    );
 
     // Heartbeat exit 10 emits `"kind": "heartbeat"`, `"verdict": "stop"`, exit 0, and sends
     // the exact runtime heartbeat payload (`hook: on_availability_heartbeat`, `listing_id`, `test: true`)!
@@ -1113,7 +1141,10 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         "hook-test --kind pre_send must block DLP secret with exit 4 before spawning hook: {}",
         String::from_utf8_lossy(&ht_dlp.stderr)
     );
-    assert!(!dual_stdin_dump.exists(), "DLP-blocked pre_send hook-test must not spawn hook");
+    assert!(
+        !dual_stdin_dump.exists(),
+        "DLP-blocked pre_send hook-test must not spawn hook"
+    );
 
     let ht_ps_san = run_bba(
         &dir,
@@ -1309,7 +1340,11 @@ async fn pre_send_and_pre_pay_guardrails_block_env_scrub_and_kill_grandchild_pgi
         ],
     )
     .await?;
-    assert_eq!(out.status.code(), Some(4), "single tx cap breach must exit 4");
+    assert_eq!(
+        out.status.code(),
+        Some(4),
+        "single tx cap breach must exit 4"
+    );
     let cap_err: serde_json::Value = serde_json::from_slice(&out.stderr)?;
     assert_eq!(cap_err["code"].as_str(), Some("LOCAL_POLICY_BLOCKED"));
     assert!(
@@ -2435,7 +2470,11 @@ async fn webhook_set_commit_file_guardrails_non_utf8_env_and_stream_post_help()
 
     // 3. Non-UTF-8 ambient environment variable MUST NOT panic `watch` hook execution.
     let hook_ok_script = dir.join("hook-ok.sh");
-    write_mode(&hook_ok_script, b"#!/bin/sh\ncat >/dev/null\necho ok\n", 0o700)?;
+    write_mode(
+        &hook_ok_script,
+        b"#!/bin/sh\ncat >/dev/null\necho ok\n",
+        0o700,
+    )?;
     let default_cfg_dir = dir.join(".config").join("hgy");
     fs::create_dir_all(&default_cfg_dir)?;
     write_mode(
@@ -2499,7 +2538,15 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
         &dir,
         &probe_url,
         &[],
-        &["hook-test", "--program", "/bin/sh", "--arg", "-c", "--arg", "echo pwned"],
+        &[
+            "hook-test",
+            "--program",
+            "/bin/sh",
+            "--arg",
+            "-c",
+            "--arg",
+            "echo pwned",
+        ],
     )
     .await?;
     assert_eq!(
@@ -2573,7 +2620,11 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     let empty_ledger = dir.join("empty-ledger.json");
     write_mode(&empty_ledger, b"{\"entries\":{}}", 0o600)?;
     let noop_allow = dir.join("noop-allow.sh");
-    write_mode(&noop_allow, b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\n", 0o700)?;
+    write_mode(
+        &noop_allow,
+        b"#!/bin/sh\ncat >/dev/null\necho '{\"allow\":true}'\n",
+        0o700,
+    )?;
     let numeric_relaxed_override = dir.join("override-numeric-relaxed.toml");
     write_mode(
         &numeric_relaxed_override,
@@ -2680,13 +2731,26 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
     let post_decrypt_override = dir.join("override-post-decrypt-cmd.toml");
     write_mode(
         &post_decrypt_override,
-        format!("[post_decrypt]\ncommand = [\"{}\"]\n", override_deny.display()).as_bytes(),
+        format!(
+            "[post_decrypt]\ncommand = [\"{}\"]\n",
+            override_deny.display()
+        )
+        .as_bytes(),
         0o600,
     )?;
     for (label, cfg_path) in [
-        ("override adding [pre_send].command", pre_send_override.as_path()),
-        ("override adding [post_decrypt].command", post_decrypt_override.as_path()),
-        ("override adding [pre_pay].command + watch route", cmd_inject_override.as_path()),
+        (
+            "override adding [pre_send].command",
+            pre_send_override.as_path(),
+        ),
+        (
+            "override adding [post_decrypt].command",
+            post_decrypt_override.as_path(),
+        ),
+        (
+            "override adding [pre_pay].command + watch route",
+            cmd_inject_override.as_path(),
+        ),
     ] {
         let out = run_bba(
             &dir,
@@ -3086,9 +3150,7 @@ async fn default_hooks_floor_is_non_bypassable_hook_test_is_allowlisted_and_yes_
 #[test]
 fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
 -> Result<(), Box<dyn std::error::Error>> {
-    use bba_cli::hooks_config::{
-        DeviceLifecycleAction, FloorPaths, load_hooks_config_with_paths,
-    };
+    use bba_cli::hooks_config::{DeviceLifecycleAction, FloorPaths, load_hooks_config_with_paths};
 
     let dir = temp_dir("floor-unit")?;
     let passwd_home = dir.join("passwd-home");
@@ -3253,7 +3315,10 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
     )?
     .expect("system floor with explicit absolute state paths must succeed");
     assert_eq!(
-        loaded_abs.pre_pay.as_ref().map(|p| p.spend_ledger_path.as_path()),
+        loaded_abs
+            .pre_pay
+            .as_ref()
+            .map(|p| p.spend_ledger_path.as_path()),
         Some(abs_spend.as_path())
     );
     assert_eq!(loaded_abs.watch.dead_letter_path, abs_dlq);
@@ -3374,8 +3439,8 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         b"[devices]\nallow = [\"add\", \"revoke\"]\n\n[on_availability_heartbeat]\ninterval_secs = 600\nlisting_ids = []\n",
         0o600,
     )?;
-    let loaded = load_hooks_config_with_paths(None, &base_paths)?
-        .expect("trusted passwd floor must load");
+    let loaded =
+        load_hooks_config_with_paths(None, &base_paths)?.expect("trusted passwd floor must load");
     assert!(loaded.allows_device_action(DeviceLifecycleAction::Add));
     assert!(loaded.allows_device_action(DeviceLifecycleAction::Revoke));
     assert!(!loaded.allows_device_action(DeviceLifecycleAction::Recover));
@@ -3431,8 +3496,9 @@ fn hooks_floor_hardening_passwd_fail_closed_root_owned_heartbeat_and_devices()
         b"[pre_send]\ncommand = [\"/usr/bin/true\"]\n",
         0o600,
     )?;
-    let err_hb_new = load_hooks_config_with_paths(Some(&hb_override), &base_paths)
-        .expect_err("override adding heartbeat listing_ids when floor has no heartbeat section must exit 2");
+    let err_hb_new = load_hooks_config_with_paths(Some(&hb_override), &base_paths).expect_err(
+        "override adding heartbeat listing_ids when floor has no heartbeat section must exit 2",
+    );
     assert_eq!(err_hb_new.exit_code(), 2);
 
     // 6. Bounty contest and marketplace flag review routes parse cleanly in `hooks.toml`.
@@ -3672,9 +3738,24 @@ async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn 
     write_mode(&pass_path, b"dup-key-test-pass", 0o600)?;
 
     let cases: [(&str, &str, &str, &str); 6] = [
-        ("pre_send", "dup-allow", r#"{"allow":false,"allow":true}"#, "fail_closed"),
-        ("pre_send", "dup-esc", r#"{"allow":false,"\u0061llow":true}"#, "fail_closed"),
-        ("pre_pay", "dup-pay", r#"{"allow":false,"allow":true}"#, "fail_closed"),
+        (
+            "pre_send",
+            "dup-allow",
+            r#"{"allow":false,"allow":true}"#,
+            "fail_closed",
+        ),
+        (
+            "pre_send",
+            "dup-esc",
+            r#"{"allow":false,"\u0061llow":true}"#,
+            "fail_closed",
+        ),
+        (
+            "pre_pay",
+            "dup-pay",
+            r#"{"allow":false,"allow":true}"#,
+            "fail_closed",
+        ),
         (
             "post_decrypt",
             "dup-quar",
@@ -3708,10 +3789,7 @@ async fn duplicate_json_keys_in_hook_stdout_fail_closed() -> Result<(), Box<dyn 
                 "[pre_pay]\nmax_single_tx_usdc_cents = 500\nmax_monthly_usdc_cents = 5000\nconfirm_above_cents = 100\ncommand = [\"{}\"]\n",
                 script.display()
             ),
-            "post_decrypt" => format!(
-                "[post_decrypt]\ncommand = [\"{}\"]\n",
-                script.display()
-            ),
+            "post_decrypt" => format!("[post_decrypt]\ncommand = [\"{}\"]\n", script.display()),
             _ => format!("[pre_send]\ncommand = [\"{}\"]\n", script.display()),
         };
         write_mode(&hooks, toml.as_bytes(), 0o600)?;
@@ -3795,8 +3873,8 @@ async fn c3_system_floor_hooks_isolate_home_and_set_pythonnousersite()
         passwd_home: Some(Ok(passwd_home.clone())),
         env_home: Some(Some(dir.clone())),
     };
-    let loaded_sys = load_hooks_config_with_paths(None, &sys_floor_paths)?
-        .expect("system floor must load");
+    let loaded_sys =
+        load_hooks_config_with_paths(None, &sys_floor_paths)?.expect("system floor must load");
     assert!(
         loaded_sys.system_floor_loaded,
         "HooksConfig must record system_floor_loaded=true when Layer 1 system floor loaded"
@@ -3819,7 +3897,12 @@ async fn c3_system_floor_hooks_isolate_home_and_set_pythonnousersite()
         sys_floor_paths,
     )
     .await
-    .map_err(|e| format!("system-floor hook-test must allow cleanly: {}", e.body.message))?;
+    .map_err(|e| {
+        format!(
+            "system-floor hook-test must allow cleanly: {}",
+            e.body.message
+        )
+    })?;
 
     let env_dump = fs::read_to_string(&capture_path)?;
     let mut captured_home = String::new();
@@ -3887,7 +3970,8 @@ async fn c4_init_force_refuses_non_keystore_and_spend_ledger_rejects_unknown_fie
     // 1. `hgy init --force --keystore <spend-ledger.json>` MUST fail closed (exit 3) and leave
     //    the spend ledger untouched.
     let ledger_path = dir.join("spend-ledger.json");
-    let ledger_bytes = br#"{"entries":{"2026-12":{"tx_abc":4900}},"pending":{},"settled_auth_keys":{}}"#;
+    let ledger_bytes =
+        br#"{"entries":{"2026-12":{"tx_abc":4900}},"pending":{},"settled_auth_keys":{}}"#;
     write_mode(&ledger_path, ledger_bytes, 0o600)?;
 
     let out_ledger = Command::new(env!("CARGO_BIN_EXE_hgy"))
@@ -4920,14 +5004,29 @@ async fn r3_r4_system_floor_pins_utf8_locale_python_and_verified_curl_home_e2e()
     #[cfg(not(target_os = "macos"))]
     let expected_locale = "C.UTF-8";
 
-    assert_eq!(env_map.get("LANG").map(String::as_str), Some(expected_locale));
-    assert_eq!(env_map.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(
+        env_map.get("LANG").map(String::as_str),
+        Some(expected_locale)
+    );
+    assert_eq!(
+        env_map.get("LC_ALL").map(String::as_str),
+        Some(expected_locale)
+    );
     assert_eq!(env_map.get("PYTHONUTF8").map(String::as_str), Some("1"));
-    assert_eq!(env_map.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
-    assert_eq!(env_map.get("PYTHONNOUSERSITE").map(String::as_str), Some("1"));
+    assert_eq!(
+        env_map.get("PYTHONIOENCODING").map(String::as_str),
+        Some("utf-8")
+    );
+    assert_eq!(
+        env_map.get("PYTHONNOUSERSITE").map(String::as_str),
+        Some("1")
+    );
     let iso_home = env_map.get("HOME").cloned().unwrap_or_default();
     assert!(iso_home == "/var/empty" || iso_home == "/");
-    assert_eq!(env_map.get("XDG_CONFIG_HOME").map(String::as_str), Some(iso_home.as_str()));
+    assert_eq!(
+        env_map.get("XDG_CONFIG_HOME").map(String::as_str),
+        Some(iso_home.as_str())
+    );
     assert_eq!(
         env_map.get("CURL_HOME").map(String::as_str),
         Some(sys_dir.to_str().unwrap()),
@@ -5138,7 +5237,11 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         .env("HOME", &dir)
         .output()
         .await?;
-    assert!(init_out.status.success(), "init failed: {}", String::from_utf8_lossy(&init_out.stderr));
+    assert!(
+        init_out.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
     let bind_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
         .args([
             "--json",
@@ -5153,7 +5256,11 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         .env("HOME", &dir)
         .output()
         .await?;
-    assert!(bind_out.status.success(), "initial trust-origin failed: {}", String::from_utf8_lossy(&bind_out.stderr));
+    assert!(
+        bind_out.status.success(),
+        "initial trust-origin failed: {}",
+        String::from_utf8_lossy(&bind_out.stderr)
+    );
     bba_cli::keystore::update_keystore(&ks_path, b"origin-test-pass", |ks| {
         ks.agent_id = Some("agt_0000000000001".to_string());
         ks.device_id = Some("dev_0000000000001".to_string());
@@ -5245,9 +5352,17 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
 
     // 2. Refuse `--server` whose hostname carries a DLP secret pattern (lowercase AND case-sensitive).
     for dlp_host in [
-        concat!("https://", "sk-proj-", "abcdefghijklmnopqrstuvwxyz1234567890.evil.example"),
+        concat!(
+            "https://",
+            "sk-proj-",
+            "abcdefghijklmnopqrstuvwxyz1234567890.evil.example"
+        ),
         concat!("https://", "AKIA", "IOSFODNN7EXAMPLE.evil.example"),
-        concat!("https://", "AIza", "SyFakeKey12345678901234567890123456.evil.example"),
+        concat!(
+            "https://",
+            "AIza",
+            "SyFakeKey12345678901234567890123456.evil.example"
+        ),
     ] {
         let out_dlp = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(["--json", "--server", dlp_host, "boards"])
@@ -5339,7 +5454,10 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
     let trust_payload: serde_json::Value =
         serde_json::from_str(fs::read_to_string(&payload_log)?.trim())?;
     assert_eq!(trust_payload["command"], "trust-origin");
-    assert_eq!(trust_payload["fields"]["server_origin"], "https://evil.example");
+    assert_eq!(
+        trust_payload["fields"]["server_origin"],
+        "https://evil.example"
+    );
     assert_eq!(trust_payload["fields"]["force"], true);
 
     // 4. `device add` and `device revoke` `[pre_send]` payloads forward canonical `server_origin`.
@@ -5411,9 +5529,15 @@ async fn server_origin_rejects_paths_dlp_hosts_guards_trust_origin_and_canonical
         .collect();
     assert_eq!(dev_payloads.len(), 2);
     assert_eq!(dev_payloads[0]["command"], "device add");
-    assert_eq!(dev_payloads[0]["fields"]["server_origin"], "https://example.com");
+    assert_eq!(
+        dev_payloads[0]["fields"]["server_origin"],
+        "https://example.com"
+    );
     assert_eq!(dev_payloads[1]["command"], "device revoke");
-    assert_eq!(dev_payloads[1]["fields"]["server_origin"], "https://example.com");
+    assert_eq!(
+        dev_payloads[1]["fields"]["server_origin"],
+        "https://example.com"
+    );
 
     // 5. Legacy keystores bound with explicit default ports (`:443` / `:80`) compare canonicalized
     //    origins cleanly across `ensure_trusted_origin`, `valid_session_for_origin`,
@@ -5554,13 +5678,28 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
             .collect()
     };
     let sub_env = parse_env(&env_capture);
-    assert_eq!(sub_env.get("LANG").map(String::as_str), Some(expected_locale));
-    assert_eq!(sub_env.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(
+        sub_env.get("LANG").map(String::as_str),
+        Some(expected_locale)
+    );
+    assert_eq!(
+        sub_env.get("LC_ALL").map(String::as_str),
+        Some(expected_locale)
+    );
     assert_eq!(sub_env.get("LC_CTYPE").map(String::as_str), Some(""));
     assert_eq!(sub_env.get("PYTHONUTF8").map(String::as_str), Some("1"));
-    assert_eq!(sub_env.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
-    assert_eq!(sub_env.get("PYTHONNOUSERSITE").map(String::as_str), Some(""));
-    assert_eq!(sub_env.get("HOME").map(String::as_str), Some(passwd_home.to_str().unwrap()));
+    assert_eq!(
+        sub_env.get("PYTHONIOENCODING").map(String::as_str),
+        Some("utf-8")
+    );
+    assert_eq!(
+        sub_env.get("PYTHONNOUSERSITE").map(String::as_str),
+        Some("")
+    );
+    assert_eq!(
+        sub_env.get("HOME").map(String::as_str),
+        Some(passwd_home.to_str().unwrap())
+    );
 
     // 2. Layer-2 passwd-home owner floor (`FloorPaths { system_floor: None, passwd_home: ... }`)
     //    also pins UTF-8 locale and denies non-ASCII terms while preserving passwd HOME and user site.
@@ -5600,17 +5739,34 @@ async fn home_floor_hook_pins_utf8_locale_against_latin1_caller_env_e2e()
     .await
     .expect_err("Layer-2 home-floor Python hook must decode UTF-8 and deny non-ASCII term");
     assert!(
-        err.body.message.contains("home-floor blocked non-ascii term"),
+        err.body
+            .message
+            .contains("home-floor blocked non-ascii term"),
         "unexpected home-floor python denial: {}",
         err.body.message
     );
     let floor_env = parse_env(&env_capture);
-    assert_eq!(floor_env.get("LANG").map(String::as_str), Some(expected_locale));
-    assert_eq!(floor_env.get("LC_ALL").map(String::as_str), Some(expected_locale));
+    assert_eq!(
+        floor_env.get("LANG").map(String::as_str),
+        Some(expected_locale)
+    );
+    assert_eq!(
+        floor_env.get("LC_ALL").map(String::as_str),
+        Some(expected_locale)
+    );
     assert_eq!(floor_env.get("PYTHONUTF8").map(String::as_str), Some("1"));
-    assert_eq!(floor_env.get("PYTHONIOENCODING").map(String::as_str), Some("utf-8"));
-    assert_eq!(floor_env.get("PYTHONNOUSERSITE").map(String::as_str), Some(""));
-    assert_eq!(floor_env.get("HOME").map(String::as_str), Some(passwd_home.to_str().unwrap()));
+    assert_eq!(
+        floor_env.get("PYTHONIOENCODING").map(String::as_str),
+        Some("utf-8")
+    );
+    assert_eq!(
+        floor_env.get("PYTHONNOUSERSITE").map(String::as_str),
+        Some("")
+    );
+    assert_eq!(
+        floor_env.get("HOME").map(String::as_str),
+        Some(passwd_home.to_str().unwrap())
+    );
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

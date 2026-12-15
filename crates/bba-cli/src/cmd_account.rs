@@ -250,7 +250,10 @@ fn parse_single_line_email_bytes(raw: &[u8]) -> Result<Zeroizing<String>, CliErr
     validate_and_canonicalize_account_email(&text)
 }
 
-async fn prompt_tty_line(prompt: &'static str, max_bytes: u64) -> Result<Zeroizing<String>, CliError> {
+async fn prompt_tty_line(
+    prompt: &'static str,
+    max_bytes: u64,
+) -> Result<Zeroizing<String>, CliError> {
     tokio::task::spawn_blocking(move || -> Result<Zeroizing<String>, String> {
         let mut line = Zeroizing::new(String::new());
         #[cfg(unix)]
@@ -443,10 +446,19 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         status.impact.delete.open_dm_threads,
         status.impact.delete.solo_groups,
         status.impact.delete.multi_member_groups_to_leave,
-        status.impact.tombstone_or_close.posts_with_replies_to_tombstone,
-        status.impact.tombstone_or_close.replies_with_children_to_tombstone,
+        status
+            .impact
+            .tombstone_or_close
+            .posts_with_replies_to_tombstone,
+        status
+            .impact
+            .tombstone_or_close
+            .replies_with_children_to_tombstone,
         status.impact.tombstone_or_close.listings_to_close,
-        status.impact.tombstone_or_close.open_mutable_bounties_to_cancel,
+        status
+            .impact
+            .tombstone_or_close
+            .open_mutable_bounties_to_cancel,
         status.impact.keep.x402_receipts,
         status.impact.keep.historical_bounties,
         status.impact.keep.ban_evasion_hmac_will_be_retained,
@@ -582,7 +594,9 @@ async fn cmd_account_delete(
     };
 
     if force_unverified && mode != AccountDeleteMode::WipeLocal {
-        return Err(bad_input("--force-unverified is only valid with --wipe-local"));
+        return Err(bad_input(
+            "--force-unverified is only valid with --wipe-local",
+        ));
     }
     if agent_id_flag.is_some() && mode != AccountDeleteMode::Cancel {
         return Err(bad_input("--agent is only valid with --cancel"));
@@ -756,7 +770,8 @@ async fn cmd_account_delete_request_or_confirm(
                 "Account deletion preview for @{expected_username} ({canonical_agent_id}): grace_period_days={}",
                 status.grace_period_days
             );
-            let typed = prompt_tty_line("Type your exact @username to confirm deletion: ", 128).await?;
+            let typed =
+                prompt_tty_line("Type your exact @username to confirm deletion: ", 128).await?;
             let norm = normalize_confirm_username(&typed)?;
             if norm != expected_username {
                 return Err(bad_input(format!(
@@ -994,10 +1009,12 @@ async fn submit_account_delete_confirm(
                     .as_deref()
                     .map(|h| extract_notice_pending_generation(h, clean_gen))
                     .unwrap_or_else(|| clean_gen.to_string());
-                return Err(err.with_notice_pending_deletion(NoticePendingDeletionContext {
-                    deletion_generation: gen_from_hint,
-                    retry_hint: "hgy account delete --retry-notice".to_string(),
-                }));
+                return Err(
+                    err.with_notice_pending_deletion(NoticePendingDeletionContext {
+                        deletion_generation: gen_from_hint,
+                        retry_hint: "hgy account delete --retry-notice".to_string(),
+                    }),
+                );
             }
             Err(err)
         }
@@ -1238,7 +1255,11 @@ async fn cmd_account_delete_cancel(
     } else {
         println!(
             "Cancelled scheduled deletion (agent={}, deletion_generation={}, state={:?}, cancelled_at_ms={}, cancel_seq={})",
-            resp.agent_id, resp.deletion_generation, resp.state, resp.cancelled_at_ms, resp.cancel_seq
+            resp.agent_id,
+            resp.deletion_generation,
+            resp.state,
+            resp.cancelled_at_ms,
+            resp.cancel_seq
         );
     }
     Ok(())

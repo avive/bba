@@ -380,9 +380,10 @@ impl HooksConfig {
                     WatchRouteTarget::Command(cmd) if cmd.as_slice() == argv => Some(r.timeout_ms),
                     _ => None,
                 }),
-                HookKind::Heartbeat => self.on_availability_heartbeat.as_ref().and_then(|hb| {
-                    (hb.command.as_deref() == Some(argv)).then_some(hb.timeout_ms)
-                }),
+                HookKind::Heartbeat => self
+                    .on_availability_heartbeat
+                    .as_ref()
+                    .and_then(|hb| (hb.command.as_deref() == Some(argv)).then_some(hb.timeout_ms)),
             }
         };
         let default_timeout = |kind: HookKind| match kind {
@@ -685,7 +686,10 @@ fn env_home_dir() -> Option<PathBuf> {
 }
 
 pub fn default_bba_state_path(file_name: &str) -> PathBuf {
-    default_bba_state_path_for_home(env_home_dir().or_else(os_passwd_home_dir).as_deref(), file_name)
+    default_bba_state_path_for_home(
+        env_home_dir().or_else(os_passwd_home_dir).as_deref(),
+        file_name,
+    )
 }
 
 fn default_bba_state_path_for_home(home_base: Option<&Path>, file_name: &str) -> PathBuf {
@@ -707,8 +711,9 @@ fn resolve_state_file_path(
     default_name: &str,
 ) -> Result<PathBuf, String> {
     let path = match raw {
-        Some(raw_val) => expand_tilde_path_with_home(&raw_val, home_base)
-            .map_err(|e| e.body.message)?,
+        Some(raw_val) => {
+            expand_tilde_path_with_home(&raw_val, home_base).map_err(|e| e.body.message)?
+        }
         None => {
             let home = home_base.ok_or_else(|| {
                 format!(
@@ -1084,11 +1089,7 @@ fn merge_heartbeat_strict_override(
                     "override hooks config cannot add or replace [on_availability_heartbeat].command when {base} is active"
                 )));
             }
-            if ov
-                .listing_ids
-                .iter()
-                .any(|id| !fl.listing_ids.contains(id))
-            {
+            if ov.listing_ids.iter().any(|id| !fl.listing_ids.contains(id)) {
                 return Err(bad_input(format!(
                     "override hooks config cannot add [on_availability_heartbeat].listing_ids not declared in {active_base}"
                 )));
@@ -1308,21 +1309,13 @@ fn apply_hooks_layer(
     };
     match active_floor.take() {
         None => {
-            if !is_trusted_owner_floor
-                && cfg
-                    .devices
-                    .as_ref()
-                    .is_some_and(|d| !d.allow.is_empty())
+            if !is_trusted_owner_floor && cfg.devices.as_ref().is_some_and(|d| !d.allow.is_empty())
             {
                 return Err(bad_input(
                     "refusing [devices].allow from untrusted override or spoofed $HOME hooks config; configure [devices] in /etc/hgy/hooks.toml or <passwd_home>/.config/hgy/hooks.toml",
                 ));
             }
-            if !is_trusted_owner_floor
-                && cfg
-                    .account
-                    .as_ref()
-                    .is_some_and(|a| !a.allow.is_empty())
+            if !is_trusted_owner_floor && cfg.account.as_ref().is_some_and(|a| !a.allow.is_empty())
             {
                 return Err(bad_input(
                     "refusing [account].allow from untrusted override or spoofed $HOME hooks config; configure [account] in /etc/hgy/hooks.toml or <passwd_home>/.config/hgy/hooks.toml",
@@ -1454,12 +1447,8 @@ fn load_hooks_layers(
     // UIDs without an OS passwd entry still run cleanly under an installed system floor (with `~`
     // and relative state paths refused if no passwd home is available).
     if let Some(sys_path) = system_floor {
-        let sys_loaded = load_single_hooks_file(
-            sys_path,
-            false,
-            require_system_root_owned,
-            passwd_home_opt,
-        )?;
+        let sys_loaded =
+            load_single_hooks_file(sys_path, false, require_system_root_owned, passwd_home_opt)?;
         if sys_loaded.is_some() {
             owner_floor_loaded = true;
             let floor_dir = sys_path
@@ -1510,12 +1499,8 @@ fn load_hooks_layers(
             .as_ref()
             .is_some_and(|(_, ids)| ids.iter().any(|id| id.path == env_floor_path));
         if !already_loaded {
-            let env_loaded = load_single_hooks_file(
-                &env_floor_path,
-                false,
-                false,
-                effective_override_home,
-            )?;
+            let env_loaded =
+                load_single_hooks_file(&env_floor_path, false, false, effective_override_home)?;
             apply_hooks_layer(&mut active_floor, env_loaded, false, owner_floor_loaded)?;
             if !had_trusted_floor
                 && active_floor.is_some()
@@ -1543,10 +1528,14 @@ fn load_hooks_layers(
                 effective_override_home,
             )?;
             let loaded_now = selected_loaded.is_some();
-            apply_hooks_layer(&mut active_floor, selected_loaded, false, owner_floor_loaded)?;
+            apply_hooks_layer(
+                &mut active_floor,
+                selected_loaded,
+                false,
+                owner_floor_loaded,
+            )?;
             if loaded_now && !had_trusted_floor && !had_any_before_layer4 {
-                no_owner_floor_warning =
-                    Some(format_override_only_warning(&selected_path, source));
+                no_owner_floor_warning = Some(format_override_only_warning(&selected_path, source));
             }
         }
     }
@@ -1734,7 +1723,10 @@ enum SectionId {
 }
 
 /// Strict zero-dependency typed TOML subset parser for `hooks.toml`.
-#[allow(dead_code, reason = "convenience wrapper using default home directory resolution")]
+#[allow(
+    dead_code,
+    reason = "convenience wrapper using default home directory resolution"
+)]
 pub fn parse_hooks_toml(src: &str) -> Result<HooksConfig, String> {
     parse_hooks_toml_with_home(src, env_home_dir().or_else(os_passwd_home_dir).as_deref())
 }
@@ -1852,13 +1844,8 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
             home_base,
             "watch-dlq.jsonl",
         )?;
-        cfg.watch.cursor_path = resolve_state_file_path(
-            "watch",
-            "cursor_path",
-            None,
-            home_base,
-            "watch-cursor.json",
-        )?;
+        cfg.watch.cursor_path =
+            resolve_state_file_path("watch", "cursor_path", None, home_base, "watch-cursor.json")?;
     }
 
     cfg.allowed_test_commands = collect_configured_commands(&cfg);
@@ -2231,8 +2218,8 @@ fn build_pre_delete(mut table: BTreeMap<String, TomlValue>) -> Result<PreDeleteH
     let argv = take_str_array(&mut table, "pre_delete", "command")?
         .ok_or_else(|| "`[pre_delete].command` is required".to_string())?;
     let command = validate_command_argv("pre_delete", argv)?;
-    let timeout_ms = take_int(&mut table, "pre_delete", "timeout_ms")?
-        .unwrap_or(DEFAULT_PRE_DELETE_TIMEOUT_MS);
+    let timeout_ms =
+        take_int(&mut table, "pre_delete", "timeout_ms")?.unwrap_or(DEFAULT_PRE_DELETE_TIMEOUT_MS);
     if !(MIN_PRE_DELETE_TIMEOUT_MS..=MAX_PRE_DELETE_TIMEOUT_MS).contains(&timeout_ms) {
         return Err(format!(
             "`[pre_delete].timeout_ms` must be within {MIN_PRE_DELETE_TIMEOUT_MS}..={MAX_PRE_DELETE_TIMEOUT_MS}"

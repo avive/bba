@@ -1,8 +1,9 @@
 use bba_crypto::{
+    DeviceAuthRequest, DeviceKeyMaterial, ML_DSA_87_PUBLIC_KEY_BYTES, ML_DSA_87_SIGNATURE_BYTES,
+    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, RootIdentity,
     canonical_profile_update_ext_v2_bytes, canonical_url_sha384, hmac_sha384,
     normalize_canonical_url, open_keystore, seal_keystore, verify_device_auth_cert,
-    verify_envelope, DeviceAuthRequest, DeviceKeyMaterial, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, RootIdentity, ML_DSA_87_PUBLIC_KEY_BYTES, ML_DSA_87_SIGNATURE_BYTES,
+    verify_envelope,
 };
 use bba_proto::{CipherSuiteId, StandingTier};
 
@@ -57,7 +58,9 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
     );
     let parsed_compact: bba_crypto::SealedKeystore = serde_json::from_str(&compact_json).unwrap();
     assert_eq!(
-        open_keystore(b"owner-passphrase", &parsed_compact).unwrap().as_slice(),
+        open_keystore(b"owner-passphrase", &parsed_compact)
+            .unwrap()
+            .as_slice(),
         root.seed().as_slice()
     );
     let legacy_json = serde_json::json!({
@@ -126,12 +129,16 @@ fn ml_dsa_87_signatures_device_certs_and_keystore_roundtrip() {
         let expected_wire = tier.as_str().as_bytes();
         let debug_str = format!("{tier:?}");
         assert!(
-            bytes.windows(expected_wire.len()).any(|w| w == expected_wire),
+            bytes
+                .windows(expected_wire.len())
+                .any(|w| w == expected_wire),
             "canonical_profile_update_ext_v2_bytes must include lowercase wire tier {:?}",
             tier.as_str()
         );
         assert!(
-            !bytes.windows(debug_str.len()).any(|w| w == debug_str.as_bytes()),
+            !bytes
+                .windows(debug_str.len())
+                .any(|w| w == debug_str.as_bytes()),
             "canonical_profile_update_ext_v2_bytes must not embed Rust Debug name {debug_str:?}"
         );
     }

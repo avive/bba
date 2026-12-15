@@ -290,11 +290,7 @@ fn format_capped_metadata_list(items: &[String], cap: usize) -> String {
     if items.len() <= cap {
         items.join(", ")
     } else {
-        format!(
-            "{} (+{} more)",
-            items[..cap].join(", "),
-            items.len() - cap
-        )
+        format!("{} (+{} more)", items[..cap].join(", "), items.len() - cap)
     }
 }
 
@@ -390,7 +386,8 @@ fn build_bounded_mls_rule_hashes(
 
 fn normalize_suppressed_mls_fingerprint_record(rec: &mut SuppressedMlsFingerprintRecord) -> bool {
     let has_expiries = !rec.rule_expiries_ms.is_empty();
-    let mut combined: HashMap<String, Option<u64>> = HashMap::with_capacity(rec.rule_hashes_hex.len());
+    let mut combined: HashMap<String, Option<u64>> =
+        HashMap::with_capacity(rec.rule_hashes_hex.len());
     for (idx, h) in rec.rule_hashes_hex.iter().enumerate() {
         let exp = rec.rule_expiries_ms.get(idx).copied().flatten();
         combined
@@ -964,7 +961,10 @@ pub fn recovery_temp_prefix_for_path(recovery_path: &Path) -> String {
 ///
 /// On Unix, returns the current process effective UID observed on the newly created temp file
 /// (100% safe Rust without `unsafe`) so preflight can verify lock and recovery file ownership.
-fn probe_recovery_dir_writable(parent: &Path, recovery_path: &Path) -> Result<Option<u32>, CliError> {
+fn probe_recovery_dir_writable(
+    parent: &Path,
+    recovery_path: &Path,
+) -> Result<Option<u32>, CliError> {
     let rand_suffix = random_bytes::<8>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let mut hex = String::with_capacity(16);
@@ -1002,10 +1002,7 @@ fn probe_recovery_dir_writable(parent: &Path, recovery_path: &Path) -> Result<Op
         return Err(with_recovery_hint(
             CliError::local(
                 ErrorCode::InternalError,
-                format!(
-                    "fsync inbox-recovery probe {}: {e}",
-                    probe_path.display()
-                ),
+                format!("fsync inbox-recovery probe {}: {e}", probe_path.display()),
             ),
             format!(
                 "check filesystem writability and disk space for {}",
@@ -1029,10 +1026,7 @@ fn probe_recovery_dir_writable(parent: &Path, recovery_path: &Path) -> Result<Op
 /// backups left aside by an earlier in-place `hgy device recover` once their recorded retention
 /// deadline has passed. Never follows symlinks or touches unrelated files.
 fn prune_expired_recovery_backups(recovery_path: &Path, now_ms: u64) {
-    let Some(parent) = recovery_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-    else {
+    let Some(parent) = recovery_path.parent().filter(|p| !p.as_os_str().is_empty()) else {
         return;
     };
     let Some(base_name) = recovery_path.file_name().and_then(OsStr::to_str) else {
@@ -1362,7 +1356,10 @@ fn load_recovery_locked(
                         path.display()
                     ),
                 ),
-                format!("retry or remove conflicting recovery file {}", path.display()),
+                format!(
+                    "retry or remove conflicting recovery file {}",
+                    path.display()
+                ),
             ));
         }
     }
@@ -1623,7 +1620,8 @@ fn prune_and_bound_at_server_time(
                     (Some(false), _) | (_, Some(false)) => Some(false),
                     (None, None) => None,
                 };
-                let merged_expires_at_ms = existing.item.expires_at_ms.min(entry.item.expires_at_ms);
+                let merged_expires_at_ms =
+                    existing.item.expires_at_ms.min(entry.item.expires_at_ms);
                 let merged_irreplaceable = existing.irreplaceable || entry.irreplaceable;
                 // Always keep `(saved_at_ms, saved_server_now_ms)` paired from the same winning
                 // observation so clock-skew translation never mixes mismatched timestamps.
@@ -1731,7 +1729,8 @@ fn prune_and_bound_at_server_time(
             if src_count >= MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE {
                 break;
             }
-            if src_count > 0 && src_bytes.saturating_add(sz) > MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE
+            if src_count > 0
+                && src_bytes.saturating_add(sz) > MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE
             {
                 continue;
             }
@@ -1833,7 +1832,8 @@ fn prune_and_bound_at_server_time(
     let mut tier0_bytes = 0usize;
     let remaining_plain_for_tier0 = MAX_INBOX_RECOVERY_PLAIN_BUDGET
         .saturating_sub(retained_irreplaceable_bytes.saturating_add(total_fp_bytes));
-    let effective_tier0_byte_cap = MAX_INBOX_RECOVERY_REFETCHABLE_BYTES.min(remaining_plain_for_tier0);
+    let effective_tier0_byte_cap =
+        MAX_INBOX_RECOVERY_REFETCHABLE_BYTES.min(remaining_plain_for_tier0);
     // Shed Tier-0 completely when Tier-1 is already at its global capacity ceiling.
     if retained_irreplaceable_items < MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
         && retained_irreplaceable_bytes < MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
@@ -1977,10 +1977,10 @@ fn load_and_preflight_state(
         }
     }
 
-    let remaining_irreplaceable_items = MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
-        .saturating_sub(metrics.retained_irreplaceable_items);
-    let remaining_irreplaceable_bytes = MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES
-        .saturating_sub(metrics.retained_irreplaceable_bytes);
+    let remaining_irreplaceable_items =
+        MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS.saturating_sub(metrics.retained_irreplaceable_items);
+    let remaining_irreplaceable_bytes =
+        MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES.saturating_sub(metrics.retained_irreplaceable_bytes);
 
     // Note: when the recovery store is healthy & writable, full Tier-1 capacity does NOT refuse
     // default filtered reads (anti-harassment): per-source & round-robin Tier-1 capping keep
@@ -2087,11 +2087,11 @@ pub fn preflight_inbox_recovery_cached(
         })
         .unwrap_or_default();
 
-    let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
+    let earliest_server_deadline_ms = state_opt
+        .as_ref()
+        .and_then(earliest_server_deadline_in_state);
 
-    let recovered_for_lane = if load_items
-        && let Some(state) = state_opt
-    {
+    let recovered_for_lane = if load_items && let Some(state) = state_opt {
         state
             .entries
             .into_iter()
@@ -2182,11 +2182,11 @@ pub fn preflight_mls_recovery_cached(
         })
         .unwrap_or_default();
 
-    let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
+    let earliest_server_deadline_ms = state_opt
+        .as_ref()
+        .and_then(earliest_server_deadline_in_state);
 
-    let recovered_for_channel = if load_items
-        && let Some(state) = state_opt
-    {
+    let recovered_for_channel = if load_items && let Some(state) = state_opt {
         state
             .mls_entries
             .into_iter()
@@ -2457,7 +2457,8 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
             ));
         }
         if irreplaceable
-            && ctx.now_ms <= inbox_entry_effective_retain_until_ms(&entry, ctx.now_ms, server_now_ms)
+            && ctx.now_ms
+                <= inbox_entry_effective_retain_until_ms(&entry, ctx.now_ms, server_now_ms)
             && !preexisting_live_tier1.contains_key(&entry.item.event_id)
         {
             let src = entry
@@ -2472,7 +2473,12 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
         state.entries.push(entry);
     }
     for (fp, rec) in suppressed_mls_fingerprints {
-        merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
+        merge_suppressed_mls_fingerprint(
+            &mut state.suppressed_mls_fingerprints,
+            fp,
+            rec,
+            ctx.now_ms,
+        );
     }
     let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
@@ -2692,13 +2698,20 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
         if ctx.now_ms <= mls_entry_effective_retain_until_ms(entry, ctx.now_ms, server_now_ms)
             && !preexisting_live_tier1.contains_key(&entry.wire.msg_id)
         {
-            incoming_live_tier1
-                .insert(entry.wire.msg_id.clone(), entry.wire.sender_agent_id.clone());
+            incoming_live_tier1.insert(
+                entry.wire.msg_id.clone(),
+                entry.wire.sender_agent_id.clone(),
+            );
         }
         state.mls_entries.push(entry.clone());
     }
     for (fp, rec) in suppressed_mls_fingerprints {
-        merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
+        merge_suppressed_mls_fingerprint(
+            &mut state.suppressed_mls_fingerprints,
+            fp,
+            rec,
+            ctx.now_ms,
+        );
     }
     let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
@@ -2788,13 +2801,11 @@ pub fn drain_recovered_inbox_items_cached(
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
     prune_orphan_recovery_temps(parent, &path, &lock);
-    let Some(mut state) =
-        load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
     else {
         return Ok(0);
     };
-    let drain_set: std::collections::HashSet<&str> =
-        event_ids.iter().map(String::as_str).collect();
+    let drain_set: std::collections::HashSet<&str> = event_ids.iter().map(String::as_str).collect();
     let before = state.entries.len();
     state
         .entries
@@ -2847,8 +2858,7 @@ pub fn drain_recovered_mls_messages_cached(
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
     prune_orphan_recovery_temps(parent, &path, &lock);
-    let Some(mut state) =
-        load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
     else {
         return Ok(0);
     };
@@ -2915,8 +2925,7 @@ pub fn tighten_existing_recovered_inbox_deadlines_cached(
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
     prune_orphan_recovery_temps(parent, &path, &lock);
-    let Some(mut state) =
-        load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
     else {
         return Ok(0);
     };
@@ -3040,8 +3049,7 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
     prune_orphan_recovery_temps(parent, &path, &lock);
-    let Some(mut state) =
-        load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None, key_cache.as_deref_mut())?
     else {
         return Ok(0);
     };
@@ -3196,29 +3204,32 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         now_ms,
     };
     let mut rot_key_cache = InboxRecoveryKeyCache::default();
-    let mut state = match load_recovery_locked(&path, &old_ctx, &lock, None, Some(&mut rot_key_cache))
-    {
-        Ok(Some(st)) => st,
-        Ok(None) => return Ok(InboxRecoveryRotationOutcome::NotPresent),
-        Err(e)
-            if matches!(
-                e.body.code,
-                ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::PayloadTooLarge
-            ) =>
-        {
-            return Ok(InboxRecoveryRotationOutcome::LeftUntouchedForeign {
-                reason: e.body.message,
-            });
-        }
-        Err(e) => return Err(e),
-    };
+    let mut state =
+        match load_recovery_locked(&path, &old_ctx, &lock, None, Some(&mut rot_key_cache)) {
+            Ok(Some(st)) => st,
+            Ok(None) => return Ok(InboxRecoveryRotationOutcome::NotPresent),
+            Err(e)
+                if matches!(
+                    e.body.code,
+                    ErrorCode::Forbidden | ErrorCode::InvalidInput | ErrorCode::PayloadTooLarge
+                ) =>
+            {
+                return Ok(InboxRecoveryRotationOutcome::LeftUntouchedForeign {
+                    reason: e.body.message,
+                });
+            }
+            Err(e) => return Err(e),
+        };
 
     let metrics = prune_and_bound(&mut state, now_ms);
     if state.entries.is_empty() && state.mls_entries.is_empty() {
         std::fs::remove_file(&path).map_err(|e| {
             CliError::local(
                 ErrorCode::InternalError,
-                format!("remove expired prior-device inbox-recovery {}: {e}", path.display()),
+                format!(
+                    "remove expired prior-device inbox-recovery {}: {e}",
+                    path.display()
+                ),
             )
         })?;
         sync_parent_dir(parent);

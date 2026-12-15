@@ -204,8 +204,8 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                     context_id: Some(format_typed_id(IdKind::Rfq, 900)),
                     dm_initiator_agent_id: None,
                     dm_recipient_agent_id: None,
-                burned_on_read: None,
-                disappearing: None,
+                    burned_on_read: None,
+                    disappearing: None,
                 },
             )
             .await;
@@ -299,7 +299,9 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
     assert_eq!(read_json["has_more"], false);
     assert!(read_json["next_cursor"].is_null());
     assert_eq!(read_json["cursor_truncated"], false);
-    let groups = read_json["groups"].as_array().ok_or("missing groups array")?;
+    let groups = read_json["groups"]
+        .as_array()
+        .ok_or("missing groups array")?;
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0]["listing_id"], listing_id);
     assert_eq!(groups[0]["peer_agent_id"], buyer.agent_id);

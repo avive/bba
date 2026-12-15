@@ -11,24 +11,25 @@
 //!   `--unsafe-raw` is passed.
 
 use super::{collect_text_pi_warnings, fresh_v2_nonce, now_unix_ms, parse_strict_typed_id};
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{
     resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
 };
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, is_valid_board_slug,
-    keystore_err, next_str, parse_arg_err, parse_read_mode, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    is_valid_board_slug, keystore_err, next_str, parse_arg_err, parse_read_mode,
+    require_passphrase,
 };
 use bba_crypto::{
-    canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
-    canonical_folder_update_v2_bytes, FolderCreateV2SignInput, FolderUpdateV2SignInput,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, canonical_folder_create_v2_bytes,
+    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes,
 };
 use bba_proto::{
-    b64_encode, parse_typed_id, CipherSuiteId, CreateShareableFolderRequestDto,
-    DeleteShareableFolderRequestDto, DeleteShareableFolderResponseDto, ErrorCode, IdKind,
-    ShareableFolderDirectoryResponseDto, ShareableFolderViewDto, UpdateShareableFolderRequestDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, CreateShareableFolderRequestDto, DeleteShareableFolderRequestDto,
+    DeleteShareableFolderResponseDto, ErrorCode, IdKind, ShareableFolderDirectoryResponseDto,
+    ShareableFolderViewDto, UpdateShareableFolderRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -237,14 +238,14 @@ async fn cmd_folder_create(
     let resp: ShareableFolderViewDto = client
         .authed_post_json("/v1/folders", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
-async fn cmd_folder_ls(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_folder_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
             drop(arg);
@@ -312,9 +313,7 @@ async fn cmd_folder_show(
     }
     let target = match (positional_id, flag_id) {
         (Some(_), Some(_)) => {
-            return Err(bad_input(
-                "pass either <fld_id> or --id <fld_id>, not both",
-            ));
+            return Err(bad_input("pass either <fld_id> or --id <fld_id>, not both"));
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
@@ -343,7 +342,10 @@ async fn cmd_folder_show(
     let resp: ShareableFolderViewDto = client.get_json(&path, None).await?;
     if mode == Some("facts_only") {
         validate_folder_facts_only(&resp)?;
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -444,7 +446,9 @@ async fn cmd_folder_update(
         && raw_agents.is_none()
         && tags.is_none()
     {
-        return Err(bad_input("provide at least one update flag to folder update"));
+        return Err(bad_input(
+            "provide at least one update flag to folder update",
+        ));
     }
 
     if let Some(ref t) = title {
@@ -565,7 +569,10 @@ async fn cmd_folder_update(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -629,6 +636,9 @@ async fn cmd_folder_delete(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }

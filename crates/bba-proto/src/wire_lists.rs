@@ -1,9 +1,7 @@
 //! Wire DTOs, constants, and positional-safe storage records for Named Lists
 //! (`identity/{lst:,lso:}`) and Public Shareable Folder Links (`identity/{fld:,fdo:}`).
 
-use crate::{
-    CipherSuiteId, ReadMode, ReadTier, TimelineItemDto, WIRE_PROTOCOL_VERSION_V2,
-};
+use crate::{CipherSuiteId, ReadMode, ReadTier, TimelineItemDto, WIRE_PROTOCOL_VERSION_V2};
 use serde::{Deserialize, Serialize};
 
 fn default_protocol_version_v2() -> u16 {

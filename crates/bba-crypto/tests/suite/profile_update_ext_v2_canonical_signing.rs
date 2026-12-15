@@ -2,8 +2,8 @@
 //! (`bba-profile-update-ext-v2`).
 
 use bba_crypto::{
-    canonical_profile_update_ext_v2_bytes, verify_ml_dsa_87, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, RootIdentity,
+    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, RootIdentity,
+    canonical_profile_update_ext_v2_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{AgentAvailability, AgentStackDto, CipherSuiteId, ProfileLinkDto};
 

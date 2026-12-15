@@ -100,9 +100,21 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
     assert!(cfg.allows_account_action(bba_cli::hooks_config::AccountLifecycleAction::Delete));
     assert_eq!(cfg.pre_delete.len(), 1);
     assert_eq!(cfg.pre_delete[0].timeout_ms, MAX_PRE_DELETE_TIMEOUT_MS);
-    assert!(cfg.watch.routes.contains_key("on_account_deletion_scheduled"));
-    assert!(cfg.watch.routes.contains_key("on_account_deletion_cancelled"));
-    assert!(cfg.watch.routes.contains_key("on_account_deletion_quarantined"));
+    assert!(
+        cfg.watch
+            .routes
+            .contains_key("on_account_deletion_scheduled")
+    );
+    assert!(
+        cfg.watch
+            .routes
+            .contains_key("on_account_deletion_cancelled")
+    );
+    assert!(
+        cfg.watch
+            .routes
+            .contains_key("on_account_deletion_quarantined")
+    );
     assert!(
         cfg.watch
             .routes
@@ -112,7 +124,10 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
     // Default timeout_ms for [pre_delete] is 10_000 ms.
     let default_t = parse_hooks_toml("[pre_delete]\ncommand = [\"/usr/bin/true\"]\n")
         .map_err(|e| format!("expected default timeout config: {e}"))?;
-    assert_eq!(default_t.pre_delete[0].timeout_ms, DEFAULT_PRE_DELETE_TIMEOUT_MS);
+    assert_eq!(
+        default_t.pre_delete[0].timeout_ms,
+        DEFAULT_PRE_DELETE_TIMEOUT_MS
+    );
 
     // 2. Reject invalid [account] schemas.
     assert!(parse_hooks_toml("[account]\nallow = [\"purge\"]\n").is_err());
@@ -145,7 +160,10 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
         "on_group_owner_promoted_confirm_pay",
     ] {
         let body = format!("{{\"event\":\"{ev}\"}}");
-        assert_eq!(resolve_watch_route_name("admin", Some(&body), Some("inbox_alert")), ev);
+        assert_eq!(
+            resolve_watch_route_name("admin", Some(&body), Some("inbox_alert")),
+            ev
+        );
     }
     Ok(())
 }
@@ -166,7 +184,13 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
         &ks_path,
         &pass_file,
         &[],
-        &["account", "delete", "--confirm-username", "alice", "--non-interactive"],
+        &[
+            "account",
+            "delete",
+            "--confirm-username",
+            "alice",
+            "--non-interactive",
+        ],
     )
     .await?;
     assert_eq!(
@@ -176,11 +200,19 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
         out.status.code(),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(probe_hits.load(Ordering::SeqCst), 0, "must make zero HTTP calls");
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "must make zero HTTP calls"
+    );
 
     // 2. Untrusted Layer 3/4 sources trying to grant `[account] allow = ["delete"]` fail closed exit 2.
     let untrusted_hooks = dir.join("untrusted-hooks.toml");
-    write_mode(&untrusted_hooks, b"[account]\nallow = [\"delete\"]\n", 0o600)?;
+    write_mode(
+        &untrusted_hooks,
+        b"[account]\nallow = [\"delete\"]\n",
+        0o600,
+    )?;
     let spoof_home = dir.join("spoof-home");
     write_mode(
         &spoof_home.join(".config/hgy/hooks.toml"),
@@ -211,7 +243,13 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
             vec![],
         ),
     ] {
-        let mut args = vec!["account", "delete", "--confirm-username", "alice", "--non-interactive"];
+        let mut args = vec![
+            "account",
+            "delete",
+            "--confirm-username",
+            "alice",
+            "--non-interactive",
+        ];
         args.extend(extra_args);
         let out = run_hgy(&dir, &probe_url, &ks_path, &pass_file, &extra_env, &args).await?;
         assert_eq!(
@@ -230,7 +268,13 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
         &ks_path,
         &pass_file,
         &[],
-        &["account", "delete", "--confirm-username", "alice", "--non-interactive"],
+        &[
+            "account",
+            "delete",
+            "--confirm-username",
+            "alice",
+            "--non-interactive",
+        ],
     )
     .await?;
     assert_eq!(
@@ -250,7 +294,13 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
             &ks_path,
             &pass_file,
             &[("BBA_TEST_PASSWD_HOME", spoof_home.to_str().ok_or("utf8")?)],
-            &["account", "delete", "--confirm-username", "alice", "--non-interactive"],
+            &[
+                "account",
+                "delete",
+                "--confirm-username",
+                "alice",
+                "--non-interactive",
+            ],
         )
         .await?;
         assert_eq!(
@@ -261,7 +311,11 @@ async fn account_delete_floor_fails_closed_with_zero_http_and_blocks_untrusted_g
         );
     }
 
-    assert_eq!(probe_hits.load(Ordering::SeqCst), 0, "must make zero HTTP calls");
+    assert_eq!(
+        probe_hits.load(Ordering::SeqCst),
+        0,
+        "must make zero HTTP calls"
+    );
     probe_tasks.abort_all();
     let _ = fs::remove_dir_all(&dir);
     Ok(())

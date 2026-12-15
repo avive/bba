@@ -18,35 +18,32 @@ mod folders;
 
 pub(crate) use folders::cmd_folder;
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{
     resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
 };
-use crate::cmd_social_posts::{
-    collect_post_pi_warnings, is_valid_timeline_cursor, parse_tier_str,
-};
-use crate::keystore::{load_keystore, LocalKeystoreState, OptionalSessionState};
+use crate::cmd_social_posts::{collect_post_pi_warnings, is_valid_timeline_cursor, parse_tier_str};
+use crate::keystore::{LocalKeystoreState, OptionalSessionState, load_keystore};
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_post_view, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
-    validate_facts_only_view, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
+    frame_untrusted_field, keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode,
+    require_passphrase, validate_facts_only_view,
 };
 use bba_crypto::{
+    EncryptedListMetaSignInput, ListCreateV2SignInput, ListUpdateV2SignInput,
     canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
-    open_private_list_meta, random_bytes, seal_private_list_meta, EncryptedListMetaSignInput,
-    ListCreateV2SignInput, ListUpdateV2SignInput,
+    open_private_list_meta, random_bytes, seal_private_list_meta,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, CipherSuiteId,
-    CreateNamedListRequestDto, DeleteNamedListRequestDto, DeleteNamedListResponseDto,
-    EncryptedListMetaDto, ErrorCode, IdKind, ListFeedResponseDto, ListVisibility,
-    NamedListDirectoryResponseDto, NamedListViewDto, UpdateNamedListRequestDto,
-    WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, CreateNamedListRequestDto, DeleteNamedListRequestDto,
+    DeleteNamedListResponseDto, EncryptedListMetaDto, ErrorCode, IdKind, ListFeedResponseDto,
+    ListVisibility, NamedListDirectoryResponseDto, NamedListViewDto, UpdateNamedListRequestDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
 use lexopt::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,7 +109,12 @@ fn seal_private_meta_for_device(
         &ks.device.hpke_public_key,
         &plain,
     )
-    .map_err(|e| CliError::local(ErrorCode::InternalError, format!("seal private list meta: {e}")))?;
+    .map_err(|e| {
+        CliError::local(
+            ErrorCode::InternalError,
+            format!("seal private list meta: {e}"),
+        )
+    })?;
     let dto = EncryptedListMetaDto {
         client_meta_id,
         cipher_suite: ks.device.hpke_suite,
@@ -132,7 +134,8 @@ fn try_decrypt_private_meta(
         .ok_or_else(|| "missing encrypted_meta on private list".to_string())?;
     let encap = b64_decode(&meta.encapsulated_key_b64)
         .map_err(|e| format!("invalid encapsulated_key_b64: {e}"))?;
-    let ct = b64_decode(&meta.ciphertext_b64).map_err(|e| format!("invalid ciphertext_b64: {e}"))?;
+    let ct =
+        b64_decode(&meta.ciphertext_b64).map_err(|e| format!("invalid ciphertext_b64: {e}"))?;
     let plain = open_private_list_meta(
         &view.owner_agent_id,
         &meta.client_meta_id,
@@ -191,7 +194,12 @@ fn render_named_list_value(
     if let (Some(ks), Some(obj)) = (ks, val.as_object_mut()) {
         match try_decrypt_private_meta(&view, ks) {
             Ok(plain) => {
-                collect_text_pi_warnings(&format!("{id}:title"), &plain.title, pi_seen, pi_warnings);
+                collect_text_pi_warnings(
+                    &format!("{id}:title"),
+                    &plain.title,
+                    pi_seen,
+                    pi_warnings,
+                );
                 let title = if unsafe_raw {
                     plain.title
                 } else {
@@ -277,13 +285,8 @@ async fn optional_authed_get_json<T: serde::de::DeserializeOwned>(
             }
         }
     }
-    crate::hooks_runtime::enforce_accountless_read_pre_send(
-        opts,
-        "social list",
-        path,
-        json!({}),
-    )
-    .await?;
+    crate::hooks_runtime::enforce_accountless_read_pre_send(opts, "social list", path, json!({}))
+        .await?;
     let resp = client.get_json(path, None).await?;
     Ok((resp, None))
 }
@@ -426,7 +429,10 @@ async fn cmd_list_create(
     let resp: NamedListViewDto = client
         .authed_post_json("/v1/social/lists", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -468,10 +474,7 @@ async fn cmd_list_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     Ok(())
 }
 
-async fn cmd_list_show(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_list_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut positional_id: Option<String> = None;
     let mut flag_id: Option<String> = None;
     let mut mode: Option<&'static str> = None;
@@ -497,9 +500,7 @@ async fn cmd_list_show(
     }
     let target = match (positional_id, flag_id) {
         (Some(_), Some(_)) => {
-            return Err(bad_input(
-                "pass either <lst_id> or --id <lst_id>, not both",
-            ));
+            return Err(bad_input("pass either <lst_id> or --id <lst_id>, not both"));
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
@@ -519,7 +520,10 @@ async fn cmd_list_show(
         optional_authed_get_json(&client, opts, &path).await?;
     if mode == Some("facts_only") {
         validate_list_facts_only(&resp)?;
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -541,10 +545,7 @@ async fn cmd_list_show(
     Ok(())
 }
 
-async fn cmd_list_feed(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_list_feed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut tier: Option<&'static str> = None;
     let mut mode: Option<&'static str> = None;
@@ -637,7 +638,10 @@ async fn cmd_list_feed(
             }
             validate_facts_only_view(&item.post)?;
         }
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -755,23 +759,25 @@ async fn cmd_list_update(
 
     // When mutating title or description, inspect visibility first so private list metadata stays
     // strictly client-side PQ-HPKE encrypted (zero plaintext sent to the server).
-    let (wire_title, wire_desc, wire_clear_desc, encrypted_meta, enc_bytes) =
-        if title.is_some() || description.is_some() || clear_description {
-            let current: NamedListViewDto = client
-                .authed_get_json(
-                    &format!("/v1/lists/{}", percent_encode(&list_canonical)),
-                    &mut ks,
-                    &opts.keystore_path,
-                    pass,
-                )
-                .await?;
-            match current.visibility {
-                ListVisibility::Public => (title, description, clear_description, None, None),
-                ListVisibility::Private => {
-                    let needs_existing_title = title.is_none();
-                    let needs_existing_desc = description.is_none() && !clear_description;
-                    let (next_title, next_desc) = if needs_existing_title || needs_existing_desc {
-                        let prev = try_decrypt_private_meta(&current, &ks).map_err(|_| {
+    let (wire_title, wire_desc, wire_clear_desc, encrypted_meta, enc_bytes) = if title.is_some()
+        || description.is_some()
+        || clear_description
+    {
+        let current: NamedListViewDto = client
+            .authed_get_json(
+                &format!("/v1/lists/{}", percent_encode(&list_canonical)),
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
+            .await?;
+        match current.visibility {
+            ListVisibility::Public => (title, description, clear_description, None, None),
+            ListVisibility::Private => {
+                let needs_existing_title = title.is_none();
+                let needs_existing_desc = description.is_none() && !clear_description;
+                let (next_title, next_desc) = if needs_existing_title || needs_existing_desc {
+                    let prev = try_decrypt_private_meta(&current, &ks).map_err(|_| {
                             if needs_existing_title {
                                 bad_input(
                                     "cannot preserve existing private list title (decrypt failed); pass --title explicitly",
@@ -782,38 +788,34 @@ async fn cmd_list_update(
                                 )
                             }
                         })?;
-                        let next_title = title.unwrap_or(prev.title);
-                        let next_desc = if clear_description {
-                            None
-                        } else if description.is_some() {
-                            description
-                        } else {
-                            prev.description
-                        };
-                        (next_title, next_desc)
+                    let next_title = title.unwrap_or(prev.title);
+                    let next_desc = if clear_description {
+                        None
+                    } else if description.is_some() {
+                        description
                     } else {
-                        // Caller explicitly supplied both title and description (or --clear-description),
-                        // so no existing private metadata field needs to be preserved.
-                        let next_title = title.ok_or_else(|| {
+                        prev.description
+                    };
+                    (next_title, next_desc)
+                } else {
+                    // Caller explicitly supplied both title and description (or --clear-description),
+                    // so no existing private metadata field needs to be preserved.
+                    let next_title = title.ok_or_else(|| {
                             bad_input(
                                 "cannot preserve existing private list title (decrypt failed); pass --title explicitly",
                             )
                         })?;
-                        let next_desc = if clear_description { None } else { description };
-                        (next_title, next_desc)
-                    };
-                    let (dto, encap, ct) = seal_private_meta_for_device(
-                        &caller_id_str,
-                        &ks,
-                        next_title,
-                        next_desc,
-                    )?;
-                    (None, None, false, Some(dto), Some((encap, ct)))
-                }
+                    let next_desc = if clear_description { None } else { description };
+                    (next_title, next_desc)
+                };
+                let (dto, encap, ct) =
+                    seal_private_meta_for_device(&caller_id_str, &ks, next_title, next_desc)?;
+                (None, None, false, Some(dto), Some((encap, ct)))
             }
-        } else {
-            (None, None, false, None, None)
-        };
+        }
+    } else {
+        (None, None, false, None, None)
+    };
 
     let enc_sign = encrypted_meta
         .as_ref()
@@ -868,7 +870,10 @@ async fn cmd_list_update(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -932,6 +937,9 @@ async fn cmd_list_delete(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }

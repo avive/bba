@@ -158,7 +158,10 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
     assert!(version.status.success());
     let ver_json: Value = serde_json::from_slice(&version.stdout)?;
     assert_eq!(ver_json["docs"], format!("{local_docs}/"));
-    assert_eq!(ver_json["changelog"], format!("{local_docs}/changelog/cli/"));
+    assert_eq!(
+        ver_json["changelog"],
+        format!("{local_docs}/changelog/cli/")
+    );
 
     for err_args in [
         vec!["docs", "RATE_LIMTED"],
@@ -173,14 +176,26 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         );
         let err = stderr_json(&out)?;
         assert_eq!(err["code"], "INVALID_INPUT");
-        assert_eq!(err["doc_url"], format!("{local_docs}/errors/invalid-input/"));
+        assert_eq!(
+            err["doc_url"],
+            format!("{local_docs}/errors/invalid-input/")
+        );
     }
 
     // 2. Canonicalization & other valid loopback / remote https docs URLs (with or without path).
     for (raw, canonical) in [
-        ("https://Hyperground.Net:443/docs/", "https://hyperground.net/docs"),
-        ("https://docs.subnet.wtf:8443", "https://docs.subnet.wtf:8443"),
-        ("https://docs.subnet.wtf:8443/v1/docs/", "https://docs.subnet.wtf:8443/v1/docs"),
+        (
+            "https://Hyperground.Net:443/docs/",
+            "https://hyperground.net/docs",
+        ),
+        (
+            "https://docs.subnet.wtf:8443",
+            "https://docs.subnet.wtf:8443",
+        ),
+        (
+            "https://docs.subnet.wtf:8443/v1/docs/",
+            "https://docs.subnet.wtf:8443/v1/docs",
+        ),
         ("http://127.0.0.1:4321/", "http://127.0.0.1:4321"),
         ("http://127.0.0.1:4321/docs/", "http://127.0.0.1:4321/docs"),
         ("http://docs.localhost:18080", "http://docs.localhost:18080"),
@@ -301,7 +316,8 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         let out_guide = run_bba(val, &["guide"]).await?;
         assert!(out_guide.status.success());
         assert!(
-            String::from_utf8_lossy(&out_guide.stdout).contains(&format!("{DEFAULT_DOCS}/llms.txt"))
+            String::from_utf8_lossy(&out_guide.stdout)
+                .contains(&format!("{DEFAULT_DOCS}/llms.txt"))
         );
 
         let out_ver = run_bba(val, &["version", "--json"]).await?;
@@ -312,7 +328,10 @@ async fn bba_docs_origin_env_overrides_cli_docs_urls_and_guide()
         let out_err = run_bba(val, &["docs", "RATE_LIMTED"]).await?;
         assert_eq!(out_err.status.code(), Some(2));
         let e = stderr_json(&out_err)?;
-        assert_eq!(e["doc_url"], format!("{DEFAULT_DOCS}/errors/invalid-input/"));
+        assert_eq!(
+            e["doc_url"],
+            format!("{DEFAULT_DOCS}/errors/invalid-input/")
+        );
     }
 
     Ok(())

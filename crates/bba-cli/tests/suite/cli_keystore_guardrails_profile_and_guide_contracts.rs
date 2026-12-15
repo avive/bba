@@ -560,8 +560,7 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         fs::set_permissions(&legacy_enrolled_ks, fs::Permissions::from_mode(0o600))
             .expect("chmod 0600 legacy_enrolled_ks");
     }
-    let canary_listener =
-        std::net::TcpListener::bind("127.0.0.1:0").expect("bind canary listener");
+    let canary_listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind canary listener");
     canary_listener
         .set_nonblocking(true)
         .expect("set nonblocking canary listener");

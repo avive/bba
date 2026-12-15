@@ -272,7 +272,10 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
     };
     let noop_saved = save_suppressed_inbox_items(&ctx_noop, &flood_social[..1])
         .expect("identical fresh refetchable item should be a no-op");
-    assert_eq!(noop_saved.retained_total, 1 + MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS);
+    assert_eq!(
+        noop_saved.retained_total,
+        1 + MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS
+    );
     let raw_after_noop = fs::read(&rec_path).expect("read after noop");
     assert_eq!(
         raw_before_noop, raw_after_noop,
@@ -332,8 +335,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
     );
 
     let social_after_160 =
-        load_recovered_inbox_items_for_lane(&ctx_noop, "social", Some(10_160))
-            .expect("load since");
+        load_recovered_inbox_items_for_lane(&ctx_noop, "social", Some(10_160)).expect("load since");
     assert_eq!(
         social_after_160.len(),
         5,
@@ -517,7 +519,8 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
             "muted_dm".to_string(),
         ));
     }
-    let spam_outcome = save_suppressed_inbox_items(&ctx_old, &spam_40).expect("save per-source flood");
+    let spam_outcome =
+        save_suppressed_inbox_items(&ctx_old, &spam_40).expect("save per-source flood");
     assert_eq!(
         spam_outcome.retained_total,
         1 + MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE,
@@ -665,7 +668,13 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         ));
     }
     multi_big.push((
-        sample_item_for_channel(999, "social", 200, base_now + NINETY_DAYS_MS, "refetchable-fit"),
+        sample_item_for_channel(
+            999,
+            "social",
+            200,
+            base_now + NINETY_DAYS_MS,
+            "refetchable-fit",
+        ),
         "quality_filter".to_string(),
     ));
     let saved_8 = save_suppressed_inbox_items(&ctx_old, &multi_big).expect("save 8x1.5MiB");
@@ -710,7 +719,10 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         InboxRecoveryRotationOutcome::Rotated { backup_path } => backup_path,
         other => panic!("expected Rotated outcome, got {other:?}"),
     };
-    assert!(!rec_path.exists(), "active recovery path must be moved aside");
+    assert!(
+        !rec_path.exists(),
+        "active recovery path must be moved aside"
+    );
     assert!(backup_path.exists(), "rotated backup file must exist");
 
     let ctx_new = InboxRecoveryContext {
@@ -748,7 +760,10 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         }
     }
     let saved_256 = save_suppressed_inbox_items(&ctx_new, &full_256).expect("save 256 multi-src");
-    assert_eq!(saved_256.retained_total, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
+    assert_eq!(
+        saved_256.retained_total,
+        MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
+    );
     assert!(saved_256.capacity_dropped_ids.is_empty());
 
     let ctx_9th = InboxRecoveryContext {
@@ -760,7 +775,10 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
         "muted_keyword".to_string(),
     )];
     let saved_9th = save_suppressed_inbox_items(&ctx_9th, &ninth_src).expect("save 9th source");
-    assert_eq!(saved_9th.retained_total, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
+    assert_eq!(
+        saved_9th.retained_total,
+        MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
+    );
     assert_eq!(
         saved_9th.capacity_dropped_ids.len(),
         1,
@@ -814,7 +832,8 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
 }
 
 #[test]
-fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unwritable_first_use() {
+fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unwritable_first_use()
+{
     let dir = temp_dir("timed-expiry-and-first-use").expect("create temp dir");
     let ks_path = dir.join("keystore.json");
     let pass = b"strong-timed-expiry-passphrase";
@@ -1070,8 +1089,12 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         other => panic!("expected Rotated, got {other:?}"),
     };
     assert!(bak_15m.exists());
-    let _ = preflight_inbox_recovery(&ctx_15m, "dm", None, false, false).expect("still live at 15m");
-    assert!(bak_15m.exists(), "aside backup must remain until its deadline passes");
+    let _ =
+        preflight_inbox_recovery(&ctx_15m, "dm", None, false, false).expect("still live at 15m");
+    assert!(
+        bak_15m.exists(),
+        "aside backup must remain until its deadline passes"
+    );
 
     let ctx_after_15m = InboxRecoveryContext {
         now_ms: base_now + INBOX_RECOVERY_TTL_MS + 1,
@@ -1244,7 +1267,11 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     let claim =
         bba_cli::hooks_state::claim_watch_dlq_batch_at(&dlq_path, origin, agent, device, claim_now)
             .expect("claim mixed dlq");
-    assert_eq!(claim.matched.len(), 1, "only CallbackFailure may be claimed for dispatch");
+    assert_eq!(
+        claim.matched.len(),
+        1,
+        "only CallbackFailure may be claimed for dispatch"
+    );
     assert_eq!(claim.matched[0].entry_id, "dlq_cb_1");
     assert_eq!(claim.skipped_recovery_only, 1);
     assert_eq!(claim.pruned_expired_recovery_only, 1);
@@ -1463,7 +1490,10 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     )
     .expect("drain mls");
     assert_eq!(drained_mls, 1);
-    assert!(!rec_path.exists(), "draining last MLS item must unlink recovery file");
+    assert!(
+        !rec_path.exists(),
+        "draining last MLS item must unlink recovery file"
+    );
     // Also verify `dar = 0` combined with explicit 1-minute `expires_in_ms` clamps at 1 minute!
     mls_to_drain.wire.expires_in_ms = Some(one_min_ms);
     save_suppressed_mls_messages(&mls_drain_ctx, &[mls_to_drain]).expect("save dar0+1m");
@@ -1544,7 +1574,13 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
     for src in 1..=8u64 {
         for _ in 0..MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE {
             full_256.push((
-                sample_burned_item_for_channel(seq, "dm", 600 + src, now_ms, &format!("fill-{seq}")),
+                sample_burned_item_for_channel(
+                    seq,
+                    "dm",
+                    600 + src,
+                    now_ms,
+                    &format!("fill-{seq}"),
+                ),
                 "muted_dm".to_string(),
             ));
             seq += 1;
@@ -1552,7 +1588,10 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
     }
     let saved_256 = save_suppressed_inbox_items(&rec_ctx, &full_256)
         .map_err(|e| std::io::Error::other(e.body.message))?;
-    assert_eq!(saved_256.retained_total, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS);
+    assert_eq!(
+        saved_256.retained_total,
+        MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS
+    );
 
     // Prepare 1 fresh unmuted DM envelope (`fresh_evt`) and 1 still-live non-MLS item (`live_dup_evt`)
     // that will exist simultaneously on the mock server AND in `inbox-filtered-recovery.enc`.
@@ -1705,7 +1744,10 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
         1,
         "default hgy inbox at 256 recovery items MUST still fetch page 1 and return new unmuted item: {full_json}"
     );
-    assert_eq!(full_arr[0]["event_id"].as_str(), Some(fresh_evt_id.as_str()));
+    assert_eq!(
+        full_arr[0]["event_id"].as_str(),
+        Some(fresh_evt_id.as_str())
+    );
     assert!(
         inbox_req_rx.try_recv().is_ok(),
         "default hgy inbox at 256 items must issue GET /v1/inbox page 1"
@@ -1814,7 +1856,10 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
             error: "recovery save failed".to_string(),
             failed_at_ms: now_ms.saturating_sub(60_000),
         };
-        fs::write(&dlq_path, format!("{}\n", serde_json::to_string(&expired_typed)?))?;
+        fs::write(
+            &dlq_path,
+            format!("{}\n", serde_json::to_string(&expired_typed)?),
+        )?;
         fs::set_permissions(&dlq_path, fs::Permissions::from_mode(0o600))?;
 
         let idle_watch = Command::new(env!("CARGO_BIN_EXE_hgy"))

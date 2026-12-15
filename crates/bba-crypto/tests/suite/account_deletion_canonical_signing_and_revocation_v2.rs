@@ -70,7 +70,10 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
     expected_req.extend_from_slice(&1_700_000_000_000u64.to_be_bytes());
     expected_lp(&mut expected_req, &nonce);
     assert_eq!(req_bytes, expected_req);
-    assert_eq!(ACCOUNT_DELETE_REQUEST_V2_DOMAIN, "bba-account-delete-request-v2");
+    assert_eq!(
+        ACCOUNT_DELETE_REQUEST_V2_DOMAIN,
+        "bba-account-delete-request-v2"
+    );
 
     let confirm_bytes = canonical_account_delete_confirm_v2_bytes(
         CipherSuiteId::MlDsa87,
@@ -87,14 +90,21 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
     expected_confirm.extend_from_slice(&1_700_000_001_000u64.to_be_bytes());
     expected_lp(&mut expected_confirm, &nonce);
     assert_eq!(confirm_bytes, expected_confirm);
-    assert_eq!(ACCOUNT_DELETE_CONFIRM_V2_DOMAIN, "bba-account-delete-confirm-v2");
+    assert_eq!(
+        ACCOUNT_DELETE_CONFIRM_V2_DOMAIN,
+        "bba-account-delete-confirm-v2"
+    );
     // Confirm payload must contain zero raw email, username, or token hex plaintext.
     assert!(
         !confirm_bytes
             .windows("alice@example.com".len())
             .any(|w| w == b"alice@example.com")
     );
-    assert!(!confirm_bytes.windows(token_hex.len()).any(|w| w == token_hex.as_bytes()));
+    assert!(
+        !confirm_bytes
+            .windows(token_hex.len())
+            .any(|w| w == token_hex.as_bytes())
+    );
 
     let retry_bytes = canonical_account_delete_retry_notice_v2_bytes(
         CipherSuiteId::MlDsa87,
@@ -129,7 +139,10 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
     expected_cancel.extend_from_slice(&1_700_000_003_000u64.to_be_bytes());
     expected_lp(&mut expected_cancel, &nonce);
     assert_eq!(cancel_bytes, expected_cancel);
-    assert_eq!(ACCOUNT_DELETE_CANCEL_V2_DOMAIN, "bba-account-delete-cancel-v2");
+    assert_eq!(
+        ACCOUNT_DELETE_CANCEL_V2_DOMAIN,
+        "bba-account-delete-cancel-v2"
+    );
 
     let receipt_req_bytes = canonical_account_deletion_receipt_request_v1_bytes(
         CipherSuiteId::MlDsa87,
@@ -194,8 +207,7 @@ fn canonical_self_serve_and_receipt_signing_headers_and_domain_separation() {
         expected_op_exec
     );
 
-    let mut expected_op_cancel =
-        expected_hdr(b"bba-account-delete-cancel-operator-v1", 1, 0x0101);
+    let mut expected_op_cancel = expected_hdr(b"bba-account-delete-cancel-operator-v1", 1, 0x0101);
     expected_op_cancel.extend_from_slice(&42u64.to_be_bytes());
     expected_op_cancel.extend_from_slice(&99u64.to_be_bytes());
     expected_op_cancel.extend_from_slice(&3000u64.to_be_bytes());
@@ -472,7 +484,10 @@ fn deletion_receipt_v1_and_revocation_log_v2_sign_and_bind_every_field() {
     expected_receipt.extend_from_slice(&sentinel_sha);
     expected_lp(&mut expected_receipt, b"whk-2026-12");
     assert_eq!(receipt_bytes, expected_receipt);
-    assert_eq!(ACCOUNT_DELETION_RECEIPT_V1_DOMAIN, "bba-account-deletion-receipt-v1");
+    assert_eq!(
+        ACCOUNT_DELETION_RECEIPT_V1_DOMAIN,
+        "bba-account-deletion-receipt-v1"
+    );
     let receipt_sig = server_key.sign_bytes(&receipt_bytes).unwrap();
     verify_account_deletion_receipt_v1(server_key.public_key_bytes(), &receipt_input, &receipt_sig)
         .unwrap();

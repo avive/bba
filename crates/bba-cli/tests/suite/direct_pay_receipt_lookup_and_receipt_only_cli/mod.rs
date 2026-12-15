@@ -33,10 +33,8 @@ pub(super) fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "bba-d6-cli-{label}-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("bba-d6-cli-{label}-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -140,7 +138,9 @@ pub(super) fn make_proof_json(nonce_hex: &str, amount_atomic: &str) -> String {
     .to_string()
 }
 
-pub(super) fn drain_recorded_requests(rx: &mut mpsc::UnboundedReceiver<(String, String, Vec<u8>)>) -> Vec<(String, String, Vec<u8>)> {
+pub(super) fn drain_recorded_requests(
+    rx: &mut mpsc::UnboundedReceiver<(String, String, Vec<u8>)>,
+) -> Vec<(String, String, Vec<u8>)> {
     let mut out = Vec::new();
     while let Ok(item) = rx.try_recv() {
         out.push(item);
@@ -148,7 +148,9 @@ pub(super) fn drain_recorded_requests(rx: &mut mpsc::UnboundedReceiver<(String, 
     out
 }
 
-pub(super) fn read_spend_ledger_total_cents(ledger_path: &Path) -> Result<(usize, u64), Box<dyn std::error::Error>> {
+pub(super) fn read_spend_ledger_total_cents(
+    ledger_path: &Path,
+) -> Result<(usize, u64), Box<dyn std::error::Error>> {
     let raw = fs::read_to_string(ledger_path)?;
     let val: Value = serde_json::from_str(&raw)?;
     let mut count = 0usize;

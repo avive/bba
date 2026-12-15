@@ -3,8 +3,8 @@
 //! Shared Living Doc `edit_instructions` policies, and private `Saved Messages` self-inbox DTOs.
 
 use crate::{
-    GroupAccessPassDto, CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy,
-    GroupDto, ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope,
+    CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, GroupAccessPassDto, GroupDto,
+    LivingDocEditPolicy, ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope,
     StandingTier, WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};

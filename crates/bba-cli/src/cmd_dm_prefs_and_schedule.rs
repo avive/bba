@@ -106,12 +106,8 @@ pub(crate) async fn cmd_dm_archive(
     let client = BbaHttpClient::from_opts(opts);
 
     let unarchive_on_new_message = !stay_archived;
-    let (_state, version) = mutate_dm_prefs_state(
-        &client,
-        &mut ks,
-        &opts.keystore_path,
-        pass,
-        |s, now| {
+    let (_state, version) =
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
             if !s.archived_dms.contains_key(&dm_id) && s.archived_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -126,9 +122,8 @@ pub(crate) async fn cmd_dm_archive(
                 },
             );
             Ok(())
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     if opts.json_output {
         println!(
@@ -174,17 +169,12 @@ pub(crate) async fn cmd_dm_unarchive(
     let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
-    let (_state, version) = mutate_dm_prefs_state(
-        &client,
-        &mut ks,
-        &opts.keystore_path,
-        pass,
-        |s, _now| {
+    let (_state, version) =
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _now| {
             removed = s.archived_dms.remove(&dm_id).is_some();
             Ok(())
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     if opts.json_output {
         println!(
@@ -235,12 +225,8 @@ pub(crate) async fn cmd_dm_mute(
     let resolved_channel_id =
         lookup_active_dm_channel_id(&client, &mut ks, &opts.keystore_path, pass, &dm_id).await?;
 
-    let (_state, version) = mutate_dm_prefs_state(
-        &client,
-        &mut ks,
-        &opts.keystore_path,
-        pass,
-        |s, now| {
+    let (_state, version) =
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
             if !s.muted_dms.contains_key(&dm_id) && s.muted_dms.len() >= MAX_DM_PREFS {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -261,9 +247,8 @@ pub(crate) async fn cmd_dm_mute(
                 },
             );
             Ok(())
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     if opts.json_output {
         println!(
@@ -307,17 +292,12 @@ pub(crate) async fn cmd_dm_unmute(
     let client = BbaHttpClient::from_opts(opts);
 
     let mut removed = false;
-    let (_state, version) = mutate_dm_prefs_state(
-        &client,
-        &mut ks,
-        &opts.keystore_path,
-        pass,
-        |s, _now| {
+    let (_state, version) =
+        mutate_dm_prefs_state(&client, &mut ks, &opts.keystore_path, pass, |s, _now| {
             removed = s.muted_dms.remove(&dm_id).is_some();
             Ok(())
-        },
-    )
-    .await?;
+        })
+        .await?;
 
     if opts.json_output {
         println!(

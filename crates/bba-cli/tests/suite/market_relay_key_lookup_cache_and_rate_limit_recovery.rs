@@ -16,9 +16,7 @@ use crate::common::market_relay_mock::{
     KeysFault, MockRelayServer, create_enrolled_device_fixture, now_unix_ms, temp_dir,
 };
 use bba_crypto::{HpkePublicKey, PqHpkeBox};
-use bba_proto::{
-    IdKind, MarketListingStatus, SealedInboxItemDto, b64_encode, format_typed_id,
-};
+use bba_proto::{IdKind, MarketListingStatus, SealedInboxItemDto, b64_encode, format_typed_id};
 use serde_json::{Value, json};
 use std::fs;
 

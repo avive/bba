@@ -67,9 +67,18 @@ mod mls_sync_commits;
 mod watch;
 mod watch_stream;
 
+pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 pub use cli_app::run_from_env;
+pub(crate) use cli_app::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
+    frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
+    next_str, optional_passphrase, parse_arg_err, parse_grounding, parse_read_mode,
+    require_passphrase, unexpected_arg_err, validate_and_canonicalize_signup_email,
+    validate_facts_only_view,
+};
 #[cfg(feature = "test-doubles")]
 pub use cli_app::{run_watch_with_clock_and_shutdown, run_with_args_and_floor_paths};
+pub(crate) use client::CliError;
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
 pub use hooks_runtime::{
@@ -78,12 +87,3 @@ pub use hooks_runtime::{
 };
 pub use watch::{HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload};
 pub use watch_stream::{save_watch_cursor, wipe_watch_cursor_if_owned};
-pub(crate) use cli_app::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
-    frame_post_view, frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse,
-    next_str, optional_passphrase, parse_arg_err, parse_grounding, parse_read_mode,
-    require_passphrase, unexpected_arg_err, validate_and_canonicalize_signup_email,
-    validate_facts_only_view,
-};
-pub(crate) use client::CliError;
-pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};

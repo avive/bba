@@ -4,9 +4,9 @@ use super::{
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, DirectPayKind,
-    DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, IdKind, TerminalReceiptReason,
-    ToFollowersAdmissionPolicy, ToFollowersStreamDto, b64_encode, format_typed_id,
+    DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, GroupAccessPassDto,
+    GroupPayConfigDto, GroupPayMode, IdKind, TerminalReceiptReason, ToFollowersAdmissionPolicy,
+    ToFollowersStreamDto, b64_encode, format_typed_id,
 };
 use serde_json::Value;
 use std::fs;
@@ -335,7 +335,11 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         "must NEVER emit retry_without_proof on receipt_only: {err1}"
     );
     let reqs1 = drain_recorded_requests(&mut req_rx);
-    assert_eq!(reqs1.len(), 1, "must stop immediately after receipt-lookup: {reqs1:?}");
+    assert_eq!(
+        reqs1.len(),
+        1,
+        "must stop immediately after receipt-lookup: {reqs1:?}"
+    );
     assert_eq!(reqs1[0].1, "/v1/payments/direct/receipt-lookup");
     let (cnt1, tot1) = read_spend_ledger_total_cents(&ledger_path)?;
     assert_eq!((cnt1, tot1), (1, 500));
@@ -372,12 +376,23 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &["social", "stream", "join", &owner_agent_id, "--payment-proof", &proof2],
+        &[
+            "social",
+            "stream",
+            "join",
+            &owner_agent_id,
+            "--payment-proof",
+            &proof2,
+        ],
     )
     .await?;
     assert_eq!(out2.status.code(), Some(5));
     let reqs2 = drain_recorded_requests(&mut req_rx);
-    assert_eq!(reqs2.len(), 1, "must NOT call GET /to-followers on receipt_only: {reqs2:?}");
+    assert_eq!(
+        reqs2.len(),
+        1,
+        "must NOT call GET /to-followers on receipt_only: {reqs2:?}"
+    );
     assert_eq!(reqs2[0].1, "/v1/payments/direct/receipt-lookup");
     let lookup_req2: DirectPayReceiptLookupRequestDto = serde_json::from_slice(&reqs2[0].2)?;
     assert_eq!(
@@ -396,7 +411,14 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &["social", "stream", "join", "@some_handle", "--payment-proof", &proof3],
+        &[
+            "social",
+            "stream",
+            "join",
+            "@some_handle",
+            "--payment-proof",
+            &proof3,
+        ],
     )
     .await?;
     assert_eq!(
@@ -413,7 +435,11 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     assert_eq!(err3["retryable"], false);
     assert_eq!(err3["delivery_uncertain"], false);
     let reqs3 = drain_recorded_requests(&mut req_rx);
-    assert_eq!(reqs3.len(), 2, "must call receipt-lookup then GET /to-followers only: {reqs3:?}");
+    assert_eq!(
+        reqs3.len(),
+        2,
+        "must call receipt-lookup then GET /to-followers only: {reqs3:?}"
+    );
     assert_eq!(reqs3[0].1, "/v1/payments/direct/receipt-lookup");
     let lookup_req3: DirectPayReceiptLookupRequestDto = serde_json::from_slice(&reqs3[0].2)?;
     assert!(
@@ -433,7 +459,14 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &ks_path,
         &pass_file,
         &hooks_path,
-        &["social", "stream", "join", "@deleted_owner", "--payment-proof", &proof4],
+        &[
+            "social",
+            "stream",
+            "join",
+            "@deleted_owner",
+            "--payment-proof",
+            &proof4,
+        ],
     )
     .await?;
     assert_eq!(out4.status.code(), Some(5));
@@ -472,7 +505,9 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     assert!(err5.get("retry_without_proof").is_none());
     let reqs5 = drain_recorded_requests(&mut req_rx);
     assert!(
-        !reqs5.iter().any(|(_, p, _)| p.contains("/external-commit") || p.contains("/welcomes")),
+        !reqs5
+            .iter()
+            .any(|(_, p, _)| p.contains("/external-commit") || p.contains("/welcomes")),
         "must not attempt MLS after inline receipt_only: {reqs5:?}"
     );
 

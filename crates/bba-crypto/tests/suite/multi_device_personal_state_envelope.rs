@@ -78,15 +78,9 @@ fn multi_device_personal_state_seals_syncs_revokes_and_fails_closed_when_unwrapp
 
     // Both A and B decrypt cleanly.
     for (did, sk) in [(&dev_a, &sk_a), (&dev_b, &sk_b)] {
-        let opened = open_multi_device_personal_state(
-            &agt,
-            "mutes",
-            1,
-            did,
-            sk,
-            &sealed_v1.ciphertext,
-        )
-        .expect("decrypt v1");
+        let opened =
+            open_multi_device_personal_state(&agt, "mutes", 1, did, sk, &sealed_v1.ciphertext)
+                .expect("decrypt v1");
         assert_eq!(opened, plaintext);
     }
 

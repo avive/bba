@@ -2,9 +2,7 @@
 //! `hgy market relay read`, and `--listing <mkt_id>` returns strictly the selected listing's
 //! messages even when paging past items for the other listing.
 
-use crate::common::market_relay_mock::{
-    MockRelayServer, create_enrolled_device_fixture, temp_dir,
-};
+use crate::common::market_relay_mock::{MockRelayServer, create_enrolled_device_fixture, temp_dir};
 use bba_proto::{IdKind, MarketListingStatus, format_typed_id};
 use serde_json::Value;
 use std::fs;

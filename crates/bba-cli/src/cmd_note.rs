@@ -10,20 +10,20 @@ fn sanitize_or_quarantine(raw: &str) -> String {
         .unwrap_or_else(|_| "[quarantined: payload failed pure-text validation]".into())
 }
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
-use bba_crypto::{canonical_community_note_bytes, canonical_note_rate_bytes, PROTOCOL_VERSION};
+use bba_crypto::{PROTOCOL_VERSION, canonical_community_note_bytes, canonical_note_rate_bytes};
 use bba_proto::{
-    b64_encode, parse_typed_id, CipherSuiteId, CommunityNoteViewDto, CreateCommunityNoteDto,
-    ErrorCode, IdKind, PendingNotesQueueResponseDto, RateNoteDto,
+    CipherSuiteId, CommunityNoteViewDto, CreateCommunityNoteDto, ErrorCode, IdKind,
+    PendingNotesQueueResponseDto, RateNoteDto, b64_encode, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub(crate) async fn cmd_note(
     opts: &mut GlobalOpts,
@@ -124,10 +124,7 @@ async fn cmd_note_create(
     Ok(())
 }
 
-async fn cmd_note_list(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_note_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut post_id: Option<String> = None;
     let mut after: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -218,9 +215,7 @@ async fn cmd_note_list(
         resume_cursor = Some(nc);
     }
 
-    if more_remaining
-        && let Some(ref cursor) = resume_cursor
-    {
+    if more_remaining && let Some(ref cursor) = resume_cursor {
         eprintln!("hgy note list: more notes available; resume with --after {cursor}");
     }
 
@@ -363,10 +358,7 @@ async fn cmd_note_pending(
     Ok(())
 }
 
-async fn cmd_note_rate(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_note_rate(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut note_id: Option<String> = None;
     let mut helpful: Option<bool> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -397,8 +389,8 @@ async fn cmd_note_rate(
         }
     }
     let note_id = note_id.ok_or_else(|| bad_input("note rate requires <note_id>"))?;
-    let helpful = helpful
-        .ok_or_else(|| bad_input("note rate requires either --helpful or --not-helpful"))?;
+    let helpful =
+        helpful.ok_or_else(|| bad_input("note rate requires either --helpful or --not-helpful"))?;
     let note_raw = parse_typed_id(IdKind::Note, &note_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 

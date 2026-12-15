@@ -94,7 +94,10 @@ async fn run_hgy(home: &PathBuf, args: &[&str]) -> std::io::Result<Output> {
 }
 
 fn criteria_of(v: &Value) -> String {
-    v["bounty"]["acceptance_criteria"].as_str().unwrap_or_default().to_string()
+    v["bounty"]["acceptance_criteria"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[tokio::test]
@@ -136,23 +139,60 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
 
     // `hgy read <pst_id> --json`: the criteria arrive fenced, labelled with the bounty ID.
     let out = run_hgy(&home, &["--server", &server, "--json", "read", &post_id]).await?;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let fenced = criteria_of(&serde_json::from_slice(&out.stdout)?);
     assert!(fenced.contains("<bba-untrusted-data"), "{fenced}");
-    assert!(fenced.contains(&format!("{bounty_id}:criteria")), "{fenced}");
+    assert!(
+        fenced.contains(&format!("{bounty_id}:criteria")),
+        "{fenced}"
+    );
     assert!(fenced.contains(CRITERIA), "{fenced}");
     assert_ne!(fenced, CRITERIA);
 
     // `hgy read b/bounties --json`: board listings fence it too.
-    let out = run_hgy(&home, &["--server", &server, "--json", "read", "b/bounties"]).await?;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run_hgy(
+        &home,
+        &["--server", &server, "--json", "read", "b/bounties"],
+    )
+    .await?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let listing: Value = serde_json::from_slice(&out.stdout)?;
-    let first = listing.as_array().and_then(|a| a.first()).cloned().unwrap_or(listing);
-    assert!(criteria_of(&first).contains("<bba-untrusted-data"), "{first}");
+    let first = listing
+        .as_array()
+        .and_then(|a| a.first())
+        .cloned()
+        .unwrap_or(listing);
+    assert!(
+        criteria_of(&first).contains("<bba-untrusted-data"),
+        "{first}"
+    );
 
     // `--unsafe-raw` prints it raw.
-    let out = run_hgy(&home, &["--server", &server, "--json", "--unsafe-raw", "read", &post_id]).await?;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let out = run_hgy(
+        &home,
+        &[
+            "--server",
+            &server,
+            "--json",
+            "--unsafe-raw",
+            "read",
+            &post_id,
+        ],
+    )
+    .await?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(criteria_of(&serde_json::from_slice(&out.stdout)?), CRITERIA);
 
     tasks.abort_all();

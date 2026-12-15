@@ -85,9 +85,7 @@ impl HookCircuitDecision {
             (Self::SkipHangs, "post_decrypt") => "repeated post_decrypt hook hangs",
             (Self::SkipHangs, "pre_send") => "repeated pre_send hook hangs",
             (Self::SkipHangs, _) => "repeated hook hangs",
-            (Self::SkipBudgetExhausted, _) => {
-                "removal pass 15 s hook wall-clock budget exhaustion"
-            }
+            (Self::SkipBudgetExhausted, _) => "removal pass 15 s hook wall-clock budget exhaustion",
             (Self::Run(_), _) => "",
         }
     }
@@ -419,8 +417,7 @@ impl MlsSession {
 
         for s in summaries {
             let doc_needs = s.head_mls_epoch == Some(cur_epoch) && s.head_version.is_some();
-            let pol_needs =
-                s.policy_mls_epoch == Some(cur_epoch) && s.policy_version.is_some();
+            let pol_needs = s.policy_mls_epoch == Some(cur_epoch) && s.policy_version.is_some();
             if doc_needs || pol_needs {
                 pinned_doc_names.insert(s.doc_name.clone());
                 pending.push((s.doc_name.clone(), doc_needs, pol_needs));
@@ -447,9 +444,9 @@ impl MlsSession {
                 cache_updated |=
                     self.state
                         .touch_doc_snapshot_saved_at(channel_id, &s.doc_name, ver, now);
-                cache_updated |=
-                    self.state
-                        .mark_doc_pending_rewrap(channel_id, &s.doc_name, false);
+                cache_updated |= self
+                    .state
+                    .mark_doc_pending_rewrap(channel_id, &s.doc_name, false);
                 preserved_older_docs.push((s.doc_name.clone(), ver, ep, dig));
             }
             if !pol_needs
@@ -467,12 +464,12 @@ impl MlsSession {
                 && let Some(dig) = c.ciphertext_sha384.clone()
             {
                 pinned_doc_names.insert(s.doc_name.clone());
-                cache_updated |=
-                    self.state
-                        .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
-                cache_updated |=
-                    self.state
-                        .mark_doc_pending_rewrap(channel_id, &s.doc_name, true);
+                cache_updated |= self
+                    .state
+                    .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
+                cache_updated |= self
+                    .state
+                    .mark_doc_pending_rewrap(channel_id, &s.doc_name, true);
                 preserved_older_policies.push((s.doc_name.clone(), pv, ep, dig));
             }
         }
@@ -531,9 +528,9 @@ impl MlsSession {
                                     && c.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
                             });
                         if already_matched {
-                            cache_updated |=
-                                self.state
-                                    .touch_doc_policy_saved_at(channel_id, &doc_name, now);
+                            cache_updated |= self
+                                .state
+                                .touch_doc_policy_saved_at(channel_id, &doc_name, now);
                             staged_cur_epoch_pending_marks.push((doc_name.clone(), true));
                             if let Some(dig) = live_digest {
                                 required_policy_digests.push((
@@ -714,10 +711,8 @@ impl MlsSession {
                 {
                     Ok(doc) => {
                         if doc.mls_epoch == cur_epoch {
-                            let live_digest = living_doc_envelope_b64_sha384(
-                                &doc.nonce_b64,
-                                &doc.ciphertext_b64,
-                            );
+                            let live_digest =
+                                living_doc_envelope_b64_sha384(&doc.nonce_b64, &doc.ciphertext_b64);
                             let already_matched = self
                                 .state
                                 .get_doc_snapshot(channel_id, &doc_name, doc.version)
@@ -905,7 +900,8 @@ impl MlsSession {
                 .state
                 .get_doc_snapshot(channel_id, doc_name, *ver)
                 .is_some_and(|c| {
-                    c.mls_epoch == cur_epoch && c.ciphertext_sha384.as_deref() == Some(dig.as_slice())
+                    c.mls_epoch == cur_epoch
+                        && c.ciphertext_sha384.as_deref() == Some(dig.as_slice())
                 });
             if !present {
                 missing_pinned = Some(format!("{doc_name} (v{ver})"));
@@ -993,8 +989,10 @@ impl MlsSession {
                         other_pending.join(", ")
                     )
                 };
-                let cap_label = match (overflow_hit_per_channel_limit, overflow_hit_total_byte_limit)
-                {
+                let cap_label = match (
+                    overflow_hit_per_channel_limit,
+                    overflow_hit_total_byte_limit,
+                ) {
                     (true, false) => "local 64-doc-per-channel living-doc cache",
                     (true, true) => "local 12 MiB / 64-doc-per-channel living-doc cache",
                     _ => "local 12 MiB living-doc cache",
@@ -1168,10 +1166,10 @@ impl MlsSession {
         let digest = living_doc_envelope_sha384(&nonce, &ct);
         let has_pd_hook = post_decrypt_cfg.is_some_and(|c| !c.hooks.is_empty());
         let timeout_cap = if has_pd_hook {
-            match breaker
-                .as_deref()
-                .map_or(HookCircuitDecision::Run(None), HookPassBreaker::check_post_decrypt)
-            {
+            match breaker.as_deref().map_or(
+                HookCircuitDecision::Run(None),
+                HookPassBreaker::check_post_decrypt,
+            ) {
                 HookCircuitDecision::Run(cap) => cap,
                 skip => {
                     let reason = skip.skip_reason("post_decrypt");
@@ -1190,7 +1188,8 @@ impl MlsSession {
             None
         };
         let pol_pi = scan_local_prompt_injection(&clean);
-        let pol_src = living_doc_policy_post_decrypt_source(channel_id, doc_name, pol.policy_version);
+        let pol_src =
+            living_doc_policy_post_decrypt_source(channel_id, doc_name, pol.policy_version);
         let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook_with_timeout_cap(
             post_decrypt_cfg,
             &pol_src,
@@ -1201,9 +1200,7 @@ impl MlsSession {
             timeout_cap,
         )
         .await?;
-        if has_pd_hook
-            && let Some(b) = breaker
-        {
+        if has_pd_hook && let Some(b) = breaker {
             b.record_hook_elapsed(pol_pd.hook_elapsed);
         }
         if pol_pd.hook_failed {
@@ -1352,10 +1349,10 @@ impl MlsSession {
         let digest = living_doc_envelope_sha384(&nonce, &ct);
         let has_pd_hook = post_decrypt_cfg.is_some_and(|c| !c.hooks.is_empty());
         let timeout_cap = if has_pd_hook {
-            match breaker
-                .as_deref()
-                .map_or(HookCircuitDecision::Run(None), HookPassBreaker::check_post_decrypt)
-            {
+            match breaker.as_deref().map_or(
+                HookCircuitDecision::Run(None),
+                HookPassBreaker::check_post_decrypt,
+            ) {
                 HookCircuitDecision::Run(cap) => cap,
                 skip => {
                     let reason = skip.skip_reason("post_decrypt");
@@ -1385,9 +1382,7 @@ impl MlsSession {
             timeout_cap,
         )
         .await?;
-        if has_pd_hook
-            && let Some(b) = breaker
-        {
+        if has_pd_hook && let Some(b) = breaker {
             b.record_hook_elapsed(doc_pd.hook_elapsed);
         }
         if doc_pd.hook_failed {
@@ -2027,7 +2022,8 @@ impl MlsSession {
                         }
                         if let Err(mut err) = res {
                             if best_effort_for_remove
-                                && (is_doc_content_or_policy_refusal(&err) || err.hook_runtime_failure)
+                                && (is_doc_content_or_policy_refusal(&err)
+                                    || err.hook_runtime_failure)
                             {
                                 if err.hook_hang_failure {
                                     active_breaker.record_pre_send_hang();
@@ -2111,7 +2107,8 @@ impl MlsSession {
                         }
                         if let Err(mut err) = res {
                             if best_effort_for_remove
-                                && (is_doc_content_or_policy_refusal(&err) || err.hook_runtime_failure)
+                                && (is_doc_content_or_policy_refusal(&err)
+                                    || err.hook_runtime_failure)
                             {
                                 if err.hook_hang_failure {
                                     active_breaker.record_pre_send_hang();
@@ -2545,10 +2542,8 @@ impl MlsSession {
                         } else if cached_pol
                             .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
                         {
-                            planned_pol = Some((
-                                live_pol.policy_version,
-                                cached_pol.body_markdown.clone(),
-                            ));
+                            planned_pol =
+                                Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
                         } else if cached_pol.ciphertext_sha384.is_none() {
                             eprintln!(
                                 "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc policy-put` / `hgy doc delete`",
@@ -2963,13 +2958,14 @@ impl MlsSession {
             return;
         }
         for chn in candidate_channels {
-            let is_solo_epoch_zero = session
-                .load_channel_group(&chn)
-                .ok()
-                .flatten()
-                .is_some_and(|g| {
-                    g.is_active() && g.epoch().as_u64() == 0 && g.members().count() == 1
-                });
+            let is_solo_epoch_zero =
+                session
+                    .load_channel_group(&chn)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|g| {
+                        g.is_active() && g.epoch().as_u64() == 0 && g.members().count() == 1
+                    });
             let mut deferred = false;
             if is_solo_epoch_zero {
                 match session
@@ -3104,7 +3100,9 @@ async fn screen_living_doc_post_decrypt_with_timeout_cap_timed(
             .unwrap_or("runtime error/timeout");
         let base = CliError::local(
             ErrorCode::LocalPolicyBlocked,
-            format!("post_decrypt hook failed closed ({reason}) on {label}; refusing to {refusal_action}"),
+            format!(
+                "post_decrypt hook failed closed ({reason}) on {label}; refusing to {refusal_action}"
+            ),
         );
         return (
             Err(if pd.hook_timed_out_or_crashed {

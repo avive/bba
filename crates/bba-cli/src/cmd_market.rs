@@ -7,41 +7,43 @@
 //! All remote peer-authored text displayed by read/search subcommands is sanitized and
 //! wrapped in cryptographic 128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::resolve_target_agent_id;
 use crate::keystore::{
-    load_keystore, update_keystore, update_keystore_if_changed, OptionalSessionState,
-    StageRfqKeyError,
+    OptionalSessionState, StageRfqKeyError, load_keystore, update_keystore,
+    update_keystore_if_changed,
 };
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, keystore_err,
-    next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
-    canonical_bounty_action_bytes, canonical_bounty_contest_v2_bytes,
+    MarketCreateV2SignInput, PROTOCOL_VERSION, PqHpkeBox, RfqCreateV2SignInput,
+    SavedSearchCreateV2SignInput, canonical_bounty_action_bytes, canonical_bounty_contest_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_market_action_bytes,
     canonical_market_create_v2_bytes, canonical_market_status_v2_bytes,
     canonical_rfq_create_v2_bytes, canonical_saved_search_create_v2_bytes,
     canonical_saved_search_delete_v2_bytes, geo_deg_to_e6, id_hash32, random_bytes,
-    MarketCreateV2SignInput, PqHpkeBox, RfqCreateV2SignInput, SavedSearchCreateV2SignInput,
-    PROTOCOL_VERSION,
 };
 use bba_proto::{
-    b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentExportPageDto,
-    BountyComplaintDto, BountyComplaintResponseDto, BountySurface, BountyViewDto, CipherSuiteId,
-    ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto, CreateRfqDto, CreateSavedSearchDto,
-    DeleteSavedSearchRequestDto, ErrorCode, ExportMarketEntryDto, IdKind, MarketListingStatus,
-    MarketListingViewDto, MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto,
-    SignedActionDto, SubmitRfqQuoteDto, UpdateMarketStatusDto, MARKET_TTL_30D_MS,
-    WIRE_PROTOCOL_VERSION_V2,
+    AgentExportPageDto, BountyComplaintDto, BountyComplaintResponseDto, BountySurface,
+    BountyViewDto, CipherSuiteId, ClarifyBountyDto, CreateBountyDto, CreateMarketListingDto,
+    CreateRfqDto, CreateSavedSearchDto, DeleteSavedSearchRequestDto, ErrorCode,
+    ExportMarketEntryDto, IdKind, MARKET_TTL_30D_MS, MarketListingStatus, MarketListingViewDto,
+    MarketSection, RfqViewDto, SavedSearchViewDto, SettleBountyDto, SignedActionDto,
+    SubmitRfqQuoteDto, UpdateMarketStatusDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-pub(crate) fn frame_listing_view(mut view: MarketListingViewDto, unsafe_raw: bool) -> Result<MarketListingViewDto, CliError> {
+pub(crate) fn frame_listing_view(
+    mut view: MarketListingViewDto,
+    unsafe_raw: bool,
+) -> Result<MarketListingViewDto, CliError> {
     if unsafe_raw {
         return Ok(view);
     }
@@ -134,7 +136,10 @@ pub(crate) fn frame_bounty_view(
     Ok(view)
 }
 
-pub async fn cmd_market(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+pub async fn cmd_market(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
             "usage: hgy market <post|search|get|relay|heartbeat|renew|sold|filled|delete|flag|rate|ratings|review-queue|resolve> ...",
@@ -355,7 +360,10 @@ async fn cmd_market_post(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&view).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -647,7 +655,10 @@ async fn cmd_market_simple_action(
                 .await?
         }
     };
-    println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&view).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -793,9 +804,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
-            if has_more
-                && let Some(ref cursor) = next_cursor
-            {
+            if has_more && let Some(ref cursor) = next_cursor {
                 eprintln!("hgy rfq list: more RFQs available; resume with --before {cursor}");
             }
             let mut framed = Vec::with_capacity(rfqs.len());
@@ -1019,7 +1028,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 Ok(())
             })
             .map_err(keystore_err)?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "quote" => {
@@ -1090,8 +1102,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 && let (Ok(agt_raw), Ok(dev_raw)) = (
                     parse_typed_id(IdKind::Agent, agt_s),
                     parse_typed_id(IdKind::Device, dev_s),
-                )
-            {
+                ) {
                 let inner_sign = canonical_inner_market_payload_bytes(
                     "rfq_quote",
                     rfq_raw,
@@ -1157,7 +1168,10 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
             Ok(())
         }
         "accept" | "close" | "cancel" => Err(bad_input(
@@ -1167,10 +1181,7 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     }
 }
 
-async fn cmd_rfq_show(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
+async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut positional_id: Option<String> = None;
     let mut flag_id: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -1198,9 +1209,7 @@ async fn cmd_rfq_show(
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
-            return Err(bad_input(
-                "usage: hgy rfq show <rfq_id> (or --id <rfq_id>)",
-            ));
+            return Err(bad_input("usage: hgy rfq show <rfq_id> (or --id <rfq_id>)"));
         }
     };
     crate::cmd_social::screen_outbound_arg(&raw_id)?;
@@ -1263,10 +1272,7 @@ async fn cmd_rfq_show(
     if !meta_parts.is_empty() {
         println!("Details: {}", meta_parts.join("  "));
     }
-    println!(
-        "Buyer: {}  hpke_suite={suite_label}",
-        framed.buyer_agent_id
-    );
+    println!("Buyer: {}  hpke_suite={suite_label}", framed.buyer_agent_id);
     println!("Title: {}", framed.title);
     println!("{}", framed.markdown_body);
     println!(
@@ -1531,23 +1537,24 @@ pub async fn cmd_saved_search(
                 .unwrap_or(0);
             let client_nonce = random_bytes::<16>()
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let sign_bytes = canonical_saved_search_create_v2_bytes(&SavedSearchCreateV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                agent_id: agent_id_raw,
-                section,
-                keyword: &clean_keyword,
-                max_price_cents,
-                remote,
-                country: clean_country.as_deref(),
-                region: clean_region.as_deref(),
-                city: clean_city.as_deref(),
-                neighborhood: clean_neighborhood.as_deref(),
-                lat_e6: lat.map(geo_deg_to_e6),
-                lon_e6: lon.map(geo_deg_to_e6),
-                radius_km,
-                signed_at_ms: ts,
-                client_nonce: &client_nonce,
-            });
+            let sign_bytes =
+                canonical_saved_search_create_v2_bytes(&SavedSearchCreateV2SignInput {
+                    suite: CipherSuiteId::MlDsa87,
+                    agent_id: agent_id_raw,
+                    section,
+                    keyword: &clean_keyword,
+                    max_price_cents,
+                    remote,
+                    country: clean_country.as_deref(),
+                    region: clean_region.as_deref(),
+                    city: clean_city.as_deref(),
+                    neighborhood: clean_neighborhood.as_deref(),
+                    lat_e6: lat.map(geo_deg_to_e6),
+                    lon_e6: lon.map(geo_deg_to_e6),
+                    radius_km,
+                    signed_at_ms: ts,
+                    client_nonce: &client_nonce,
+                });
             let sig = ks
                 .device_signer()
                 .map_err(keystore_err)?
@@ -1580,7 +1587,10 @@ pub async fn cmd_saved_search(
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "remove" => {
@@ -1643,14 +1653,20 @@ pub async fn cmd_saved_search(
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&resp).unwrap_or_default()
+            );
             Ok(())
         }
         other => Err(bad_input(format!("unknown saved-search action `{other}`"))),
     }
 }
 
-pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+pub async fn cmd_bounty(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
             "usage: hgy bounty <get|create|edit|assign|clarify|settle|close|complaint|contest> ...",
@@ -1686,9 +1702,7 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             }
             let bid = match (positional_id, flag_id) {
                 (Some(_), Some(_)) => {
-                    return Err(bad_input(
-                        "pass either <bty_id> or --id <bty_id>, not both",
-                    ));
+                    return Err(bad_input("pass either <bty_id> or --id <bty_id>, not both"));
                 }
                 (Some(id), None) | (None, Some(id)) => id,
                 (None, None) => {
@@ -1715,16 +1729,16 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             // silently degrading to an anonymous view, while keeping anonymous reads working when
             // no credentials or keystore file are present.
             let mut fallback_warning: Option<String> = None;
-            let optional_bearer: Option<Zeroizing<String>> =
-                if let Some(pass) = crate::optional_passphrase(opts)? {
-                    match std::fs::symlink_metadata(&opts.keystore_path) {
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                        Ok(_) | Err(_) => {
-                            let now_ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map_or(0, |d| d.as_millis() as u64);
-                            let ks =
-                                load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+            let optional_bearer: Option<Zeroizing<String>> = if let Some(pass) =
+                crate::optional_passphrase(opts)?
+            {
+                match std::fs::symlink_metadata(&opts.keystore_path) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                    Ok(_) | Err(_) => {
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_millis() as u64);
+                        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
                         match ks.optional_session_for_origin(&opts.server_url, now_ms) {
                             OptionalSessionState::Usable(tok) => {
                                 Some(Zeroizing::new(tok.to_owned()))
@@ -1890,7 +1904,10 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "clarify" => {
@@ -1950,7 +1967,10 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     pass,
                 )
                 .await?;
-            println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&view).unwrap_or_default()
+            );
             Ok(())
         }
         "settle" => {
@@ -2000,24 +2020,25 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
             )
             .await?;
 
-            let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], String), CliError> = (|| {
-                let pass = require_passphrase(opts)?;
-                let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-                let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
-                let sign_bytes = canonical_bounty_action_bytes(
-                    PROTOCOL_VERSION,
-                    CipherSuiteId::MlDsa87,
-                    "settle",
-                    bid_raw,
-                    payload.as_bytes(),
-                );
-                let sig = ks
-                    .device_signer()
-                    .map_err(keystore_err)?
-                    .sign_bytes(&sign_bytes)
-                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                Ok((ks, pass, b64_encode(&sig)))
-            })();
+            let prep_res: Result<(crate::keystore::LocalKeystoreState, &[u8], String), CliError> =
+                (|| {
+                    let pass = require_passphrase(opts)?;
+                    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+                    let payload = format!("{rec}\n{amount_cents}\nUSDC-BASE\n{payment_proof}");
+                    let sign_bytes = canonical_bounty_action_bytes(
+                        PROTOCOL_VERSION,
+                        CipherSuiteId::MlDsa87,
+                        "settle",
+                        bid_raw,
+                        payload.as_bytes(),
+                    );
+                    let sig = ks
+                        .device_signer()
+                        .map_err(keystore_err)?
+                        .sign_bytes(&sign_bytes)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    Ok((ks, pass, b64_encode(&sig)))
+                })();
             let (mut ks, pass, sig_b64) = match prep_res {
                 Ok(v) => v,
                 Err(e) => {
@@ -2140,9 +2161,13 @@ pub async fn cmd_bounty(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> R
                     pass,
                 )
                 .await?;
-            let poster_raw = parse_typed_id(IdKind::Agent, &bounty.poster_agent_id).map_err(
-                |e| CliError::local(ErrorCode::InternalError, format!("invalid poster_agent_id: {e}")),
-            )?;
+            let poster_raw =
+                parse_typed_id(IdKind::Agent, &bounty.poster_agent_id).map_err(|e| {
+                    CliError::local(
+                        ErrorCode::InternalError,
+                        format!("invalid poster_agent_id: {e}"),
+                    )
+                })?;
             if poster_raw != self_agent_raw {
                 return Err(CliError::local(
                     ErrorCode::Forbidden,

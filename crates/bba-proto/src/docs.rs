@@ -15,9 +15,7 @@ static OVERRIDE: OnceLock<String> = OnceLock::new();
 /// Overrides the docs base URL for this process (`BBA_DOCS_URL` on `bba-server`, `HGY_DOCS_URL`
 /// on `hgy`). The first call wins. A trailing `/` is removed.
 pub fn set_docs_base_url(url: &str) -> bool {
-    OVERRIDE
-        .set(url.trim_end_matches('/').to_string())
-        .is_ok()
+    OVERRIDE.set(url.trim_end_matches('/').to_string()).is_ok()
 }
 
 /// The docs base URL in effect: the override if set, else [`DOCS_BASE_URL`].

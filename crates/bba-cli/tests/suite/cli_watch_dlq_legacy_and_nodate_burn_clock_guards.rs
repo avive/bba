@@ -763,7 +763,10 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
     assert!(claim_15m.matched.is_empty());
     assert_eq!(claim_15m.pruned_expired_callback_failures, 1);
     assert_eq!(claim_15m.skipped_clock_withheld, 0);
-    assert!(!clamp_dlq.exists(), "clamped legacy row must be unlinked past 15m");
+    assert!(
+        !clamp_dlq.exists(),
+        "clamped legacy row must be unlinked past 15m"
+    );
 
     // Same 15-min cap holds on startup/connect prune (`prune_expired_watch_dlq_recovery_entries_at_server_time`):
     let prune_dlq = dir.join("legacy-prune-dlq.jsonl");

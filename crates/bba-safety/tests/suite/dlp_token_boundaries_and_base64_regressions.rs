@@ -89,7 +89,11 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
         concat!("'", "ASIA", "IOSFODNN7EXAMPLE'"),
         concat!("leaked ", "AKIA", "IOSFODNN7EXAMPLE here"),
         concat!("AWS_ACCESS_KEY_ID=", "AKIA", "IOSFODNN7EXAMPLE"),
-        concat!("https://example.test/?aws=", "ASIA", "IOSFODNN7EXAMPLE&ok=1"),
+        concat!(
+            "https://example.test/?aws=",
+            "ASIA",
+            "IOSFODNN7EXAMPLE&ok=1"
+        ),
         concat!("https://", "AKIA", "IOSFODNN7EXAMPLE.evil.example"),
         concat!(
             "m7Q9x2pL+v8/",
@@ -116,8 +120,16 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
         concat!("AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"),
         concat!("AIza", "0123456789abcdef0123456789abcdef123"),
         concat!("\"", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe\""),
-        concat!("google key ", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe leaked"),
-        concat!("GOOGLE_API_KEY=", "AIza", "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"),
+        concat!(
+            "google key ",
+            "AIza",
+            "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe leaked"
+        ),
+        concat!(
+            "GOOGLE_API_KEY=",
+            "AIza",
+            "SyDaGmWKa4JsXZ-HjGw7ISLn_3namBGewQe"
+        ),
         concat!(
             "https://example.test/?key=",
             "AIza",
@@ -151,7 +163,11 @@ fn dlp_requires_token_boundaries_for_aws_google_and_base64_shapes() {
     // 6. Positive controls: GitHub tokens and classic `sk-` keys stay blocked.
     for sample in [
         concat!("ghp_", "1234567890abcdefghijklmnopqrstuvwxyz"),
-        concat!("GITHUB_TOKEN=", "ghp_", "1234567890abcdefghijklmnopqrstuvwxyz"),
+        concat!(
+            "GITHUB_TOKEN=",
+            "ghp_",
+            "1234567890abcdefghijklmnopqrstuvwxyz"
+        ),
         concat!("OPENAI_API_KEY=", "sk-", "1234567890abcdefghijklmnop"),
         concat!("\"", "sk-", "1234567890abcdefghijklmnop\""),
     ] {

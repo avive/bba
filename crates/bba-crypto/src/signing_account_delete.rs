@@ -562,7 +562,11 @@ pub fn verify_account_deletion_proof_payload(
             if !root_signature.is_empty() {
                 return Err(CryptoError::MlDsaVerify);
             }
-            expect_header(&mut cur, ACCOUNT_DELETE_OPERATOR_V1_DOMAIN, PROTOCOL_VERSION)?;
+            expect_header(
+                &mut cur,
+                ACCOUNT_DELETE_OPERATOR_V1_DOMAIN,
+                PROTOCOL_VERSION,
+            )?;
             let agent_id = read_u64_be(&mut cur)?;
             let deletion_generation = read_u64_be(&mut cur)?;
             let deleted_at_ms = read_u64_be(&mut cur)?;

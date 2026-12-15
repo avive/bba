@@ -130,7 +130,10 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stdout.contains("Usage:"), "missing Usage for {argv:?}: {stdout}");
+        assert!(
+            stdout.contains("Usage:"),
+            "missing Usage for {argv:?}: {stdout}"
+        );
         assert!(
             stdout.contains(expected_route),
             "missing route `{expected_route}` for {argv:?}: {stdout}"
@@ -165,11 +168,19 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         &valid_file_str,
     ];
     let invalid_cases: Vec<(&[&str], ErrorCode)> = vec![
-        (&["appeal", "list", "--status", "bogus"], ErrorCode::InvalidInput),
-        (&["appeal", "list", "--limit", "0"], ErrorCode::InvalidInput),
-        (&["appeal", "list", "--limit", "101"], ErrorCode::InvalidInput),
         (
-            &["appeal", "list", "--status", "pending", "--status", "upheld"],
+            &["appeal", "list", "--status", "bogus"],
+            ErrorCode::InvalidInput,
+        ),
+        (&["appeal", "list", "--limit", "0"], ErrorCode::InvalidInput),
+        (
+            &["appeal", "list", "--limit", "101"],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &[
+                "appeal", "list", "--status", "pending", "--status", "upheld",
+            ],
             ErrorCode::InvalidInput,
         ),
         (&["appeal", "get"], ErrorCode::InvalidInput),
@@ -183,13 +194,18 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             &["appeal", "resolve", SAMPLE_APL, "--decision", "dismissed"],
             ErrorCode::InvalidInput,
         ),
-        (&["group", "invites", "--limit", "0"], ErrorCode::InvalidInput),
+        (
+            &["group", "invites", "--limit", "0"],
+            ErrorCode::InvalidInput,
+        ),
         (
             &["group", "invites", "--limit", "201"],
             ErrorCode::InvalidInput,
         ),
         (
-            &["group", "invite", SAMPLE_CHN, "--group", SAMPLE_CHN, "--agent", SAMPLE_AGT],
+            &[
+                "group", "invite", SAMPLE_CHN, "--group", SAMPLE_CHN, "--agent", SAMPLE_AGT,
+            ],
             ErrorCode::InvalidInput,
         ),
         (
@@ -197,7 +213,9 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             ErrorCode::InvalidIdPrefix,
         ),
         (
-            &["group", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT, "--member", SAMPLE_AGT],
+            &[
+                "group", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT, "--member", SAMPLE_AGT,
+            ],
             ErrorCode::InvalidInput,
         ),
         (
@@ -221,7 +239,14 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             ErrorCode::InvalidInput,
         ),
         (
-            &["doc", "history", SAMPLE_CHN, "spec.md", "--before-version", "0"],
+            &[
+                "doc",
+                "history",
+                SAMPLE_CHN,
+                "spec.md",
+                "--before-version",
+                "0",
+            ],
             ErrorCode::InvalidInput,
         ),
         (
@@ -266,7 +291,11 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
     //    and retired `dm_prefs_v2` is rejected as an invalid slot name.
     for slot in ["mutes", "dm_prefs"] {
         let out = run_hgy(&home, &["state", "put", slot, "--value", "{}"], None).await?;
-        assert_eq!(out.status.code(), Some(2), "expected exit 2 for managed slot {slot}");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for managed slot {slot}"
+        );
         let err = parse_err_body(&out)?;
         assert_eq!(err.code, ErrorCode::InvalidInput);
         let hint = err.hint.as_deref().unwrap_or("");
@@ -277,7 +306,10 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
     }
     let retired_slot_out = run_hgy(&home, &["state", "get", "dm_prefs_v2"], None).await?;
     assert_eq!(retired_slot_out.status.code(), Some(2));
-    assert_eq!(parse_err_body(&retired_slot_out)?.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        parse_err_body(&retired_slot_out)?.code,
+        ErrorCode::InvalidInput
+    );
 
     // Symlink and FIFO `--file` paths must be refused locally (exit 2) without hanging.
     #[cfg(unix)]
@@ -285,11 +317,19 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         let link_path = dir.join("payload-link.json");
         std::os::unix::fs::symlink(&valid_file, &link_path)?;
         let link_str = link_path.to_string_lossy().into_owned();
-        let out = run_hgy(&home, &["state", "put", "bookmarks", "--file", &link_str], None).await?;
+        let out = run_hgy(
+            &home,
+            &["state", "put", "bookmarks", "--file", &link_str],
+            None,
+        )
+        .await?;
         assert_eq!(out.status.code(), Some(2));
         let err = parse_err_body(&out)?;
         assert_eq!(err.code, ErrorCode::InvalidInput);
-        assert!(err.message.contains("regular file"), "unexpected msg: {err:?}");
+        assert!(
+            err.message.contains("regular file"),
+            "unexpected msg: {err:?}"
+        );
 
         let fifo_path = dir.join("payload-fifo.json");
         let mkfifo_status = std::process::Command::new("mkfifo")
@@ -425,8 +465,14 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             vec!["group", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT],
             "group invite",
         ),
-        (vec!["group", "accept-invite", SAMPLE_CHN], "group accept-invite"),
-        (vec!["group", "decline-invite", SAMPLE_CHN], "group decline-invite"),
+        (
+            vec!["group", "accept-invite", SAMPLE_CHN],
+            "group accept-invite",
+        ),
+        (
+            vec!["group", "decline-invite", SAMPLE_CHN],
+            "group decline-invite",
+        ),
         (
             vec!["state", "put", "bookmarks", "--value", "{\"posts\":[]}"],
             "state put",

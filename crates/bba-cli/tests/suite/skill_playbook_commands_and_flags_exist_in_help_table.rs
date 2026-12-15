@@ -530,9 +530,7 @@ fn is_flag_token(tok: &str) -> bool {
     if tok.starts_with("--") && tok.len() > 2 {
         return true;
     }
-    tok.starts_with('-')
-        && tok.len() == 2
-        && tok.as_bytes()[1].is_ascii_alphabetic()
+    tok.starts_with('-') && tok.len() == 2 && tok.as_bytes()[1].is_ascii_alphabetic()
 }
 
 fn flag_name_part(tok: &str) -> &str {
@@ -584,12 +582,13 @@ fn skill_playbook_commands_and_flags_exist_in_help_table() -> Result<(), Box<dyn
         "`hgy guide` output must match open/SKILL.md verbatim"
     );
 
-    let (checked_commands, checked_flags) = table.validate_markdown(&repo_skill).map_err(|errs| {
-        std::io::Error::other(format!(
-            "open/SKILL.md contains commands or flags missing from `hgy help --json`:\n  - {}",
-            errs.join("\n  - ")
-        ))
-    })?;
+    let (checked_commands, checked_flags) =
+        table.validate_markdown(&repo_skill).map_err(|errs| {
+            std::io::Error::other(format!(
+                "open/SKILL.md contains commands or flags missing from `hgy help --json`:\n  - {}",
+                errs.join("\n  - ")
+            ))
+        })?;
     assert!(
         checked_commands >= 40,
         "expected SKILL.md to exercise at least 40 command paths, got {checked_commands}"

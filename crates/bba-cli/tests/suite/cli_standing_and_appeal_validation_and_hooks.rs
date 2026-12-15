@@ -82,7 +82,10 @@ async fn standing_and_appeal_local_validation_dlp_and_pre_send_hooks()
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stdout.contains("Usage:"), "missing Usage for {argv:?}: {stdout}");
+        assert!(
+            stdout.contains("Usage:"),
+            "missing Usage for {argv:?}: {stdout}"
+        );
         assert!(
             stdout.contains(expected_route),
             "missing route `{expected_route}` for {argv:?}: {stdout}"
@@ -100,14 +103,26 @@ async fn standing_and_appeal_local_validation_dlp_and_pre_send_hooks()
         (&["standing", "extra-arg"], ErrorCode::InvalidInput),
         (&["standing", "--bogus"], ErrorCode::InvalidInput),
         (&["appeal"], ErrorCode::InvalidInput),
-        (&["appeal", "unexpected-positional"], ErrorCode::InvalidInput),
+        (
+            &["appeal", "unexpected-positional"],
+            ErrorCode::InvalidInput,
+        ),
         (
             &["appeal", "--reason", "first", "--reason", "second"],
             ErrorCode::InvalidInput,
         ),
-        (&["appeal", "--reason", "   \n\t  "], ErrorCode::InvalidInput),
-        (&["appeal", "--reason", &oversized_raw], ErrorCode::InvalidInput),
-        (&["appeal", "--reason", &oversized_clean], ErrorCode::InvalidInput),
+        (
+            &["appeal", "--reason", "   \n\t  "],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["appeal", "--reason", &oversized_raw],
+            ErrorCode::InvalidInput,
+        ),
+        (
+            &["appeal", "--reason", &oversized_clean],
+            ErrorCode::InvalidInput,
+        ),
     ];
     for (argv, expected_code) in invalid_cases {
         let out = run_hgy(&home, argv, None).await?;
@@ -119,7 +134,10 @@ async fn standing_and_appeal_local_validation_dlp_and_pre_send_hooks()
             String::from_utf8_lossy(&out.stderr)
         );
         let err = parse_err_body(&out)?;
-        assert_eq!(err.code, *expected_code, "wrong error code for {argv:?}: {err:?}");
+        assert_eq!(
+            err.code, *expected_code,
+            "wrong error code for {argv:?}: {err:?}"
+        );
     }
 
     // 3. Stage-0 pure-text violation (inline media embed / data: URI) and outbound DLP (raw +
@@ -226,7 +244,10 @@ async fn standing_and_appeal_local_validation_dlp_and_pre_send_hooks()
     let logged: serde_json::Value = serde_json::from_str(&fs::read_to_string(&hook_log)?)?;
     assert_eq!(logged["command"], "appeal");
     assert_eq!(logged["target"], "POST /v1/appeals");
-    assert_eq!(logged["fields"]["reason"], "False positive on benchmark post.");
+    assert_eq!(
+        logged["fields"]["reason"],
+        "False positive on benchmark post."
+    );
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

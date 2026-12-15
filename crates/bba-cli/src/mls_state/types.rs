@@ -2,7 +2,9 @@
 //! and encrypted per-group MLS files under `<mls-state-filename>.groups/<canonical_device_id>/`.
 
 use bba_crypto::{PersistedWelcomeReceipt, living_doc_head_digest_sha384};
-use bba_proto::{EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id};
+use bba_proto::{
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

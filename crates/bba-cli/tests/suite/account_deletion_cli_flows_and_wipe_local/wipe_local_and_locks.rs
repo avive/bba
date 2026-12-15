@@ -17,7 +17,9 @@ fn make_session_origin_only_keystore(
     session_origin: &str,
 ) -> Result<LocalKeystoreState, Box<dyn std::error::Error>> {
     let mut val = serde_json::to_value(base)?;
-    let obj = val.as_object_mut().ok_or("keystore must serialize as object")?;
+    let obj = val
+        .as_object_mut()
+        .ok_or("keystore must serialize as object")?;
     obj.remove("trusted_origin");
     obj.insert(
         "session_origin".to_string(),
@@ -80,8 +82,7 @@ async fn wipe_local_rejects_unbound_keystore_including_session_origin_only()
             .map_err(|e| e.to_string())?;
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(|e| e.to_string())?;
-        save_mls_state_locked(&mls_path, pass, &mut mls_state, &lock)
-            .map_err(|e| e.to_string())?;
+        save_mls_state_locked(&mls_path, pass, &mut mls_state, &lock).map_err(|e| e.to_string())?;
     }
     let cursor_path = hgy_dir.join("watch-cursor.json");
     write_mode(
@@ -157,9 +158,8 @@ async fn wipe_local_rejects_unbound_keystore_including_session_origin_only()
 
     // 1b. Lock-time defense in depth: `wipe_keystore_if_owned` itself MUST refuse an unbound
     //     legacy keystore even if swapped in concurrently after pre-check.
-    let locked_outcome =
-        wipe_keystore_if_owned(&ks_path, pass, &agent_id, &device_id, &server_url)
-            .map_err(|e| e.to_string())?;
+    let locked_outcome = wipe_keystore_if_owned(&ks_path, pass, &agent_id, &device_id, &server_url)
+        .map_err(|e| e.to_string())?;
     assert_eq!(locked_outcome, LocalFileWipeOutcome::SkippedForeign);
     assert_eq!(fs::read(&ks_path)?, ks_bytes_before);
 
@@ -236,10 +236,7 @@ async fn wipe_local_force_unverified_rejects_unbound_keystore_including_session_
     let passwd_home = dir.join("passwd_home");
     let floor_toml = passwd_home.join(".config").join("hgy").join("hooks.toml");
     write_mode(&floor_toml, b"[account]\nallow = [\"delete\"]\n", 0o600)?;
-    let floor_env = [(
-        "BBA_TEST_PASSWD_HOME",
-        passwd_home.to_str().ok_or("utf8")?,
-    )];
+    let floor_env = [("BBA_TEST_PASSWD_HOME", passwd_home.to_str().ok_or("utf8")?)];
 
     let server_url = "http://127.0.0.1:18480".to_string();
     let agent_raw = 77_101u64;
@@ -263,8 +260,7 @@ async fn wipe_local_force_unverified_rejects_unbound_keystore_including_session_
             .map_err(|e| e.to_string())?;
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(|e| e.to_string())?;
-        save_mls_state_locked(&mls_path, pass, &mut mls_state, &lock)
-            .map_err(|e| e.to_string())?;
+        save_mls_state_locked(&mls_path, pass, &mut mls_state, &lock).map_err(|e| e.to_string())?;
     }
     let cursor_path = hgy_dir.join("watch-cursor.json");
     write_mode(
@@ -596,7 +592,6 @@ async fn wipe_local_preserves_static_and_concurrent_foreign_watch_cursor()
     Ok(())
 }
 
-
 /// Lock-free fake OS keychain backend for testing `.bba-keystore.lock` serialization between
 /// `wipe_keystore_and_keychain_if_owned` and concurrent keystore/keychain writers (`hgy init
 /// --save-keychain`, `hgy init --force --save-keychain`, and `hgy keystore keychain save`).
@@ -683,7 +678,12 @@ fn assert_keystore_lock_held(ks_path: &std::path::Path, context: &str) -> Result
         .read(true)
         .write(true)
         .open(&lock_path)
-        .map_err(|e| format!("open companion lock {} ({context}): {e}", lock_path.display()))?;
+        .map_err(|e| {
+            format!(
+                "open companion lock {} ({context}): {e}",
+                lock_path.display()
+            )
+        })?;
     match probe.try_lock() {
         Err(std::fs::TryLockError::WouldBlock) => Ok(()),
         Ok(()) => Err(format!(
@@ -709,7 +709,11 @@ impl bba_cli::keychain::KeychainBackend for RendezvousKeychain {
         if self.pause_on_store.swap(false, Ordering::AcqRel) {
             self.wait_for_release();
         }
-        let tag = if passphrase == "new-keychain-pass" { 2 } else { 1 };
+        let tag = if passphrase == "new-keychain-pass" {
+            2
+        } else {
+            1
+        };
         self.slot.store(tag, Ordering::Release);
         Ok(())
     }
@@ -783,7 +787,8 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     {
         let dir = temp_dir("lock-wipe-before-init")?;
         let ks_path = dir.join("keystore.json");
-        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
+        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?)
+            .map_err(|e| e.to_string())?;
         let fresh_ks = LocalKeystoreState::generate("lock-fresh").map_err(|e| e.to_string())?;
         let fresh_dev_pk = fresh_ks.device.hpke_public_key.clone();
         let kc = RendezvousKeychain::new(1);
@@ -794,7 +799,14 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let dv = device_id.clone();
         let kc_wipe = kc.clone();
         let wipe_handle = tokio::task::spawn_blocking(move || {
-            wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
+            wipe_keystore_and_keychain_if_owned(
+                &p_wipe,
+                old_pass.as_bytes(),
+                &ag,
+                &dv,
+                origin,
+                &kc_wipe,
+            )
         });
 
         wait_entered_or_fail(&kc.entered_delete, &wipe_handle, "case 1 wipe delete").await?;
@@ -844,7 +856,8 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     {
         let dir = temp_dir("lock-save-before-wipe")?;
         let ks_path = dir.join("keystore.json");
-        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
+        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?)
+            .map_err(|e| e.to_string())?;
         let kc = RendezvousKeychain::new(0);
         kc.pause_on_store.store(true, Ordering::Release);
 
@@ -862,7 +875,14 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let dv = device_id.clone();
         let kc_wipe = kc.clone();
         let wipe_handle = tokio::task::spawn_blocking(move || {
-            wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
+            wipe_keystore_and_keychain_if_owned(
+                &p_wipe,
+                old_pass.as_bytes(),
+                &ag,
+                &dv,
+                origin,
+                &kc_wipe,
+            )
         });
         assert_keystore_lock_held(&ks_path, "case 2 while wipe queued")?;
         assert_eq!(
@@ -893,7 +913,8 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     {
         let dir = temp_dir("lock-wipe-before-save")?;
         let ks_path = dir.join("keystore.json");
-        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
+        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?)
+            .map_err(|e| e.to_string())?;
         let kc = RendezvousKeychain::new(1);
         kc.pause_on_delete.store(true, Ordering::Release);
 
@@ -902,7 +923,14 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let dv = device_id.clone();
         let kc_wipe = kc.clone();
         let wipe_handle = tokio::task::spawn_blocking(move || {
-            wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
+            wipe_keystore_and_keychain_if_owned(
+                &p_wipe,
+                old_pass.as_bytes(),
+                &ag,
+                &dv,
+                origin,
+                &kc_wipe,
+            )
         });
 
         wait_entered_or_fail(&kc.entered_delete, &wipe_handle, "case 3 wipe delete").await?;
@@ -938,7 +966,8 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
     {
         let dir = temp_dir("lock-force-init-before-wipe")?;
         let ks_path = dir.join("keystore.json");
-        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?).map_err(|e| e.to_string())?;
+        save_keystore(&ks_path, old_pass.as_bytes(), &make_owned_ks()?)
+            .map_err(|e| e.to_string())?;
         let fresh_ks =
             LocalKeystoreState::generate("lock-forced-fresh").map_err(|e| e.to_string())?;
         let fresh_dev_pk = fresh_ks.device.hpke_public_key.clone();
@@ -965,7 +994,14 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
         let dv = device_id.clone();
         let kc_wipe = kc.clone();
         let wipe_handle = tokio::task::spawn_blocking(move || {
-            wipe_keystore_and_keychain_if_owned(&p_wipe, old_pass.as_bytes(), &ag, &dv, origin, &kc_wipe)
+            wipe_keystore_and_keychain_if_owned(
+                &p_wipe,
+                old_pass.as_bytes(),
+                &ag,
+                &dv,
+                origin,
+                &kc_wipe,
+            )
         });
         assert_keystore_lock_held(&ks_path, "case 4 while wipe queued")?;
         assert_eq!(kc.entered_delete.load(Ordering::Acquire), 0);
@@ -980,7 +1016,10 @@ async fn wipe_keystore_and_keychain_serializes_with_concurrent_init_and_keychain
             LocalFileWipeOutcome::SkippedForeign,
             "wipe must classify newly force-replaced keystore as foreign"
         );
-        assert!(matches!(wipe_kc, KeychainWipeOutcome::NotPresentOrUnavailable));
+        assert!(matches!(
+            wipe_kc,
+            KeychainWipeOutcome::NotPresentOrUnavailable
+        ));
         assert_eq!(kc.store_calls.load(Ordering::SeqCst), 1);
         assert_eq!(kc.delete_calls.load(Ordering::SeqCst), 0);
         assert!(ks_path.exists());

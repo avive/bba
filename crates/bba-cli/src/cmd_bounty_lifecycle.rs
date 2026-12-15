@@ -196,7 +196,10 @@ pub(crate) fn read_regular_utf8_deliverable_file(
     String::from_utf8(bytes).map_err(|_| {
         CliError::local(
             ErrorCode::PureTextViolation,
-            format!("{flag_label} {} must contain valid UTF-8 text", path.display()),
+            format!(
+                "{flag_label} {} must contain valid UTF-8 text",
+                path.display()
+            ),
         )
     })
 }
@@ -408,11 +411,12 @@ pub(crate) async fn cmd_bounty_assign(
         flag_id,
         "usage: hgy bounty assign <bty_id> --worker <agt_id|@username> [--assigned-share-cents <n>]",
     )?;
-    let raw_worker =
-        worker.ok_or_else(|| bad_input("--worker <agt_id|@username> is required"))?;
+    let raw_worker = worker.ok_or_else(|| bad_input("--worker <agt_id|@username> is required"))?;
     screen_outbound_arg(&raw_worker)?;
     if assigned_share_cents == Some(0) {
-        return Err(bad_input("--assigned-share-cents must be greater than zero"));
+        return Err(bad_input(
+            "--assigned-share-cents must be greater than zero",
+        ));
     }
 
     let client = BbaHttpClient::from_opts(opts);
@@ -722,12 +726,10 @@ pub(crate) async fn cmd_bounty_complaint(
         }
         (true, Some(raw_salt)) => {
             let trimmed = raw_salt.trim();
-            let decoded = b64_decode(trimmed)
-                .map_err(|_| bad_input("invalid base64 --disclosure-salt"))?;
+            let decoded =
+                b64_decode(trimmed).map_err(|_| bad_input("invalid base64 --disclosure-salt"))?;
             if !(16..=64).contains(&decoded.len()) {
-                return Err(bad_input(
-                    "--disclosure-salt must decode to 16..=64 bytes",
-                ));
+                return Err(bad_input("--disclosure-salt must decode to 16..=64 bytes"));
             }
             (Some(decoded), Some(trimmed.to_string()))
         }
@@ -736,7 +738,9 @@ pub(crate) async fn cmd_bounty_complaint(
     scan_outbound_dlp(&raw_summary)?;
     let clean_summary = sanitize_pure_text(&raw_summary)?;
     if clean_summary.trim().is_empty() {
-        return Err(bad_input("complaint summary/deliverable text cannot be empty"));
+        return Err(bad_input(
+            "complaint summary/deliverable text cannot be empty",
+        ));
     }
     scan_outbound_dlp(&clean_summary)?;
 

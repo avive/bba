@@ -18,8 +18,8 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_proto::{
-    GroupAccessPassDto, GroupPayMode, ErrorCode, IdKind, b64_decode,
-    normalize_channel_topic_slug, parse_typed_id,
+    ErrorCode, GroupAccessPassDto, GroupPayMode, IdKind, b64_decode, normalize_channel_topic_slug,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -83,8 +83,8 @@ pub(crate) async fn cmd_channel_send(
         }
     }
 
-    let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: hgy group send <grp_id> --body <text> ..."))?;
+    let channel_id =
+        channel_id.ok_or_else(|| bad_input("usage: hgy group send <grp_id> --body <text> ..."))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
@@ -213,19 +213,13 @@ pub(crate) async fn cmd_channel_react(
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input(
-            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
-        )
+        bad_input("usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let target_msg_id = target_msg_id.ok_or_else(|| {
-        bad_input(
-            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
-        )
+        bad_input("usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     let reaction_raw = reaction_raw.ok_or_else(|| {
-        bad_input(
-            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
-        )
+        bad_input("usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>")
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -347,28 +341,27 @@ pub(crate) async fn cmd_channel_join(
 
     // Enforce `[pre_pay]` spending guardrails and monthly spend-ledger reservation BEFORE any
     // keystore decryption or HTTP traffic whenever an x402 payment proof is supplied.
-    let mut pre_pay_guard = crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref pay) =
-        pay_opts
-    {
-        let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
-            &opts.server_url,
-            &pay.payment_proof,
-            amount_cents_override,
-            false,
-        )?;
-        crate::hooks_runtime::check_pre_pay_guardrail(
-            opts,
-            "group join",
-            &channel_id,
-            resolved_pay.amount_cents,
-            resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
-            resolved_pay.pay_to.as_deref().unwrap_or(&channel_id),
-            &resolved_pay.auth_key,
-        )
-        .await?
-    } else {
-        None
-    });
+    let mut pre_pay_guard =
+        crate::hooks_state::PrePayDispatchGuard::new(if let Some(ref pay) = pay_opts {
+            let resolved_pay = crate::hooks_runtime::resolve_authoritative_payment_details(
+                &opts.server_url,
+                &pay.payment_proof,
+                amount_cents_override,
+                false,
+            )?;
+            crate::hooks_runtime::check_pre_pay_guardrail(
+                opts,
+                "group join",
+                &channel_id,
+                resolved_pay.amount_cents,
+                resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
+                resolved_pay.pay_to.as_deref().unwrap_or(&channel_id),
+                &resolved_pay.auth_key,
+            )
+            .await?
+        } else {
+            None
+        });
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -391,82 +384,81 @@ pub(crate) async fn cmd_channel_join(
     //    without spending, then run `ensure_channel_join_eligible_before_pay` +
     //    `settle_channel_access_pay` (preserving `--invite-token`, `--pay-mode`, `--period-days`,
     //    and `[pre_pay]` ledger accounting).
-    let (mut session, settled_pass): (
-        MlsSession,
-        Option<(GroupAccessPassDto, Option<String>)>,
-    ) = if let Some(ref pay) = pay_opts {
-        if let Some((pass_resp, pr_hdr)) =
-            crate::mls_sync_commits::lookup_channel_access_pay_receipt(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                Some(&channel_id),
-                None,
-                &pay.payment_proof,
-            )
-            .await?
-        {
-            let tx_hash = crate::mls_sync_commits::record_confirmed_channel_pass_and_extract_tx(
-                pre_pay_guard.take(),
-                &pass_resp,
-                pr_hdr.as_deref(),
-                &pay.payment_proof,
-                Some(&retry_without_proof),
-            )?;
-            if pass_resp.receipt_only {
-                return Err(crate::mls_sync_commits::build_receipt_only_terminal_error(
-                    pass_resp, pr_hdr, tx_hash,
-                ));
-            }
-            let session = match MlsSession::open(opts, &ks, pass) {
-                Ok(s) => s,
-                Err(err) => {
-                    return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                        channel_id,
-                        pass_resp,
-                        pr_hdr,
-                        retry_without_proof,
-                    )));
+    let (mut session, settled_pass): (MlsSession, Option<(GroupAccessPassDto, Option<String>)>) =
+        if let Some(ref pay) = pay_opts {
+            if let Some((pass_resp, pr_hdr)) =
+                crate::mls_sync_commits::lookup_channel_access_pay_receipt(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    Some(&channel_id),
+                    None,
+                    &pay.payment_proof,
+                )
+                .await?
+            {
+                let tx_hash =
+                    crate::mls_sync_commits::record_confirmed_channel_pass_and_extract_tx(
+                        pre_pay_guard.take(),
+                        &pass_resp,
+                        pr_hdr.as_deref(),
+                        &pay.payment_proof,
+                        Some(&retry_without_proof),
+                    )?;
+                if pass_resp.receipt_only {
+                    return Err(crate::mls_sync_commits::build_receipt_only_terminal_error(
+                        pass_resp, pr_hdr, tx_hash,
+                    ));
                 }
-            };
-            (session, Some((pass_resp, pr_hdr)))
+                let session = match MlsSession::open(opts, &ks, pass) {
+                    Ok(s) => s,
+                    Err(err) => {
+                        return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                            channel_id,
+                            pass_resp,
+                            pr_hdr,
+                            retry_without_proof,
+                        )));
+                    }
+                };
+                (session, Some((pass_resp, pr_hdr)))
+            } else {
+                // Open local encrypted MLS state AND validate any already-indexed local group state
+                // (`<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `pending_commits`
+                // header cross-consistency) under `.bba-mls-state.lock` BEFORE dispatching
+                // `/access/pay` so a missing, corrupt, wrong-key, rolled-back, or mismatched local
+                // group fails locally and releases `pre_pay_guard` without spending (while keeping
+                // unindexed first-time joins and stale-header recovery valid).
+                let mut session = MlsSession::open(opts, &ks, pass)?;
+                session.validate_local_group_before_fresh_pay(&channel_id)?;
+                crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    &channel_id,
+                    invite_token.as_deref(),
+                )
+                .await?;
+                let res = crate::mls_sync_commits::settle_channel_access_pay(
+                    &client,
+                    &mut ks,
+                    opts,
+                    pass,
+                    &channel_id,
+                    channel_raw,
+                    invite_token.as_deref(),
+                    pay,
+                    pre_pay_guard.take(),
+                    &retry_without_proof,
+                )
+                .await?;
+                (session, Some(res))
+            }
         } else {
-            // Open local encrypted MLS state AND validate any already-indexed local group state
-            // (`<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `pending_commits`
-            // header cross-consistency) under `.bba-mls-state.lock` BEFORE dispatching
-            // `/access/pay` so a missing, corrupt, wrong-key, rolled-back, or mismatched local
-            // group fails locally and releases `pre_pay_guard` without spending (while keeping
-            // unindexed first-time joins and stale-header recovery valid).
-            let mut session = MlsSession::open(opts, &ks, pass)?;
-            session.validate_local_group_before_fresh_pay(&channel_id)?;
-            crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                &channel_id,
-                invite_token.as_deref(),
-            )
-            .await?;
-            let res = crate::mls_sync_commits::settle_channel_access_pay(
-                &client,
-                &mut ks,
-                opts,
-                pass,
-                &channel_id,
-                channel_raw,
-                invite_token.as_deref(),
-                pay,
-                pre_pay_guard.take(),
-                &retry_without_proof,
-            )
-            .await?;
-            (session, Some(res))
-        }
-    } else {
-        (MlsSession::open(opts, &ks, pass)?, None)
-    };
+            (MlsSession::open(opts, &ks, pass)?, None)
+        };
     drop(pre_pay_guard);
 
     // Best-effort KeyPackage publication/top-up: joining a channel via Welcome or External Commit
@@ -713,7 +705,10 @@ pub(crate) async fn cmd_channel_join(
     if opts.json_output {
         let _ = std::io::Write::write_fmt(
             &mut std::io::stdout(),
-            format_args!("{}\n", serde_json::to_string_pretty(&out).unwrap_or_default()),
+            format_args!(
+                "{}\n",
+                serde_json::to_string_pretty(&out).unwrap_or_default()
+            ),
         );
     } else {
         let mut details = vec![
@@ -922,7 +917,9 @@ pub(crate) async fn cmd_channel_sync_mls(
             };
             let _ = rewrapped_docs;
         }
-        rep.merged_commits = rep.merged_commits.saturating_add(usize::from(replayed_pending));
+        rep.merged_commits = rep
+            .merged_commits
+            .saturating_add(usize::from(replayed_pending));
         rep.uploaded_key_packages = rep.uploaded_key_packages.saturating_add(forced_kps);
         rep
     } else {
@@ -1041,8 +1038,12 @@ pub(crate) async fn cmd_channel_sync_mls(
         // `SlowModeActive`, `InvalidSignature`, `5xx`, transport errors) in
         // `pending_rejoin_groups` AND record them in `failed_groups` so callers and scripts
         // observe the exact error code and non-zero exit status.
-        let prior_to_rejoin: Vec<String> =
-            session.state.pending_rejoin_groups.iter().cloned().collect();
+        let prior_to_rejoin: Vec<String> = session
+            .state
+            .pending_rejoin_groups
+            .iter()
+            .cloned()
+            .collect();
         let mut rejoined_groups: Vec<String> = Vec::new();
         let mut skipped_prior_groups: Vec<SyncChannelFailure> = Vec::new();
         for chn in prior_to_rejoin {
@@ -1154,8 +1155,12 @@ pub(crate) async fn cmd_channel_sync_mls(
                 });
             }
         }
-        let pending_rejoin_groups: Vec<String> =
-            session.state.pending_rejoin_groups.iter().cloned().collect();
+        let pending_rejoin_groups: Vec<String> = session
+            .state
+            .pending_rejoin_groups
+            .iter()
+            .cloned()
+            .collect();
         SyncMlsReport {
             group_id: None,
             mls_epoch: None,
@@ -1433,9 +1438,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
     //    clears, catches up, and re-stages in one shot; and
     // 2) a lost-response staged removal that already landed promotes cleanly before member lookup.
     let _ = session
-        .reconcile_pending_commit_for_removal(
-            &client, &mut ks, opts, pass, channel_id, remove_strs,
-        )
+        .reconcile_pending_commit_for_removal(&client, &mut ks, opts, pass, channel_id, remove_strs)
         .await
         .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
     let _ = session
@@ -1505,7 +1508,11 @@ pub(crate) async fn run_stateful_channel_remove_member(
             )
         };
         if !outcome.skipped_docs.is_empty() {
-            let _ = write!(&mut summary, ", skipped_docs={}", outcome.skipped_docs.len());
+            let _ = write!(
+                &mut summary,
+                ", skipped_docs={}",
+                outcome.skipped_docs.len()
+            );
         }
         if outcome.rewrap_error.is_some() {
             summary.push_str(", rewrap_error=true");

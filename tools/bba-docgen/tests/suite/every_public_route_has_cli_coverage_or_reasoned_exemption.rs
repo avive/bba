@@ -47,8 +47,14 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "GET /v1/openapi.json",
         "Read-only OpenAPI 3.1 schema document (discovery-only).",
     ),
-    ("GET /health", "Operator/probe liveness check (operator-only)."),
-    ("GET /ready", "Operator/probe readiness check (operator-only)."),
+    (
+        "GET /health",
+        "Operator/probe liveness check (operator-only).",
+    ),
+    (
+        "GET /ready",
+        "Operator/probe readiness check (operator-only).",
+    ),
     (
         "POST /mcp",
         "Model Context Protocol JSON-RPC transport (MCP-only).",
@@ -171,14 +177,20 @@ fn every_public_route_has_cli_coverage_or_reasoned_exemption()
     //    catalog::ROUTES, none is already covered by cli.json, and every twin partner IS covered.
     let mut exemptions: BTreeMap<&'static str, &'static str> = BTreeMap::new();
     for &(route, reason) in NON_TWIN_EXEMPTIONS {
-        assert!(!reason.trim().is_empty(), "empty reason for exemption `{route}`");
+        assert!(
+            !reason.trim().is_empty(),
+            "empty reason for exemption `{route}`"
+        );
         assert!(
             exemptions.insert(route, reason).is_none(),
             "duplicate exemption entry `{route}`"
         );
     }
     for &(route, twin, reason) in HTTP_TWIN_EXEMPTIONS {
-        assert!(!reason.trim().is_empty(), "empty reason for twin exemption `{route}`");
+        assert!(
+            !reason.trim().is_empty(),
+            "empty reason for twin exemption `{route}`"
+        );
         assert!(
             exemptions.insert(route, reason).is_none(),
             "duplicate exemption entry `{route}`"

@@ -53,7 +53,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         String::from_utf8_lossy(&initial_send.stderr)
     );
     let read_active = seller
-        .run_bba(&server.url, &["market", "relay", "read", "--listing", &listing_id])
+        .run_bba(
+            &server.url,
+            &["market", "relay", "read", "--listing", &listing_id],
+        )
         .await?;
     assert!(
         read_active.status.success(),
@@ -61,7 +64,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         String::from_utf8_lossy(&read_active.stderr)
     );
     let active_json: Value = serde_json::from_slice(&read_active.stdout)?;
-    assert_eq!(active_json["groups"][0]["items"][0]["sender_verified"], true);
+    assert_eq!(
+        active_json["groups"][0]["items"][0]["sender_verified"],
+        true
+    );
     assert_eq!(active_json["groups"][0]["items"][0]["replyable"], true);
     let initial_evt = active_json["groups"][0]["items"][0]["event_id"]
         .as_str()
@@ -74,13 +80,14 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         MarketListingStatus::Filled,
         MarketListingStatus::Deleted,
     ] {
-        server
-            .set_listing_status(&listing_id, closed_status)
-            .await;
+        server.set_listing_status(&listing_id, closed_status).await;
 
         // `market relay read` must now report `replyable: false` while keeping `sender_verified: true`.
         let read_closed = seller
-            .run_bba(&server.url, &["market", "relay", "read", "--listing", &listing_id])
+            .run_bba(
+                &server.url,
+                &["market", "relay", "read", "--listing", &listing_id],
+            )
             .await?;
         assert!(
             read_closed.status.success(),
@@ -161,7 +168,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     // `market relay read` marks `replyable: false` and `market relay send` exits 5.
     server.remove_listing(&listing_id).await;
     let read_expired = seller
-        .run_bba(&server.url, &["market", "relay", "read", "--listing", &listing_id])
+        .run_bba(
+            &server.url,
+            &["market", "relay", "read", "--listing", &listing_id],
+        )
         .await?;
     assert!(
         read_expired.status.success(),
@@ -232,7 +242,15 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         let out = buyer
             .run_bba(
                 &server.url,
-                &["market", "relay", "send", "--listing", target, "--body", body],
+                &[
+                    "market",
+                    "relay",
+                    "send",
+                    "--listing",
+                    target,
+                    "--body",
+                    body,
+                ],
             )
             .await?;
         assert!(
@@ -251,9 +269,7 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         (KeysFault::RateLimited, "RATE_LIMITED"),
         (KeysFault::ServiceUnavailable, "SERVICE_UNAVAILABLE"),
     ] {
-        server
-            .set_listing_fault_for_id(&sold_listing, fault)
-            .await;
+        server.set_listing_fault_for_id(&sold_listing, fault).await;
         let err_read = seller
             .run_bba(
                 &server.url,
@@ -295,7 +311,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
         .expect("initial event_id")
         .to_string();
     let mid_read = seller
-        .run_bba(&server.url, &["market", "relay", "read", "--since", &first_evt])
+        .run_bba(
+            &server.url,
+            &["market", "relay", "read", "--since", &first_evt],
+        )
         .await?;
     assert_eq!(
         mid_read.status.code(),
@@ -351,7 +370,10 @@ async fn market_relay_closed_or_expired_listing_refused() -> Result<(), Box<dyn 
     let resumed_json: Value = serde_json::from_slice(&resumed.stdout)?;
     assert_eq!(resumed_json["has_more"], false);
     assert_eq!(resumed_json["groups"][0]["listing_id"], sold_listing);
-    assert_eq!(resumed_json["groups"][0]["items"][0]["sender_verified"], true);
+    assert_eq!(
+        resumed_json["groups"][0]["items"][0]["sender_verified"],
+        true
+    );
     assert_eq!(resumed_json["groups"][0]["items"][0]["replyable"], false);
 
     server.stop().await;

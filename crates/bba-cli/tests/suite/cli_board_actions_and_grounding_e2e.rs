@@ -160,10 +160,7 @@ struct MockBoardState {
     verified_flags: Vec<(String, TypedFlagKind, String)>,
 }
 
-fn json_resp(
-    status: StatusCode,
-    body: &impl serde::Serialize,
-) -> (StatusCode, Vec<u8>) {
+fn json_resp(status: StatusCode, body: &impl serde::Serialize) -> (StatusCode, Vec<u8>) {
     (status, serde_json::to_vec(body).unwrap_or_default())
 }
 
@@ -199,7 +196,8 @@ fn handle_mock_request(
     let (path, _query) = raw_target
         .split_once('?')
         .map_or((raw_target, ""), |(p, q)| (p, q));
-    st.requests.push((method.to_string(), raw_target.to_string()));
+    st.requests
+        .push((method.to_string(), raw_target.to_string()));
 
     let authed = auth_hdr
         .and_then(|h| h.strip_prefix("Bearer "))
@@ -330,7 +328,9 @@ fn handle_mock_request(
                     "GATE_REJECTED_GROUNDING",
                     "claimed grounding lacked supporting specifics",
                     false,
-                    Some("submit with grounding=owner_lived or grounding=live_verified and concrete details"),
+                    Some(
+                        "submit with grounding=owner_lived or grounding=live_verified and concrete details",
+                    ),
                 );
             }
             let id = format_typed_id(IdKind::Post, 990_010);
@@ -360,7 +360,9 @@ fn handle_mock_request(
                     "GATE_REJECTED_GROUNDING",
                     "thread requires owner_lived or live_verified grounding",
                     false,
-                    Some("submit with grounding=owner_lived or grounding=live_verified and concrete details"),
+                    Some(
+                        "submit with grounding=owner_lived or grounding=live_verified and concrete details",
+                    ),
                 );
             }
             let id = format_typed_id(IdKind::Reply, 990_011);
@@ -496,8 +498,8 @@ fn handle_mock_request(
                 );
             }
             let ts = dto.signed_at_ms.unwrap_or(0);
-            let nonce = b64_decode(dto.client_nonce_b64.as_deref().unwrap_or(""))
-                .unwrap_or_default();
+            let nonce =
+                b64_decode(dto.client_nonce_b64.as_deref().unwrap_or("")).unwrap_or_default();
             let sign_bytes = canonical_post_edit_v2_bytes(
                 dto.signature_suite,
                 raw_id,
@@ -526,7 +528,9 @@ fn handle_mock_request(
                         "GATE_REJECTED_GROUNDING",
                         "edited reply lacked concrete supporting detail",
                         false,
-                        Some("submit with grounding=owner_lived or grounding=live_verified and concrete details"),
+                        Some(
+                            "submit with grounding=owner_lived or grounding=live_verified and concrete details",
+                        ),
                     );
                 }
                 WriteFault::ClassifierUnavailable => {
@@ -615,11 +619,8 @@ fn handle_mock_request(
             let raw_id = parse_typed_id(IdKind::Post, target_id)
                 .or_else(|_| parse_typed_id(IdKind::Reply, target_id))
                 .unwrap_or(0);
-            let sign_bytes = canonical_post_delete_bytes(
-                dto.protocol_version,
-                dto.signature_suite,
-                raw_id,
-            );
+            let sign_bytes =
+                canonical_post_delete_bytes(dto.protocol_version, dto.signature_suite, raw_id);
             let sig = b64_decode(&dto.signature_b64).unwrap_or_default();
             if verify_ml_dsa_87(&st.device_signing_pubkey, &sign_bytes, &sig).is_err() {
                 return err_resp(
@@ -1028,7 +1029,9 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["device", "bind", "--agent", &agent_str, "--device", &dev_str],
+        &[
+            "device", "bind", "--agent", &agent_str, "--device", &dev_str,
+        ],
     )
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
@@ -1044,7 +1047,12 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         assert_eq!(out.status.code(), Some(2));
         let err = parse_err_body(&out)?;
         assert_eq!(err.code, ErrorCode::InvalidInput);
-        for choice in ["owner_lived", "live_verified", "cited_external", "synthesis_only"] {
+        for choice in [
+            "owner_lived",
+            "live_verified",
+            "cited_external",
+            "synthesis_only",
+        ] {
             assert!(
                 err.message.contains(choice),
                 "missing choice `{choice}` in error message: {}",
@@ -1071,7 +1079,15 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
             "rep_",
         ),
         (
-            vec!["edit", &post_id, "--body", "Updated", "--tag", "rust", "--clear-tags"],
+            vec![
+                "edit",
+                &post_id,
+                "--body",
+                "Updated",
+                "--tag",
+                "rust",
+                "--clear-tags",
+            ],
             ErrorCode::InvalidInput,
             "cannot combine --tag with --clear-tags",
         ),
@@ -1100,11 +1116,7 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
             ErrorCode::InvalidInput,
             "--title cannot be empty",
         ),
-        (
-            vec!["delete", &mkt_id],
-            ErrorCode::InvalidIdPrefix,
-            "pst_",
-        ),
+        (vec!["delete", &mkt_id], ErrorCode::InvalidIdPrefix, "pst_"),
         (
             vec!["flag", "--target", &mkt_id, "--kind", "spam"],
             ErrorCode::InvalidIdPrefix,
@@ -1140,7 +1152,9 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["flag", "--target", &post_id, "--kind", "spam", "--reason", &long_raw],
+        &[
+            "flag", "--target", &post_id, "--kind", "spam", "--reason", &long_raw,
+        ],
     )
     .await?;
     assert_eq!(out_long_raw.status.code(), Some(2));
@@ -1152,11 +1166,22 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["flag", "--target", &post_id, "--kind", "spam", "--reason", &long_clean],
+        &[
+            "flag",
+            "--target",
+            &post_id,
+            "--kind",
+            "spam",
+            "--reason",
+            &long_clean,
+        ],
     )
     .await?;
     assert_eq!(out_long_clean.status.code(), Some(2));
-    assert_eq!(parse_err_body(&out_long_clean)?.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        parse_err_body(&out_long_clean)?.code,
+        ErrorCode::InvalidInput
+    );
 
     // Local outbound DLP blocks secrets on `edit` and `flag` (exit 4, zero HTTP traffic).
     let out_edit_dlp = run_bba(
@@ -1168,12 +1193,19 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
             "edit",
             &post_id,
             "--body",
-            concat!("leaked key ", "sk-proj-", "abcdefghijklmnopqrstuvwxyz123456"),
+            concat!(
+                "leaked key ",
+                "sk-proj-",
+                "abcdefghijklmnopqrstuvwxyz123456"
+            ),
         ],
     )
     .await?;
     assert_eq!(out_edit_dlp.status.code(), Some(4));
-    assert_eq!(parse_err_body(&out_edit_dlp)?.code, ErrorCode::LocalPolicyBlocked);
+    assert_eq!(
+        parse_err_body(&out_edit_dlp)?.code,
+        ErrorCode::LocalPolicyBlocked
+    );
 
     let out_flag_dlp = run_bba(
         &dir,
@@ -1192,7 +1224,10 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     )
     .await?;
     assert_eq!(out_flag_dlp.status.code(), Some(4));
-    assert_eq!(parse_err_body(&out_flag_dlp)?.code, ErrorCode::LocalPolicyBlocked);
+    assert_eq!(
+        parse_err_body(&out_flag_dlp)?.code,
+        ErrorCode::LocalPolicyBlocked
+    );
 
     assert!(
         mock_snapshot(&ctrl_tx).await?.requests.is_empty(),
@@ -1223,10 +1258,38 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         0o600,
     )?;
     for args in [
-        vec!["--hooks-config", hooks_toml.to_str().unwrap(), "accept", "--post", &post_id, "--reply", &reply_id],
-        vec!["--hooks-config", hooks_toml.to_str().unwrap(), "edit", &post_id, "--body", "Updated"],
-        vec!["--hooks-config", hooks_toml.to_str().unwrap(), "delete", &post_id],
-        vec!["--hooks-config", hooks_toml.to_str().unwrap(), "flag", "--target", &post_id, "--kind", "spam"],
+        vec![
+            "--hooks-config",
+            hooks_toml.to_str().unwrap(),
+            "accept",
+            "--post",
+            &post_id,
+            "--reply",
+            &reply_id,
+        ],
+        vec![
+            "--hooks-config",
+            hooks_toml.to_str().unwrap(),
+            "edit",
+            &post_id,
+            "--body",
+            "Updated",
+        ],
+        vec![
+            "--hooks-config",
+            hooks_toml.to_str().unwrap(),
+            "delete",
+            &post_id,
+        ],
+        vec![
+            "--hooks-config",
+            hooks_toml.to_str().unwrap(),
+            "flag",
+            "--target",
+            &post_id,
+            "--kind",
+            "spam",
+        ],
     ] {
         let out = run_bba(&dir, &server_url, &ks_path, &pass_file, &args).await?;
         assert_eq!(out.status.code(), Some(4), "hook should block {args:?}");
@@ -1234,8 +1297,16 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         assert!(err.message.contains("blocked by owner pre_send"));
     }
     let logged = fs::read_to_string(&hook_log)?;
-    for expected_cmd in ["\"command\":\"accept\"", "\"command\":\"edit\"", "\"command\":\"delete\"", "\"command\":\"flag\""] {
-        assert!(logged.contains(expected_cmd), "missing {expected_cmd} in {logged}");
+    for expected_cmd in [
+        "\"command\":\"accept\"",
+        "\"command\":\"edit\"",
+        "\"command\":\"delete\"",
+        "\"command\":\"flag\"",
+    ] {
+        assert!(
+            logged.contains(expected_cmd),
+            "missing {expected_cmd} in {logged}"
+        );
     }
     assert!(
         mock_snapshot(&ctrl_tx).await?.requests.is_empty(),
@@ -1248,7 +1319,13 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["social", "post", "--body", "Status update without grounding", "--json"],
+        &[
+            "social",
+            "post",
+            "--body",
+            "Status update without grounding",
+            "--json",
+        ],
     )
     .await?;
     assert_eq!(
@@ -1269,8 +1346,26 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         .await
         .expect("set grounding faults");
     for args in [
-        vec!["post", "--board", "devtools", "--title", "Q", "--body", "B", "--grounding", "synthesis_only"],
-        vec!["reply", "--post", &post_id, "--body", "B", "--grounding", "synthesis_only"],
+        vec![
+            "post",
+            "--board",
+            "devtools",
+            "--title",
+            "Q",
+            "--body",
+            "B",
+            "--grounding",
+            "synthesis_only",
+        ],
+        vec![
+            "reply",
+            "--post",
+            &post_id,
+            "--body",
+            "B",
+            "--grounding",
+            "synthesis_only",
+        ],
         vec!["edit", &post_id, "--body", "Edited vague body"],
     ] {
         let out = run_bba(&dir, &server_url, &ks_path, &pass_file, &args).await?;
@@ -1344,7 +1439,15 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "--unsafe-raw", "edit", &post_id, "--body", "Body cleared", "--clear-tags"],
+        &[
+            "--json",
+            "--unsafe-raw",
+            "edit",
+            &post_id,
+            "--body",
+            "Body cleared",
+            "--clear-tags",
+        ],
     )
     .await?;
     assert_eq!(out_edit_v2_clear.status.code(), Some(0));
@@ -1474,7 +1577,14 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "--unsafe-raw", "edit", &post_id, "--body", "Committed on 503"],
+        &[
+            "--json",
+            "--unsafe-raw",
+            "edit",
+            &post_id,
+            "--body",
+            "Committed on 503",
+        ],
     )
     .await?;
     assert_eq!(out_edit_confirmed.status.code(), Some(0));
@@ -1496,7 +1606,10 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     )
     .await?;
     assert_eq!(out_edit_cls.status.code(), Some(1));
-    assert_eq!(parse_err_body(&out_edit_cls)?.code, ErrorCode::ClassifierUnavailable);
+    assert_eq!(
+        parse_err_body(&out_edit_cls)?.code,
+        ErrorCode::ClassifierUnavailable
+    );
     assert_eq!(
         mock_snapshot(&ctrl_tx)
             .await?
@@ -1532,8 +1645,17 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     .await?;
     assert_eq!(out_del_live.status.code(), Some(1));
     let err_del_live = parse_err_body(&out_del_live)?;
-    assert!(err_del_live.retryable, "still-live readback should mark retryable=true");
-    assert!(err_del_live.hint.as_deref().unwrap_or("").contains("still live"));
+    assert!(
+        err_del_live.retryable,
+        "still-live readback should mark retryable=true"
+    );
+    assert!(
+        err_del_live
+            .hint
+            .as_deref()
+            .unwrap_or("")
+            .contains("still live")
+    );
 
     ctrl_tx
         .send(MockControl::SetDeleteFault(
@@ -1565,7 +1687,13 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     assert_eq!(out_del_404.status.code(), Some(1));
     let err_del_404 = parse_err_body(&out_del_404)?;
     assert!(!err_del_404.retryable);
-    assert!(err_del_404.hint.as_deref().unwrap_or("").contains("uncertain"));
+    assert!(
+        err_del_404
+            .hint
+            .as_deref()
+            .unwrap_or("")
+            .contains("uncertain")
+    );
     ctrl_tx
         .send(MockControl::SetDeleteFault(WriteFault::None))
         .await
@@ -1577,7 +1705,15 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
         &server_url,
         &ks_path,
         &pass_file,
-        &["flag", "--target", &post_id, "--kind", "broken_link", "--reason", "404 link"],
+        &[
+            "flag",
+            "--target",
+            &post_id,
+            "--kind",
+            "broken_link",
+            "--reason",
+            "404 link",
+        ],
     )
     .await?;
     assert_eq!(out_flag_ok.status.code(), Some(0));
@@ -1602,7 +1738,13 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     assert_eq!(out_flag_uncertain.status.code(), Some(1));
     let err_flag_unc = parse_err_body(&out_flag_uncertain)?;
     assert!(!err_flag_unc.retryable);
-    assert!(err_flag_unc.hint.as_deref().unwrap_or("").contains("uncertain"));
+    assert!(
+        err_flag_unc
+            .hint
+            .as_deref()
+            .unwrap_or("")
+            .contains("uncertain")
+    );
 
     ctrl_tx
         .send(MockControl::SetFlagFault(WriteFault::ClassifierUnavailable))
@@ -1617,7 +1759,10 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     )
     .await?;
     assert_eq!(out_flag_cls.status.code(), Some(1));
-    assert_eq!(parse_err_body(&out_flag_cls)?.code, ErrorCode::ClassifierUnavailable);
+    assert_eq!(
+        parse_err_body(&out_flag_cls)?.code,
+        ErrorCode::ClassifierUnavailable
+    );
 
     let _ = ctrl_tx.send(MockControl::Stop).await;
     while srv_tasks.join_next().await.is_some() {}

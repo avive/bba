@@ -8,25 +8,25 @@
 //! responses fail-closed before display, and wraps untrusted peer prose/tags/URLs in 128-bit
 //! `NonceFence` boundaries alongside prompt-injection scanning unless `--unsafe-raw` is passed.
 
-use crate::client::{percent_encode, BbaHttpClient, CliError};
+use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
 use crate::{
-    apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err, next_parse,
-    next_str, parse_arg_err, parse_read_mode, require_passphrase, validate_facts_only_view,
-    GlobalOpts,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err,
+    next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
+    validate_facts_only_view,
 };
 use bba_crypto::{
-    canonical_post_pin_v2_bytes, canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes,
-    canonical_repost_v2_bytes, canonical_social_post_v2_bytes, random_bytes, QuotePostV2SignInput,
-    SocialPostV2SignInput,
+    QuotePostV2SignInput, SocialPostV2SignInput, canonical_post_pin_v2_bytes,
+    canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_repost_v2_bytes,
+    canonical_social_post_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    b64_encode, format_typed_id, parse_typed_id, CipherSuiteId, CreateQuotePostRequestDto,
-    CreateSocialPostRequestDto, ErrorCode, GroundingKind, IdKind, PinPostAction, PinPostRequestDto,
-    PinPostResponseDto, PostQuotesResponseDto, PostViewDto, QuoteDetachRequestDto,
-    QuoteDetachResponseDto, ReplyPolicy, RepostAction, RepostRequestDto, RepostResponseDto,
-    TimelineResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    CipherSuiteId, CreateQuotePostRequestDto, CreateSocialPostRequestDto, ErrorCode, GroundingKind,
+    IdKind, PinPostAction, PinPostRequestDto, PinPostResponseDto, PostQuotesResponseDto,
+    PostViewDto, QuoteDetachRequestDto, QuoteDetachResponseDto, ReplyPolicy, RepostAction,
+    RepostRequestDto, RepostResponseDto, TimelineResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
 use lexopt::prelude::*;
@@ -128,10 +128,7 @@ pub(crate) fn collect_post_pi_warnings(
     }
 }
 
-fn frame_social_post_view(
-    view: PostViewDto,
-    unsafe_raw: bool,
-) -> Result<PostViewDto, CliError> {
+fn frame_social_post_view(view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDto, CliError> {
     frame_post_view(view, unsafe_raw)
 }
 
@@ -237,7 +234,10 @@ pub(crate) async fn cmd_social_post(
     let resp: PostViewDto = client
         .authed_post_json("/v1/social/posts", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -264,8 +264,7 @@ pub(crate) async fn cmd_social_repost(
             }
         }
     }
-    let target = target
-        .ok_or_else(|| bad_input("usage: hgy social repost|unrepost <pst_id>"))?;
+    let target = target.ok_or_else(|| bad_input("usage: hgy social repost|unrepost <pst_id>"))?;
     let (target_raw, target_canonical) = parse_strict_post_id(&target)?;
 
     let pass = require_passphrase(opts)?;
@@ -311,7 +310,10 @@ pub(crate) async fn cmd_social_repost(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -426,7 +428,10 @@ pub(crate) async fn cmd_social_quote(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -523,7 +528,10 @@ pub(crate) async fn cmd_social_quotes(
         for item in &resp.items {
             validate_facts_only_view(item)?;
         }
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
         return Ok(());
     }
 
@@ -599,14 +607,20 @@ pub(crate) async fn cmd_social_quote_detach(
     let client = BbaHttpClient::from_opts(opts);
     let resp: QuoteDetachResponseDto = client
         .authed_post_json(
-            &format!("/v1/posts/{}/quote-detach", percent_encode(&quote_canonical)),
+            &format!(
+                "/v1/posts/{}/quote-detach",
+                percent_encode(&quote_canonical)
+            ),
             &req,
             &mut ks,
             &opts.keystore_path,
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -679,7 +693,10 @@ pub(crate) async fn cmd_social_pin(
             pass,
         )
         .await?;
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&resp).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -794,7 +811,10 @@ pub(crate) async fn cmd_social_timeline(
             }
             validate_facts_only_view(&item.post)?;
         }
-        println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&resp).unwrap_or_default()
+        );
         return Ok(());
     }
 
