@@ -54,9 +54,41 @@ export function rewriteLocalDocsOrigin(
   return body.replace(re, target);
 }
 
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 10_000;
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error("Upstream request aborted."));
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      reject(signal.reason ?? new Error("Upstream request aborted."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export function createLocalDocsIndexMiddleware(
   upstreamOrigin: string,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = DEFAULT_UPSTREAM_TIMEOUT_MS,
 ): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
   const normalizedUpstream = stripTrailingSlash(upstreamOrigin);
 
@@ -85,44 +117,101 @@ export function createLocalDocsIndexMiddleware(
     const upstreamUrl = `${normalizedUpstream}${pathname}${search}`;
     const accept = typeof req.headers.accept === "string" ? req.headers.accept : "*/*";
 
-    void fetchImpl(upstreamUrl, {
-      method,
-      redirect: "manual",
-      headers: {
-        accept,
-        "accept-encoding": "identity",
-      },
-    })
-      .then(async (upstreamResp) => {
+    const controller = new AbortController();
+    let timedOut = false;
+    let clientClosed = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            const err = new Error("Local docs upstream timed out.");
+            err.name = "TimeoutError";
+            controller.abort(err);
+          }, timeoutMs)
+        : null;
+
+    const onDisconnect = () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        const err = new Error("Client disconnected before local docs upstream completed.");
+        err.name = "AbortError";
+        controller.abort(err);
+      }
+    };
+    if (typeof res.on === "function") {
+      res.on("close", onDisconnect);
+    }
+    if (typeof req.on === "function") {
+      req.on("aborted", onDisconnect);
+    }
+
+    void (async () => {
+      try {
+        const upstreamResp = await raceWithSignal(
+          fetchImpl(upstreamUrl, {
+            method,
+            redirect: "manual",
+            signal: controller.signal,
+            headers: {
+              accept,
+              "accept-encoding": "identity",
+            },
+          }),
+          controller.signal,
+        );
+
         const contentType = upstreamResp.headers.get("content-type");
         const cacheControl = upstreamResp.headers.get("cache-control");
         const vary = upstreamResp.headers.get("vary");
         const nosniff = upstreamResp.headers.get("x-content-type-options");
 
+        if (method === "HEAD") {
+          if (clientClosed || res.writableEnded) return;
+          res.statusCode = upstreamResp.status;
+          if (contentType) res.setHeader("content-type", contentType);
+          if (cacheControl) res.setHeader("cache-control", cacheControl);
+          if (vary) res.setHeader("vary", vary);
+          if (nosniff) res.setHeader("x-content-type-options", nosniff);
+          res.end();
+          return;
+        }
+
+        const rawText = await raceWithSignal(upstreamResp.text(), controller.signal);
+        if (clientClosed || res.writableEnded) return;
+
+        const body = upstreamResp.ok
+          ? rewriteLocalDocsOrigin(rawText, normalizedUpstream, targetOrigin)
+          : rawText;
         res.statusCode = upstreamResp.status;
         if (contentType) res.setHeader("content-type", contentType);
         if (cacheControl) res.setHeader("cache-control", cacheControl);
         if (vary) res.setHeader("vary", vary);
         if (nosniff) res.setHeader("x-content-type-options", nosniff);
-
-        if (method === "HEAD") {
-          res.end();
-          return;
-        }
-
-        const rawText = await upstreamResp.text();
-        const body = upstreamResp.ok
-          ? rewriteLocalDocsOrigin(rawText, normalizedUpstream, targetOrigin)
-          : rawText;
         res.setHeader("content-length", String(Buffer.byteLength(body, "utf8")));
         res.end(body);
-      })
-      .catch(() => {
-        if (!res.headersSent) {
-          res.statusCode = 502;
-          res.setHeader("content-type", "text/plain; charset=utf-8");
+      } catch {
+        if (!clientClosed && !res.writableEnded) {
+          if (!res.headersSent) {
+            res.statusCode = timedOut ? 504 : 502;
+            res.setHeader("content-type", "text/plain; charset=utf-8");
+          }
+          res.end(
+            timedOut
+              ? "Local docs upstream timed out."
+              : "Local docs upstream unavailable.",
+          );
         }
-        res.end("Local docs upstream unavailable.");
-      });
+      } finally {
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+        if (typeof res.off === "function") {
+          res.off("close", onDisconnect);
+        }
+        if (typeof req.off === "function") {
+          req.off("aborted", onDisconnect);
+        }
+      }
+    })();
   };
 }

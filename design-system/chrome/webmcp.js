@@ -686,6 +686,14 @@
       return false;
     }
     if (!isPlainObject(parsed)) return false;
+    if (!Array.isArray(parsed.commands)) return false;
+    if ("global_flags" in parsed && parsed.global_flags !== undefined && !Array.isArray(parsed.global_flags)) {
+      return false;
+    }
+    const hasGlobalFlags = Array.isArray(parsed.global_flags) && parsed.global_flags.length > 0;
+    if (parsed.commands.length === 0 && !hasGlobalFlags) {
+      return false;
+    }
 
     const addFlagsForPath = (mdPath, fallbackTitle, fallbackSummary, flagList) => {
       if (!Array.isArray(flagList) || flagList.length === 0) return;
@@ -732,7 +740,7 @@
     return true;
   }
 
-  async function fetchSameOriginText(pathname, parentScope, acceptHeader) {
+  async function fetchSameOriginText(pathname, parentScope, acceptHeader, cacheOnSuccess = true) {
     if (typeof fetch !== "function") {
       throw new Error("Fetch API is unavailable in this environment.");
     }
@@ -767,7 +775,9 @@
       }
       const text = await raceWithAbort(response.text(), scope);
       if (typeof text === "string") {
-        fileTextCache.set(url.pathname, text);
+        if (cacheOnSuccess) {
+          fileTextCache.set(url.pathname, text);
+        }
         return { ok: true, aborted: false, status: response.status, text };
       }
       return { ok: false, aborted: false, status: response.status, text: null };
@@ -784,6 +794,9 @@
   }
 
   async function loadDocCorpus(section, callerSignal) {
+    if (callerSignal && callerSignal.aborted) {
+      throw makeAbortError(callerSignal.reason, "Tool execution cancelled by caller.");
+    }
     const docsBase = detectDocsBase();
     const cacheKey = `${docsBase}::${section || "*"}`;
     if (completeCorpusCache.has(cacheKey)) {
@@ -871,22 +884,28 @@
 
       // Enrich CLI entries with exact flag names from same-origin `/docs/cli.json`
       // so flag searches like `--replay-dlq` or `--payment-proof` rank flag owners first.
+      // Only cache `cli.json` text AFTER JSON parse and schema shape succeed so a malformed
+      // HTTP-200 payload is never stuck in `fileTextCache`.
       if (!section || section === "cli") {
         if (totalScope.isAborted()) {
           throw totalScope.reason();
         }
+        const cliPath = `${docsBase}/cli.json`;
         const cliRes = await fetchSameOriginText(
-          `${docsBase}/cli.json`,
+          cliPath,
           totalScope,
           "application/json",
+          false,
         );
         if (totalScope.isAborted()) {
           throw totalScope.reason();
         }
         if (cliRes.ok && cliRes.text !== null) {
           if (mergeCliMetadata(cliRes.text, docsBase, origin, byMarkdownUrl)) {
+            fileTextCache.set(cliPath, cliRes.text);
             okCount++;
           } else {
+            fileTextCache.delete(cliPath);
             hadFailure = true;
           }
         } else if (cliRes.status !== 404) {
@@ -1029,8 +1048,14 @@
     const section = optionalEnum(rawArgs, "section", DOC_SECTIONS);
     const limit = optionalInteger(rawArgs, "limit", 1, 25) ?? 10;
     const callerSignal = extractCallerSignal(clientOrOptions);
+    if (callerSignal && callerSignal.aborted) {
+      throw makeAbortError(callerSignal.reason, "Tool execution cancelled by caller.");
+    }
 
     const corpus = await loadDocCorpus(section, callerSignal);
+    if (callerSignal && callerSignal.aborted) {
+      throw makeAbortError(callerSignal.reason, "Tool execution cancelled by caller.");
+    }
     const ranked = [];
     for (const entry of corpus) {
       const score = scoreDocEntry(entry, query);

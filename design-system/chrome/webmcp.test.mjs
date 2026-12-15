@@ -802,3 +802,206 @@ test("local preview proxy rewrites only exact LOCAL_API_UPSTREAM on docs indexes
     `${previewOrigin}/docs/errors/invalid-input.md`,
   );
 });
+
+test("search_docs rejects malformed or empty HTTP-200 cli.json without caching it and recovers on next search", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const cliResponses = ["not valid json {{{", "{}", '{"commands":[]}', REAL_CLI_JSON];
+  let cliFetchCount = 0;
+
+  const fetchImpl = async (url) => {
+    if (url === "/docs/cli/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return [
+            "# CLI",
+            `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.`,
+            `- [hgy docs](${origin}/docs/cli/docs.md): Mentions replay-dlq in prose.`,
+          ].join("\n");
+        },
+      };
+    }
+    if (url === "/docs/cli.json") {
+      const body = cliResponses[Math.min(cliFetchCount, cliResponses.length - 1)];
+      cliFetchCount++;
+      return { ok: true, status: 200, async text() { return body; } };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // 1. Malformed JSON 200, empty `{}` 200, and empty `{commands:[]}` 200 must all NOT poison cache.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const partial = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+    assert.equal(partial.structuredContent.results[0].title, "hgy docs");
+    assert.equal(cliFetchCount, attempt);
+  }
+
+  // 2. Next search (without page reload) retries /docs/cli.json, gets valid REAL_CLI_JSON, and
+  //    ranks `hgy watch` #1 while caching the now-validated cli.json + complete corpus.
+  const recovered = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(recovered.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 4);
+
+  // 3. Subsequent search hits complete corpus cache (zero additional cli.json fetches).
+  const cached = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(cached.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 4);
+});
+
+test("search_docs honors already-aborted caller signal even on a warm corpus cache with zero fetches", async () => {
+  const origin = "http://127.0.0.1:18480";
+  let fetchCount = 0;
+  const fetchImpl = async (url) => {
+    fetchCount++;
+    if (url === "/docs/errors/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return `- [INVALID_INPUT](${origin}/docs/errors/invalid-input.md): Validation error.\n`;
+        },
+      };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // Warm the complete corpus cache.
+  const warm = await searchDocs.execute({ query: "INVALID_INPUT", section: "errors" });
+  assert.equal(warm.structuredContent.results[0].title, "INVALID_INPUT");
+  const fetchesAfterWarm = fetchCount;
+  assert.ok(fetchesAfterWarm > 0);
+
+  // An already-aborted signal MUST reject immediately with zero new fetches.
+  const ac = new AbortController();
+  ac.abort("already cancelled");
+  await assert.rejects(
+    () => searchDocs.execute({ query: "INVALID_INPUT", section: "errors" }, { signal: ac.signal }),
+    /already cancelled/,
+  );
+  assert.equal(fetchCount, fetchesAfterWarm);
+});
+
+test("local preview proxy enforces upstream deadline and aborts on client disconnect across fetch and body reads", async () => {
+  const upstream = "http://127.0.0.1:18480";
+
+  // 1. Stalled upstream body `.text()` hits deadline -> aborts upstream signal and returns 504.
+  let bodySignal = null;
+  const stalledBodyMiddleware = createLocalDocsIndexMiddleware(
+    upstream,
+    async (_url, init) => {
+      bodySignal = init.signal;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "text/plain; charset=utf-8" }),
+        text() {
+          return new Promise(() => {});
+        },
+      };
+    },
+    25,
+  );
+
+  const timeoutResult = await new Promise((resolve, reject) => {
+    const headers = new Map();
+    const resListeners = new Map();
+    const reqListeners = new Map();
+    const res = {
+      statusCode: 200,
+      headersSent: false,
+      writableEnded: false,
+      on(ev, fn) { resListeners.set(ev, fn); },
+      off(ev, fn) { if (resListeners.get(ev) === fn) resListeners.delete(ev); },
+      setHeader(k, v) { headers.set(k.toLowerCase(), String(v)); },
+      end(chunk = "") {
+        this.headersSent = true;
+        this.writableEnded = true;
+        resolve({ status: this.statusCode, body: String(chunk), resListeners, reqListeners });
+      },
+    };
+    const req = {
+      method: "GET",
+      url: "/docs/errors/llms.txt",
+      headers: { host: "127.0.0.1:4174", accept: "text/plain" },
+      on(ev, fn) { reqListeners.set(ev, fn); },
+      off(ev, fn) { if (reqListeners.get(ev) === fn) reqListeners.delete(ev); },
+    };
+    stalledBodyMiddleware(req, res, () => reject(new Error("expected middleware handling")));
+  });
+
+  assert.equal(timeoutResult.status, 504);
+  assert.match(timeoutResult.body, /timed out/i);
+  assert.equal(bodySignal.aborted, true);
+  // Wait one tick for finally cleanup.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(timeoutResult.resListeners.size, 0);
+  assert.equal(timeoutResult.reqListeners.size, 0);
+
+  // 2. Client disconnect (`res` close before writableEnded) aborts stalled upstream immediately
+  //    without writing a response or leaking listeners.
+  let disconnectSignal = null;
+  const disconnectMiddleware = createLocalDocsIndexMiddleware(
+    upstream,
+    async (_url, init) => {
+      disconnectSignal = init.signal;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "text/plain; charset=utf-8" }),
+        text() {
+          return new Promise(() => {});
+        },
+      };
+    },
+    5_000,
+  );
+
+  const resListeners2 = new Map();
+  const reqListeners2 = new Map();
+  let endedCalled = false;
+  const res2 = {
+    statusCode: 200,
+    headersSent: false,
+    writableEnded: false,
+    on(ev, fn) { resListeners2.set(ev, fn); },
+    off(ev, fn) { if (resListeners2.get(ev) === fn) resListeners2.delete(ev); },
+    setHeader() {},
+    end() { endedCalled = true; this.writableEnded = true; },
+  };
+  const req2 = {
+    method: "GET",
+    url: "/docs/llms.txt",
+    headers: { host: "127.0.0.1:4174", accept: "text/plain" },
+    on(ev, fn) { reqListeners2.set(ev, fn); },
+    off(ev, fn) { if (reqListeners2.get(ev) === fn) reqListeners2.delete(ev); },
+  };
+  disconnectMiddleware(req2, res2, () => {
+    throw new Error("expected middleware handling");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(disconnectSignal.aborted, false);
+  // Simulate browser disconnect.
+  resListeners2.get("close")();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(disconnectSignal.aborted, true);
+  assert.equal(endedCalled, false);
+  assert.equal(resListeners2.size, 0);
+  assert.equal(reqListeners2.size, 0);
+});
