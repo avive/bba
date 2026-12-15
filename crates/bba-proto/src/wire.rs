@@ -1105,9 +1105,9 @@ pub struct SealedInboxItemDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dm_recipient_agent_id: Option<String>,
     /// Authoritative `true` strictly when this delivery was immediately burned on read by a
-    /// zero-delay disappearing timer (`delete_after_read_ms == Some(0)`). Omitted on ordinary and
-    /// positive-delay timed messages so clients never confuse short timers (`<= 5 s`) with
-    /// zero-delay burn-on-read recovery.
+    /// zero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other
+    /// `v0.1.3+` server deliveries (so clients never confuse short positive timers such as `+3 s`
+    /// with zero-delay burn-on-read recovery). Absent (`None`) only on pre-`v0.1.3` servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub burned_on_read: Option<bool>,
 }

@@ -3257,7 +3257,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
 
     let client = BbaHttpClient::from_opts(opts);
-    let mut filter_engine = if no_filter {
+    // Load the filter engine under default/include-filtered reads AND under `--no-filter --run-hooks`
+    // (solely so `--run-hooks` never dispatches live muted items to callbacks even if Tier 0 was
+    // dropped while Tier 1 was full; `--no-filter` stdout still shows every item un-suppressed).
+    let mut filter_engine = if no_filter && !run_hooks {
         None
     } else {
         Some(
@@ -3441,16 +3444,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // preflighted locally retained suppressed envelopes for this lane BEFORE opening
     // `mls-state.enc` so zero-delay disappearing messages already purged by the server on first
     // delivery still decrypt read-only (in plain text) or emit losslessly (in `--json`).
-    // Record `recovered_reasons` for EVERY matching recovered ID (even when still live on the
-    // server and deduplicated against `seen_ids`) so `--no-filter --run-hooks` never dispatches
-    // locally suppressed items to callbacks and explicit inspection always drains them.
+    // Record `recovered_reasons` and `recovered_deadlines` for EVERY matching recovered ID
+    // (including entries still live on the server and deduplicated against `seen_ids`) so
+    // `--no-filter --run-hooks` never dispatches locally suppressed items to callbacks, timed
+    // duplicates expire cleanly before output even across slow async hooks, and explicit
+    // inspection drains usable items cleanly.
     let mut recovered_reasons: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    let mut recovered_only_deadlines: std::collections::HashMap<String, u64> =
+    let mut recovered_deadlines: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
     if let Some(pf) = preflight
         && !pf.recovered_for_lane.is_empty()
     {
+        let server_by_id: std::collections::HashMap<String, (Option<bool>, u64)> = items
+            .iter()
+            .map(|i| (i.event_id.clone(), (i.burned_on_read, i.expires_at_ms)))
+            .collect();
         let mut seen_ids: std::collections::HashSet<String> =
             items.iter().map(|i| i.event_id.clone()).collect();
         let mut added_any = false;
@@ -3458,11 +3467,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         for entry in pf.recovered_for_lane {
             let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
             recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
-            if seen_ids.insert(entry.item.event_id.clone()) {
+            if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
+                let effective_deadline = if srv_burned == Some(true) {
+                    retain_until
+                } else {
+                    srv_exp
+                };
+                recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
+            } else if seen_ids.insert(entry.item.event_id.clone()) {
                 // Recheck timed expiry at display time so a short-TTL item whose deadline passed
                 // while HTTP requests were in flight is never displayed past its server expiry.
                 if display_check_now <= retain_until {
-                    recovered_only_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                    recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
                     items.push(entry.item);
                     added_any = true;
                 }
@@ -3481,10 +3497,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
-    let mut hook_eligible_items = Vec::with_capacity(items.len());
-    let mut visible_text_items: Vec<(Option<String>, String)> = Vec::with_capacity(items.len());
-    let mut decoded_views = Vec::with_capacity(items.len());
-    let mut recovered_displayed_ids: Vec<String> = Vec::new();
+    let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
+        Vec::with_capacity(items.len());
+    let mut visible_text_items: Vec<(Option<u64>, Option<String>, String)> =
+        Vec::with_capacity(items.len());
+    let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
+    let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
@@ -3522,7 +3540,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             std::collections::HashMap::new();
 
         for item in &items {
-            if let Some(&deadline) = recovered_only_deadlines.get(&item.event_id)
+            let item_deadline = recovered_deadlines.get(&item.event_id).copied();
+            if let Some(deadline) = item_deadline
                 && hooks_runtime::now_unix_ms() > deadline
             {
                 continue;
@@ -3566,6 +3585,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             // - Decrypted `market`-lane items (`listing_relay`, `rfq_quote`, alerts) and
             //   `dm_request` items carry a trusted metadata header (`event`, context, verified
             //   `sender`) outside `NonceFence` above the fenced payload.
+            // Returns `(rendered_text, optional_mls_mute_reason, can_drain_if_recovered)`.
             let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
                                           ks: &mut crate::keystore::LocalKeystoreState,
                                           mls_groups: &mut std::collections::HashMap<
@@ -3576,13 +3596,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 &inbox_filter::InboxFilterEngine,
             >,
                                           include_filtered_render: bool|
-                   -> Result<(String, Option<&'static str>), CliError> {
+                   -> Result<(String, Option<&'static str>, bool), CliError> {
                 if opts.json_output {
                     // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
                     // decryption when active mutes exist, while keeping `--json` stdout strictly
                     // lossless ciphertext (no plaintext rendered, no `[post_decrypt]` hook, and
                     // persisted ratchets untouched).
-                    let mls_mute_reason = if dec.is_opaque && is_mls_item(item) {
+                    let is_mls_env = is_mls_item(item);
+                    let mls_mute_reason = if dec.is_opaque && is_mls_env {
                         InboxDecryptContext::evaluate_mls_channel_mute_read_only(
                             item,
                             read_only_mls.as_ref(),
@@ -3593,11 +3614,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     } else {
                         None
                     };
-                    return Ok((dec.fenced_body.clone(), mls_mute_reason));
+                    let can_drain = !(dec.is_opaque && is_mls_env);
+                    return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain));
                 }
                 let is_mls_envelope = is_mls_item(item);
                 if dec.is_opaque && is_mls_envelope {
-                    decrypt_ctx
+                    let rendered = decrypt_ctx
                         .render_mls_channel_plain_text(
                             item,
                             &dec,
@@ -3612,7 +3634,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             &opts.keystore_path,
                             pass,
                         )
-                        .await
+                        .await?;
+                    Ok((
+                        rendered.text,
+                        rendered.mute_reason,
+                        rendered.decrypted_usable_plaintext,
+                    ))
                 } else if dec.is_opaque {
                     Ok((
                         decrypt_ctx
@@ -3625,31 +3652,44 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             )
                             .await,
                         None,
+                        true,
                     ))
                 } else {
                     Ok((
                         InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
                         None,
+                        true,
                     ))
                 }
             };
 
             let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
-            // Keep opaque MLS envelopes retained when `--json` skipped MLS plaintext decryption so
-            // a follow-up plain-text `hgy inbox --include-filtered` still decrypts and drains them.
-            let should_drain_if_displayed =
-                recovered_reason.is_some() && !(opts.json_output && dec.is_opaque && is_mls_item(item));
+            let record_recovered_drain_or_note =
+                |can_drain: bool, recovered_displayed_ids: &mut Vec<(Option<u64>, String)>| {
+                    if recovered_reason.is_none() {
+                        return;
+                    }
+                    if can_drain {
+                        recovered_displayed_ids.push((item_deadline, item.event_id.clone()));
+                    } else if !opts.json_output && is_mls_item(item) {
+                        eprintln!(
+                            "retained encrypted recovery copy for {} because this device could not decrypt it in plain text",
+                            item.event_id
+                        );
+                    }
+                };
             match decision {
                 inbox_filter::FilterDecision::Pass {
                     quality_filter_status,
                 } => {
                     let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
-                    if let Some(status) = quality_filter_status
+                    if !no_filter
+                        && let Some(status) = quality_filter_status
                         && let Some(obj) = view.as_object_mut()
                     {
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
-                    let (text_repr, mls_mute_reason) = render_text_item(
+                    let (text_repr, mls_mute_reason, can_drain) = render_text_item(
                         &mut decrypt_ctx,
                         &mut ks,
                         &mut mls_groups,
@@ -3659,14 +3699,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     .await?;
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
-                        decoded_views.push(view);
-                        visible_text_items.push((None, text_repr));
-                        if should_drain_if_displayed {
-                            recovered_displayed_ids.push(item.event_id.clone());
-                        }
-                        // Keep `--run-hooks` muted for items recovered from local suppression.
-                        if recovered_reason.is_none() {
-                            hook_eligible_items.push(dec);
+                        decoded_views.push((item_deadline, view));
+                        visible_text_items.push((item_deadline, None, text_repr));
+                        record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
+                        // Keep `--run-hooks` muted for locally recovered items AND for any live
+                        // item matching an active mute filter (even if Tier 0 was dropped when
+                        // Tier 1 was full).
+                        if recovered_reason.is_none() && mls_mute_reason.is_none() {
+                            hook_eligible_items.push((item_deadline, dec));
                         }
                     } else if let Some(mute_reason) = effective_mute_reason {
                         if mute_reason == "quality_filter" {
@@ -3684,39 +3724,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
-                            decoded_views.push(view);
-                            visible_text_items.push((Some(mute_reason.to_string()), text_repr));
-                            if should_drain_if_displayed {
-                                recovered_displayed_ids.push(item.event_id.clone());
-                            }
+                            decoded_views.push((item_deadline, view));
+                            visible_text_items.push((
+                                item_deadline,
+                                Some(mute_reason.to_string()),
+                                text_repr,
+                            ));
+                            record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
                         } else {
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
-                        decoded_views.push(view);
-                        visible_text_items.push((None, text_repr));
-                        hook_eligible_items.push(dec);
+                        decoded_views.push((item_deadline, view));
+                        visible_text_items.push((item_deadline, None, text_repr));
+                        hook_eligible_items.push((item_deadline, dec));
                     }
                 }
                 inbox_filter::FilterDecision::Suppress { reason } => {
-                    if reason == "quality_filter" {
-                        suppressed_quality += 1;
-                    } else {
-                        suppressed_muted += 1;
-                    }
-                    if include_filtered {
-                        let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
-                        if let Some(obj) = view.as_object_mut() {
-                            obj.insert(
-                                "filtered".into(),
-                                json!({
-                                    "suppressed": true,
-                                    "reason": reason,
-                                }),
-                            );
-                        }
-                        decoded_views.push(view);
-                        let (text_repr, _) = render_text_item(
+                    if no_filter {
+                        let view = decrypted_item_to_inbox_json(&dec, item, opts);
+                        let (text_repr, _, can_drain) = render_text_item(
                             &mut decrypt_ctx,
                             &mut ks,
                             &mut mls_groups,
@@ -3724,12 +3751,45 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             true,
                         )
                         .await?;
-                        visible_text_items.push((Some(reason.to_string()), text_repr));
-                        if should_drain_if_displayed {
-                            recovered_displayed_ids.push(item.event_id.clone());
-                        }
+                        decoded_views.push((item_deadline, view));
+                        visible_text_items.push((item_deadline, None, text_repr));
+                        record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
+                        // Hold suppressed items out of `--run-hooks` even under `--no-filter`.
                     } else {
-                        newly_suppressed.push((item.clone(), reason.to_string()));
+                        if reason == "quality_filter" {
+                            suppressed_quality += 1;
+                        } else {
+                            suppressed_muted += 1;
+                        }
+                        if include_filtered {
+                            let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
+                            if let Some(obj) = view.as_object_mut() {
+                                obj.insert(
+                                    "filtered".into(),
+                                    json!({
+                                        "suppressed": true,
+                                        "reason": reason,
+                                    }),
+                                );
+                            }
+                            decoded_views.push((item_deadline, view));
+                            let (text_repr, _, can_drain) = render_text_item(
+                                &mut decrypt_ctx,
+                                &mut ks,
+                                &mut mls_groups,
+                                None,
+                                true,
+                            )
+                            .await?;
+                            visible_text_items.push((
+                                item_deadline,
+                                Some(reason.to_string()),
+                                text_repr,
+                            ));
+                            record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
+                        } else {
+                            newly_suppressed.push((item.clone(), reason.to_string()));
+                        }
                     }
                 }
             }
@@ -3771,20 +3831,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
-                    let src_list: Vec<&str> = outcome
-                        .capacity_dropped_sources
-                        .iter()
-                        .map(String::as_str)
-                        .take(8)
-                        .collect();
                     eprintln!(
-                        "filtered {} additional disappearing inbox item(s) not retained (local recovery tier full; sources: {}); pass --include-filtered to inspect & drain retained items",
-                        outcome.capacity_dropped_ids.len(),
-                        if src_list.is_empty() {
-                            lane.clone()
-                        } else {
-                            src_list.join(", ")
-                        }
+                        "{}",
+                        inbox_recovery::format_capacity_drop_stderr(
+                            "",
+                            "inbox item(s)",
+                            &outcome,
+                            &lane,
+                            "pass --include-filtered to inspect & drain retained items",
+                        )
                     );
                 }
             }
@@ -3819,9 +3874,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     if run_hooks && let Some(ref cfg) = hooks_cfg_opt {
+        let hook_now_ms = hooks_runtime::now_unix_ms();
+        let live_hook_items: Vec<crate::inbox_decrypt::DecryptedInboxItem> = hook_eligible_items
+            .into_iter()
+            .filter(|(d, _)| d.is_none_or(|deadline| hook_now_ms <= deadline))
+            .map(|(_, dec)| dec)
+            .collect();
         let (_dispatched, failed) = cmd_watch::run_inbox_hooks_for_items(
             &cfg.watch,
-            &hook_eligible_items,
+            &live_hook_items,
             &opts.server_url,
             &self_agent_id,
             &self_device_id,
@@ -3836,6 +3897,26 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // so peers can initiate encrypted DMs without extra setup.
     let _ = mls_sync::MlsSession::ensure_key_packages_best_effort(opts, &client, &mut ks, pass)
         .await;
+
+    // Recheck all tracked recovery deadlines immediately before JSON serialization / text
+    // emission so an item whose server expiry passed while async decryption, `[post_decrypt]`,
+    // callbacks, or KeyPackage top-ups ran is never printed or drained as displayed.
+    let emit_now_ms = hooks_runtime::now_unix_ms();
+    let decoded_views: Vec<Value> = decoded_views
+        .into_iter()
+        .filter(|(d, _)| d.is_none_or(|deadline| emit_now_ms <= deadline))
+        .map(|(_, v)| v)
+        .collect();
+    let visible_text_items: Vec<(Option<String>, String)> = visible_text_items
+        .into_iter()
+        .filter(|(d, _, _)| d.is_none_or(|deadline| emit_now_ms <= deadline))
+        .map(|(_, r, b)| (r, b))
+        .collect();
+    let recovered_displayed_ids: Vec<String> = recovered_displayed_ids
+        .into_iter()
+        .filter(|(d, _)| d.is_none_or(|deadline| emit_now_ms <= deadline))
+        .map(|(_, id)| id)
+        .collect();
 
     let stdout_ok = {
         use std::io::Write as _;
@@ -3901,6 +3982,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 _ => resume_hint,
             });
         }
+        return Err(err);
+    }
+    if !stdout_ok {
+        let mut err = CliError::local(
+            ErrorCode::InternalError,
+            "failed writing inbox output to stdout",
+        );
+        err.body.retryable = false;
+        err.body = err.body.with_hint(
+            "stdout write or flush failed; any recovered filtered items were preserved in local recovery",
+        );
         return Err(err);
     }
     mls_sync::MlsSession::best_effort_auto_reseal_channels_from_inbox(

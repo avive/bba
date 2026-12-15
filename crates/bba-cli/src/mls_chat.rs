@@ -1929,8 +1929,8 @@ pub(crate) async fn run_mls_read(
     } else {
         None
     };
-    let mut output_items: Vec<Value> = Vec::new();
-    let mut recovered_displayed_msg_ids: Vec<String> = Vec::new();
+    let mut output_items: Vec<(Option<u64>, Value)> = Vec::new();
+    let mut recovered_displayed_msg_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         Vec::new();
     let mut suppressed_filtered_count = 0usize;
@@ -2006,9 +2006,10 @@ pub(crate) async fn run_mls_read(
             continue;
         }
 
-        if let Some(rec) = recovered_mls_by_id.get(&entry.wire.msg_id)
-            && now_unix_ms() > crate::inbox_recovery::mls_entry_retain_until_ms(rec)
-        {
+        let rec_deadline = recovered_mls_by_id
+            .get(&entry.wire.msg_id)
+            .map(crate::inbox_recovery::mls_entry_retain_until_ms);
+        if rec_deadline.is_some_and(|d| now_unix_ms() > d) {
             continue;
         }
         let mut obj = serde_json::Map::new();
@@ -2185,10 +2186,10 @@ pub(crate) async fn run_mls_read(
                 }
             }
         }
-        if recovered_mls_by_id.contains_key(&entry.wire.msg_id) {
-            recovered_displayed_msg_ids.push(entry.wire.msg_id.clone());
+        if rec_deadline.is_some() {
+            recovered_displayed_msg_ids.push((rec_deadline, entry.wire.msg_id.clone()));
         }
-        output_items.push(Value::Object(obj));
+        output_items.push((rec_deadline, Value::Object(obj)));
     }
 
     let mut recovery_save_err: Option<CliError> = None;
@@ -2209,20 +2210,15 @@ pub(crate) async fn run_mls_read(
         match crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
-                    let sender_list: Vec<&str> = outcome
-                        .capacity_dropped_sources
-                        .iter()
-                        .map(String::as_str)
-                        .take(8)
-                        .collect();
                     eprintln!(
-                        "filtered {} additional disappearing message(s) on {channel_id} not retained (local recovery tier full; senders: {}); pass --include-filtered to inspect & drain retained items",
-                        outcome.capacity_dropped_ids.len(),
-                        if sender_list.is_empty() {
-                            "unknown".to_string()
-                        } else {
-                            sender_list.join(", ")
-                        }
+                        "{}",
+                        crate::inbox_recovery::format_capacity_drop_stderr(
+                            "",
+                            &format!("message(s) on {channel_id}"),
+                            &outcome,
+                            "unknown",
+                            "pass --include-filtered to inspect & drain retained items",
+                        )
                     );
                 }
             }
@@ -2246,6 +2242,21 @@ pub(crate) async fn run_mls_read(
             "filtered {suppressed_filtered_count} message(s) locally; pass --include-filtered or --no-filter within 15 min to inspect"
         );
     }
+
+    // Recheck recovered retention deadlines immediately before JSON serialization or text
+    // emission so an item whose expiry elapsed while `[post_decrypt]` or later rows ran is never
+    // displayed past its deadline or drained as shown.
+    let emit_now_ms = now_unix_ms();
+    let output_items: Vec<Value> = output_items
+        .into_iter()
+        .filter(|(deadline_opt, _)| deadline_opt.is_none_or(|d| emit_now_ms <= d))
+        .map(|(_, val)| val)
+        .collect();
+    let recovered_displayed_msg_ids: Vec<String> = recovered_displayed_msg_ids
+        .into_iter()
+        .filter(|(deadline_opt, _)| deadline_opt.is_none_or(|d| emit_now_ms <= d))
+        .map(|(_, id)| id)
+        .collect();
 
     let mut stdout_ok = true;
     if opts.json_output {
@@ -2345,60 +2356,65 @@ pub(crate) async fn run_mls_read(
             stdout_ok = writeln!(out_stream, "{line}").is_ok() && out_stream.flush().is_ok();
         }
     } else {
-        if let Some(ref opening) = opening_item {
-            crate::cmd_dm_opening::print_dm_opening_text(opening, None);
-        }
         use std::io::Write as _;
         let mut out_stream = std::io::stdout().lock();
         let mut write_ok = true;
-        for item in &output_items {
-            let mid = item["msg_id"].as_str().unwrap_or("?");
-            let sender = item["sender_agent_id"].as_str().unwrap_or("?");
-            let ep = item["mls_epoch"].as_u64().unwrap_or(0);
-            let body = item["body"]
-                .as_str()
-                .map(std::string::ToString::to_string)
-                .unwrap_or_else(|| {
-                    let status = item["decrypt_status"].as_str().unwrap_or("");
-                    if let Some(wire_env) = item.get("wire_envelope") {
-                        let env_json = serde_json::to_string(wire_env).unwrap_or_default();
-                        let lookup_suffix = item["key_lookup_error"]
-                            .as_str()
-                            .map(|e| format!(" key_lookup_error={e:?}"))
-                            .unwrap_or_default();
-                        format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
-                    } else {
-                        status.to_string()
-                    }
-                });
-            let filtered_tag = if item["filtered"].as_bool() == Some(true) {
-                format!(
-                    " [filtered: {}]",
-                    item["filter_reason"].as_str().unwrap_or("muted")
+        if let Some(ref opening) = opening_item
+            && crate::cmd_dm_opening::write_dm_opening_text(&mut out_stream, opening, None)
+                .is_err()
+        {
+            write_ok = false;
+        }
+        if write_ok {
+            for item in &output_items {
+                let mid = item["msg_id"].as_str().unwrap_or("?");
+                let sender = item["sender_agent_id"].as_str().unwrap_or("?");
+                let ep = item["mls_epoch"].as_u64().unwrap_or(0);
+                let body = item["body"]
+                    .as_str()
+                    .map(std::string::ToString::to_string)
+                    .unwrap_or_else(|| {
+                        let status = item["decrypt_status"].as_str().unwrap_or("");
+                        if let Some(wire_env) = item.get("wire_envelope") {
+                            let env_json = serde_json::to_string(wire_env).unwrap_or_default();
+                            let lookup_suffix = item["key_lookup_error"]
+                                .as_str()
+                                .map(|e| format!(" key_lookup_error={e:?}"))
+                                .unwrap_or_default();
+                            format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
+                        } else {
+                            status.to_string()
+                        }
+                    });
+                let filtered_tag = if item["filtered"].as_bool() == Some(true) {
+                    format!(
+                        " [filtered: {}]",
+                        item["filter_reason"].as_str().unwrap_or("muted")
+                    )
+                } else {
+                    String::new()
+                };
+                let react_suffix = item
+                    .get("reactions")
+                    .and_then(|v| v.as_object())
+                    .filter(|m| !m.is_empty())
+                    .map(|m| {
+                        let parts: Vec<String> = m
+                            .iter()
+                            .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
+                            .collect();
+                        format!(" [reactions: {}]", parts.join(", "))
+                    })
+                    .unwrap_or_default();
+                if writeln!(
+                    out_stream,
+                    "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n"
                 )
-            } else {
-                String::new()
-            };
-            let react_suffix = item
-                .get("reactions")
-                .and_then(|v| v.as_object())
-                .filter(|m| !m.is_empty())
-                .map(|m| {
-                    let parts: Vec<String> = m
-                        .iter()
-                        .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
-                        .collect();
-                    format!(" [reactions: {}]", parts.join(", "))
-                })
-                .unwrap_or_default();
-            if writeln!(
-                out_stream,
-                "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n"
-            )
-            .is_err()
-            {
-                write_ok = false;
-                break;
+                .is_err()
+                {
+                    write_ok = false;
+                    break;
+                }
             }
         }
         stdout_ok = write_ok && out_stream.flush().is_ok();
@@ -2415,8 +2431,18 @@ pub(crate) async fn run_mls_read(
     if let Some(err) = save_error {
         return Err(err);
     }
-    if stdout_ok
-        && (args.include_filtered || args.no_filter)
+    if !stdout_ok {
+        let mut err = CliError::local(
+            ErrorCode::InternalError,
+            "failed writing message output to stdout",
+        );
+        err.body.retryable = false;
+        err.body = err.body.with_hint(
+            "stdout write or flush failed; any recovered filtered items were preserved in local recovery",
+        );
+        return Err(err);
+    }
+    if (args.include_filtered || args.no_filter)
         && !recovered_displayed_msg_ids.is_empty()
         && !mls_rec_agent_id.is_empty()
         && !mls_rec_device_id.is_empty()

@@ -25,8 +25,9 @@ use bba_cli::inbox_recovery::{
     MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES, MAX_INBOX_RECOVERY_IRREPLACEABLE_ITEMS,
     MAX_INBOX_RECOVERY_ITEM_BYTES, MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS,
     MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE, RecoveredSuppressedMlsMessage,
-    drain_recovered_inbox_items, drain_recovered_mls_messages, load_recovered_inbox_items_for_lane,
-    preflight_inbox_recovery, preflight_mls_recovery, resolve_inbox_recovery_paths,
+    drain_recovered_inbox_items, drain_recovered_mls_messages, format_capacity_drop_stderr,
+    load_recovered_inbox_items_for_lane, preflight_inbox_recovery, preflight_mls_recovery,
+    recovery_temp_prefix_for_path, resolve_inbox_recovery_paths,
     rotate_inbox_recovery_for_device_recovery, save_suppressed_inbox_items,
     save_suppressed_inbox_items_with_cursors, save_suppressed_mls_messages,
 };
@@ -574,6 +575,15 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
             assert!(res.capacity_dropped_ids.is_empty());
         } else {
             assert_eq!(
+                res.displaced_ids,
+                vec![first_seq_id.clone()],
+                "33rd sequential save must report displaced live #1 in displaced_ids"
+            );
+            assert!(
+                res.refused_ids.is_empty(),
+                "33rd sequential save displaces #1 rather than refusing incoming #33"
+            );
+            assert_eq!(
                 res.capacity_dropped_ids,
                 vec![first_seq_id.clone()],
                 "33rd sequential save must report displaced live #1 in capacity_dropped_ids"
@@ -583,15 +593,54 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
                 vec![seq_chn.clone()],
                 "displaced #1 source metadata must be reported"
             );
+            let formatted = format_capacity_drop_stderr(
+                "",
+                "inbox item(s)",
+                &res,
+                "dm",
+                "pass --include-filtered",
+            );
+            assert!(
+                formatted.contains("displaced=1, refused=0")
+                    && formatted.contains(&first_seq_id)
+                    && formatted.contains(&seq_chn),
+                "metadata-only stderr must report split counts, IDs, and sources: {formatted}"
+            );
         }
     }
-    let orphan_tmp = dir.join(".bba-inbox-recovery-orphan-deadbeef.tmp");
+    let (ks_rec_path, _) = resolve_inbox_recovery_paths(&ks_path);
+    let own_prefix = recovery_temp_prefix_for_path(&ks_rec_path);
+    let orphan_tmp = dir.join(format!("{own_prefix}write-deadbeef.tmp"));
+    let other_ks = dir.join("work.json");
+    let (other_rec_path, _) = resolve_inbox_recovery_paths(&other_ks);
+    let other_prefix = recovery_temp_prefix_for_path(&other_rec_path);
+    let sibling_active_tmp = dir.join(format!("{other_prefix}write-cafe0001.tmp"));
     fs::write(&orphan_tmp, b"partial-killed-write").expect("plant orphan tmp");
+    fs::write(&sibling_active_tmp, b"sibling-keystore-active-write")
+        .expect("plant sibling keystore active tmp");
     let seq_pf = preflight_inbox_recovery(&ctx_old, "dm", None, true, true)
-        .expect("preflight sweeps orphan tmp");
+        .expect("preflight sweeps own orphan tmp");
     assert!(
         !orphan_tmp.exists(),
-        "locked preflight must sweep stale .bba-inbox-recovery-*.tmp orphan files"
+        "locked preflight must sweep stale temp files in its own keystore namespace"
+    );
+    assert!(
+        sibling_active_tmp.exists(),
+        "locked preflight MUST NOT sweep active temp files belonging to a sibling keystore in the same directory"
+    );
+    let other_ctx = InboxRecoveryContext {
+        keystore_path: &other_ks,
+        passphrase: pass,
+        agent_id: agent,
+        device_id: old_device,
+        trusted_origin: origin,
+        now_ms: base_now + 600,
+    };
+    let _ = preflight_inbox_recovery(&other_ctx, "dm", None, false, true)
+        .expect("sibling keystore preflight sweeps its own stale tmp");
+    assert!(
+        !sibling_active_tmp.exists(),
+        "sibling keystore preflight must sweep stale temp files in its own namespace"
     );
     let seq_ids: Vec<String> = seq_pf
         .recovered_for_lane
@@ -836,11 +885,14 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     }
 
     // 2. Authoritative timed expiry clamping: save a +3-second timed inbox DM (`burned_on_read:
-    //    None`, `expires_at_ms = base_now + 3_000`), a 1-minute timed inbox DM, a 1-minute timed
-    //    direct-read MLS DM, an authoritative zero-delay (`burned_on_read: Some(true)`) inbox DM,
-    //    and a zero-delay (`dar = 0`) direct-read MLS DM.
-    let timed_3s_inbox = sample_item(3, "dm", base_now + 3_000, "timed-3s-inbox-dm");
-    let timed_inbox = sample_item(1, "dm", base_now + one_min_ms, "timed-1m-inbox-dm");
+    //    Some(false)`, `expires_at_ms = base_now + 3_000`), a 1-minute timed inbox DM
+    //    (`burned_on_read: Some(false)`), a 1-minute timed direct-read MLS DM, an authoritative
+    //    zero-delay (`burned_on_read: Some(true)`) inbox DM, and a zero-delay (`dar = 0`)
+    //    direct-read MLS DM.
+    let mut timed_3s_inbox = sample_item(3, "dm", base_now + 3_000, "timed-3s-inbox-dm");
+    timed_3s_inbox.burned_on_read = Some(false);
+    let mut timed_inbox = sample_item(1, "dm", base_now + one_min_ms, "timed-1m-inbox-dm");
+    timed_inbox.burned_on_read = Some(false);
     let burn_inbox = sample_burned_item(2, "dm", base_now, "zero-delay-inbox-dm");
     save_suppressed_inbox_items(
         &ctx_0,

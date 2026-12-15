@@ -180,7 +180,11 @@ pub(crate) fn dm_opening_to_json(opening: &RenderedDmOpening) -> Value {
 }
 
 /// Format a [`RenderedDmOpening`] (or its JSON representation) for plain-text `hgy dm read`.
-pub(crate) fn print_dm_opening_text(opening: &Value, status_note: Option<&str>) {
+pub(crate) fn write_dm_opening_text(
+    out: &mut impl std::io::Write,
+    opening: &Value,
+    status_note: Option<&str>,
+) -> std::io::Result<()> {
     let dm_id = opening["dm_id"].as_str().unwrap_or("?");
     let sender = opening["sender_agent_id"].as_str().unwrap_or("?");
     let body = opening["body"].as_str().unwrap_or("");
@@ -196,7 +200,7 @@ pub(crate) fn print_dm_opening_text(opening: &Value, status_note: Option<&str>) 
         Some(st) => format!("opening request, status={st}"),
         None => "opening request".to_string(),
     };
-    println!("{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n");
+    writeln!(out, "{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n")
 }
 
 fn dm_status_label(status: DmStatus) -> &'static str {
@@ -387,23 +391,41 @@ pub(crate) async fn render_pending_dm_read(
     .await?
     .map(|o| dm_opening_to_json(&o));
     let status_str = dm_status_label(dm.status);
-    if opts.json_output {
-        let mut out = json!({
-            "dm_id": dm.dm_id,
-            "status": dm.status,
-            "channel_id": Value::Null,
-            "messages": [],
-        });
-        if let Some(op) = opening
-            && let Some(map) = out.as_object_mut()
-        {
-            map.insert("opening_message".into(), op);
-        }
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else if let Some(ref op) = opening {
-        print_dm_opening_text(op, Some(status_str));
-    } else {
-        println!("(no messages; status={status_str})");
+    let stdout_ok = {
+        use std::io::Write as _;
+        let mut out_stream = std::io::stdout().lock();
+        let write_ok = if opts.json_output {
+            let mut out = json!({
+                "dm_id": dm.dm_id,
+                "status": dm.status,
+                "channel_id": Value::Null,
+                "messages": [],
+            });
+            if let Some(op) = opening
+                && let Some(map) = out.as_object_mut()
+            {
+                map.insert("opening_message".into(), op);
+            }
+            writeln!(
+                out_stream,
+                "{}",
+                serde_json::to_string_pretty(&out).unwrap_or_default()
+            )
+            .is_ok()
+        } else if let Some(ref op) = opening {
+            write_dm_opening_text(&mut out_stream, op, Some(status_str)).is_ok()
+        } else {
+            writeln!(out_stream, "(no messages; status={status_str})").is_ok()
+        };
+        write_ok && out_stream.flush().is_ok()
+    };
+    if !stdout_ok {
+        let mut err = CliError::local(
+            ErrorCode::InternalError,
+            "failed writing DM opening message output to stdout",
+        );
+        err.body.retryable = false;
+        return Err(err);
     }
     Ok(())
 }

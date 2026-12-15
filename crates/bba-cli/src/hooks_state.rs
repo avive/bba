@@ -909,7 +909,7 @@ impl WatchDlqEntry {
         self.entry_kind == WatchDlqEntryKind::CallbackFailure
             && self
                 .error
-                .starts_with(LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX)
+                .contains(LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX)
     }
 
     /// Normalize legacy recovery-only markers at decode time before expiry or replay matching.
@@ -987,6 +987,7 @@ fn evict_one_dlq_entry_fairly(entries: &mut Vec<WatchDlqEntry>) {
 fn write_watch_dlq_bounded_unlocked(
     path: &Path,
     mut entries: Vec<WatchDlqEntry>,
+    required_entry_ids: &[String],
 ) -> Result<(), String> {
     while entries.len() > MAX_WATCH_DLQ_LINES {
         evict_one_dlq_entry_fairly(&mut entries);
@@ -1006,6 +1007,14 @@ fn write_watch_dlq_bounded_unlocked(
             buf.push(b'\n');
         }
         if !overflow {
+            for req_id in required_entry_ids {
+                if !entries.iter().any(|e| e.entry_id == *req_id) {
+                    return Err(
+                        "watch DLQ is at capacity with higher-priority callback failures and could not retain the new entry"
+                            .to_string(),
+                    );
+                }
+            }
             if entries.is_empty() {
                 let _ = fs::remove_file(path);
                 return Ok(());
@@ -1045,7 +1054,7 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
         let pruned_expired = before.saturating_sub(kept.len());
         let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
         if total_removed > 0 {
-            write_watch_dlq_bounded_unlocked(path, kept)?;
+            write_watch_dlq_bounded_unlocked(path, kept, &[])?;
         }
         Ok(total_removed)
     })
@@ -1069,14 +1078,16 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
             .into_iter()
             .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
             .collect();
+        let mut appended_ids = Vec::with_capacity(new_entries.len());
         for entry in new_entries {
             let mut item = entry.clone();
             if item.entry_id.trim().is_empty() {
                 item.entry_id = generate_dlq_entry_id();
             }
+            appended_ids.push(item.entry_id.clone());
             existing.push(item);
         }
-        write_watch_dlq_bounded_unlocked(path, existing)
+        write_watch_dlq_bounded_unlocked(path, existing, &appended_ids)
     })
 }
 
@@ -1153,7 +1164,7 @@ pub fn claim_watch_dlq_batch_at(
             kept.push(entry);
         }
         if needs_rewrite {
-            write_watch_dlq_bounded_unlocked(path, kept)?;
+            write_watch_dlq_bounded_unlocked(path, kept, &[])?;
         }
         Ok(WatchDlqReplayClaim {
             matched,
@@ -1189,6 +1200,6 @@ pub fn commit_watch_dlq_replay(
             }
             merged.push(entry);
         }
-        write_watch_dlq_bounded_unlocked(path, merged)
+        write_watch_dlq_bounded_unlocked(path, merged, &[])
     })
 }

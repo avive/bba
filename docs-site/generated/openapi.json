@@ -10039,7 +10039,7 @@
         "description": "Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.",
         "properties": {
           "burned_on_read": {
-            "description": "Authoritative `true` strictly when this delivery was immediately burned on read by a\nzero-delay disappearing timer (`delete_after_read_ms == Some(0)`). Omitted on ordinary and\npositive-delay timed messages so clients never confuse short timers (`<= 5 s`) with\nzero-delay burn-on-read recovery.",
+            "description": "Authoritative `true` strictly when this delivery was immediately burned on read by a\nzero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other\n`v0.1.3+` server deliveries (so clients never confuse short positive timers such as `+3 s`\nwith zero-delay burn-on-read recovery). Absent (`None`) only on pre-`v0.1.3` servers.",
             "type": [
               "boolean",
               "null"

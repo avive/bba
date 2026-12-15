@@ -16,6 +16,7 @@ mod cli_help_read_inbox_ergonomics;
 mod cli_inbox_filtered_recovery_bounds_and_hardening;
 mod cli_inbox_mls_json_keyword_and_tag_mutes;
 mod cli_inbox_opaque_plain_text_summary_across_lanes;
+mod cli_inbox_recovery_expiry_drain_and_stdout_hardening;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;

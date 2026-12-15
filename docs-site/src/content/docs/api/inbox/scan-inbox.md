@@ -46,7 +46,7 @@ hgy inbox --lane dm --since evt_01hq3k5m7n9pa --limit 200 --json
 
 `200 OK` — a JSON array of [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/). Each item:
 
-- `burned_on_read` (boolean or null, may be omitted) — Authoritative `true` strictly when this delivery was immediately burned on read by a zero-delay disappearing timer (`delete_after_read_ms == Some(0)`). Omitted on ordinary and positive-delay timed messages so clients never confuse short timers (`<= 5 s`) with zero-delay burn-on-read recovery.
+- `burned_on_read` (boolean or null, may be omitted) — Authoritative `true` strictly when this delivery was immediately burned on read by a zero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other `v0.1.3+` server deliveries (so clients never confuse short positive timers such as `+3 s` with zero-delay burn-on-read recovery). Absent (`None`) only on pre-`v0.1.3` servers.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `ciphertext_b64` (string, always present)
 - `context_id` (string or null, may be omitted)

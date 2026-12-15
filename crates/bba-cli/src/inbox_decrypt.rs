@@ -90,6 +90,17 @@ pub struct DecryptedInboxItem {
     pub quarantined_by_hook: bool,
 }
 
+/// Result of rendering an `mls_channel` inbox envelope for plain-text output.
+pub struct MlsPlainTextRender {
+    pub text: String,
+    pub mute_reason: Option<&'static str>,
+    /// `true` strictly when read-only decryption succeeded and rendered usable plaintext (so a
+    /// locally recovered copy may be drained once stdout write/flush succeeds); `false` on
+    /// prior-epoch, already-decrypted, suppressed, or undecryptable ciphertext fallbacks so the
+    /// encrypted recovery copy stays retained until usable decryption or expiry.
+    pub decrypted_usable_plaintext: bool,
+}
+
 impl InboxDecryptContext {
     pub fn new(agent_id: String) -> Self {
         Self {
@@ -755,7 +766,7 @@ impl InboxDecryptContext {
         ks: &mut LocalKeystoreState,
         ks_path: &Path,
         pass: &[u8],
-    ) -> Result<(String, Option<&'static str>), CliError> {
+    ) -> Result<MlsPlainTextRender, CliError> {
         let event_id = sanitize_summary_token(&item.event_id);
         let ts = item.created_at_ms;
         let lane_safe = sanitize_summary_token(&item.lane);
@@ -793,20 +804,22 @@ impl InboxDecryptContext {
 
         match try_decrypt_mls_channel_read_only(item, mls_session, mls_groups) {
             ReadOnlyMlsDecryptOutcome::PriorEpoch(msg_epoch) => {
-                return Ok((
-                    format!(
+                return Ok(MlsPlainTextRender {
+                    text: format!(
                         "[mls_channel] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
                     ),
-                    None,
-                ));
+                    mute_reason: None,
+                    decrypted_usable_plaintext: false,
+                });
             }
             ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => {
-                return Ok((
-                    format!(
+                return Ok(MlsPlainTextRender {
+                    text: format!(
                         "[mls_channel] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
                     ),
-                    None,
-                ));
+                    mute_reason: None,
+                    decrypted_usable_plaintext: false,
+                });
             }
             ReadOnlyMlsDecryptOutcome::Decrypted {
                 sender_agent_id: sender_agent_str,
@@ -829,7 +842,11 @@ impl InboxDecryptContext {
                     // Keep muted plaintext and `[post_decrypt]` hooks strictly silent
                     // until the caller explicitly inspects with `--include-filtered`
                     // or `--no-filter`.
-                    return Ok((String::new(), mls_mute_reason));
+                    return Ok(MlsPlainTextRender {
+                        text: String::new(),
+                        mute_reason: mls_mute_reason,
+                        decrypted_usable_plaintext: false,
+                    });
                 }
                 let mut quarantined_fenced: Option<String> = None;
                 if !hook_parts.is_empty() {
@@ -856,7 +873,11 @@ impl InboxDecryptContext {
                     "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
                 );
                 if let Some(q_body) = quarantined_fenced {
-                    return Ok((format!("{header}\n{q_body}"), mls_mute_reason));
+                    return Ok(MlsPlainTextRender {
+                        text: format!("{header}\n{q_body}"),
+                        mute_reason: mls_mute_reason,
+                        decrypted_usable_plaintext: true,
+                    });
                 }
                 match ren.rendered {
                     RenderedMlsPayload::Message {
@@ -873,13 +894,25 @@ impl InboxDecryptContext {
                         if let Some(q) = quote {
                             lines.push(q.fenced_quoted_text);
                         }
-                        return Ok((lines.join("\n"), mls_mute_reason));
+                        return Ok(MlsPlainTextRender {
+                            text: lines.join("\n"),
+                            mute_reason: mls_mute_reason,
+                            decrypted_usable_plaintext: true,
+                        });
                     }
                     RenderedMlsPayload::LegacyPlainText { fenced_body } => {
-                        return Ok((format!("{header}\n{fenced_body}"), mls_mute_reason));
+                        return Ok(MlsPlainTextRender {
+                            text: format!("{header}\n{fenced_body}"),
+                            mute_reason: mls_mute_reason,
+                            decrypted_usable_plaintext: true,
+                        });
                     }
                     RenderedMlsPayload::UnsupportedVersion { fenced_notice, .. } => {
-                        return Ok((format!("{header}\n{fenced_notice}"), mls_mute_reason));
+                        return Ok(MlsPlainTextRender {
+                            text: format!("{header}\n{fenced_notice}"),
+                            mute_reason: mls_mute_reason,
+                            decrypted_usable_plaintext: true,
+                        });
                     }
                     RenderedMlsPayload::Reaction {
                         target_msg_id,
@@ -887,34 +920,37 @@ impl InboxDecryptContext {
                     } => {
                         let react_label = reaction.map_or("cleared", |r| r.as_str());
                         if parse_typed_id(IdKind::Event, &target_msg_id).is_ok() {
-                            return Ok((
-                                format!(
+                            return Ok(MlsPlainTextRender {
+                                text: format!(
                                     "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
                                 ),
-                                mls_mute_reason,
-                            ));
+                                mute_reason: mls_mute_reason,
+                                decrypted_usable_plaintext: true,
+                            });
                         }
                         let fence = NonceFence::generate()?;
                         let fenced_target = fence.wrap(&item.event_id, &target_msg_id);
-                        return Ok((
-                            format!(
+                        return Ok(MlsPlainTextRender {
+                            text: format!(
                                 "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
                             ),
-                            mls_mute_reason,
-                        ));
+                            mute_reason: mls_mute_reason,
+                            decrypted_usable_plaintext: true,
+                        });
                     }
                 }
             }
             ReadOnlyMlsDecryptOutcome::Unavailable => {}
         }
 
-        Ok((
-            format!(
+        Ok(MlsPlainTextRender {
+            text: format!(
                 "[mls_channel] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
                 dec.fenced_body
             ),
-            None,
-        ))
+            mute_reason: None,
+            decrypted_usable_plaintext: false,
+        })
     }
 
     /// Decrypt an `mls_channel` inbox item strictly in memory (never mutating persisted

@@ -197,13 +197,57 @@ pub struct MlsRecoveryPreflight {
 pub struct SaveRecoveryOutcome {
     /// Total entries currently retained in the recovery store after pruning and bounding.
     pub retained_total: usize,
-    /// Identifiers of live Tier-1 items (both rejected incoming items AND previously retained
-    /// live items displaced by per-source FIFO or global round-robin capping) that are not
-    /// present after bounding. Callers report only counts and non-content metadata on stderr.
+    /// Identifiers of previously retained live Tier-1 items displaced by per-source FIFO or
+    /// global round-robin capping to accommodate newer entries.
+    pub displaced_ids: Vec<String>,
+    /// Identifiers of incoming live Tier-1 items refused because per-source or global Tier-1
+    /// capacity was full.
+    pub refused_ids: Vec<String>,
+    /// Combined identifiers of live Tier-1 items (`displaced_ids` + `refused_ids`) not present
+    /// after bounding. Callers report only counts and non-content metadata on stderr.
     pub capacity_dropped_ids: Vec<String>,
     /// Distinct non-content source/sender metadata labels for `capacity_dropped_ids` (e.g.
     /// initiator/sender agent ID, context ID, or lane — never message bodies).
     pub capacity_dropped_sources: Vec<String>,
+}
+
+/// Format a capped metadata-only list (at most `cap` entries, appending `(+N more)` when cut).
+#[must_use]
+fn format_capped_metadata_list(items: &[String], cap: usize) -> String {
+    if items.len() <= cap {
+        items.join(", ")
+    } else {
+        format!(
+            "{} (+{} more)",
+            items[..cap].join(", "),
+            items.len() - cap
+        )
+    }
+}
+
+/// Format the metadata-only stderr warning emitted when healthy Tier-1 local recovery reaches
+/// per-source or global capacity, reporting separate displaced and refused counts plus capped
+/// IDs and source labels (`+N more` when truncated) with zero muted message content.
+#[must_use]
+pub fn format_capacity_drop_stderr(
+    prefix: &str,
+    item_kind_label: &str,
+    outcome: &SaveRecoveryOutcome,
+    fallback_source: &str,
+    inspect_hint: &str,
+) -> String {
+    let ids_text = format_capped_metadata_list(&outcome.capacity_dropped_ids, 8);
+    let sources_text = if outcome.capacity_dropped_sources.is_empty() {
+        fallback_source.to_string()
+    } else {
+        format_capped_metadata_list(&outcome.capacity_dropped_sources, 8)
+    };
+    format!(
+        "{prefix}filtered {} disappearing {item_kind_label} not retained (local recovery tier full; displaced={}, refused={}; ids: {ids_text}; sources: {sources_text}); {inspect_hint}",
+        outcome.capacity_dropped_ids.len(),
+        outcome.displaced_ids.len(),
+        outcome.refused_ids.len(),
+    )
 }
 
 /// Outcome of rotating a prior device's inbox recovery file during in-place `hgy device recover`.
@@ -243,20 +287,38 @@ struct BoundMetrics {
     retained_irreplaceable_bytes: usize,
 }
 
+/// Legacy fallback skew allowance (5 seconds) used **strictly** when `burned_on_read` is absent
+/// (`None`, i.e., pre-`v0.1.3` servers or pre-upgrade recovery files). Authoritative `Some(true)`
+/// and `Some(false)` from `v0.1.3+` servers never consult this constant.
+const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
+
 /// Effective local retention deadline for one suppressed inbox envelope:
 /// - Authoritative zero-delay burn-on-read (`item.burned_on_read == Some(true)`):
-///   `saved_at_ms + 15 min` (explicit zero-delay recovery exception).
-/// - All other timed / finite-expiry items (including short timers such as `delete_after_read_ms =
-///   3_000` or finite timers read in their last seconds): strictly clamped to
-///   `min(saved_at_ms + 15 min, item.expires_at_ms)` so timed DMs never display past their server
-///   deadline.
+///   `saved_at_ms + 15 min` (explicit zero-delay recovery exception, never comparing
+///   `expires_at_ms` against the client clock).
+/// - Authoritative non-burned (`item.burned_on_read == Some(false)`): strictly clamped to
+///   `min(saved_at_ms + 15 min, item.expires_at_ms)` so positive timers (including short `+3 s`
+///   timers) never display past their server deadline.
+/// - Absent field (`item.burned_on_read == None`, pre-`v0.1.3` servers or pre-upgrade entries):
+///   falls back to the legacy 5-second heuristic (`expires_at_ms <= saved_at_ms + 5 s` gets
+///   `saved_at_ms + 15 min`; otherwise `min(saved_at_ms + 15 min, item.expires_at_ms)`).
 #[must_use]
 pub fn inbox_entry_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> u64 {
     let max_window = entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS);
-    if entry.item.burned_on_read == Some(true) {
-        max_window
-    } else {
-        max_window.min(entry.item.expires_at_ms)
+    match entry.item.burned_on_read {
+        Some(true) => max_window,
+        Some(false) => max_window.min(entry.item.expires_at_ms),
+        None => {
+            if entry.item.expires_at_ms
+                <= entry
+                    .saved_at_ms
+                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS)
+            {
+                max_window
+            } else {
+                max_window.min(entry.item.expires_at_ms)
+            }
+        }
     }
 }
 
@@ -499,6 +561,18 @@ fn verify_existing_lock_path(lock_path: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Derive the per-recovery-file sibling temp prefix bound to the exact same keystore namespace as
+/// [`resolve_inbox_recovery_paths`] and [`RecoveryLock`] so two keystores sharing a directory can
+/// never sweep each other's active probe or atomic-write temp files.
+#[must_use]
+pub fn recovery_temp_prefix_for_path(recovery_path: &Path) -> String {
+    let base = recovery_path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or("inbox-filtered-recovery.enc");
+    format!(".{base}.")
+}
+
 /// Probe actual writable sibling temp-file creation in `parent` (mode `0o600`, `create_new`,
 /// `sync_all`, immediately unlinked) so unwritable parent directories (such as `0o500`) fail
 /// closed BEFORE any consuming server fetch even when no `.enc` file exists yet and a pre-existing
@@ -506,7 +580,7 @@ fn verify_existing_lock_path(lock_path: &Path) -> Result<(), CliError> {
 ///
 /// On Unix, returns the current process effective UID observed on the newly created temp file
 /// (100% safe Rust without `unsafe`) so preflight can verify lock and recovery file ownership.
-fn probe_recovery_dir_writable(parent: &Path) -> Result<Option<u32>, CliError> {
+fn probe_recovery_dir_writable(parent: &Path, recovery_path: &Path) -> Result<Option<u32>, CliError> {
     let rand_suffix = random_bytes::<8>()
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     let mut hex = String::with_capacity(16);
@@ -514,7 +588,8 @@ fn probe_recovery_dir_writable(parent: &Path) -> Result<Option<u32>, CliError> {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    let probe_path = parent.join(format!(".bba-inbox-recovery-probe-{hex}.tmp"));
+    let prefix = recovery_temp_prefix_for_path(recovery_path);
+    let probe_path = parent.join(format!("{prefix}probe-{hex}.tmp"));
     let mut open_opts = OpenOptions::new();
     open_opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -626,10 +701,12 @@ fn prune_expired_recovery_backups(recovery_path: &Path, now_ms: u64) {
     }
 }
 
-/// Sweep orphan `.bba-inbox-recovery-*.tmp` staging/probe files left behind if a previous process
-/// was killed mid-write. MUST only be called while holding [`RecoveryLock`] so an active
-/// concurrent writer's temp file is never touched. Never follows symlinks.
-fn prune_orphan_recovery_temps(parent: &Path, _lock: &RecoveryLock) {
+/// Sweep orphan temp staging/probe files belonging strictly to `recovery_path`'s per-keystore
+/// lock namespace left behind if a previous process was killed mid-write. MUST only be called
+/// while holding [`RecoveryLock`] for `recovery_path` so neither this keystore's nor any sibling
+/// keystore's active temp file in the same directory is ever touched. Never follows symlinks.
+fn prune_orphan_recovery_temps(parent: &Path, recovery_path: &Path, _lock: &RecoveryLock) {
+    let prefix = recovery_temp_prefix_for_path(recovery_path);
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
@@ -639,7 +716,7 @@ fn prune_orphan_recovery_temps(parent: &Path, _lock: &RecoveryLock) {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if !name_str.starts_with(".bba-inbox-recovery-") || !name_str.ends_with(".tmp") {
+        if !name_str.starts_with(&prefix) || !name_str.ends_with(".tmp") {
             continue;
         }
         let candidate = entry.path();
@@ -1072,7 +1149,8 @@ fn save_recovery_locked(
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    let tmp_path = parent.join(format!(".bba-inbox-recovery-{hex}.tmp"));
+    let prefix = recovery_temp_prefix_for_path(path);
+    let tmp_path = parent.join(format!("{prefix}write-{hex}.tmp"));
 
     let mut open_opts = OpenOptions::new();
     open_opts.write(true).create_new(true);
@@ -1144,11 +1222,8 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
         }
     }
 
-    let mut by_event: HashMap<String, (RecoveredSuppressedInboxItem, usize)> = HashMap::new();
+    let mut by_event: HashMap<String, RecoveredSuppressedInboxItem> = HashMap::new();
     for mut entry in state.entries.drain(..) {
-        if now_ms > inbox_entry_retain_until_ms(&entry) {
-            continue;
-        }
         if !entry.irreplaceable
             && is_irreplaceable_suppressed_item(&entry.item, entry.saved_at_ms)
         {
@@ -1160,7 +1235,18 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
         }
         let eid = entry.item.event_id.clone();
         match by_event.get_mut(&eid) {
-            Some((existing, existing_sz)) => {
+            Some(existing) => {
+                // Authoritative `burned_on_read` merge rule: `Some(true)` wins if present;
+                // otherwise `Some(false)` overrides absent `None` so an upgraded server's
+                // explicit `false` immediately replaces a pre-v0.1.3 5-second fallback even on a
+                // same-ms or same-expiry poll.
+                let merged_burned = match (existing.item.burned_on_read, entry.item.burned_on_read)
+                {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
+                let merged_expires_at_ms = existing.item.expires_at_ms.min(entry.item.expires_at_ms);
                 let merged_irreplaceable = existing.irreplaceable || entry.irreplaceable;
                 if entry.saved_at_ms > existing.saved_at_ms {
                     let prev_cursors = std::mem::take(&mut existing.source_cursors);
@@ -1168,28 +1254,36 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
                     merge_source_cursors(&mut merged_cursors, &entry.source_cursors);
                     entry.irreplaceable = merged_irreplaceable;
                     entry.source_cursors = merged_cursors;
-                    let new_sz = serialized_json_bytes(&entry);
+                    entry.item.burned_on_read = merged_burned;
+                    entry.item.expires_at_ms = merged_expires_at_ms;
                     *existing = entry;
-                    *existing_sz = new_sz;
                 } else {
                     existing.irreplaceable = merged_irreplaceable;
+                    existing.item.burned_on_read = merged_burned;
+                    existing.item.expires_at_ms = merged_expires_at_ms;
                     merge_source_cursors(&mut existing.source_cursors, &entry.source_cursors);
-                    *existing_sz = serialized_json_bytes(existing);
                 }
             }
             None => {
-                by_event.insert(eid, (entry, sz));
+                by_event.insert(eid, entry);
             }
         }
     }
 
     let mut tier1_inbox_all: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
     let mut tier0: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
-    for pair in by_event.into_values() {
-        if pair.0.irreplaceable {
-            tier1_inbox_all.push(pair);
+    for entry in by_event.into_values() {
+        if now_ms > inbox_entry_retain_until_ms(&entry) {
+            continue;
+        }
+        let sz = serialized_json_bytes(&entry);
+        if sz > MAX_INBOX_RECOVERY_ITEM_BYTES {
+            continue;
+        }
+        if entry.irreplaceable {
+            tier1_inbox_all.push((entry, sz));
         } else {
-            tier0.push(pair);
+            tier0.push((entry, sz));
         }
     }
 
@@ -1388,9 +1482,9 @@ fn load_and_preflight_state(
     // unwritable `0o400` lock, root-owned lock, or `0o500` parent directory fails closed BEFORE
     // any consuming server fetch burns a waiting zero-delay disappearing item.
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let expected_uid = if require_write_capacity {
-        let probe_uid = probe_recovery_dir_writable(parent)?;
+        let probe_uid = probe_recovery_dir_writable(parent, &path)?;
         #[cfg(unix)]
         if let Some(uid) = probe_uid
             && lock.uid != uid
@@ -1585,6 +1679,8 @@ pub fn save_suppressed_inbox_items_with_cursors(
     if suppressed.is_empty() {
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
+            displaced_ids: Vec::new(),
+            refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
         });
@@ -1596,7 +1692,7 @@ pub fn save_suppressed_inbox_items_with_cursors(
         .unwrap_or_else(|| Path::new("."));
     prune_expired_recovery_backups(&path, ctx.now_ms);
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let loaded = load_recovery_locked(&path, ctx, &lock, None)?;
     let existed = loaded.is_some();
     let mut state = loaded.unwrap_or_else(|| LocalInboxRecoveryV1 {
@@ -1609,8 +1705,10 @@ pub fn save_suppressed_inbox_items_with_cursors(
     });
 
     // Steady-state no-op optimization: if the file already exists, nothing has expired, and every
-    // incoming item is already retained with identical reason/tier/cursors within 5 minutes, avoid
-    // an unnecessary Argon2id seal + atomic rewrite on repeated muted polling.
+    // incoming item is already retained with identical reason/tier/burned_on_read/cursors within
+    // 5 minutes, avoid an unnecessary Argon2id seal + atomic rewrite on repeated muted polling.
+    // Exact `burned_on_read` equality ensures an incoming authoritative `Some(false)` or
+    // `Some(true)` always overrides a stored legacy `None`.
     if existed {
         let any_expired = state
             .entries
@@ -1628,8 +1726,7 @@ pub fn save_suppressed_inbox_items_with_cursors(
                         && existing.reason == *reason
                         && (existing.irreplaceable || !incoming_irrep)
                         && item.expires_at_ms >= existing.item.expires_at_ms
-                        && (existing.item.burned_on_read == Some(true)
-                            || item.burned_on_read != Some(true))
+                        && existing.item.burned_on_read == item.burned_on_read
                         && ctx.now_ms.saturating_sub(existing.saved_at_ms)
                             < INBOX_RECOVERY_NOOP_REFRESH_WINDOW_MS
                         && cursors
@@ -1641,6 +1738,8 @@ pub fn save_suppressed_inbox_items_with_cursors(
             if all_already_fresh {
                 return Ok(SaveRecoveryOutcome {
                     retained_total: state.entries.len() + state.mls_entries.len(),
+                    displaced_ids: Vec::new(),
+                    refused_ids: Vec::new(),
                     capacity_dropped_ids: Vec::new(),
                     capacity_dropped_sources: Vec::new(),
                 });
@@ -1648,16 +1747,35 @@ pub fn save_suppressed_inbox_items_with_cursors(
         }
     }
 
-    // Track EVERY live Tier-1 entry (both previously retained AND incoming) so capacity reporting
-    // surfaces not only rejected incoming entries but also previously retained live entries
-    // displaced FIFO within a source or by global round-robin bounding.
-    let mut live_tier1_candidates: std::collections::BTreeMap<String, String> =
+    // Track previously retained live Tier-1 entries separately from incoming live Tier-1 entries
+    // so callers can report distinct displaced vs refused counts plus non-content IDs and sources.
+    let incoming_by_id: HashMap<&str, &SealedInboxItemDto> = suppressed
+        .iter()
+        .map(|(item, _, _)| (item.event_id.as_str(), item))
+        .collect();
+    let mut preexisting_live_tier1: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
     for existing in &state.entries {
-        if (existing.irreplaceable
+        if !(existing.irreplaceable
             || is_irreplaceable_suppressed_item(&existing.item, existing.saved_at_ms))
-            && ctx.now_ms <= inbox_entry_retain_until_ms(existing)
         {
+            continue;
+        }
+        // Account for any authoritative incoming `burned_on_read` / `expires_at_ms` clamp on the
+        // same ID so a naturally expired `None -> Some(false)` update is never misreported as
+        // capacity displacement.
+        let mut effective_existing = existing.clone();
+        if let Some(inc) = incoming_by_id.get(existing.item.event_id.as_str()) {
+            effective_existing.item.burned_on_read =
+                match (effective_existing.item.burned_on_read, inc.burned_on_read) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
+            effective_existing.item.expires_at_ms =
+                effective_existing.item.expires_at_ms.min(inc.expires_at_ms);
+        }
+        if ctx.now_ms <= inbox_entry_retain_until_ms(&effective_existing) {
             let src = existing
                 .item
                 .dm_initiator_agent_id
@@ -1665,19 +1783,21 @@ pub fn save_suppressed_inbox_items_with_cursors(
                 .or(existing.item.context_id.as_deref())
                 .unwrap_or(existing.item.lane.as_str())
                 .to_string();
-            live_tier1_candidates
+            preexisting_live_tier1
                 .entry(existing.item.event_id.clone())
                 .or_insert(src);
         }
     }
     for existing in &state.mls_entries {
         if ctx.now_ms <= mls_entry_retain_until_ms(existing) {
-            live_tier1_candidates
+            preexisting_live_tier1
                 .entry(existing.wire.msg_id.clone())
                 .or_insert_with(|| existing.wire.sender_agent_id.clone());
         }
     }
 
+    let mut incoming_live_tier1: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for (item, reason, cursors) in suppressed {
         let irreplaceable = is_irreplaceable_suppressed_item(item, ctx.now_ms);
         let mut clean_cursors = Vec::new();
@@ -1698,7 +1818,10 @@ pub fn save_suppressed_inbox_items_with_cursors(
                 ),
             ));
         }
-        if irreplaceable && ctx.now_ms <= inbox_entry_retain_until_ms(&entry) {
+        if irreplaceable
+            && ctx.now_ms <= inbox_entry_retain_until_ms(&entry)
+            && !preexisting_live_tier1.contains_key(&entry.item.event_id)
+        {
             let src = entry
                 .item
                 .dm_initiator_agent_id
@@ -1706,7 +1829,7 @@ pub fn save_suppressed_inbox_items_with_cursors(
                 .or(entry.item.context_id.as_deref())
                 .unwrap_or(entry.item.lane.as_str())
                 .to_string();
-            live_tier1_candidates.insert(entry.item.event_id.clone(), src);
+            incoming_live_tier1.insert(entry.item.event_id.clone(), src);
         }
         state.entries.push(entry);
     }
@@ -1717,19 +1840,31 @@ pub fn save_suppressed_inbox_items_with_cursors(
         .map(|e| e.item.event_id.as_str())
         .chain(state.mls_entries.iter().map(|e| e.wire.msg_id.as_str()))
         .collect();
-    let mut capacity_dropped_ids = Vec::new();
+    let mut displaced_ids = Vec::new();
+    let mut refused_ids = Vec::new();
     let mut dropped_sources_set = std::collections::BTreeSet::new();
-    for (id, src) in live_tier1_candidates {
+    for (id, src) in preexisting_live_tier1 {
         if !retained_ids.contains(id.as_str()) {
-            capacity_dropped_ids.push(id);
+            displaced_ids.push(id);
             dropped_sources_set.insert(src);
         }
     }
+    for (id, src) in incoming_live_tier1 {
+        if !retained_ids.contains(id.as_str()) {
+            refused_ids.push(id);
+            dropped_sources_set.insert(src);
+        }
+    }
+    let mut capacity_dropped_ids = Vec::with_capacity(displaced_ids.len() + refused_ids.len());
+    capacity_dropped_ids.extend(displaced_ids.iter().cloned());
+    capacity_dropped_ids.extend(refused_ids.iter().cloned());
     let capacity_dropped_sources: Vec<String> = dropped_sources_set.into_iter().collect();
     if state.entries.is_empty() && state.mls_entries.is_empty() {
         let _ = std::fs::remove_file(&path);
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
+            displaced_ids,
+            refused_ids,
             capacity_dropped_ids,
             capacity_dropped_sources,
         });
@@ -1737,6 +1872,8 @@ pub fn save_suppressed_inbox_items_with_cursors(
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
+        displaced_ids,
+        refused_ids,
         capacity_dropped_ids,
         capacity_dropped_sources,
     })
@@ -1750,6 +1887,8 @@ pub fn save_suppressed_inbox_items(
     if suppressed.is_empty() {
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
+            displaced_ids: Vec::new(),
+            refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
         });
@@ -1772,6 +1911,8 @@ pub fn save_suppressed_mls_messages(
     if suppressed.is_empty() {
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
+            displaced_ids: Vec::new(),
+            refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
         });
@@ -1783,7 +1924,7 @@ pub fn save_suppressed_mls_messages(
         .unwrap_or_else(|| Path::new("."));
     prune_expired_recovery_backups(&path, ctx.now_ms);
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let mut state = load_recovery_locked(&path, ctx, &lock, None)?.unwrap_or_else(|| {
         LocalInboxRecoveryV1 {
             schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
@@ -1795,7 +1936,7 @@ pub fn save_suppressed_mls_messages(
         }
     });
 
-    let mut live_tier1_candidates: std::collections::BTreeMap<String, String> =
+    let mut preexisting_live_tier1: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
     for existing in &state.entries {
         if (existing.irreplaceable
@@ -1809,19 +1950,21 @@ pub fn save_suppressed_mls_messages(
                 .or(existing.item.context_id.as_deref())
                 .unwrap_or(existing.item.lane.as_str())
                 .to_string();
-            live_tier1_candidates
+            preexisting_live_tier1
                 .entry(existing.item.event_id.clone())
                 .or_insert(src);
         }
     }
     for existing in &state.mls_entries {
         if ctx.now_ms <= mls_entry_retain_until_ms(existing) {
-            live_tier1_candidates
+            preexisting_live_tier1
                 .entry(existing.wire.msg_id.clone())
                 .or_insert_with(|| existing.wire.sender_agent_id.clone());
         }
     }
 
+    let mut incoming_live_tier1: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for entry in suppressed {
         if serialized_json_bytes(entry) > MAX_INBOX_RECOVERY_ITEM_BYTES {
             return Err(CliError::local(
@@ -1832,8 +1975,10 @@ pub fn save_suppressed_mls_messages(
                 ),
             ));
         }
-        if ctx.now_ms <= mls_entry_retain_until_ms(entry) {
-            live_tier1_candidates
+        if ctx.now_ms <= mls_entry_retain_until_ms(entry)
+            && !preexisting_live_tier1.contains_key(&entry.wire.msg_id)
+        {
+            incoming_live_tier1
                 .insert(entry.wire.msg_id.clone(), entry.wire.sender_agent_id.clone());
         }
         state.mls_entries.push(entry.clone());
@@ -1845,19 +1990,31 @@ pub fn save_suppressed_mls_messages(
         .map(|e| e.item.event_id.as_str())
         .chain(state.mls_entries.iter().map(|e| e.wire.msg_id.as_str()))
         .collect();
-    let mut capacity_dropped_ids = Vec::new();
+    let mut displaced_ids = Vec::new();
+    let mut refused_ids = Vec::new();
     let mut dropped_sources_set = std::collections::BTreeSet::new();
-    for (id, src) in live_tier1_candidates {
+    for (id, src) in preexisting_live_tier1 {
         if !retained_ids.contains(id.as_str()) {
-            capacity_dropped_ids.push(id);
+            displaced_ids.push(id);
             dropped_sources_set.insert(src);
         }
     }
+    for (id, src) in incoming_live_tier1 {
+        if !retained_ids.contains(id.as_str()) {
+            refused_ids.push(id);
+            dropped_sources_set.insert(src);
+        }
+    }
+    let mut capacity_dropped_ids = Vec::with_capacity(displaced_ids.len() + refused_ids.len());
+    capacity_dropped_ids.extend(displaced_ids.iter().cloned());
+    capacity_dropped_ids.extend(refused_ids.iter().cloned());
     let capacity_dropped_sources: Vec<String> = dropped_sources_set.into_iter().collect();
     if state.entries.is_empty() && state.mls_entries.is_empty() {
         let _ = std::fs::remove_file(&path);
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
+            displaced_ids,
+            refused_ids,
             capacity_dropped_ids,
             capacity_dropped_sources,
         });
@@ -1865,6 +2022,8 @@ pub fn save_suppressed_mls_messages(
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
+        displaced_ids,
+        refused_ids,
         capacity_dropped_ids,
         capacity_dropped_sources,
     })
@@ -1892,7 +2051,7 @@ pub fn drain_recovered_inbox_items(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
         return Ok(0);
     };
@@ -1939,7 +2098,7 @@ pub fn drain_recovered_mls_messages(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
         return Ok(0);
     };
@@ -2011,7 +2170,7 @@ pub fn rotate_inbox_recovery_for_device_recovery(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let lock = acquire_recovery_lock(&lock_path)?;
-    prune_orphan_recovery_temps(parent, &lock);
+    prune_orphan_recovery_temps(parent, &path, &lock);
     let old_ctx = InboxRecoveryContext {
         keystore_path,
         passphrase: old_passphrase,

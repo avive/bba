@@ -1138,26 +1138,23 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     match save_res {
                         Ok(outcome) => {
                             if !outcome.capacity_dropped_ids.is_empty() {
-                                let src_summary = if outcome.capacity_dropped_sources.is_empty() {
-                                    item.dm_initiator_agent_id
-                                        .as_deref()
-                                        .or(item.context_id.as_deref())
-                                        .unwrap_or(&item.lane)
-                                        .to_string()
-                                } else {
-                                    outcome
-                                        .capacity_dropped_sources
-                                        .iter()
-                                        .take(8)
-                                        .cloned()
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                };
+                                let fallback_src = item
+                                    .dm_initiator_agent_id
+                                    .as_deref()
+                                    .or(item.context_id.as_deref())
+                                    .unwrap_or(&item.lane);
                                 eprintln!(
-                                    "hgy watch: filtered {} disappearing item(s) ({}, sources={src_summary}) not retained because local recovery tier is full; run `hgy inbox --lane {} --include-filtered` to inspect & drain retained items",
-                                    outcome.capacity_dropped_ids.len(),
-                                    item.lane,
-                                    item.lane
+                                    "{}",
+                                    crate::inbox_recovery::format_capacity_drop_stderr(
+                                        "hgy watch: ",
+                                        &format!("item(s) ({})", item.lane),
+                                        &outcome,
+                                        fallback_src,
+                                        &format!(
+                                            "run `hgy inbox --lane {} --include-filtered` to inspect & drain retained items",
+                                            item.lane
+                                        ),
+                                    )
                                 );
                             }
                         }
