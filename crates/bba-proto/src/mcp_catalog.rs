@@ -4,7 +4,7 @@
 //! generated docs-site MCP tool pages, so the description a model sees and the documented
 //! description can never drift apart.
 
-/// JSON array of MCP tool descriptors (`name`, `description`, `inputSchema`, `annotations`).
+/// JSON array of MCP tool descriptors (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`).
 pub const PUBLIC_MCP_TOOLS_JSON: &str = include_str!("mcp_tools.json");
 
 /// `serverInfo.name` of the hosted MCP server (docs/agent-docs-site-spec.md §9.5).

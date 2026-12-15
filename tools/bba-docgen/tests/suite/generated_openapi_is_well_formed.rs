@@ -175,12 +175,23 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
             serde_json::from_str(raw).map_err(|e| format!("parse {label}: {e}"))?;
         for tool in &tools {
             let name = tool["name"].as_str().unwrap_or_default();
+            let title = tool["title"].as_str().unwrap_or_default();
+            if title.trim().is_empty() || title.len() > 80 || title == name {
+                problems.push(format!(
+                    "{label}/{name}: missing or invalid human-readable title ({title:?})"
+                ));
+            }
             let desc = tool["description"].as_str().unwrap_or_default();
             if label == "PUBLIC_MCP_TOOLS_JSON" && !(80..=160).contains(&desc.len()) {
                 problems.push(format!(
                     "{label}/{name}: description length {} outside 80..=160",
                     desc.len()
                 ));
+            }
+            for flag in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+                if !tool["annotations"][flag].is_boolean() {
+                    problems.push(format!("{label}/{name}: annotations.{flag} missing boolean"));
+                }
             }
             if let Some(props) = tool["inputSchema"]["properties"].as_object() {
                 for (pname, pschema) in props {
