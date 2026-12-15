@@ -1665,7 +1665,8 @@ impl MlsSession {
                     })
                 });
                 if new_for_agent.is_empty() {
-                    if !Self::group_has_agent_leaf(&group, aid_raw) || has_unclaimed_missing_active
+                    if !Self::group_has_agent_leaf(&group, aid_raw)
+                        || (!dm_peer_mode && has_unclaimed_missing_active)
                     {
                         unsatisfied_no_kp_agents.insert(aid_str);
                     } else {
@@ -1673,11 +1674,13 @@ impl MlsSession {
                     }
                     continue;
                 }
-                if has_unclaimed_missing_active {
+                if !dm_peer_mode && has_unclaimed_missing_active {
                     // Partial claim: at least one active device has a KeyPackage while another
                     // active device does not. Still commit the claimed device(s) so single-use
                     // packages are never wasted, but keep the agent in `unsatisfied_no_kp_agents`
                     // (and out of `completed_agents`) until every active device has a leaf.
+                    // In 1:1 DM mode (`dm_peer_mode`), any verified peer leaf satisfies first-send
+                    // / first-schedule without failing the bootstrap or claiming a second time.
                     unsatisfied_no_kp_agents.insert(aid_str);
                 }
                 if !batch_targets.is_empty()
@@ -1735,16 +1738,18 @@ impl MlsSession {
                     let post_leaves = existing_group_leaves(&group);
                     for aid_raw in batch_candidate_agents {
                         let aid_s = format_typed_id(IdKind::Agent, aid_raw);
-                        let still_missing_active = known_active_devices
-                            .get(&aid_raw)
-                            .is_some_and(|ids| {
-                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
-                            });
-                        if still_missing_active {
-                            unsatisfied_no_kp_agents.insert(aid_s);
+                        let agent_satisfied = if dm_peer_mode {
+                            Self::group_has_agent_leaf(&group, aid_raw)
                         } else {
+                            !known_active_devices.get(&aid_raw).is_some_and(|ids| {
+                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                            })
+                        };
+                        if agent_satisfied {
                             unsatisfied_no_kp_agents.remove(&aid_s);
                             completed_agents.insert(aid_s);
+                        } else {
+                            unsatisfied_no_kp_agents.insert(aid_s);
                         }
                     }
                     last_result = Some(result);
@@ -1791,16 +1796,18 @@ impl MlsSession {
                     let post_leaves = existing_group_leaves(&group);
                     for aid_raw in batch_candidate_agents {
                         let aid_s = format_typed_id(IdKind::Agent, aid_raw);
-                        let still_missing_active = known_active_devices
-                            .get(&aid_raw)
-                            .is_some_and(|ids| {
-                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
-                            });
-                        if still_missing_active {
-                            unsatisfied_no_kp_agents.insert(aid_s);
+                        let agent_satisfied = if dm_peer_mode {
+                            Self::group_has_agent_leaf(&group, aid_raw)
                         } else {
+                            !known_active_devices.get(&aid_raw).is_some_and(|ids| {
+                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                            })
+                        };
+                        if agent_satisfied {
                             unsatisfied_no_kp_agents.remove(&aid_s);
                             completed_agents.insert(aid_s);
+                        } else {
+                            unsatisfied_no_kp_agents.insert(aid_s);
                         }
                     }
                     let current_epoch = group.epoch().as_u64();

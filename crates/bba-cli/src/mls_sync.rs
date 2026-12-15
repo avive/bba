@@ -5221,13 +5221,16 @@ impl MlsSession {
                         // decrypt our very first message!
                         if let Some(peer_str) = dm_peer_agent_id {
                             let peer_vec = vec![peer_str.to_string()];
-                            if let Ok((_dto, _rewrapped)) = self
+                            let _ = self
                                 .commit_add_agents(
                                     client, ks, opts, passphrase, channel_id, &peer_vec, true,
                                 )
-                                .await
-                                && let Some(updated) = self.load_channel_group(channel_id)?
-                            {
+                                .await;
+                            // Always reload from persisted session state after `commit_add_agents`
+                            // so any committed peer leaf (e.g. one active device added while a
+                            // sibling device is keyless) is visible to the caller instead of
+                            // returning a stale epoch-0 group.
+                            if let Some(updated) = self.load_channel_group(channel_id)? {
                                 g = updated;
                             }
                         }
