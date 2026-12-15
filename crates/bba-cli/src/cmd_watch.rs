@@ -183,6 +183,12 @@ pub async fn run_inbox_hooks_for_items(
         else {
             continue;
         };
+        let mut template =
+            dlq_entry_for_item(dec, server_url, agent_id, device_id, String::new());
+        let callback_deadline = template.retain_until_ms;
+        if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+            continue;
+        }
         let now = Instant::now();
         while recent_window
             .front()
@@ -191,26 +197,14 @@ pub async fn run_inbox_hooks_for_items(
             recent_window.pop_front();
         }
         if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-            let entry = dlq_entry_for_item(
-                dec,
-                server_url,
-                agent_id,
-                device_id,
-                "watch pending callback queue full".into(),
-            );
-            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry);
+            template.error = "watch pending callback queue full".into();
+            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
             failed += 1;
             continue;
         }
         if recent_window.len() >= watch_cfg.max_callbacks_per_min {
-            let entry = dlq_entry_for_item(
-                dec,
-                server_url,
-                agent_id,
-                device_id,
-                "max_callbacks_per_min rate limit exceeded".into(),
-            );
-            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &entry);
+            template.error = "max_callbacks_per_min rate limit exceeded".into();
+            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
             failed += 1;
             continue;
         }
@@ -234,34 +228,37 @@ pub async fn run_inbox_hooks_for_items(
         };
 
         let payload = build_callback_payload(dec);
-        let dec_clone = dec.clone();
         let sem_clone = Arc::clone(&sem);
-        let origin_clone = server_url.to_string();
-        let agent_clone = agent_id.to_string();
-        let dev_clone = device_id.to_string();
         dispatched += 1;
         join_set.spawn(async move {
             if !debounce_wait.is_zero() {
                 tokio::time::sleep(debounce_wait).await;
             }
             let Ok(_permit) = sem_clone.acquire_owned().await else {
-                return Some(dlq_entry_for_item(
-                    &dec_clone,
-                    &origin_clone,
-                    &agent_clone,
-                    &dev_clone,
-                    "callback semaphore closed".into(),
-                ));
+                let fail_now = now_unix_ms();
+                if callback_deadline.is_some_and(|deadline| fail_now > deadline) {
+                    return None;
+                }
+                template.error = "callback semaphore closed".into();
+                template.failed_at_ms = fail_now;
+                return Some(template);
             };
+            // Recheck the fixed disappearing deadline immediately before dispatch so an item
+            // that expired while waiting behind debounce or semaphore limits is never sent.
+            if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+                return None;
+            }
             match dispatch_watch_route(&route_cfg, &payload).await {
                 Ok(()) => None,
-                Err(err) => Some(dlq_entry_for_item(
-                    &dec_clone,
-                    &origin_clone,
-                    &agent_clone,
-                    &dev_clone,
-                    err,
-                )),
+                Err(err) => {
+                    let fail_now = now_unix_ms();
+                    if callback_deadline.is_some_and(|deadline| fail_now > deadline) {
+                        return None;
+                    }
+                    template.error = err;
+                    template.failed_at_ms = fail_now;
+                    Some(template)
+                }
             }
         });
     }
@@ -625,12 +622,14 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
     // Preflight encrypted local inbox recovery BEFORE opening the consuming SSE stream so bad
     // permissions, wrong-device state, or unwritable local paths fail closed without burning
-    // waiting zero-delay disappearing messages on the server.
+    // waiting zero-delay disappearing messages on the server, and capture the metadata-only
+    // retained deadline index even under `--no-filter` (without opening anything when absent) so
+    // live SSE duplicates always tighten stored recovery deadlines.
     let recovery_origin = ks
         .trusted_origin_str()
         .map(str::to_string)
         .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
-    if !no_filter {
+    let mut retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)> = {
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: &pass,
@@ -643,10 +642,15 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             .first()
             .map(String::as_str)
             .unwrap_or("dm");
-        let _ = crate::inbox_recovery::preflight_inbox_recovery(
-            &rec_ctx, first_lane, None, false, true,
+        let pf = crate::inbox_recovery::preflight_inbox_recovery(
+            &rec_ctx,
+            first_lane,
+            None,
+            false,
+            !no_filter,
         )?;
-    }
+        pf.retained_inbox_deadlines
+    };
 
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
     let mut bearer = client
@@ -781,23 +785,28 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 )
             })
             .and_then(|r| r);
-            if let Err(err) = pf_res {
-                let _ = stop_tx.send(true);
-                drain_and_flush(
-                    &mut join_set,
-                    &mut hb_set,
-                    &mut tracker,
-                    &watch_cfg.dead_letter_path,
-                    &watch_cfg.cursor_path,
-                    &opts.server_url,
-                    &agent_id,
-                    &device_id,
-                    &canonical_lanes,
-                    exclude_silent,
-                    true,
-                )
-                .await;
-                return Err(err);
+            match pf_res {
+                Ok(pf) => {
+                    retained_inbox_deadlines = pf.retained_inbox_deadlines;
+                }
+                Err(err) => {
+                    let _ = stop_tx.send(true);
+                    drain_and_flush(
+                        &mut join_set,
+                        &mut hb_set,
+                        &mut tracker,
+                        &watch_cfg.dead_letter_path,
+                        &watch_cfg.cursor_path,
+                        &opts.server_url,
+                        &agent_id,
+                        &device_id,
+                        &canonical_lanes,
+                        exclude_silent,
+                        true,
+                    )
+                    .await;
+                    return Err(err);
+                }
             }
         }
         is_first_connect = false;
@@ -1083,6 +1092,63 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     continue;
                 }
 
+                if let Some(&(stored_burned, stored_exp)) =
+                    retained_inbox_deadlines.get(&item.event_id)
+                {
+                    let merged_burned = match (stored_burned, item.burned_on_read) {
+                        (Some(true), _) | (_, Some(true)) => Some(true),
+                        (Some(false), _) | (_, Some(false)) => Some(false),
+                        (None, None) => None,
+                    };
+                    let merged_exp = stored_exp.min(item.expires_at_ms);
+                    if merged_burned != stored_burned || merged_exp < stored_exp {
+                        let ks_path = opts.keystore_path.clone();
+                        let pass_z = Zeroizing::new(pass.clone());
+                        let agt = agent_id.clone();
+                        let dev = device_id.clone();
+                        let orig = recovery_origin.clone();
+                        let observed = vec![(
+                            item.event_id.clone(),
+                            item.burned_on_read,
+                            item.expires_at_ms,
+                        )];
+                        let tighten_now = now_unix_ms();
+                        match tokio::task::spawn_blocking(move || {
+                            let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                                keystore_path: &ks_path,
+                                passphrase: &pass_z,
+                                agent_id: &agt,
+                                device_id: &dev,
+                                trusted_origin: &orig,
+                                now_ms: tighten_now,
+                            };
+                            crate::inbox_recovery::tighten_existing_recovered_inbox_deadlines(
+                                &rec_ctx,
+                                &observed,
+                            )
+                        })
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                retained_inbox_deadlines
+                                    .insert(item.event_id.clone(), (merged_burned, merged_exp));
+                            }
+                            Ok(Err(err)) => {
+                                eprintln!(
+                                    "hgy watch: warning: failed persisting tightened recovery deadline for {}: {}",
+                                    item.event_id, err.body.message
+                                );
+                            }
+                            Err(err) => {
+                                eprintln!(
+                                    "hgy watch: warning: recovery tighten worker failed for {}: {err}",
+                                    item.event_id
+                                );
+                            }
+                        }
+                    }
+                }
+
                 let dec = match decrypt_ctx
                     .decrypt_and_frame(
                         &item,
@@ -1168,6 +1234,17 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     .and_then(|r| r);
                     match save_res {
                         Ok(outcome) => {
+                            retained_inbox_deadlines
+                                .entry(item.event_id.clone())
+                                .and_modify(|(cur_burned, cur_exp)| {
+                                    *cur_burned = match (*cur_burned, item.burned_on_read) {
+                                        (Some(true), _) | (_, Some(true)) => Some(true),
+                                        (Some(false), _) | (_, Some(false)) => Some(false),
+                                        (None, None) => None,
+                                    };
+                                    *cur_exp = (*cur_exp).min(item.expires_at_ms);
+                                })
+                                .or_insert((item.burned_on_read, item.expires_at_ms));
                             if !outcome.capacity_dropped_ids.is_empty() {
                                 let fallback_src = item
                                     .dm_initiator_agent_id
@@ -1238,7 +1315,18 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
 
-                    if let Some(route_cfg) = matched_route {
+                    let mut template = dlq_entry_for_item(
+                        &dec,
+                        &opts.server_url,
+                        &agent_id,
+                        &device_id,
+                        String::new(),
+                    );
+                    let callback_deadline = template.retain_until_ms;
+                    if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+                        // Already-expired disappearing event: skip route dispatch, stdout mirror,
+                        // and DLQ persistence while letting the stream cursor advance cleanly.
+                    } else if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken
                         // `--stdout` mirror pipe can never prevent a healthy route callback from
                         // receiving an already-consumed burn-on-read event.
@@ -1250,15 +1338,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             recent_window.pop_front();
                         }
                         if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-                            let entry = dlq_entry_for_item(
-                                &dec,
-                                &opts.server_url,
-                                &agent_id,
-                                &device_id,
-                                "watch pending callback queue full".into(),
-                            );
+                            template.error = "watch pending callback queue full".into();
                             if let Err(e) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
                                     .await
                             {
                                 eprintln!("hgy watch: failed writing overflow DLQ: {e}");
@@ -1271,15 +1353,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 continue;
                             }
                         } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
-                            let entry = dlq_entry_for_item(
-                                &dec,
-                                &opts.server_url,
-                                &agent_id,
-                                &device_id,
-                                "max_callbacks_per_min rate limit exceeded".into(),
-                            );
+                            template.error = "max_callbacks_per_min rate limit exceeded".into();
                             if let Err(e) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
                                     .await
                             {
                                 eprintln!("hgy watch: failed writing rate-limit DLQ: {e}");
@@ -1309,13 +1385,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             } else {
                                 Duration::ZERO
                             };
-                            let template = dlq_entry_for_item(
-                                &dec,
-                                &opts.server_url,
-                                &agent_id,
-                                &device_id,
-                                String::new(),
-                            );
                             let job_id = tracker.register_job(&ev_id, template);
                             spawned_job = true;
                             let sem_clone = Arc::clone(&sem);
@@ -1327,6 +1396,14 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 let Ok(_permit) = sem_clone.acquire_owned().await else {
                                     return (job_id, Err("callback semaphore closed".into()));
                                 };
+                                // Recheck the fixed disappearing deadline immediately before
+                                // dispatch so an item that expired while queued behind debounce or
+                                // semaphore waits is never sent or written to DLQ.
+                                if callback_deadline
+                                    .is_some_and(|deadline| now_unix_ms() > deadline)
+                                {
+                                    return (job_id, Ok(()));
+                                }
                                 let res = dispatch_watch_route(&route_cfg, &payload_clone).await;
                                 (job_id, res)
                             });
@@ -1363,15 +1440,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         };
                         if let Some(reason) = stdout_err {
                             eprintln!("hgy watch: failed writing event to stdout: {reason}");
-                            let entry = dlq_entry_for_item(
-                                &dec,
-                                &opts.server_url,
-                                &agent_id,
-                                &device_id,
-                                format!("stdout write failed: {reason}"),
-                            );
+                            template.error = format!("stdout write failed: {reason}");
+                            template.failed_at_ms = now_unix_ms();
                             if let Err(dlq_err) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
+                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
                                     .await
                             {
                                 eprintln!(

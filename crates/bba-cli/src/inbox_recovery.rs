@@ -193,6 +193,11 @@ pub struct InboxRecoveryPreflight {
     /// Non-expired recovered inbox entries matching the requested lane (and optional `since`),
     /// populated only when `load_items` is `true` (`--include-filtered` / `--no-filter`).
     pub recovered_for_lane: Vec<RecoveredSuppressedInboxItem>,
+    /// Metadata-only index `event_id -> (burned_on_read, expires_at_ms)` over ALL retained inbox
+    /// recovery entries (independent of `load_items`, `lane`, or `since_cursor`) so callers can
+    /// tighten matching stored deadlines on any server fetch without opening the recovery file
+    /// when no retained ID matches.
+    pub retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)>,
     /// Non-expired zero-content suppressed MLS ciphertext tombstones matching the requested lane,
     /// always populated on preflight so post-ratchet inbox polls keep muted MLS items suppressed.
     pub suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord>,
@@ -208,6 +213,11 @@ pub struct MlsRecoveryPreflight {
     /// Non-expired recovered muted irreplaceable MLS messages matching `channel_id` (and optional
     /// `since` / `topic`), populated only when `load_items` is `true`.
     pub recovered_for_channel: Vec<RecoveredSuppressedMlsMessage>,
+    /// Metadata-only index `msg_id -> (expires_at_ms, expires_in_ms, delete_after_read_ms)` over
+    /// ALL retained direct-read MLS recovery entries (independent of `load_items`, `channel_id`,
+    /// `since`, or `topic`) so callers can tighten matching stored deadlines on any direct read
+    /// without opening the recovery file when no retained ID matches.
+    pub retained_mls_deadlines: HashMap<String, (u64, Option<u64>, Option<u64>)>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -1687,6 +1697,22 @@ pub fn preflight_inbox_recovery(
         .map(str::trim)
         .filter(|s| !s.is_empty() && since_event_raw.is_none());
 
+    let retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.item.event_id.clone(),
+                        (entry.item.burned_on_read, entry.item.expires_at_ms),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord> = state_opt
         .as_ref()
         .map(|state| {
@@ -1723,6 +1749,7 @@ pub fn preflight_inbox_recovery(
 
     Ok(InboxRecoveryPreflight {
         recovered_for_lane,
+        retained_inbox_deadlines,
         suppressed_mls_fingerprints,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
@@ -1749,6 +1776,26 @@ pub fn preflight_mls_recovery(
         remaining_irreplaceable_bytes,
     ) = load_and_preflight_state(ctx, require_write_capacity)?;
 
+    let retained_mls_deadlines: HashMap<String, (u64, Option<u64>, Option<u64>)> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .mls_entries
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.wire.msg_id.clone(),
+                        (
+                            entry.wire.expires_at_ms,
+                            entry.wire.expires_in_ms,
+                            entry.wire.delete_after_read_ms,
+                        ),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
     let recovered_for_channel = if load_items
         && let Some(state) = state_opt
     {
@@ -1772,6 +1819,7 @@ pub fn preflight_mls_recovery(
 
     Ok(MlsRecoveryPreflight {
         recovered_for_channel,
+        retained_mls_deadlines,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,

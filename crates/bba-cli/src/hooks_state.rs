@@ -1114,26 +1114,36 @@ pub fn append_watch_dlq_entry(path: &Path, entry: &WatchDlqEntry) -> Result<(), 
     append_watch_dlq_entries(path, std::slice::from_ref(entry))
 }
 
-/// Append multiple strictly fenced DLQ entries atomically under the interprocess file lock.
+/// Append multiple strictly fenced DLQ entries atomically under the interprocess file lock,
+/// pruning expired existing entries and skipping any incoming entries already past their
+/// `retain_until_ms` deadline before checking required retention IDs.
 pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> Result<(), String> {
     if new_entries.is_empty() {
         return Ok(());
     }
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
-        let (existing_raw, _scrubbed) = read_watch_dlq_unlocked(path)?;
+        let (existing_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
+        let before_existing = existing_raw.len();
         let mut existing: Vec<WatchDlqEntry> = existing_raw
             .into_iter()
             .filter(|e| !is_expired_dlq_entry(e, now_ms))
             .collect();
+        let pruned_existing = existing.len() != before_existing || scrubbed_legacy > 0;
         let mut appended_ids = Vec::with_capacity(new_entries.len());
         for entry in new_entries {
+            if is_expired_dlq_entry(entry, now_ms) {
+                continue;
+            }
             let mut item = entry.clone();
             if item.entry_id.trim().is_empty() {
                 item.entry_id = generate_dlq_entry_id();
             }
             appended_ids.push(item.entry_id.clone());
             existing.push(item);
+        }
+        if appended_ids.is_empty() && !pruned_existing {
+            return Ok(());
         }
         write_watch_dlq_bounded_unlocked(path, existing, &appended_ids)
     })

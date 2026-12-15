@@ -958,77 +958,107 @@ pub(crate) async fn run_mls_read(
 
     let mut recovered_mls_by_id: BTreeMap<String, crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         BTreeMap::new();
-    if let Some(pf) = mls_rec_preflight
-        && !pf.recovered_for_channel.is_empty()
-    {
-        let mut merged_rec = false;
-        let mut observed_mls_tightenings: Vec<(String, u64, Option<u64>, Option<u64>)> = Vec::new();
-        for mut rec in pf.recovered_for_channel {
-            if let Some(srv) = wire_msgs.iter().find(|w| w.msg_id == rec.wire.msg_id) {
-                let merged_exp = match (rec.wire.expires_at_ms, srv.expires_at_ms) {
+    if let Some(pf) = mls_rec_preflight {
+        // Tighten any already-retained MLS recovery entry whose `msg_id` appears in the fetched
+        // server page — completely independent of `--include-filtered`, `--no-filter`, `--since`,
+        // or `--topic` (including default unmuted reads after a mute rule expired/was removed).
+        // Uses the metadata-only preflight index so the encrypted recovery file is never reopened
+        // when no retained ID tightens.
+        if !pf.retained_mls_deadlines.is_empty()
+            && !mls_rec_agent_id.is_empty()
+            && !mls_rec_device_id.is_empty()
+        {
+            let mut observed_mls_tightenings: Vec<(String, u64, Option<u64>, Option<u64>)> =
+                Vec::new();
+            for srv in &wire_msgs {
+                let Some(&(stored_exp, stored_exp_in, stored_dar)) =
+                    pf.retained_mls_deadlines.get(&srv.msg_id)
+                else {
+                    continue;
+                };
+                let merged_exp = match (stored_exp, srv.expires_at_ms) {
                     (0, s) => s,
                     (r, 0) => r,
                     (r, s) => r.min(s),
                 };
-                let merged_exp_in = match (rec.wire.expires_in_ms, srv.expires_in_ms) {
+                let merged_exp_in = match (stored_exp_in, srv.expires_in_ms) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (None, Some(b)) => Some(b),
                     (Some(a), None) => Some(a),
                     (None, None) => None,
                 };
-                let merged_dar = match (rec.wire.delete_after_read_ms, srv.delete_after_read_ms) {
+                let merged_dar = match (stored_dar, srv.delete_after_read_ms) {
                     (Some(0), _) | (_, Some(0)) => Some(0),
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (None, Some(b)) => Some(b),
                     (Some(a), None) => Some(a),
                     (None, None) => None,
                 };
-                if merged_exp != rec.wire.expires_at_ms
-                    || merged_exp_in != rec.wire.expires_in_ms
-                    || merged_dar != rec.wire.delete_after_read_ms
+                if merged_exp != stored_exp
+                    || merged_exp_in != stored_exp_in
+                    || merged_dar != stored_dar
                 {
-                    rec.wire.expires_at_ms = merged_exp;
-                    rec.wire.expires_in_ms = merged_exp_in;
-                    rec.wire.delete_after_read_ms = merged_dar;
                     observed_mls_tightenings.push((
-                        rec.wire.msg_id.clone(),
+                        srv.msg_id.clone(),
                         merged_exp,
                         merged_exp_in,
                         merged_dar,
                     ));
                 }
-            } else {
-                wire_msgs.push(rec.wire.clone());
-                merged_rec = true;
             }
-            recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
-        }
-        // Persist any tightened server-observed expiry fields into existing recovery rows before
-        // hooks or stdout run (without refreshing `saved_at_ms` or resurrecting drained rows).
-        if !observed_mls_tightenings.is_empty()
-            && !mls_rec_agent_id.is_empty()
-            && !mls_rec_device_id.is_empty()
-        {
-            let tighten_ctx = crate::inbox_recovery::InboxRecoveryContext {
-                keystore_path: &opts.keystore_path,
-                passphrase: pass,
-                agent_id: &mls_rec_agent_id,
-                device_id: &mls_rec_device_id,
-                trusted_origin: &mls_rec_origin,
-                now_ms: now.max(now_unix_ms()),
-            };
-            if let Err(err) = crate::inbox_recovery::tighten_existing_recovered_mls_deadlines(
-                &tighten_ctx,
-                &observed_mls_tightenings,
-            ) {
-                eprintln!(
-                    "warning: failed to persist tightened recovery deadline(s) for {channel_id}: {}",
-                    err.body.message
-                );
+            if !observed_mls_tightenings.is_empty() {
+                let tighten_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                    keystore_path: &opts.keystore_path,
+                    passphrase: pass,
+                    agent_id: &mls_rec_agent_id,
+                    device_id: &mls_rec_device_id,
+                    trusted_origin: &mls_rec_origin,
+                    now_ms: now.max(now_unix_ms()),
+                };
+                if let Err(err) = crate::inbox_recovery::tighten_existing_recovered_mls_deadlines(
+                    &tighten_ctx,
+                    &observed_mls_tightenings,
+                ) {
+                    eprintln!(
+                        "warning: failed to persist tightened recovery deadline(s) for {channel_id}: {}",
+                        err.body.message
+                    );
+                }
             }
         }
-        if merged_rec {
-            wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
+
+        if !pf.recovered_for_channel.is_empty() {
+            let mut merged_rec = false;
+            for mut rec in pf.recovered_for_channel {
+                if let Some(srv) = wire_msgs.iter().find(|w| w.msg_id == rec.wire.msg_id) {
+                    rec.wire.expires_at_ms = match (rec.wire.expires_at_ms, srv.expires_at_ms) {
+                        (0, s) => s,
+                        (r, 0) => r,
+                        (r, s) => r.min(s),
+                    };
+                    rec.wire.expires_in_ms = match (rec.wire.expires_in_ms, srv.expires_in_ms) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (None, Some(b)) => Some(b),
+                        (Some(a), None) => Some(a),
+                        (None, None) => None,
+                    };
+                    rec.wire.delete_after_read_ms =
+                        match (rec.wire.delete_after_read_ms, srv.delete_after_read_ms) {
+                            (Some(0), _) | (_, Some(0)) => Some(0),
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (None, Some(b)) => Some(b),
+                            (Some(a), None) => Some(a),
+                            (None, None) => None,
+                        };
+                } else {
+                    wire_msgs.push(rec.wire.clone());
+                    merged_rec = true;
+                }
+                recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
+            }
+            if merged_rec {
+                wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
+            }
         }
     }
 

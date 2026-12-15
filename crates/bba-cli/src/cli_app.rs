@@ -3459,56 +3459,36 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     > = std::collections::HashMap::new();
     if let Some(pf) = preflight {
         persisted_suppressed_mls_fps = pf.suppressed_mls_fingerprints;
-        if !pf.recovered_for_lane.is_empty() {
-            let server_by_id: std::collections::HashMap<String, (Option<bool>, u64)> = items
-                .iter()
-                .map(|i| (i.event_id.clone(), (i.burned_on_read, i.expires_at_ms)))
-                .collect();
-            let mut seen_ids: std::collections::HashSet<String> =
-                items.iter().map(|i| i.event_id.clone()).collect();
-            let mut added_any = false;
+        let display_check_now = hooks_runtime::now_unix_ms();
+
+        // Tighten any already-retained recovery entry whose ID appears in the fetched server page,
+        // completely independent of `--include-filtered`, `--no-filter`, `--lane`, or `--since`
+        // (including default unmuted reads after a mute rule expired/was removed and fetches using
+        // a different opaque cursor). Uses the metadata-only preflight index so the encrypted
+        // recovery file is never reopened when no retained ID tightens.
+        if !pf.retained_inbox_deadlines.is_empty() && !self_device_id.is_empty() {
             let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
-            let display_check_now = hooks_runtime::now_unix_ms();
-            for entry in pf.recovered_for_lane {
-                let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
-                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
-                if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
-                    let merged_burned = match (entry.item.burned_on_read, srv_burned) {
-                        (Some(true), _) | (_, Some(true)) => Some(true),
-                        (Some(false), _) | (_, Some(false)) => Some(false),
-                        (None, None) => None,
-                    };
-                    let merged_exp = entry.item.expires_at_ms.min(srv_exp);
-                    if merged_burned != entry.item.burned_on_read
-                        || merged_exp < entry.item.expires_at_ms
-                    {
-                        observed_tightenings.push((
-                            entry.item.event_id.clone(),
-                            srv_burned,
-                            srv_exp,
-                        ));
-                    }
-                    let effective_deadline = if merged_burned == Some(true) {
-                        retain_until
-                    } else {
-                        merged_exp
-                    };
-                    recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
-                } else if seen_ids.insert(entry.item.event_id.clone()) {
-                    // Recheck timed expiry at display time so a short-TTL item whose deadline passed
-                    // while HTTP requests were in flight is never displayed past its server expiry.
-                    if display_check_now <= retain_until {
-                        recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
-                        items.push(entry.item);
-                        added_any = true;
-                    }
+            for srv in &items {
+                let Some(&(stored_burned, stored_exp)) =
+                    pf.retained_inbox_deadlines.get(&srv.event_id)
+                else {
+                    continue;
+                };
+                let merged_burned = match (stored_burned, srv.burned_on_read) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
+                let merged_exp = stored_exp.min(srv.expires_at_ms);
+                if merged_burned != stored_burned || merged_exp < stored_exp {
+                    observed_tightenings.push((
+                        srv.event_id.clone(),
+                        srv.burned_on_read,
+                        srv.expires_at_ms,
+                    ));
                 }
             }
-            // Persist tightened server-observed `burned_on_read` flags and shorter `expires_at_ms`
-            // deadlines into existing recovery entries immediately (under lock, without refreshing
-            // `saved_at_ms` or resurrecting drained rows) so even opaque `--json` rows, mid-hook
-            // expiries, quarantined hooks, or broken stdout never leave a stale long deadline on disk.
-            if !observed_tightenings.is_empty() && !self_device_id.is_empty() {
+            if !observed_tightenings.is_empty() {
                 let tighten_ctx = inbox_recovery::InboxRecoveryContext {
                     keystore_path: &opts.keystore_path,
                     passphrase: pass,
@@ -3525,6 +3505,42 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         "warning: failed to persist tightened recovery deadline(s): {}",
                         err.body.message
                     );
+                }
+            }
+        }
+
+        if !pf.recovered_for_lane.is_empty() {
+            let server_by_id: std::collections::HashMap<String, (Option<bool>, u64)> = items
+                .iter()
+                .map(|i| (i.event_id.clone(), (i.burned_on_read, i.expires_at_ms)))
+                .collect();
+            let mut seen_ids: std::collections::HashSet<String> =
+                items.iter().map(|i| i.event_id.clone()).collect();
+            let mut added_any = false;
+            for entry in pf.recovered_for_lane {
+                let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
+                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
+                    let merged_burned = match (entry.item.burned_on_read, srv_burned) {
+                        (Some(true), _) | (_, Some(true)) => Some(true),
+                        (Some(false), _) | (_, Some(false)) => Some(false),
+                        (None, None) => None,
+                    };
+                    let merged_exp = entry.item.expires_at_ms.min(srv_exp);
+                    let effective_deadline = if merged_burned == Some(true) {
+                        retain_until
+                    } else {
+                        merged_exp
+                    };
+                    recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
+                } else if seen_ids.insert(entry.item.event_id.clone()) {
+                    // Recheck timed expiry at display time so a short-TTL item whose deadline passed
+                    // while HTTP requests were in flight is never displayed past its server expiry.
+                    if display_check_now <= retain_until {
+                        recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                        items.push(entry.item);
+                        added_any = true;
+                    }
                 }
             }
             if added_any {
@@ -3842,6 +3858,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         rendered.decrypted_usable_plaintext,
                     ))
                 } else if dec.is_opaque {
+                    // Plain-text mode only prints a one-line summary (`inspect with --json`) for
+                    // non-MLS opaque items; keep any recovered copy retained until `--json` emits
+                    // the complete envelope.
                     Ok((
                         decrypt_ctx
                             .format_opaque_inbox_summary(
@@ -3853,7 +3872,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             )
                             .await,
                         None,
-                        !dec.quarantined_by_hook && !dec.decryption_failed,
+                        false,
                     ))
                 } else {
                     Ok((
@@ -3884,6 +3903,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     } else if !opts.json_output && is_mls_item(item) {
                         eprintln!(
                             "retained encrypted recovery copy for {} because this device could not display usable plain text",
+                            item.event_id
+                        );
+                    } else if !opts.json_output && dec.is_opaque {
+                        eprintln!(
+                            "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
                             item.event_id
                         );
                     }
