@@ -19,12 +19,11 @@ fn make_client(
     agent_id: u64,
     device_id: u64,
     pubkeys: &mut HashMap<(u64, u64), Vec<u8>>,
-) -> MlsAgentClient {
-    let dev = DeviceKeyMaterial::generate("test-host", CipherSuiteId::HpkeXwingChaCha20Poly1305)
-        .expect("generate device key material");
-    let signing = dev.signing_identity().expect("device signing identity");
+) -> Result<MlsAgentClient, bba_crypto::CryptoError> {
+    let dev = DeviceKeyMaterial::generate("test-host", CipherSuiteId::HpkeXwingChaCha20Poly1305)?;
+    let signing = dev.signing_identity()?;
     pubkeys.insert((agent_id, device_id), signing.public_key_bytes().to_vec());
-    MlsAgentClient::new_bound(agent_id, device_id, &signing).expect("create bound MLS client")
+    MlsAgentClient::new_bound(agent_id, device_id, &signing)
 }
 
 #[test]
@@ -32,12 +31,12 @@ fn welcome_split_single_and_64_recipients_roundtrip_and_negative_bounds() {
     let mut pubkeys: HashMap<(u64, u64), Vec<u8>> = HashMap::new();
     let alice_aid = 1u64;
     let alice_did = 1001u64;
-    let mut alice = make_client(alice_aid, alice_did, &mut pubkeys);
+    let mut alice = make_client(alice_aid, alice_did, &mut pubkeys).expect("alice client");
 
     // 1. Single-recipient control: `per_target_welcomes[0]` is byte-identical to `welcome_bytes`.
     let bob_aid = 2u64;
     let bob_did = 1002u64;
-    let bob = make_client(bob_aid, bob_did, &mut pubkeys);
+    let bob = make_client(bob_aid, bob_did, &mut pubkeys).expect("bob client");
     let bob_kp = bob.create_key_package_bytes(false).expect("bob kp");
     let bob_exp = ExpectedMlsDeviceIdentity {
         agent_id: bob_aid,
@@ -63,7 +62,7 @@ fn welcome_split_single_and_64_recipients_roundtrip_and_negative_bounds() {
     for i in 0..N {
         let aid = 100 + i as u64;
         let did = 2000 + i as u64;
-        let c = make_client(aid, did, &mut pubkeys);
+        let c = make_client(aid, did, &mut pubkeys).expect("joiner client");
         let kp = c.create_key_package_bytes(false).expect("joiner kp");
         let exp = ExpectedMlsDeviceIdentity {
             agent_id: aid,
@@ -123,7 +122,7 @@ fn welcome_split_single_and_64_recipients_roundtrip_and_negative_bounds() {
             .join_from_welcome_bytes(
                 &staged64.per_target_welcomes[idx],
                 Some(&staged64.ratchet_tree_bytes),
-                &resolve_pk,
+                resolve_pk,
             )
             .unwrap_or_else(|e| panic!("joiner {idx} failed to adopt sliced Welcome: {e}"));
         let WelcomeJoinOutcome::Joined(mut g) = outcome else {
