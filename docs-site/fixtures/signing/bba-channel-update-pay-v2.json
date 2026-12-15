@@ -11,8 +11,8 @@
     {
       "name": "enable_paid_subscription",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
+        "group_id": "grp_034x1pb1x8181",
         "pay_config": {
           "asset": "USDC",
           "mode": "paid_subscription",

@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--after <agt_id>` (optional) — Continuation cursor returning pending join requests strictly after this applicant ID.
 - `--limit <n>` (optional) — Maximum join requests (1..=200).

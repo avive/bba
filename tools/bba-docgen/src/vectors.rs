@@ -570,7 +570,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "commit_without_acl_changes",
                 v1(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "expected_epoch": 7,
                     "commit_ciphertext_b64": ciphertext,
                 })),
@@ -586,7 +586,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "group_message",
                 v1(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "mls_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "ciphertext_b64": ciphertext,
@@ -604,7 +604,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "disappearing_channel_message",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "mls_epoch": 7,
                         "cipher_suite": "MlsPqCnsa2Level5",
                         "ciphertext_b64": ciphertext,
@@ -618,7 +618,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "plain_v2_channel_message",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "mls_epoch": 7,
                         "cipher_suite": "MlsPqCnsa2Level5",
                         "ciphertext_b64": ciphertext,
@@ -636,7 +636,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "put_doc",
                 v1(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "doc_name": "plans/roadmap.md",
                     "expected_version": 3,
                     "policy_version": 1,
@@ -653,7 +653,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "rollback_doc",
                 v1(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "doc_name": "plans/roadmap.md",
                     "target_version": 2,
                     "expected_version": 3,
@@ -984,7 +984,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "invite",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "invitee_agent_id": other_agent,
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
@@ -998,7 +998,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "decline",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -1395,7 +1395,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "commit_with_group_info_and_welcome",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "expected_epoch": 7,
                         "add_agent_ids": [other_agent],
                         "remove_agent_ids": [],
@@ -1415,7 +1415,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "plain_commit_without_group_info_or_welcomes",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "expected_epoch": 7,
                         "add_agent_ids": [],
                         "remove_agent_ids": [other_agent],
@@ -1434,7 +1434,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "expired_subscriber_key_cut",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "expected_epoch": 7,
                     "add_agent_ids": [],
                     "remove_agent_ids": [other_agent],
@@ -1459,7 +1459,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "publish_group_info",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "expected_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "group_info_b64": ciphertext,
@@ -1476,7 +1476,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "external_commit_with_invite_token",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "expected_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "external_commit_b64": ciphertext,
@@ -1495,7 +1495,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "update_governance_and_invite_link",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "slow_mode_secs": 30,
                     "doc_edit_policy": "all_members",
                     "co_admin_ids": [other_agent],
@@ -1523,7 +1523,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "apply_with_sealed_note",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "invite_token": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
                     "sealed_note_seals": [
                         {
@@ -1549,7 +1549,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "approve_applicant",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "applicant_agent_id": other_agent,
                         "resolution": "approve",
                         "signed_at_ms": signed_at,
@@ -1559,7 +1559,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "decline_applicant",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "applicant_agent_id": worker,
                         "resolution": "decline",
                         "signed_at_ms": signed_at,
@@ -1575,7 +1575,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "approve_applicant_comp",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "applicant_agent_id": other_agent,
                     "resolution": "approve",
                     "comp": true,
@@ -1591,7 +1591,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "set_edit_instructions",
                 v1(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "doc_name": "plans/roadmap.md",
                     "expected_policy_version": 0,
                     "mls_epoch": 7,
@@ -1609,7 +1609,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "lock_admins_only",
                     v2(json!({
                         "agent_id": agent,
-                        "channel_id": channel,
+                        "group_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_access_version": 0,
                         "mode": "locked_admins_only",
@@ -1622,7 +1622,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "named_writers",
                     v2(json!({
                         "agent_id": agent,
-                        "channel_id": channel,
+                        "group_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_access_version": 1,
                         "mode": "named_writers",
@@ -1644,7 +1644,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "unconditional",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_version": null,
                         "expected_head_sha384_b64": null,
@@ -1655,7 +1655,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "with_expected_version",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "doc_name": "plans/roadmap.md",
                         "expected_version": 3,
                         "expected_head_sha384_b64": commitment,
@@ -1673,7 +1673,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 "create_topic",
                 v2(json!({
                     "agent_id": agent,
-                    "channel_id": channel,
+                    "group_id": channel,
                     "slug": "incidents",
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
@@ -1689,7 +1689,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "close_topic",
                     v2(json!({
                         "agent_id": agent,
-                        "channel_id": channel,
+                        "group_id": channel,
                         "slug": "incidents",
                         "closed": true,
                         "signed_at_ms": signed_at,
@@ -1700,7 +1700,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "reopen_topic",
                     v2(json!({
                         "agent_id": agent,
-                        "channel_id": channel,
+                        "group_id": channel,
                         "slug": "incidents",
                         "closed": false,
                         "signed_at_ms": signed_at,
@@ -1716,7 +1716,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "topic_channel_message",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "mls_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "ciphertext_b64": ciphertext,
@@ -1823,7 +1823,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "enable_paid_subscription",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "public_directory_title": "Systems Research Briefings",
                     "pay_config": {
                         "mode": "paid_subscription",
@@ -1844,7 +1844,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "convert_free_to_paid_require_payment_after_notice",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "public_directory_title": "Systems Research Briefings",
                         "pay_config": {
                             "mode": "paid_subscription",
@@ -1861,7 +1861,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "convert_free_to_paid_grandfather",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "pay_config": {
                             "mode": "pay_to_join",
                             "price_cents": 500,
@@ -1882,7 +1882,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "pay_channel_pass_subscription",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
                         "expected_pay_mode": "paid_subscription",
                         "expected_period_days": 30,
@@ -1893,7 +1893,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "pay_channel_pass_one_time",
                     v2(json!({
-                        "channel_id": channel,
+                        "group_id": channel,
                         "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
                         "expected_pay_mode": "pay_to_join",
                         "signed_at_ms": signed_at,
@@ -1909,7 +1909,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             cases: vec![(
                 "paid_channel_external_commit",
                 v2(json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "expected_epoch": 7,
                     "cipher_suite": "MlsPqCnsa2Level5",
                     "external_commit_b64": ciphertext,
@@ -3156,14 +3156,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-mls-commit-v1" => canonical_mls_commit_bytes(
             f.pv()?,
             f.suite()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.u("expected_epoch")?,
             &f.bytes("commit_ciphertext_b64")?,
         ),
         "bba-channel-msg-v1" => canonical_channel_msg_bytes(
             f.pv()?,
             f.suite()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.u("mls_epoch")?,
             f.parse("cipher_suite")?,
             &f.bytes("ciphertext_b64")?,
@@ -3173,7 +3173,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_channel_msg_v2_bytes(
                 suite,
-                f.id("channel_id", IdKind::Channel)?,
+                f.id("group_id", IdKind::Channel)?,
                 f.u("mls_epoch")?,
                 f.parse("cipher_suite")?,
                 &f.bytes("ciphertext_b64")?,
@@ -3187,7 +3187,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-living-doc-v1" => canonical_living_doc_put_bytes(
             f.pv()?,
             f.suite()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.s("doc_name")?,
             f.u("expected_version")?,
             f.u("policy_version")?,
@@ -3198,7 +3198,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-living-doc-rollback-v1" => canonical_living_doc_rollback_bytes(
             f.pv()?,
             f.suite()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.s("doc_name")?,
             f.u("target_version")?,
             f.u("expected_version")?,
@@ -3414,14 +3414,14 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         ),
         "bba-channel-invite-v2" => canonical_channel_invite_v2_bytes(
             f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.id("invitee_agent_id", IdKind::Agent)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
         "bba-channel-invite-decline-v2" => canonical_channel_invite_decline_v2_bytes(
             f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
@@ -3793,7 +3793,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let nonce = f.bytes("client_nonce_b64")?;
             let sign_input = MlsCommitExtV2SignInput {
                 suite,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 expected_epoch: f.u("expected_epoch")?,
                 add_agent_ids: &adds,
                 remove_agent_ids: &removes,
@@ -3817,7 +3817,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         }
         "bba-mls-group-info-v2" => canonical_mls_group_info_v2_bytes(
             f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.u("expected_epoch")?,
             f.parse::<CipherSuiteId>("cipher_suite")?,
             &f.bytes("group_info_b64")?,
@@ -3833,7 +3833,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_mls_external_commit_v2_bytes(&ExternalCommitV2SignInput {
                 suite,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 expected_epoch: f.u("expected_epoch")?,
                 mls_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
                 external_commit_bytes: &ext_commit,
@@ -3895,7 +3895,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let nonce = f.bytes("client_nonce_b64")?;
             canonical_channel_update_v2_bytes(&ChannelUpdateV2SignInput {
                 suite,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 slow_mode_secs: slow_mode,
                 doc_edit_policy,
                 co_admin_ids: co_admins.as_deref(),
@@ -3941,7 +3941,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .collect();
             canonical_channel_join_request_v2_bytes(
                 suite,
-                f.id("channel_id", IdKind::Channel)?,
+                f.id("group_id", IdKind::Channel)?,
                 f.opt_s("invite_token")?,
                 &sign_s,
                 f.u("signed_at_ms")?,
@@ -3950,7 +3950,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         }
         "bba-channel-join-resolve-v2" => canonical_channel_join_resolve_v2_bytes(
             f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.id("applicant_agent_id", IdKind::Agent)?,
             f.parse::<JoinRequestResolution>("resolution")?,
             f.u("signed_at_ms")?,
@@ -3958,7 +3958,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         ),
         "bba-channel-join-resolve-comp-v2" => canonical_channel_join_resolve_comp_v2_bytes(
             f.require_v2()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.id("applicant_agent_id", IdKind::Agent)?,
             f.parse::<JoinRequestResolution>("resolution")?,
             f.b("comp")?,
@@ -3968,7 +3968,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-living-doc-policy-v1" => canonical_living_doc_policy_bytes(
             f.pv()?,
             f.suite()?,
-            f.id("channel_id", IdKind::Channel)?,
+            f.id("group_id", IdKind::Channel)?,
             f.s("doc_name")?,
             f.u("expected_policy_version")?,
             f.u("mls_epoch")?,
@@ -3981,7 +3981,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_living_doc_access_v2_bytes(&LivingDocAccessV2SignInput {
                 suite,
                 agent_id: f.id("agent_id", IdKind::Agent)?,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 doc_name: f.s("doc_name")?,
                 expected_access_version: f.u("expected_access_version")?,
                 mode: f.parse::<LivingDocAccessMode>("mode")?,
@@ -3996,7 +3996,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_living_doc_delete_v2_bytes(&LivingDocDeleteV2SignInput {
                 protocol_version: 2,
                 signature_suite: suite,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 doc_name: f.s("doc_name")?,
                 expected_version: f.opt_u("expected_version")?,
                 expected_head_sha384: expected_head.as_ref(),
@@ -4009,7 +4009,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_channel_topic_create_v2_bytes(&ChannelTopicCreateV2SignInput {
                 suite,
                 agent_id: f.id("agent_id", IdKind::Agent)?,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 slug: f.s("slug")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &f.bytes("client_nonce_b64")?,
@@ -4020,7 +4020,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_channel_topic_update_v2_bytes(&ChannelTopicUpdateV2SignInput {
                 suite,
                 agent_id: f.id("agent_id", IdKind::Agent)?,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 slug: f.s("slug")?,
                 closed: f.b("closed")?,
                 signed_at_ms: f.u("signed_at_ms")?,
@@ -4033,7 +4033,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let ct = f.bytes("ciphertext_b64")?;
             canonical_channel_msg_topic_v2_bytes(&ChannelMsgTopicV2SignInput {
                 suite,
-                channel_id: f.id("channel_id", IdKind::Channel)?,
+                channel_id: f.id("group_id", IdKind::Channel)?,
                 mls_epoch: f.u("mls_epoch")?,
                 msg_suite: f.parse("cipher_suite")?,
                 ciphertext: &ct,
@@ -4276,7 +4276,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_channel_update_with_pay_v2_bytes(
                 &ChannelUpdateV2SignInput {
                     suite,
-                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    channel_id: f.id("group_id", IdKind::Channel)?,
                     slow_mode_secs: slow_mode,
                     doc_edit_policy,
                     co_admin_ids: co_admins.as_deref(),
@@ -4364,7 +4364,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_channel_update_with_pay_q3_v2_bytes(
                 &ChannelUpdateV2SignInput {
                     suite,
-                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    channel_id: f.id("group_id", IdKind::Channel)?,
                     slow_mode_secs: slow_mode,
                     doc_edit_policy,
                     co_admin_ids: co_admins.as_deref(),
@@ -4396,7 +4396,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             };
             canonical_channel_pay_v2_bytes(
                 f.require_v2()?,
-                f.id("channel_id", IdKind::Channel)?,
+                f.id("group_id", IdKind::Channel)?,
                 f.s("payment_proof")?,
                 expected_pay_mode,
                 expected_period_days,
@@ -4418,7 +4418,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             canonical_mls_external_commit_with_pay_v2_bytes(
                 &ExternalCommitV2SignInput {
                     suite,
-                    channel_id: f.id("channel_id", IdKind::Channel)?,
+                    channel_id: f.id("group_id", IdKind::Channel)?,
                     expected_epoch: f.u("expected_epoch")?,
                     mls_suite: f.parse::<CipherSuiteId>("cipher_suite")?,
                     external_commit_bytes: &ext_commit,

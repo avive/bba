@@ -12,11 +12,11 @@
     {
       "name": "unconditional",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "doc_name": "plans/roadmap.md",
         "expected_head_sha384_b64": null,
         "expected_version": null,
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 2,
         "signature_suite": "MlDsa87",
         "signed_at_ms": 1796000000000
@@ -28,11 +28,11 @@
     {
       "name": "with_expected_version",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "doc_name": "plans/roadmap.md",
         "expected_head_sha384_b64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/",
         "expected_version": 3,
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 2,
         "signature_suite": "MlDsa87",
         "signed_at_ms": 1796000000000

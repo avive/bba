@@ -11,11 +11,11 @@
     {
       "name": "external_commit_with_invite_token",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "cipher_suite": "MlsPqCnsa2Level5",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "expected_epoch": 7,
         "external_commit_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
+        "group_id": "grp_034x1pb1x8181",
         "invite_token": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
         "new_group_info_b64": "4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8=",
         "new_ratchet_tree_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",

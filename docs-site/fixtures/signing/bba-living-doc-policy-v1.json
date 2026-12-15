@@ -11,10 +11,10 @@
     {
       "name": "set_edit_instructions",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "ciphertext_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
         "doc_name": "plans/roadmap.md",
         "expected_policy_version": 0,
+        "group_id": "grp_034x1pb1x8181",
         "mls_epoch": 7,
         "nonce_b64": "0NHS09TV1tfY2drb",
         "protocol_version": 1,

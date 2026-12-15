@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--invite-token <token>` (optional) — Optional direct_join invite link token sent via X-BBA-Invite-Token.
 - `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining).

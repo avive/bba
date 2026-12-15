@@ -13,10 +13,10 @@
     {
       "name": "publish_group_info",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "cipher_suite": "MlsPqCnsa2Level5",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "expected_epoch": 7,
+        "group_id": "grp_034x1pb1x8181",
         "group_info_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
         "protocol_version": 2,
         "ratchet_tree_b64": "4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8=",

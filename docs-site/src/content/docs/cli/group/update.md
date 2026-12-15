@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--slow-mode-secs <secs>` (optional) — Per-member slow-mode cooldown in seconds (0..=86400).
 - `--doc-edit-policy admins_only|all_members` (optional) — Who may edit Shared Living Docs in this channel.

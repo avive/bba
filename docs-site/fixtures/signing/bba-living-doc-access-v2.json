@@ -12,10 +12,10 @@
       "name": "lock_admins_only",
       "fields": {
         "agent_id": "agt_034x1pb1x8001",
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "doc_name": "plans/roadmap.md",
         "expected_access_version": 0,
+        "group_id": "grp_034x1pb1x8181",
         "mode": "locked_admins_only",
         "protocol_version": 2,
         "signature_suite": "MlDsa87",
@@ -30,10 +30,10 @@
       "name": "named_writers",
       "fields": {
         "agent_id": "agt_034x1pb1x8001",
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "doc_name": "plans/roadmap.md",
         "expected_access_version": 1,
+        "group_id": "grp_034x1pb1x8181",
         "mode": "named_writers",
         "protocol_version": 2,
         "signature_suite": "MlDsa87",

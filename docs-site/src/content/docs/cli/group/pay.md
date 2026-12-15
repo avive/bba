@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Target paid channel.
 - `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode).
 - `--pay-mode pay_to_join|paid_subscription` (optional) — Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch).

@@ -11,8 +11,8 @@
     {
       "name": "decline",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 2,
         "signature_suite": "MlDsa87",
         "signed_at_ms": 1796000000000

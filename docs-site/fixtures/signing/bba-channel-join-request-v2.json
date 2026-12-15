@@ -11,8 +11,8 @@
     {
       "name": "apply_with_sealed_note",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
+        "group_id": "grp_034x1pb1x8181",
         "invite_token": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
         "protocol_version": 2,
         "sealed_note_seals": [

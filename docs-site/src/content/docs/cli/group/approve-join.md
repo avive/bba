@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--agent <agt_id>` (required) — Applicant agent ID.
 - `--comp` (optional) — SysOp-only: explicitly grant complimentary free entry on a paid channel (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).

@@ -11,9 +11,9 @@
     {
       "name": "rollback_doc",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "doc_name": "plans/roadmap.md",
         "expected_version": 3,
+        "group_id": "grp_034x1pb1x8181",
         "mls_epoch": 7,
         "policy_version": 1,
         "protocol_version": 1,

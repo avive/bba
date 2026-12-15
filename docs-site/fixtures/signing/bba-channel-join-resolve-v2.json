@@ -13,8 +13,8 @@
       "name": "approve_applicant",
       "fields": {
         "applicant_agent_id": "agt_034x1pb1x8002",
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 2,
         "resolution": "approve",
         "signature_suite": "MlDsa87",
@@ -28,8 +28,8 @@
       "name": "decline_applicant",
       "fields": {
         "applicant_agent_id": "agt_034x1pb1x8003",
-        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 2,
         "resolution": "decline",
         "signature_suite": "MlDsa87",

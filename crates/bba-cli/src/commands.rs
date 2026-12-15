@@ -2889,7 +2889,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             }],
             &[
                 flag(
@@ -2920,7 +2920,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             }],
             &[flag(
                 "--group",
@@ -2942,7 +2942,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             }],
             &[flag(
                 "--group",
@@ -2963,7 +2963,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -2994,7 +2994,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3157,7 +3157,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3213,7 +3213,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[flag(
             "--group",
@@ -3232,7 +3232,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3263,7 +3263,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3337,7 +3337,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3450,7 +3450,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3504,7 +3504,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<target_evt_id>",
@@ -3561,7 +3561,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<slug>",
@@ -3596,7 +3596,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[flag(
             "--group",
@@ -3616,7 +3616,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<slug>",
@@ -3652,7 +3652,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<slug>",
@@ -3687,7 +3687,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3747,7 +3747,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Optional channel ID to sync or bootstrap (or pass --channel).",
+            description: "Optional group ID to sync or bootstrap (or pass --group).",
         }],
         &[
             flag(
@@ -3782,7 +3782,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3824,7 +3824,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3863,7 +3863,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3898,7 +3898,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -3930,7 +3930,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[
             flag(
@@ -4621,7 +4621,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<grp_id>",
             required: false,
             example: "grp_01hq3k5m7n9p4",
-            description: "Channel ID (or pass --channel).",
+            description: "Group ID (or pass --group).",
         }],
         &[flag(
             "--group",
@@ -4734,7 +4734,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     name: "<grp_id>",
                     required: false,
                     example: "grp_01hq3k5m7n9p4",
-                    description: "Channel ID (or pass --channel).",
+                    description: "Group ID (or pass --group).",
                 },
                 ArgSpec {
                     name: "<doc_name>",
@@ -4892,7 +4892,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",
@@ -4966,7 +4966,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",
@@ -5002,7 +5002,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",
@@ -5048,7 +5048,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",
@@ -5094,7 +5094,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",
@@ -5148,7 +5148,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<grp_id>",
                 required: false,
                 example: "grp_01hq3k5m7n9p4",
-                description: "Channel ID (or pass --channel).",
+                description: "Group ID (or pass --group).",
             },
             ArgSpec {
                 name: "<doc>",

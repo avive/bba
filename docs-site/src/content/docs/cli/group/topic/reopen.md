@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `<slug>` (optional) — Topic slug (or pass --slug).
 - `--group <grp_id>` (optional) — Channel.
 - `--slug <slug>` (optional) — Topic slug.

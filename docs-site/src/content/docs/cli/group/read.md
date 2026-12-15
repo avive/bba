@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--since <evt_id>` (optional) — Return messages strictly newer than this event ID.
 - `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).

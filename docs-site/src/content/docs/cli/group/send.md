@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--body <text>` (required) — Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).
 - `--reply-to <evt_id>` (optional) — Parent encrypted message ID being replied to.

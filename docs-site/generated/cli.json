@@ -4102,7 +4102,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4146,7 +4146,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4179,7 +4179,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4212,7 +4212,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4255,7 +4255,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4508,7 +4508,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4591,7 +4591,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4624,7 +4624,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4668,7 +4668,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4781,7 +4781,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -4954,7 +4954,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5038,7 +5038,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<target_evt_id>",
@@ -5124,7 +5124,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<slug>",
@@ -5174,7 +5174,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5208,7 +5208,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<slug>",
@@ -5258,7 +5258,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<slug>",
@@ -5307,7 +5307,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5392,7 +5392,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Optional channel ID to sync or bootstrap (or pass --channel)."
+          "description": "Optional group ID to sync or bootstrap (or pass --group)."
         }
       ],
       "flags": [
@@ -5449,7 +5449,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5512,7 +5512,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5567,7 +5567,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5620,7 +5620,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -5673,7 +5673,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -6788,7 +6788,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         }
       ],
       "flags": [
@@ -6955,7 +6955,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc_name>",
@@ -7178,7 +7178,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",
@@ -7277,7 +7277,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",
@@ -7326,7 +7326,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",
@@ -7386,7 +7386,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",
@@ -7446,7 +7446,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",
@@ -7517,7 +7517,7 @@
           "name": "<grp_id>",
           "required": false,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID (or pass --channel)."
+          "description": "Group ID (or pass --group)."
         },
         {
           "name": "<doc>",

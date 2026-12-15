@@ -11,12 +11,12 @@
     {
       "name": "topic_channel_message",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "cipher_suite": "MlsPqCnsa2Level5",
         "ciphertext_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "delete_after_read_ms": null,
         "expires_in_ms": 600000,
+        "group_id": "grp_034x1pb1x8181",
         "mls_epoch": 7,
         "protocol_version": 2,
         "signature_suite": "MlDsa87",

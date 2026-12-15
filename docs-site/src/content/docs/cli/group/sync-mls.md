@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<grp_id>` (optional) — Optional channel ID to sync or bootstrap (or pass --channel).
+- `<grp_id>` (optional) — Optional group ID to sync or bootstrap (or pass --group).
 - `--group <grp_id>` (optional) — Optional channel ID to sync or bootstrap.
 - `--upload-key-packages` (optional) — Force uploading a fresh batch of single-use + last-resort PQ-MLS KeyPackages.
 - `--skip-unread` (optional) — Advance past pending forward MLS commits without first reading unread prior-epoch messages (discards prior-epoch keys under forward secrecy).

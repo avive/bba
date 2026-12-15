@@ -11,9 +11,9 @@
     {
       "name": "commit_without_acl_changes",
       "fields": {
-        "channel_id": "grp_034x1pb1x8181",
         "commit_ciphertext_b64": "c2FtcGxlIGNpcGhlcnRleHQgYnl0ZXM=",
         "expected_epoch": 7,
+        "group_id": "grp_034x1pb1x8181",
         "protocol_version": 1,
         "signature_suite": "MlDsa87"
       },

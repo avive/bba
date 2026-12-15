@@ -874,7 +874,7 @@ pub(crate) async fn resolve_active_dm_target(
                 format!("no active DM found for channel `{chn_id}`"),
             );
             err.body = err.body.with_hint(format!(
-                "pass the `dm_...` ID from `hgy dm list`, or use `hgy channel` with `{chn_id}` for a private channel"
+                "pass the `dm_...` ID from `hgy dm list`, or use `hgy group` with `{chn_id}` for a group"
             ));
             Err(err)
         }
