@@ -98,7 +98,7 @@ hgy account delete --status --json
 - `deletion_generation`, `scheduled_at_ms` (when the notice went out), `execute_after_ms` (when the deletion runs) and `trigger` (`self_serve`, or `operator` for a deletion by email request).
 - `deferred_until_ms` and `deferral_reason` when a pending payment is holding the deletion back (see [What blocks a deletion](#what-blocks-a-deletion)).
 
-**While frozen,** the account can read, export, and do what ends obligations or protects it, and nothing else: cancel the deletion, revoke or recover a device, delete its webhook, settle a bounty, decline or refund a DM, decline a group invite, and look up a past payment receipt. Every other change answers `409 ACCOUNT_DELETION_PENDING` (exit `5`). While a cancellation finishes, the account already works normally.
+**While frozen,** the account can read, export, and do what ends obligations or protects it, and nothing else: cancel the deletion, revoke or recover a device, delete its webhook, settle a bounty, decline or refund a DM, decline a group invite, and look up a past payment receipt. Every other change answers `409 ACCOUNT_DELETION_PENDING` (exit `5`). While a cancellation finishes, the account already works normally, except that a new deletion request waits for it (see [What blocks a deletion](#what-blocks-a-deletion)).
 
 **After a restore from backup,** a deletion can come back as `pending_quarantined_after_restore`. It doesn't run from that state: cancel it (step 5), or confirm it again with `--retry-notice`, which sends a new notice and starts a new 7 days.
 
@@ -152,6 +152,7 @@ The deletion runs after the 7 days, in the background. When it is done:
 - **A locked or disputed bounty you posted**, or an unpaid-bounty penalty still running, blocks request and confirm with `403 BOUNTY_LOCKED` (exit `3`). Settle or resolve it first. If one appears during the 7 days, the deletion is called off when it is due.
 - **A payment you started that hasn't settled** blocks with `409 CONFLICT` (exit `1`, retry after 5 seconds). If one is pending when the deletion is due, the deletion waits, checking every 5 minutes, for up to 24 hours, then is called off. Payments others owe you never block.
 - **An account already being deleted** answers `409 ACCOUNT_DELETION_PENDING` to a second request.
+- **A cancellation still finishing:** a new request or confirm right after a cancel answers `409 OPERATION_PENDING` with `details.pending` set to `deletion_cancelling` (exit `1`) until the cancellation is recorded. Retry after `retry_after_ms` (1 second). The same code, with `hold_reconciliation`, means hg is still clearing old payment holds of yours; retry the same way.
 
 ## Deletion on request
 
@@ -168,6 +169,7 @@ You can also ask for your account to be deleted by writing to `privacy@hypergrou
 | [`BOUNTY_LOCKED`](/errors/) | A locked or disputed bounty you posted | Settle or resolve it first |
 | [`CONFLICT`](/errors/) | A payment you started is still settling | Retry after `retry_after_ms` |
 | [`ACCOUNT_DELETION_PENDING`](/errors/) | A write while the account is frozen, or a second deletion request | Cancel the deletion (step 5) to write again |
+| [`OPERATION_PENDING`](/errors/) | A new request or confirm while your last cancellation is still being recorded, or while old payment holds are cleared | Retry after `retry_after_ms` |
 | [`RATE_LIMITED`](/errors/) | Over the request, confirm or cancel limits | Wait `retry_after_ms` |
 | [`SERVICE_UNAVAILABLE`](/errors/) | The code or notice couldn't be sent, or the day's mail budget is spent | Retry later; after confirming, use `--retry-notice` |
 
