@@ -249,6 +249,14 @@ impl PendingCommitReconcileOptions<'_> {
     }
 }
 
+/// Validated read-only local pending-commit state returned by
+/// `MlsSession::validate_local_pending_commit_state`.
+struct ValidatedLocalPendingState {
+    header: Option<PendingLocalMlsCommit>,
+    disk_file: Option<crate::mls_state::ChannelPendingCommitFileV1>,
+    group: Option<MlsGroup>,
+}
+
 /// Human-readable description of removal targets carried by a staged commit payload, or `None` for
 /// pure-Add commits. Missing payloads (`None`) fail closed as carrying unknown removal target(s).
 pub(crate) fn describe_staged_removal(
@@ -949,18 +957,86 @@ impl MlsSession {
         })
     }
 
-    /// Return `true` when `channel_id` holds an unsettled staged commit that carries at least one
-    /// member or device removal (or lacks a persisted replay payload, failing closed so pre-removal
-    /// epoch encryption is never allowed while removal state is ambiguous).
-    pub(crate) fn pending_commit_carries_removal(&self, channel_id: &str) -> bool {
-        if !self.state.pending_commits.contains_key(channel_id) {
-            return false;
+    /// Inspect whether `channel_id` holds an unsettled staged commit carrying (or potentially
+    /// carrying, failing closed) at least one member or device removal — checking BOTH live
+    /// OpenMLS staged state + `.pending.enc` and the compact `pending_commits` header so a
+    /// missing or stale header never lets send-class operations encrypt at a pre-removal epoch.
+    fn inspect_unsettled_staged_commit_removal(
+        &self,
+        channel_id: &str,
+    ) -> Option<(u64, u64, Option<PendingCommitReplayPayload>)> {
+        let header = self.state.pending_commits.get(channel_id);
+        let loaded_group = self
+            .channel_group_ids
+            .get(channel_id)
+            .or_else(|| {
+                canonical_group_id(channel_id)
+                    .ok()
+                    .and_then(|canon| self.channel_group_ids.get(&canon))
+            })
+            .filter(|gid| self.mls.has_loaded_group(gid))
+            .and_then(|gid| self.mls.load_group(gid).ok().flatten());
+        let staged_epochs = loaded_group.as_ref().and_then(|g| {
+            g.pending_commit()
+                .map(|p| (g.epoch().as_u64(), p.epoch().as_u64()))
+        });
+        let disk_read = self.group_store.read_pending_commit(channel_id);
+        let payload_carries_removal = |p: &PendingCommitReplayPayload| {
+            !p.remove_agent_ids.is_empty() || p.remove_device_id.is_some()
+        };
+
+        // 1. Live OpenMLS staged commit is authoritative whenever the group is loaded: even when
+        //    `pending_commits[channel_id]` is missing or stale, verify `.pending.enc` against the
+        //    live staged commit and fail closed whenever removal status cannot be disproved.
+        if let Some((local_ep, target_ep)) = staged_epochs {
+            let group = loaded_group.as_ref()?;
+            return match disk_read {
+                Ok(Some(f)) if f.expected_epoch == local_ep => {
+                    let matches_staged = self
+                        .mls
+                        .commit_matches_pending_commit(group, &f.payload.commit_bytes)
+                        .unwrap_or(false);
+                    if !matches_staged {
+                        Some((local_ep, target_ep, None))
+                    } else if payload_carries_removal(&f.payload) {
+                        Some((f.expected_epoch, f.target_epoch, Some(f.payload.clone())))
+                    } else {
+                        None
+                    }
+                }
+                _ => Some((local_ep, target_ep, None)),
+            };
         }
-        match self.load_pending_commit_payload(channel_id) {
-            Some(payload) => {
-                !payload.remove_agent_ids.is_empty() || payload.remove_device_id.is_some()
+
+        // 2. Tracked `pending_commits` header without a loaded staged commit.
+        if let Some(h) = header {
+            return match disk_read {
+                Ok(Some(f)) if f.commit_sha384 == h.commit_sha384 => {
+                    if payload_carries_removal(&f.payload) {
+                        Some((h.expected_epoch, h.target_epoch, Some(f.payload.clone())))
+                    } else {
+                        None
+                    }
+                }
+                _ => Some((h.expected_epoch, h.target_epoch, None)),
+            };
+        }
+
+        // 3. Headerless `.pending.enc` on disk when group is not yet loaded (or unreadable file):
+        //    fail closed if it carries removals and is not strictly superseded by a loaded epoch.
+        match disk_read {
+            Ok(Some(f)) => {
+                let strictly_behind = loaded_group
+                    .as_ref()
+                    .is_some_and(|g| g.epoch().as_u64() > f.expected_epoch);
+                if !strictly_behind && payload_carries_removal(&f.payload) {
+                    Some((f.expected_epoch, f.target_epoch, Some(f.payload.clone())))
+                } else {
+                    None
+                }
             }
-            None => true,
+            Err(_) => Some((0, 1, None)),
+            Ok(None) => None,
         }
     }
 
@@ -977,16 +1053,11 @@ impl MlsSession {
         channel_id: &str,
         operation: &str,
     ) -> Result<(), CliError> {
-        if !self.pending_commit_carries_removal(channel_id) {
+        let Some((cur_ep, target_ep, staged_payload)) =
+            self.inspect_unsettled_staged_commit_removal(channel_id)
+        else {
             return Ok(());
-        }
-        let (cur_ep, target_ep) = self
-            .state
-            .pending_commits
-            .get(channel_id)
-            .map(|p| (p.expected_epoch, p.target_epoch))
-            .unwrap_or((0, 1));
-        let staged_payload = self.load_pending_commit_payload(channel_id);
+        };
         let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
         let mut err = CliError::local(
             ErrorCode::Conflict,
@@ -1219,46 +1290,42 @@ impl MlsSession {
         .await
     }
 
-    /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
-    /// against `GET /v1/groups/{id}/mls/commits`:
-    /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
-    ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
-    ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
-    /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384)
-    ///   or pruned `target_epoch`, clears OpenMLS's staged pending commit + pending record via
-    ///   [`Self::clear_dropped_staged_commit`] (warning and failing ONCE with retryable `CONFLICT`
-    ///   if a staged removal was dropped, unless the caller is `remove-member` re-staging those
-    ///   exact targets).
-    /// - If the server log has NO commit at `target_epoch` yet:
-    ///   - Under [`PendingCommitReconcileMode::ObserveOnly`], leaves staged state intact without
-    ///     replaying and returns `Ok(false)` so read-only / non-commit commands never replay stale
-    ///     admin commits or fail on a paused commit endpoint.
-    ///   - Under [`PendingCommitReconcileMode::ReplayIfUndecided`], replays the persisted staged
-    ///     commit via `POST /mls/commit` (re-signed fresh): `200 OK` merges; CAS `409` (`actual=`)
-    ///     rechecks the commit log; any structured non-5xx refusal without `actual=` (excluding
-    ///     `429`) rechecks the commit log and clears staged state when `target_epoch` remains
-    ///     empty; transport errors, `5xx`, `429`, and non-JSON replies preserve staged state for
-    ///     the next explicit retry.
-    pub(crate) async fn reconcile_pending_commit_with_options(
+    /// Read-only local consistency validator shared by pre-payment guards (`group join`,
+    /// `social stream join`) and [`Self::reconcile_pending_commit_with_options`].
+    ///
+    /// Verifies local `<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `mls-state.enc`
+    /// `pending_commits` header integrity and mutual consistency without mutating any durable
+    /// pending-commit state:
+    /// - Rejects corrupt `.pending.enc` digests/epochs or corrupt `pending_commits` headers.
+    /// - Rejects `.pending.enc` without local group state (while allowing clean unindexed first
+    ///   joins with neither group nor `.pending.enc`).
+    /// - Rejects `.pending.enc` or header epochs ahead of local `<grp>.enc`.
+    /// - Rejects conflicting same-epoch header vs `.pending.enc` digests when OpenMLS holds no
+    ///   staged commit.
+    /// - When OpenMLS holds a live staged commit, requires its target epoch to equal
+    ///   `local_epoch + 1`, and whenever `.pending.enc` targets `local_epoch -> local_epoch + 1`,
+    ///   cryptographically proves `.pending.enc`'s commit matches OpenMLS's staged pending commit
+    ///   (preserving valid stale-header recovery when `<grp>.enc` and `.pending.enc` agree).
+    fn validate_local_pending_commit_state(
         &mut self,
-        client: &BbaHttpClient,
-        ks: &mut LocalKeystoreState,
-        opts: &GlobalOpts,
-        passphrase: &[u8],
         channel_id: &str,
-        options: PendingCommitReconcileOptions<'_>,
-    ) -> Result<bool, CliError> {
+    ) -> Result<ValidatedLocalPendingState, CliError> {
         let header = self.state.pending_commits.get(channel_id).cloned();
         let disk_file = self.group_store.read_pending_commit(channel_id)?;
 
-        if header.is_none()
-            && disk_file.is_none()
-            && !self.channel_group_ids.contains_key(channel_id)
-        {
-            return Ok(false);
+        let is_indexed = self.channel_group_ids.contains_key(channel_id)
+            || canonical_group_id(channel_id)
+                .ok()
+                .is_some_and(|canon| self.channel_group_ids.contains_key(&canon));
+        if header.is_none() && disk_file.is_none() && !is_indexed {
+            return Ok(ValidatedLocalPendingState {
+                header: None,
+                disk_file: None,
+                group: None,
+            });
         }
 
-        // Cross-check `.pending.enc` internal integrity BEFORE any merge, clear, or unlink.
+        // Cross-check `.pending.enc` internal integrity BEFORE any payment, merge, clear, or unlink.
         if let Some(ref f) = disk_file {
             let actual_sha = sha384(&f.payload.commit_bytes);
             if f.target_epoch != f.expected_epoch.saturating_add(1)
@@ -1288,7 +1355,7 @@ impl MlsSession {
             ));
         }
 
-        let Some(mut group) = self.load_channel_group(channel_id)? else {
+        let Some(group) = self.load_channel_group(channel_id)? else {
             if disk_file.is_some() {
                 return Err(CliError::local(
                     ErrorCode::InvalidInput,
@@ -1297,23 +1364,20 @@ impl MlsSession {
                     ),
                 ));
             }
-            if header.is_some() {
-                self.state.pending_commits.remove(channel_id);
-                self.save(passphrase)?;
-            }
-            return Ok(false);
+            return Ok(ValidatedLocalPendingState {
+                header,
+                disk_file: None,
+                group: None,
+            });
         };
 
         let local_ep = group.epoch().as_u64();
         let staged_target_ep = group.pending_commit().map(|p| p.epoch().as_u64());
         let has_staged = staged_target_ep.is_some();
 
-        if header.is_none() && disk_file.is_none() && !has_staged {
-            return Ok(false);
-        }
-
-        // Never mutate local evidence when either `.pending.enc` or the compact `mls-state.enc`
-        // header is ahead of `<grp>.enc` (partial restore / rollback mismatch).
+        // Never mutate local evidence or settle a fresh payment when either `.pending.enc` or the
+        // compact `mls-state.enc` header is ahead of `<grp>.enc` (partial restore / rollback
+        // mismatch).
         if let Some(ref f) = disk_file
             && f.expected_epoch > local_ep
         {
@@ -1337,7 +1401,6 @@ impl MlsSession {
             ));
         }
 
-        // Case 1: OpenMLS holds NO live staged commit (`group.pending_commit().is_none()`).
         if !has_staged {
             let disk_at_current = disk_file
                 .as_ref()
@@ -1360,6 +1423,111 @@ impl MlsSession {
                     ),
                 ));
             }
+        } else {
+            let next_ep = local_ep.saturating_add(1);
+            if staged_target_ep != Some(next_ep) {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "inconsistent local staged OpenMLS commit epoch ({staged_target_ep:?}) for {channel_id} at epoch {local_ep}; refusing to mutate local MLS state"
+                    ),
+                ));
+            }
+            if let Some(ref verified_file) = disk_file
+                && verified_file.expected_epoch == local_ep
+            {
+                let staged_matches_file = self
+                    .mls
+                    .commit_matches_pending_commit(&group, &verified_file.payload.commit_bytes)
+                    .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                if !staged_matches_file {
+                    return Err(CliError::local(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "staged pending commit file for {channel_id} (epoch {local_ep} -> {next_ep}) does not match OpenMLS's local staged commit state; refusing to mutate local MLS state"
+                        ),
+                    ));
+                }
+            }
+        }
+
+        Ok(ValidatedLocalPendingState {
+            header,
+            disk_file,
+            group: Some(group),
+        })
+    }
+
+    /// Pre-payment local consistency guard: verify that local MLS state for `channel_id` (if any)
+    /// will not inevitably fail local cross-file validation during post-payment join/probe,
+    /// BEFORE dispatching a fresh `/access/pay` settlement.
+    pub(crate) fn validate_local_group_before_fresh_pay(
+        &mut self,
+        channel_id: &str,
+    ) -> Result<(), CliError> {
+        let _ = self.validate_local_pending_commit_state(channel_id)?;
+        Ok(())
+    }
+
+    /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
+    /// against `GET /v1/groups/{id}/mls/commits`:
+    /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
+    ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
+    ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
+    /// - If the server accepted a RIVAL commit at `target_epoch` (different committer or SHA-384)
+    ///   or pruned `target_epoch`, clears OpenMLS's staged pending commit + pending record via
+    ///   [`Self::clear_dropped_staged_commit`] (warning and failing ONCE with retryable `CONFLICT`
+    ///   if a staged removal was dropped, unless the caller is `remove-member` re-staging those
+    ///   exact targets).
+    /// - If the server log has NO commit at `target_epoch` yet:
+    ///   - Under [`PendingCommitReconcileMode::ObserveOnly`], leaves staged state intact without
+    ///     replaying and returns `Ok(false)` so read-only / non-commit commands never replay stale
+    ///     admin commits or fail on a paused commit endpoint.
+    ///   - Under [`PendingCommitReconcileMode::ReplayIfUndecided`], replays the persisted staged
+    ///     commit via `POST /mls/commit` (re-signed fresh): `200 OK` merges; CAS `409` (`actual=`)
+    ///     rechecks the commit log; any structured non-5xx refusal without `actual=` (excluding
+    ///     `429`) rechecks the commit log and clears staged state when `target_epoch` remains
+    ///     empty; transport errors, `5xx`, `429`, and non-JSON replies preserve staged state for
+    ///     the next explicit retry.
+    pub(crate) async fn reconcile_pending_commit_with_options(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        options: PendingCommitReconcileOptions<'_>,
+    ) -> Result<bool, CliError> {
+        let ValidatedLocalPendingState {
+            header,
+            disk_file,
+            group: group_opt,
+        } = self.validate_local_pending_commit_state(channel_id)?;
+
+        let Some(mut group) = group_opt else {
+            if header.is_some() {
+                self.state.pending_commits.remove(channel_id);
+                self.save(passphrase)?;
+            }
+            return Ok(false);
+        };
+
+        let local_ep = group.epoch().as_u64();
+        let staged_target_ep = group.pending_commit().map(|p| p.epoch().as_u64());
+        let has_staged = staged_target_ep.is_some();
+
+        if header.is_none() && disk_file.is_none() && !has_staged {
+            return Ok(false);
+        }
+
+        // Case 1: OpenMLS holds NO live staged commit (`group.pending_commit().is_none()`).
+        if !has_staged {
+            let disk_at_current = disk_file
+                .as_ref()
+                .filter(|f| f.expected_epoch == local_ep);
+            let header_at_current = header
+                .as_ref()
+                .filter(|h| h.expected_epoch == local_ep);
 
             // Strictly behind `local_ep` on every present marker AND zero live OpenMLS staged
             // commit: safe to clean up already-superseded metadata.
@@ -1491,16 +1659,10 @@ impl MlsSession {
         }
 
         // Case 2: OpenMLS holds a live staged commit (`group.pending_commit().is_some()`).
-        // Verify its target epoch matches `local_ep + 1`.
+        // `validate_local_pending_commit_state` already verified `staged_target_ep == local_ep + 1`
+        // and, when a matching `.pending.enc` is present at `local_ep`, cryptographically proved
+        // via OpenMLS `OwnPendingCommit` that `.pending.enc` matches the live staged commit.
         let next_ep = local_ep.saturating_add(1);
-        if staged_target_ep != Some(next_ep) {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "inconsistent local staged OpenMLS commit epoch ({staged_target_ep:?}) for {channel_id} at epoch {local_ep}; refusing to mutate local MLS state"
-                ),
-            ));
-        }
 
         // Check whether `.pending.enc` is present for the live staged epoch `local_ep -> next_ep`.
         let current_disk_file = match disk_file {
@@ -1510,9 +1672,12 @@ impl MlsSession {
 
         // Case 2a: OpenMLS has a live staged commit at `local_ep -> next_ep`, while NO matching
         // `.pending.enc` exists for `local_ep` (absent or strictly older `.pending.enc` left from
-        // a prior epoch). Never trust a stale header or blindly clear an undecided staged commit;
-        // verify any server commit at `next_ep` directly against OpenMLS's `OwnPendingCommit`
-        // confirmation tag.
+        // a prior epoch). Never trust a stale header or blindly clear a tracked undecided staged
+        // commit; verify any server commit at `next_ep` directly against OpenMLS's
+        // `OwnPendingCommit` confirmation tag. When BOTH `pending_commits` header and matching
+        // `.pending.enc` are absent AND the server confirms `next_ep` is empty, clean up the
+        // orphaned staged commit and persist the cleared group so explicit sync does not retry
+        // forever.
         let Some(verified_file) = current_disk_file else {
             let (commits, commits_headers) = match fetch_mls_commits_page(
                 client,
@@ -1592,6 +1757,23 @@ impl MlsSession {
                         None,
                     );
                 }
+                None if header.is_none() => {
+                    // Headerless orphan without a matching `.pending.enc` replay file and with
+                    // `next_ep` confirmed empty on the server: clear and persist the group so the
+                    // device is not stuck retrying forever, preserving the one-shot fail-closed
+                    // warning/conflict because missing replay metadata cannot rule out a removal.
+                    return self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        local_ep,
+                        next_ep,
+                        passphrase,
+                        options,
+                        "cleared orphan staged commit without pending_commits header or replay file (target epoch is empty on the server)",
+                        None,
+                        None,
+                    );
+                }
                 None => {
                     if options.mode == PendingCommitReconcileMode::ObserveOnly {
                         return Ok(false);
@@ -1609,23 +1791,8 @@ impl MlsSession {
         };
 
         // Case 2b: OpenMLS has a live staged commit at `local_ep -> next_ep` AND `.pending.enc`
-        // targets `local_ep -> next_ep` with verified `sha384(commit_bytes) == commit_sha384`.
-        // Cryptographically prove that `.pending.enc`'s commit matches OpenMLS's staged
-        // `pending_commit` (384-bit MLS `confirmation_tag`) BEFORE trusting it over any missing or
-        // stale `mls-state.enc` header.
-        let staged_matches_file = self
-            .mls
-            .commit_matches_pending_commit(&group, &verified_file.payload.commit_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        if !staged_matches_file {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "staged pending commit file for {channel_id} (epoch {local_ep} -> {next_ep}) does not match OpenMLS's local staged commit state; refusing to mutate local MLS state"
-                ),
-            ));
-        }
-
+        // targets `local_ep -> next_ep` with verified `sha384(commit_bytes) == commit_sha384`
+        // and cryptographically verified `OwnPendingCommit` confirmation tag.
         let pending = PendingLocalMlsCommit {
             channel_id: channel_id.to_string(),
             expected_epoch: verified_file.expected_epoch,
@@ -1712,8 +1879,26 @@ impl MlsSession {
                     Some(&verified_payload),
                 );
             }
+            None if header.is_none() => {
+                // Missing `pending_commits` header with `target_epoch` confirmed empty on the
+                // server (such as an interrupted safe-abort after clearing the header): NEVER
+                // re-POST the orphaned membership change. Finish safe orphan cleanup and preserve
+                // the one-shot removal warning/conflict if the cleared commit carried removals.
+                return self.clear_dropped_staged_commit(
+                    &mut group,
+                    channel_id,
+                    pending.expected_epoch,
+                    pending.target_epoch,
+                    passphrase,
+                    options,
+                    "cleared orphan staged commit without pending_commits header (target epoch is empty on the server)",
+                    None,
+                    Some(&verified_payload),
+                );
+            }
             None if options.mode == PendingCommitReconcileMode::ObserveOnly => {
-                // Read-only / non-commit callers never replay an undecided staged commit: keep
+                // Read-only / non-commit callers never replay an undecided tracked staged commit
+                // (including when a stale-but-present header survived a core-only restore): keep
                 // staged state intact for explicit `sync-mls` / admin retry and let the caller
                 // continue at the current epoch without advancing or mutating membership.
                 return Ok(false);

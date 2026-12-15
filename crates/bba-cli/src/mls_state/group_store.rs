@@ -11,8 +11,8 @@
 //! renames + dir `fsync`, and strict cross-file write ordering under `.bba-mls-state.lock`.
 
 use super::io::{
-    MlsStateLock, apply_safe_secret_open_flags, save_mls_state_locked, sync_parent_dir,
-    trim_state_for_core_budget,
+    MlsStateLock, apply_safe_secret_open_flags, save_mls_state_core_locked, save_mls_state_locked,
+    sync_parent_dir, trim_state_for_core_budget,
 };
 use super::types::{
     ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
@@ -40,6 +40,7 @@ use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroizing;
 
 /// Container binary header length: `8 B magic || 16 B key_fp || 12 B nonce`.
@@ -567,6 +568,11 @@ pub struct MlsGroupStore {
     trusted_origin: String,
     external_store_key: Zeroizing<[u8; EXTERNAL_STORE_KEY_LEN]>,
     key_fp: [u8; EXTERNAL_STORE_KEY_FP_LEN],
+    /// Monotonic session-poison latch set once a cross-file `core-tx.enc` commit begins and
+    /// cleared ONLY after Phase 5 (`mls-state.enc` commit) AND `core-tx.enc` unlink succeed.
+    /// Prevents any subsequent retry inside the same process from overwriting the only
+    /// recoverable `core-tx.enc` or mutating further group files after a partial commit.
+    core_tx_poisoned: AtomicBool,
 }
 
 impl MlsGroupStore {
@@ -608,7 +614,40 @@ impl MlsGroupStore {
             trusted_origin: trusted_origin.to_string(),
             external_store_key: Zeroizing::new(external_store_key),
             key_fp,
+            core_tx_poisoned: AtomicBool::new(false),
         })
+    }
+
+    /// Fail closed whenever a prior partial cross-file commit poisoned this session OR an
+    /// unrecovered `core-tx.enc` still exists on disk. Callers must reopen a fresh session so
+    /// startup transaction recovery can complete cleanly without overwriting `core-tx.enc`.
+    pub(crate) fn ensure_not_poisoned(&self) -> Result<(), MlsStateError> {
+        if self.core_tx_poisoned.load(Ordering::Acquire) {
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!(
+                    "local MLS session is poisoned after an incomplete cross-file commit (pending {}); refusing further writes in this session — reopen hgy to recover cleanly",
+                    self.core_tx_path().display()
+                ),
+            ));
+        }
+        match std::fs::symlink_metadata(self.core_tx_path()) {
+            Ok(_) => {
+                self.core_tx_poisoned.store(true, Ordering::Release);
+                Err(MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!(
+                        "unrecovered local MLS core transaction {} already exists on disk; refusing to overwrite or bypass it — reopen hgy to recover cleanly",
+                        self.core_tx_path().display()
+                    ),
+                ))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("stat {}: {e}", self.core_tx_path().display()),
+            )),
+        }
     }
 
     /// Return the 16-byte header key fingerprint bound to this store.
@@ -912,10 +951,15 @@ impl MlsGroupStore {
     /// Read-only active-group collection for in-place `hgy device recover` rotation without
     /// modifying `<old_device_id>/`.
     ///
+    /// - Validates any staged `core-tx.enc` read-only if present (refusing key mismatches or
+    ///   rolled-back `mls-state.enc`).
     /// - When `index.enc` exists, strictly enforces `key_fp`, identity, and monotonic
     ///   `index.group_index_generation >= old_state.group_index_generation` (never silently
-    ///   dropping active groups on corrupt/wrong-key/rolled-back indexes) and also scans any
-    ///   unindexed `<grp>.enc` files read-only.
+    ///   dropping active groups on corrupt/wrong-key/rolled-back indexes), scans any unindexed
+    ///   `<grp>.enc` files read-only, AND reconciles every non-forgetting indexed group against
+    ///   its on-disk `<grp>.enc` + `.secrets.enc` read-only so a crash after `<grp>.enc` rename
+    ///   and before `index.enc` rename neither carries a newly-deactivated/removed group nor
+    ///   omits a newly-reactivated one.
     /// - When `index.enc` is missing, rebuilds the active group list read-only from verified
     ///   matching-`key_fp` `<grp>.enc` files (preserving active groups and excluding inactive
     ///   ones).
@@ -939,6 +983,61 @@ impl MlsGroupStore {
             }
             return Ok(BTreeSet::new());
         }
+        // Validate any pending `core-tx.enc` read-only without mutating `<old_device_id>/`.
+        match self.read_core_tx_file_raw()? {
+            None => {}
+            Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
+                if old_state.group_index_generation > 0 {
+                    return Err(MlsStateError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "mls core transaction {} key fingerprint mismatch against replaced mls-state.enc (group_index_generation={}); refusing to rotate with unreadable pending transaction",
+                            self.core_tx_path().display(),
+                            old_state.group_index_generation
+                        ),
+                    ));
+                }
+            }
+            Some(ContainerOpenOutcome::Ok(tx)) => {
+                if tx.next_state.schema_version != MLS_STATE_SCHEMA_VERSION
+                    || tx.next_state.agent_id != self.agent_id
+                    || tx.next_state.device_id != self.device_id
+                    || tx.next_state.trusted_origin != self.trusted_origin
+                    || !constant_time_eq_bytes(
+                        &tx.next_state.external_store_key,
+                        &old_state.external_store_key,
+                    )
+                    || tx.target_state_generation != tx.base_state_generation.saturating_add(1)
+                    || tx.next_state.generation != tx.target_state_generation
+                    || tx.next_state.group_index_generation != tx.target_group_index_generation
+                {
+                    return Err(MlsStateError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "corrupt or inconsistent mls core transaction metadata at {} during device recovery rotation",
+                            self.core_tx_path().display()
+                        ),
+                    ));
+                }
+                if old_state.generation < tx.base_state_generation
+                    || (old_state.generation < tx.target_state_generation
+                        && old_state.group_index_generation != tx.base_group_index_generation)
+                {
+                    return Err(MlsStateError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "detected local MLS state rollback during device recovery rotation: {} (generation={}, group_index_generation={}) does not match staged transaction {} (base_generation={}, base_group_index_generation={})",
+                            self.mls_state_path.display(),
+                            old_state.generation,
+                            old_state.group_index_generation,
+                            self.core_tx_path().display(),
+                            tx.base_state_generation,
+                            tx.base_group_index_generation,
+                        ),
+                    ));
+                }
+            }
+        }
         let mut idx = match self.read_index_file_raw()? {
             Some(ContainerOpenOutcome::Ok(mut idx)) => {
                 if idx.group_index_generation < old_state.group_index_generation {
@@ -953,7 +1052,73 @@ impl MlsGroupStore {
                         ),
                     ));
                 }
+                let indexed_keys: Vec<String> = idx.groups.keys().cloned().collect();
                 let _ = self.reconcile_orphan_group_files_inner(&mut idx, true)?;
+                // Reconcile every non-forgetting indexed group read-only against its on-disk
+                // `<grp>.enc` (+ `.secrets.enc`) so a crash right after `<grp>.enc` rename and
+                // before `index.enc` rename reflects the authoritative on-disk `is_active` state.
+                for canon_grp in indexed_keys {
+                    let Some(entry) = idx.groups.get_mut(&canon_grp) else {
+                        continue;
+                    };
+                    if entry.forgetting {
+                        continue;
+                    }
+                    let group_file = match self.read_group_state_file_raw(&canon_grp)? {
+                        None => {
+                            return Err(MlsStateError::new(
+                                ErrorCode::InvalidInput,
+                                format!(
+                                    "missing local MLS group state file {} for indexed group {canon_grp} during device recovery rotation",
+                                    self.device_dir.join(format!("{canon_grp}.enc")).display()
+                                ),
+                            ));
+                        }
+                        Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
+                            return Err(MlsStateError::new(
+                                ErrorCode::InvalidInput,
+                                format!(
+                                    "mls group state {} key fingerprint mismatch against mls-state.enc during device recovery rotation",
+                                    self.device_dir.join(format!("{canon_grp}.enc")).display()
+                                ),
+                            ));
+                        }
+                        Some(ContainerOpenOutcome::Ok(g)) => g,
+                    };
+                    if group_file.group.group_id != entry.group_id {
+                        return Err(MlsStateError::new(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "mls group state {} MLS group_id does not match index.enc entry for {canon_grp} during device recovery rotation",
+                                self.device_dir.join(format!("{canon_grp}.enc")).display()
+                            ),
+                        ));
+                    }
+                    let (effective_ratchet_gen, _overlay, _updated_at_ms) =
+                        self.inspect_secrets_overlay(&canon_grp, &group_file, false)?;
+                    let disk_ver = (
+                        group_file.mls_epoch,
+                        group_file.state_generation,
+                        effective_ratchet_gen,
+                    );
+                    let idx_ver = (
+                        entry.mls_epoch,
+                        entry.state_generation,
+                        entry.ratchet_generation,
+                    );
+                    if disk_ver < idx_ver {
+                        return Err(MlsStateError::new(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "detected local MLS group rollback for {canon_grp} during device recovery rotation: on-disk state (epoch {}, state_gen {}, ratchet_gen {}) is behind index.enc (epoch {}, state_gen {}, ratchet_gen {})",
+                                disk_ver.0, disk_ver.1, disk_ver.2, idx_ver.0, idx_ver.1, idx_ver.2
+                            ),
+                        ));
+                    }
+                    if disk_ver > idx_ver || group_file.is_active != entry.is_active {
+                        entry.is_active = group_file.is_active;
+                    }
+                }
                 idx
             }
             Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
@@ -1256,7 +1421,7 @@ impl MlsGroupStore {
 
         *state = tx.next_state;
         state.generation = tx.base_state_generation;
-        save_mls_state_locked(&self.mls_state_path, passphrase, state, lock)?;
+        save_mls_state_core_locked(&self.mls_state_path, passphrase, state, lock)?;
         let _ = self.unlink_core_tx_file()?;
         Ok(true)
     }
@@ -1867,6 +2032,8 @@ impl MlsGroupStore {
         now_ms: u64,
         lock: &MlsStateLock,
     ) -> Result<(), MlsStateError> {
+        self.ensure_not_poisoned()?;
+
         enum PlannedGroupWrite {
             SecretsOverlay {
                 canon: String,
@@ -2050,6 +2217,10 @@ impl MlsGroupStore {
                 touched_groups,
                 next_state: staged_next_state,
             };
+            // Poison this session BEFORE writing `core-tx.enc` so any failure across Phases 1–5
+            // (including a failed directory `fsync` after rename) forbids every subsequent write
+            // attempt in the same process until a clean reopen recovers `core-tx.enc`.
+            self.core_tx_poisoned.store(true, Ordering::Release);
             self.write_core_tx_file(&tx)?;
         }
 
@@ -2109,10 +2280,11 @@ impl MlsGroupStore {
         // Phase 3: Unlink completed `.pending.enc` files AFTER `<grp>.enc` advanced and BEFORE
         // index/state.
         for chn_id in unlink_pending_for {
-            self.unlink_pending_commit(chn_id)?;
+            self.unlink_pending_commit_inner(chn_id)?;
         }
 
         // Phase 4: Persist `index.enc` BEFORE `mls-state.enc`.
+        let prev_state_idx_gen = state.group_index_generation;
         if *index_dirty {
             index.group_index_generation = target_idx_gen;
             self.write_index_file(index)?;
@@ -2120,10 +2292,18 @@ impl MlsGroupStore {
             *index_dirty = false;
         }
 
-        // Phase 5: Persist `mls-state.enc` LAST, then unlink the now-committed `core-tx.enc`.
-        save_mls_state_locked(&self.mls_state_path, passphrase, state, lock)?;
+        // Phase 5: Persist `mls-state.enc` LAST, then unlink the now-committed `core-tx.enc` and
+        // clear the session-poison latch ONLY after both succeed. Revert in-memory
+        // `state.group_index_generation` on failure so in-memory metadata never drifts ahead of
+        // durable `mls-state.enc`.
+        if let Err(err) = save_mls_state_core_locked(&self.mls_state_path, passphrase, state, lock)
+        {
+            state.group_index_generation = prev_state_idx_gen;
+            return Err(err);
+        }
         if index_will_advance {
             let _ = self.unlink_core_tx_file()?;
+            self.core_tx_poisoned.store(false, Ordering::Release);
         }
         Ok(())
     }
@@ -2136,6 +2316,7 @@ impl MlsGroupStore {
         pending: &PendingLocalMlsCommit,
         payload: &PendingCommitReplayPayload,
     ) -> Result<(), MlsStateError> {
+        self.ensure_not_poisoned()?;
         let canon = canonical_group_id(channel_id)?;
         self.ensure_device_dirs()?;
         let file = ChannelPendingCommitFileV1 {
@@ -2241,6 +2422,11 @@ impl MlsGroupStore {
 
     /// Unlink `<mls-state>.groups/<dev_id>/<grp_id>.pending.enc` (+ dir `fsync`) if present.
     pub fn unlink_pending_commit(&self, channel_id: &str) -> Result<bool, MlsStateError> {
+        self.ensure_not_poisoned()?;
+        self.unlink_pending_commit_inner(channel_id)
+    }
+
+    fn unlink_pending_commit_inner(&self, channel_id: &str) -> Result<bool, MlsStateError> {
         let canon = canonical_group_id(channel_id)?;
         if !self.verify_existing_device_dir()? {
             return Ok(false);

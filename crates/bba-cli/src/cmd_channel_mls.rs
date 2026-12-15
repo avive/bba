@@ -433,13 +433,13 @@ pub(crate) async fn cmd_channel_join(
             (session, Some((pass_resp, pr_hdr)))
         } else {
             // Open local encrypted MLS state AND validate any already-indexed local group state
-            // (`<grp>.enc` + optional `.secrets.enc` / `.pending.enc`) under `.bba-mls-state.lock`
-            // BEFORE dispatching `/access/pay` so a missing, corrupt, wrong-key, or rolled-back
-            // local group fails locally and releases `pre_pay_guard` without spending (while
-            // keeping unindexed first-time joins valid).
+            // (`<grp>.enc`, optional `.secrets.enc` / `.pending.enc`, and `pending_commits`
+            // header cross-consistency) under `.bba-mls-state.lock` BEFORE dispatching
+            // `/access/pay` so a missing, corrupt, wrong-key, rolled-back, or mismatched local
+            // group fails locally and releases `pre_pay_guard` without spending (while keeping
+            // unindexed first-time joins and stale-header recovery valid).
             let mut session = MlsSession::open(opts, &ks, pass)?;
-            let _ = session.load_channel_group(&channel_id)?;
-            let _ = session.group_store.read_pending_commit(&channel_id)?;
+            session.validate_local_group_before_fresh_pay(&channel_id)?;
             crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
                 &client,
                 &mut ks,
@@ -934,6 +934,7 @@ pub(crate) async fn cmd_channel_sync_mls(
         let welcome_res = session
             .sync_welcomes_detailed(&client, &mut ks, opts, pass, None)
             .await?;
+        session.group_store.ensure_not_poisoned()?;
         let synced_welcomes = welcome_res.adopted;
         let stopped_early = welcome_res.stopped_early;
         let paused_welcome_channels = welcome_res.paused_channels;
@@ -946,6 +947,7 @@ pub(crate) async fn cmd_channel_sync_mls(
         let mut skipped_capture_docs_all: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
         for chn in known_channels {
+            session.group_store.ensure_not_poisoned()?;
             let allow_external_commit =
                 !stopped_early && !paused_welcome_channels.contains_key(&chn);
             let sync_res = if skip_unread {
@@ -1030,6 +1032,7 @@ pub(crate) async fn cmd_channel_sync_mls(
         let mut rejoined_groups: Vec<String> = Vec::new();
         let mut skipped_prior_groups: Vec<SyncChannelFailure> = Vec::new();
         for chn in prior_to_rejoin {
+            session.group_store.ensure_not_poisoned()?;
             if session.channel_group_ids.contains_key(&chn) {
                 session.state.pending_rejoin_groups.remove(&chn);
                 let _ = session.save(pass);

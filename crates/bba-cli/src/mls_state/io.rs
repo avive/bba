@@ -1,7 +1,9 @@
 //! Locking, atomic persistence, strict `schema_version = 2` decoding, device-recovery rotation,
 //! and owner-verified `--wipe-local` cleanup for `~/.hgy/mls-state.enc`.
 
-use super::group_store::{MlsGroupStore, remove_owned_device_groups_dir};
+use super::group_store::{
+    MlsGroupStore, canonical_device_id, groups_root_dir, remove_owned_device_groups_dir,
+};
 use super::types::{
     ChannelGroupIndexFileV1, LocalFileWipeOutcome, LocalMlsStateV2, MAX_MLS_STATE_FILE_BYTES,
     MAX_PENDING_REJOIN_CHANNELS, MLS_STATE_LOCK_TIMEOUT, MLS_STATE_SCHEMA_VERSION, MlsStateError,
@@ -675,7 +677,44 @@ pub(crate) fn trim_state_for_core_budget(
 /// Atomically persist `state` into `path` via a fresh unpredictable sibling temp file
 /// (`.bba-mls-state-<16hex>.tmp`, `create_new(true)`, `0o600`, `sync_all`, atomic `rename`,
 /// parent dir `fsync`). Caller MUST hold [`MlsStateLock`].
+/// Persist `state` (`schema_version = 2`) atomically with `0o600` sibling temp file + `fsync` +
+/// rename + parent dir `fsync`, refusing any direct write while an unrecovered `core-tx.enc`
+/// exists for this device so a poisoned session or direct caller can never advance `mls-state.enc`
+/// out of band across a partial cross-file commit.
 pub fn save_mls_state_locked(
+    path: &Path,
+    passphrase: &[u8],
+    state: &mut LocalMlsStateV2,
+    lock: &MlsStateLock,
+) -> Result<(), MlsStateError> {
+    if let Ok(canon_dev) = canonical_device_id(&state.device_id) {
+        let core_tx_path = groups_root_dir(path).join(canon_dev).join("core-tx.enc");
+        match std::fs::symlink_metadata(&core_tx_path) {
+            Ok(_) => {
+                return Err(MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!(
+                        "unrecovered local MLS core transaction {} exists on disk; refusing direct mls-state.enc write — reopen hgy to recover cleanly",
+                        core_tx_path.display()
+                    ),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(MlsStateError::new(
+                    ErrorCode::InternalError,
+                    format!("stat {}: {e}", core_tx_path.display()),
+                ));
+            }
+        }
+    }
+    save_mls_state_core_locked(path, passphrase, state, lock)
+}
+
+/// Internal atomic writer for `mls-state.enc`, called by [`save_mls_state_locked`], Phase 5 of
+/// `MlsGroupStore::persist_dirty_groups_and_state`, `MlsGroupStore::recover_pending_core_tx`, and
+/// replacement-device staging.
+pub(crate) fn save_mls_state_core_locked(
     path: &Path,
     passphrase: &[u8],
     state: &mut LocalMlsStateV2,
@@ -915,7 +954,8 @@ pub fn rotate_mls_state_for_device_recovery(
             .unwrap_or("mls-state.enc"),
     );
     let staged_new_path = path.with_file_name(staged_new_name);
-    if let Err(save_err) = save_mls_state_locked(&staged_new_path, new_passphrase, &mut fresh, &lock)
+    if let Err(save_err) =
+        save_mls_state_core_locked(&staged_new_path, new_passphrase, &mut fresh, &lock)
     {
         let _ = std::fs::remove_file(&staged_new_path);
         return Err(MlsStateError::new(

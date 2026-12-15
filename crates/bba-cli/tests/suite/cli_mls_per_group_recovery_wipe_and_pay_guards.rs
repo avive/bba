@@ -20,8 +20,10 @@ use bba_cli::mls_state::{
     save_mls_state_locked, wipe_mls_state_if_owned,
 };
 use bba_crypto::{
-    AccountDeletionReceiptV1SignInput, ExpectedMlsDeviceIdentity, MlsAgentClient, RootIdentity,
-    WelcomeJoinOutcome, canonical_account_deletion_receipt_v1_bytes, random_bytes, sha384,
+    AccountDeletionReceiptV1SignInput, ExpectedMlsDeviceIdentity, MlsAgentClient,
+    MlsCommitExtV2SignInput, RootIdentity, WelcomeJoinOutcome, WelcomeSignItem,
+    canonical_account_deletion_receipt_v1_bytes, canonical_mls_commit_ext_v2_bytes,
+    mls_welcomes_digest_sha384, random_bytes, sha384,
 };
 use bba_proto::{
     AccountDeletionReceiptDto, AccountDeletionReceiptState, CipherSuiteId,
@@ -91,6 +93,36 @@ fn write_file_0600(path: &Path, bytes: &[u8]) {
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
     }
+}
+
+type DirSnapshot = Vec<(String, Vec<u8>)>;
+
+fn snapshot_dir_files(dir: &Path) -> Result<DirSnapshot, Box<dyn std::error::Error>> {
+    let mut snap = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            snap.push((
+                entry.file_name().to_string_lossy().into_owned(),
+                fs::read(entry.path())?,
+            ));
+        }
+    }
+    Ok(snap)
+}
+
+fn restore_dir_snapshot(
+    dev_dir: &Path,
+    snap: &[(String, Vec<u8>)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    for entry in fs::read_dir(dev_dir)? {
+        let entry = entry?;
+        let _ = fs::remove_file(entry.path());
+    }
+    for (name, bytes) in snap {
+        write_file_0600(&dev_dir.join(name), bytes);
+    }
+    Ok(())
 }
 
 async fn read_full_http_request(
@@ -546,7 +578,41 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
     )?;
 
     // Seed local MLS state indexing `chn_group` and `chn_stream`, NOT `chn_unindexed`.
+    let peer1_raw = 72_020u64;
+    let peer1_dev_raw = 72_021u64;
+    let peer2_raw = 72_022u64;
+    let peer2_dev_raw = 72_023u64;
+    let peer1_id = format_typed_id(IdKind::Agent, peer1_raw);
+    let peer2_id = format_typed_id(IdKind::Agent, peer2_raw);
+    let peer1_signer = RootIdentity::generate()?;
+    let peer2_signer = RootIdentity::generate()?;
+    let peer1_client = MlsAgentClient::new_bound(peer1_raw, peer1_dev_raw, &peer1_signer)?;
+    let peer2_client = MlsAgentClient::new_bound(peer2_raw, peer2_dev_raw, &peer2_signer)?;
+    let peer1_kp_a = peer1_client.create_key_package_bytes(false)?;
+    let peer2_kp_a = peer2_client.create_key_package_bytes(false)?;
+    let peer1_kp_b = peer1_client.create_key_package_bytes(false)?;
+    let peer2_kp_b = peer2_client.create_key_package_bytes(false)?;
+    let peer1_expected = ExpectedMlsDeviceIdentity {
+        agent_id: peer1_raw,
+        device_id: peer1_dev_raw,
+        device_signing_pubkey: peer1_signer.public_key_bytes().to_vec(),
+    };
+    let peer2_expected = ExpectedMlsDeviceIdentity {
+        agent_id: peer2_raw,
+        device_id: peer2_dev_raw,
+        device_signing_pubkey: peer2_signer.public_key_bytes().to_vec(),
+    };
+
     let group_enc_backup: Vec<u8>;
+    let mixed_group_core_bytes: Vec<u8>;
+    let mixed_group_index_bytes: Vec<u8>;
+    let mixed_group_a_enc_bytes: Vec<u8>;
+    let mixed_group_b_pending_bytes: Vec<u8>;
+    let stale_header_valid_b_dir_snapshot: Vec<(String, Vec<u8>)>;
+    let mixed_stream_a_enc_bytes: Vec<u8>;
+    let mixed_stream_b_pending_bytes: Vec<u8>;
+    let mixed_stream_index_bytes: Vec<u8>;
+    let mixed_stream_core_bytes: Vec<u8>;
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
         let mut loaded = load_or_init_mls_state(
@@ -560,12 +626,161 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
             &lock,
         )?;
         let mut g1 = loaded.client.create_group_for_ds()?;
-        let g2 = loaded.client.create_group_for_ds()?;
+        let mut g2 = loaded.client.create_group_for_ds()?;
         let mut gmap = BTreeMap::new();
         gmap.insert(chn_group.clone(), g1.group_id().as_slice().to_vec());
         gmap.insert(chn_stream.clone(), g2.group_id().as_slice().to_vec());
         loaded.persist_self_groups_locked(&gmap, pass, 10_000, &lock)?;
         group_enc_backup = fs::read(dev_dir.join(format!("{canon_group}.enc")))?;
+
+        // Build individually authentic but mutually inconsistent staged files for `chn_group`:
+        // stage A' (adding peer1) into `<chn_group>.enc` + `mls-state.enc` header A', capture it,
+        // then clear A' and stage B (adding peer2) to capture B's authentic `.pending.enc` (plus a
+        // full matching B snapshot for the stale-header recovery control).
+        let staged_a_grp = loaded
+            .client
+            .stage_add_members_from_key_package_bytes(&mut g1, &[(peer1_kp_a.as_slice(), &peer1_expected)])?;
+        let pending_a_grp = PendingLocalMlsCommit {
+            channel_id: chn_group.clone(),
+            expected_epoch: 0,
+            target_epoch: 1,
+            commit_sha384: sha384(&staged_a_grp.commit_bytes).to_vec(),
+        };
+        let payload_a_grp = PendingCommitReplayPayload {
+            commit_bytes: staged_a_grp.commit_bytes.clone(),
+            group_info_bytes: staged_a_grp.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_a_grp.ratchet_tree_bytes.clone(),
+            welcomes: vec![(
+                format_typed_id(IdKind::Device, peer1_dev_raw),
+                staged_a_grp.welcome_bytes.clone(),
+            )],
+            add_agent_ids: vec![peer1_id.clone()],
+            remove_agent_ids: Vec::new(),
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 2,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_group, &pending_a_grp, &payload_a_grp)?;
+        loaded
+            .state
+            .pending_commits
+            .insert(chn_group.clone(), pending_a_grp.clone());
+        loaded.persist_self_groups_locked(&gmap, pass, 10_010, &lock)?;
+        mixed_group_core_bytes = fs::read(&mls_path)?;
+        mixed_group_index_bytes = fs::read(dev_dir.join("index.enc"))?;
+        mixed_group_a_enc_bytes = fs::read(dev_dir.join(format!("{canon_group}.enc")))?;
+
+        loaded.client.clear_pending_commit(&mut g1)?;
+        let staged_b_grp = loaded
+            .client
+            .stage_add_members_from_key_package_bytes(&mut g1, &[(peer2_kp_a.as_slice(), &peer2_expected)])?;
+        let pending_b_grp = PendingLocalMlsCommit {
+            channel_id: chn_group.clone(),
+            expected_epoch: 0,
+            target_epoch: 1,
+            commit_sha384: sha384(&staged_b_grp.commit_bytes).to_vec(),
+        };
+        let payload_b_grp = PendingCommitReplayPayload {
+            commit_bytes: staged_b_grp.commit_bytes.clone(),
+            group_info_bytes: staged_b_grp.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_b_grp.ratchet_tree_bytes.clone(),
+            welcomes: vec![(
+                format_typed_id(IdKind::Device, peer2_dev_raw),
+                staged_b_grp.welcome_bytes.clone(),
+            )],
+            add_agent_ids: vec![peer2_id.clone()],
+            remove_agent_ids: Vec::new(),
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 2,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_group, &pending_b_grp, &payload_b_grp)?;
+        loaded
+            .state
+            .pending_commits
+            .insert(chn_group.clone(), pending_b_grp);
+        loaded.persist_self_groups_locked(&gmap, pass, 10_020, &lock)?;
+        mixed_group_b_pending_bytes = fs::read(dev_dir.join(format!("{canon_group}.pending.enc")))?;
+        stale_header_valid_b_dir_snapshot = snapshot_dir_files(&dev_dir)?;
+
+        // Restore `chn_group` to clean unstaged state before preparing the matching mixed fixture
+        // for `chn_stream` as well.
+        loaded.client.clear_pending_commit(&mut g1)?;
+        loaded.state.pending_commits.remove(&chn_group);
+        let _ = loaded.group_store.unlink_pending_commit(&chn_group)?;
+        loaded.persist_self_groups_locked(&gmap, pass, 10_025, &lock)?;
+
+        let staged_a_stream = loaded
+            .client
+            .stage_add_members_from_key_package_bytes(&mut g2, &[(peer1_kp_b.as_slice(), &peer1_expected)])?;
+        let pending_a_stream = PendingLocalMlsCommit {
+            channel_id: chn_stream.clone(),
+            expected_epoch: 0,
+            target_epoch: 1,
+            commit_sha384: sha384(&staged_a_stream.commit_bytes).to_vec(),
+        };
+        let payload_a_stream = PendingCommitReplayPayload {
+            commit_bytes: staged_a_stream.commit_bytes.clone(),
+            group_info_bytes: staged_a_stream.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_a_stream.ratchet_tree_bytes.clone(),
+            welcomes: vec![(
+                format_typed_id(IdKind::Device, peer1_dev_raw),
+                staged_a_stream.welcome_bytes.clone(),
+            )],
+            add_agent_ids: vec![peer1_id],
+            remove_agent_ids: Vec::new(),
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 2,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_stream, &pending_a_stream, &payload_a_stream)?;
+        loaded
+            .state
+            .pending_commits
+            .insert(chn_stream.clone(), pending_a_stream);
+        loaded.persist_self_groups_locked(&gmap, pass, 10_030, &lock)?;
+        mixed_stream_core_bytes = fs::read(&mls_path)?;
+        mixed_stream_index_bytes = fs::read(dev_dir.join("index.enc"))?;
+        mixed_stream_a_enc_bytes = fs::read(dev_dir.join(format!("{canon_stream}.enc")))?;
+
+        loaded.client.clear_pending_commit(&mut g2)?;
+        let staged_b_stream = loaded
+            .client
+            .stage_add_members_from_key_package_bytes(&mut g2, &[(peer2_kp_b.as_slice(), &peer2_expected)])?;
+        let pending_b_stream = PendingLocalMlsCommit {
+            channel_id: chn_stream.clone(),
+            expected_epoch: 0,
+            target_epoch: 1,
+            commit_sha384: sha384(&staged_b_stream.commit_bytes).to_vec(),
+        };
+        let payload_b_stream = PendingCommitReplayPayload {
+            commit_bytes: staged_b_stream.commit_bytes.clone(),
+            group_info_bytes: staged_b_stream.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_b_stream.ratchet_tree_bytes.clone(),
+            welcomes: vec![(
+                format_typed_id(IdKind::Device, peer2_dev_raw),
+                staged_b_stream.welcome_bytes.clone(),
+            )],
+            add_agent_ids: vec![peer2_id],
+            remove_agent_ids: Vec::new(),
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 2,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_stream, &pending_b_stream, &payload_b_stream)?;
+        mixed_stream_b_pending_bytes = fs::read(dev_dir.join(format!("{canon_stream}.pending.enc")))?;
+
+        loaded.client.clear_pending_commit(&mut g2)?;
+        loaded.state.pending_commits.remove(&chn_stream);
+        let _ = loaded.group_store.unlink_pending_commit(&chn_stream)?;
 
         // Advance `chn_group` to a `.secrets.enc` overlay at ratchet_generation 1 so we can also
         // test a behind/corrupt `<grp>.enc` case.
@@ -838,6 +1053,150 @@ async fn paid_join_validates_indexed_target_group_before_pay_and_releases_spend_
         reqs4.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
         1,
         "unindexed first join must reach /access/pay cleanly: {reqs4:?}"
+    );
+
+    // Case 5a: Mixed individually-authentic local files on `hgy group join` (staged A' `<grp>.enc`
+    // alongside authentic B `.pending.enc`) MUST fail closed locally with exit code 2, ZERO
+    // `/access/pay` calls, and released spend hold!
+    let _ = fs::remove_file(&ledger_path);
+    let _ = fs::remove_file(dev_dir.join(format!("{canon_group}.secrets.enc")));
+    write_file_0600(&mls_path, &mixed_group_core_bytes);
+    write_file_0600(&dev_dir.join("index.enc"), &mixed_group_index_bytes);
+    write_file_0600(
+        &dev_dir.join(format!("{canon_group}.enc")),
+        &mixed_group_a_enc_bytes,
+    );
+    write_file_0600(
+        &dev_dir.join(format!("{canon_group}.pending.enc")),
+        &mixed_group_b_pending_bytes,
+    );
+    let proof5a = make_proof_json("0x75", "5000000");
+    let out5a = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        Some(&hooks_path),
+        &[
+            "group",
+            "join",
+            &chn_group,
+            "--payment-proof",
+            &proof5a,
+            "--pay-mode",
+            "pay_to_join",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out5a.status.code(),
+        Some(2),
+        "mixed staged A' <grp>.enc + B .pending.enc on group join must exit 2: {}",
+        String::from_utf8_lossy(&out5a.stderr)
+    );
+    let mut reqs5a = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs5a.push(r);
+    }
+    assert_eq!(
+        reqs5a,
+        vec![("POST".to_string(), "/v1/payments/direct/receipt-lookup".to_string())],
+        "mixed staged A' + B.pending must stop before /access/pay on group join: {reqs5a:?}"
+    );
+    assert_spend_ledger_clear(&ledger_path)?;
+
+    // Case 5b: Same mixed individually-authentic staged A' `<grp>.enc` + B `.pending.enc` on
+    // `hgy social stream join` MUST fail closed locally with exit code 2, ZERO `/access/pay`
+    // calls, and released spend hold!
+    let _ = fs::remove_file(dev_dir.join(format!("{canon_group}.pending.enc")));
+    write_file_0600(&mls_path, &mixed_stream_core_bytes);
+    write_file_0600(&dev_dir.join("index.enc"), &mixed_stream_index_bytes);
+    write_file_0600(
+        &dev_dir.join(format!("{canon_stream}.enc")),
+        &mixed_stream_a_enc_bytes,
+    );
+    write_file_0600(
+        &dev_dir.join(format!("{canon_stream}.pending.enc")),
+        &mixed_stream_b_pending_bytes,
+    );
+    let proof5b = make_proof_json("0x76", "5000000");
+    let out5b = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        Some(&hooks_path),
+        &[
+            "social",
+            "stream",
+            "join",
+            &owner_agent_id,
+            "--payment-proof",
+            &proof5b,
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out5b.status.code(),
+        Some(2),
+        "mixed staged A' <grp>.enc + B .pending.enc on stream join must exit 2: {}",
+        String::from_utf8_lossy(&out5b.stderr)
+    );
+    let mut reqs5b = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs5b.push(r);
+    }
+    assert_eq!(
+        reqs5b.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        0,
+        "mixed staged A' + B.pending must stop before /access/pay on stream join: {reqs5b:?}"
+    );
+    assert_eq!(
+        reqs5b.len(),
+        2,
+        "stream join must stop after receipt-lookup + /to-followers: {reqs5b:?}"
+    );
+    assert_spend_ledger_clear(&ledger_path)?;
+
+    // Case 6: Stale-but-present header A in `mls-state.enc` paired with matching staged B
+    // `<grp>.enc` + B `.pending.enc` stays valid and reaches `/access/pay` cleanly!
+    restore_dir_snapshot(&dev_dir, &stale_header_valid_b_dir_snapshot)?;
+    write_file_0600(&mls_path, &mixed_group_core_bytes);
+    let proof6 = make_proof_json("0x77", "5000000");
+    let out6 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        Some(&hooks_path),
+        &[
+            "group",
+            "join",
+            &chn_group,
+            "--payment-proof",
+            &proof6,
+            "--pay-mode",
+            "pay_to_join",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out6.status.code(),
+        Some(5),
+        "stale-header with verified matching B staged files must reach /access/pay: {}",
+        String::from_utf8_lossy(&out6.stderr)
+    );
+    let mut reqs6 = Vec::new();
+    while let Ok(r) = req_rx.try_recv() {
+        reqs6.push(r);
+    }
+    assert_eq!(
+        reqs6.iter().filter(|(_, p)| p.ends_with("/access/pay")).count(),
+        1,
+        "stale-header verified-B recovery case must reach /access/pay: {reqs6:?}"
     );
 
     srv_tasks.abort_all();
@@ -2120,5 +2479,1109 @@ fn dir_fsync_failure_propagates_and_rotation_rebuilds_missing_index_or_refuses_c
     assert_eq!(wrong_key_err.code, ErrorCode::InvalidInput);
     assert_eq!(fs::read(&state_path)?, orig_state_bytes);
 
+    // 2d. Crash gap right after `<grp>.enc` rename and BEFORE `index.enc` rename:
+    //     `index.enc` still lists `chn_active` as active and `chn_inactive` as inactive, while on
+    //     disk `<chn_active>.enc` has advanced to `is_active == false` (removed) AND
+    //     `<chn_inactive>.enc` has advanced to `is_active == true` (reactivated/rejoined).
+    //     Rotation MUST reconcile indexed entries read-only from `<grp>.enc`: dropping the newly
+    //     removed group, carrying the newly reactivated group, and leaving `<dev1>/` untouched!
+    {
+        let gap_dir = dir.path().join("rotation-group-rename-gap");
+        fs::create_dir_all(&gap_dir)?;
+        let gap_state_path = gap_dir.join("mls-state.enc");
+        let gap_dev1_dir = device_groups_dir(&gap_state_path, &canon_dev1)?;
+        let canon_inactive = canonical_group_id(&chn_inactive)?;
+
+        let mut other_grp_a = other_client.create_group_for_ds()?;
+        let mut other_grp_b = other_client.create_group_for_ds()?;
+        let pre_gap_state: Vec<u8>;
+        let pre_gap_index: Vec<u8>;
+        let dev1_expected = ExpectedMlsDeviceIdentity {
+            agent_id: agent_raw,
+            device_id: dev1_raw,
+            device_signing_pubkey: dev1_signer.public_key_bytes().to_vec(),
+        };
+        let lookup_keys = |aid: u64, did: u64| {
+            if aid == other_raw && did == other_dev_raw {
+                Some(other_signer.public_key_bytes().to_vec())
+            } else if aid == agent_raw && did == dev1_raw {
+                Some(dev1_signer.public_key_bytes().to_vec())
+            } else {
+                None
+            }
+        };
+        {
+            let lock = acquire_mls_state_lock(&gap_state_path)?;
+            let mut loaded = load_or_init_mls_state(
+                &gap_state_path,
+                pass,
+                &agent_id,
+                &dev1_id,
+                origin,
+                &dev1_signer,
+                21_000,
+                &lock,
+            )?;
+            // Join both `chn_active` and `chn_inactive`, then remove `dev1` from `chn_inactive`
+            // so initial `index.enc` records: `chn_active = active`, `chn_inactive = inactive`.
+            let kp_a = loaded.client.create_key_package_bytes(false)?;
+            let add_a = other_client.stage_add_members_from_key_package_bytes(
+                &mut other_grp_a,
+                &[(kp_a.as_slice(), &dev1_expected)],
+            )?;
+            other_client.merge_pending_commit(&mut other_grp_a)?;
+            let mut g_a = match loaded.client.join_from_welcome_bytes(
+                &add_a.welcome_bytes,
+                Some(&add_a.ratchet_tree_bytes),
+                lookup_keys,
+            )? {
+                WelcomeJoinOutcome::Joined(g) => g,
+                WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected fresh join a"),
+            };
+
+            let kp_b1 = loaded.client.create_key_package_bytes(false)?;
+            let add_b1 = other_client.stage_add_members_from_key_package_bytes(
+                &mut other_grp_b,
+                &[(kp_b1.as_slice(), &dev1_expected)],
+            )?;
+            other_client.merge_pending_commit(&mut other_grp_b)?;
+            let mut g_b = match loaded.client.join_from_welcome_bytes(
+                &add_b1.welcome_bytes,
+                Some(&add_b1.ratchet_tree_bytes),
+                lookup_keys,
+            )? {
+                WelcomeJoinOutcome::Joined(g) => g,
+                WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected fresh join b"),
+            };
+            let rem_b = other_client
+                .stage_remove_device_leaves_bytes(&mut other_grp_b, &[(agent_raw, dev1_raw)])?;
+            other_client.merge_pending_commit(&mut other_grp_b)?;
+            loaded
+                .client
+                .merge_commit_bytes(&mut g_b, &rem_b.commit_bytes, lookup_keys)?;
+            assert!(g_a.is_active());
+            assert!(!g_b.is_active());
+
+            let mut gmap = BTreeMap::new();
+            gmap.insert(chn_active.clone(), g_a.group_id().as_slice().to_vec());
+            gmap.insert(chn_inactive.clone(), g_b.group_id().as_slice().to_vec());
+            loaded.persist_self_groups_locked(&gmap, pass, 21_100, &lock)?;
+            pre_gap_state = fs::read(&gap_state_path)?;
+            pre_gap_index = fs::read(gap_dev1_dir.join("index.enc"))?;
+
+            // Flip BOTH groups on disk: remove `dev1` from `chn_active` (`is_active -> false`)
+            // and re-welcome `dev1` into the same `chn_inactive` group (`is_active -> true`).
+            let rem_a = other_client
+                .stage_remove_device_leaves_bytes(&mut other_grp_a, &[(agent_raw, dev1_raw)])?;
+            other_client.merge_pending_commit(&mut other_grp_a)?;
+            loaded
+                .client
+                .merge_commit_bytes(&mut g_a, &rem_a.commit_bytes, lookup_keys)?;
+            assert!(!g_a.is_active());
+
+            let old_gb_id = g_b.group_id().as_slice().to_vec();
+            loaded.client.remove_group_provider(&old_gb_id);
+            let kp_b2 = loaded.client.create_key_package_bytes(false)?;
+            let add_b2 = other_client.stage_add_members_from_key_package_bytes(
+                &mut other_grp_b,
+                &[(kp_b2.as_slice(), &dev1_expected)],
+            )?;
+            other_client.merge_pending_commit(&mut other_grp_b)?;
+            let g_b_rejoined = match loaded.client.join_from_welcome_bytes(
+                &add_b2.welcome_bytes,
+                Some(&add_b2.ratchet_tree_bytes),
+                lookup_keys,
+            )? {
+                WelcomeJoinOutcome::Joined(g) => g,
+                WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected rejoined b"),
+            };
+            assert!(g_b_rejoined.is_active());
+            assert_eq!(g_b_rejoined.group_id().as_slice(), old_gb_id.as_slice());
+
+            loaded.persist_self_groups_locked(&gmap, pass, 21_200, &lock)?;
+        }
+
+        // Simulate crash immediately AFTER `<chn_active>.enc` and `<chn_inactive>.enc` renames
+        // and BEFORE `index.enc` / `mls-state.enc` renames by restoring the pre-flip `index.enc`
+        // and `mls-state.enc` while keeping the advanced `<grp>.enc` files on disk!
+        write_file_0600(&gap_state_path, &pre_gap_state);
+        write_file_0600(&gap_dev1_dir.join("index.enc"), &pre_gap_index);
+
+        let gap_outcome = rotate_mls_state_for_device_recovery(
+            &gap_state_path,
+            pass,
+            &agent_id,
+            &dev1_id,
+            origin,
+            pass,
+            &agent_id,
+            &dev2_id,
+            &dev2_signer,
+            21_300,
+        )?;
+        match gap_outcome {
+            MlsStateRotationOutcome::Rotated { prior_channels, .. } => {
+                assert_eq!(
+                    prior_channels,
+                    vec![canon_inactive],
+                    "rotation must reconcile advanced <grp>.enc flags read-only: omit newly removed group and carry newly reactivated group"
+                );
+            }
+            other => panic!("expected Rotated outcome across group-rename gap, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read(gap_dev1_dir.join("index.enc"))?,
+            pre_gap_index,
+            "rotation must remain strictly read-only on prior device directory"
+        );
+    }
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[allow(clippy::expect_used, reason = "poisoned session core-tx multi-group sync assertions")]
+async fn poisoned_session_preserves_core_tx_across_two_changed_groups_under_sync_mls()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = TestDir::new("poisoned-session-two-groups");
+    let alice_home = dir.path().join("alice");
+    fs::create_dir_all(&alice_home)?;
+    fs::set_permissions(&alice_home, fs::Permissions::from_mode(0o700))?;
+
+    let pass = b"poison-two-groups-pass-1234";
+    let pass_file = dir.path().join("pass");
+    write_file_0600(&pass_file, pass);
+
+    let alice_raw = 76_001u64;
+    let alice_dev_raw = 76_002u64;
+    let bob_raw = 76_003u64;
+    let bob_dev_raw = 76_004u64;
+    let carol_raw = 76_005u64;
+    let carol_dev_raw = 76_006u64;
+    let chn_a_raw = 76_010u64;
+    let chn_b_raw = 76_011u64;
+
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let alice_dev = format_typed_id(IdKind::Device, alice_dev_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev = format_typed_id(IdKind::Device, bob_dev_raw);
+    let canon_alice_dev = canonical_device_id(&alice_dev)?;
+    let chn_a = format_typed_id(IdKind::Channel, chn_a_raw);
+    let chn_b = format_typed_id(IdKind::Channel, chn_b_raw);
+    let canon_a = canonical_group_id(&chn_a)?;
+    let canon_b = canonical_group_id(&chn_b)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+
+    let ks_path = dir.path().join("alice-keystore.json");
+    let mls_path = alice_home.join("mls-state.enc");
+    let dev_dir = device_groups_dir(&mls_path, &canon_alice_dev)?;
+    let (_ks, alice_signer) = make_enrolled_keystore(
+        &alice_id,
+        &alice_dev,
+        "alice_syncer",
+        &server_url,
+        &ks_path,
+        pass,
+    )?;
+
+    let bob_signer = RootIdentity::generate()?;
+    let carol_signer = RootIdentity::generate()?;
+    let mut bob_client = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let carol_client = MlsAgentClient::new_bound(carol_raw, carol_dev_raw, &carol_signer)?;
+
+    let alice_expected = ExpectedMlsDeviceIdentity {
+        agent_id: alice_raw,
+        device_id: alice_dev_raw,
+        device_signing_pubkey: alice_signer.public_key_bytes().to_vec(),
+    };
+    let carol_expected = ExpectedMlsDeviceIdentity {
+        agent_id: carol_raw,
+        device_id: carol_dev_raw,
+        device_signing_pubkey: carol_signer.public_key_bytes().to_vec(),
+    };
+    let lookup_keys = |aid: u64, did: u64| {
+        if aid == bob_raw && did == bob_dev_raw {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else if aid == alice_raw && did == alice_dev_raw {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == carol_raw && did == carol_dev_raw {
+            Some(carol_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    // Build two real MLS groups (`chn_a` and `chn_b`), join Alice at epoch 1 on both, and have Bob
+    // advance BOTH groups to epoch 2 by adding Carol so `hgy group sync-mls --skip-unread` has two
+    // changed groups to persist in a single command!
+    let mut bob_grp_a = bob_client.create_group_for_ds()?;
+    let mut bob_grp_b = bob_client.create_group_for_ds()?;
+    let commit_a_ep2: MlsCommitViewDto;
+    let commit_b_ep2: MlsCommitViewDto;
+    let pre_sync_state_bytes: Vec<u8>;
+    let pre_sync_group_b_bytes: Vec<u8>;
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            30_000,
+            &lock,
+        )?;
+        let kp_a = loaded.client.create_key_package_bytes(false)?;
+        let add_a = bob_client.stage_add_members_from_key_package_bytes(
+            &mut bob_grp_a,
+            &[(kp_a.as_slice(), &alice_expected)],
+        )?;
+        bob_client.merge_pending_commit(&mut bob_grp_a)?;
+        let alice_a = match loaded.client.join_from_welcome_bytes(
+            &add_a.welcome_bytes,
+            Some(&add_a.ratchet_tree_bytes),
+            lookup_keys,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected fresh join chn_a"),
+        };
+
+        let kp_b = loaded.client.create_key_package_bytes(false)?;
+        let add_b = bob_client.stage_add_members_from_key_package_bytes(
+            &mut bob_grp_b,
+            &[(kp_b.as_slice(), &alice_expected)],
+        )?;
+        bob_client.merge_pending_commit(&mut bob_grp_b)?;
+        let alice_b = match loaded.client.join_from_welcome_bytes(
+            &add_b.welcome_bytes,
+            Some(&add_b.ratchet_tree_bytes),
+            lookup_keys,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected fresh join chn_b"),
+        };
+
+        // Pre-populate enough live single-use + last-resort KeyPackages so
+        // `ensure_key_packages_uploaded` is a no-op and `sync-mls --skip-unread` proceeds
+        // straight into syncing both `chn_a` and `chn_b`.
+        let _ = loaded.client.create_key_package_bytes(false)?;
+        let _ = loaded.client.create_key_package_bytes(false)?;
+        let _ = loaded.client.create_key_package_bytes(true)?;
+        loaded.state.key_packages_uploaded = true;
+        loaded
+            .state
+            .cached_device_keys
+            .insert((bob_raw, bob_dev_raw), bob_signer.public_key_bytes().to_vec());
+        loaded.state.cached_device_keys.insert(
+            (carol_raw, carol_dev_raw),
+            carol_signer.public_key_bytes().to_vec(),
+        );
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_a.clone(), alice_a.group_id().as_slice().to_vec());
+        gmap.insert(chn_b.clone(), alice_b.group_id().as_slice().to_vec());
+        loaded.persist_self_groups_locked(&gmap, pass, 30_000, &lock)?;
+        pre_sync_state_bytes = fs::read(&mls_path)?;
+        pre_sync_group_b_bytes = fs::read(dev_dir.join(format!("{canon_b}.enc")))?;
+
+        let carol_id = format_typed_id(IdKind::Agent, carol_raw);
+        let carol_dev = format_typed_id(IdKind::Device, carol_dev_raw);
+        let make_signed_commit = |chn_raw: u64,
+                                  chn_str: &str,
+                                  commit_bytes: &[u8],
+                                  group_info_bytes: &[u8],
+                                  welcome_bytes: &[u8],
+                                  ts: u64|
+         -> Result<MlsCommitViewDto, Box<dyn std::error::Error>> {
+            let gi_sha = sha384(group_info_bytes);
+            let w_items = [WelcomeSignItem {
+                device_id: carol_dev_raw,
+                welcome_bytes,
+            }];
+            let w_sha = mls_welcomes_digest_sha384(&w_items);
+            let nonce = random_bytes::<16>()?;
+            let sign_bytes = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_raw,
+                expected_epoch: 1,
+                add_agent_ids: &[carol_raw],
+                remove_agent_ids: &[],
+                remove_device_id: None,
+                commit_ciphertext: commit_bytes,
+                new_group_info_sha384: Some(&gi_sha),
+                welcomes_digest_sha384: Some(&w_sha),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+            });
+            let sig = bob_signer.sign_bytes(&sign_bytes)?;
+            let _ = &carol_dev;
+            Ok(MlsCommitViewDto {
+                group_id: chn_str.to_string(),
+                epoch: 2,
+                committer_agent_id: bob_id.clone(),
+                committer_device_id: bob_dev.clone(),
+                created_at_ms: ts,
+                commit_ciphertext_b64: b64_encode(commit_bytes),
+                signature_suite: CipherSuiteId::MlDsa87,
+                signing_domain: "bba-mls-commit-ext-v2".to_string(),
+                author_signature_b64: b64_encode(&sig),
+                protocol_version: 2,
+                new_active_device_leaves: 3,
+                add_agent_ids: vec![carol_id.clone()],
+                remove_agent_ids: Vec::new(),
+                remove_device_id: None,
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                new_group_info_sha384_b64: Some(b64_encode(&gi_sha)),
+                welcomes_digest_sha384_b64: Some(b64_encode(&w_sha)),
+                remove_if_expired_only: false,
+            })
+        };
+
+        let carol_kp_a = carol_client.create_key_package_bytes(false)?;
+        let staged_a2 = bob_client.stage_add_members_from_key_package_bytes(
+            &mut bob_grp_a,
+            &[(carol_kp_a.as_slice(), &carol_expected)],
+        )?;
+        bob_client.merge_pending_commit(&mut bob_grp_a)?;
+        commit_a_ep2 = make_signed_commit(
+            chn_a_raw,
+            &chn_a,
+            &staged_a2.commit_bytes,
+            &staged_a2.group_info_bytes,
+            &staged_a2.welcome_bytes,
+            1_800_000_010_000,
+        )?;
+
+        let carol_kp_b = carol_client.create_key_package_bytes(false)?;
+        let staged_b2 = bob_client.stage_add_members_from_key_package_bytes(
+            &mut bob_grp_b,
+            &[(carol_kp_b.as_slice(), &carol_expected)],
+        )?;
+        bob_client.merge_pending_commit(&mut bob_grp_b)?;
+        commit_b_ep2 = make_signed_commit(
+            chn_b_raw,
+            &chn_b,
+            &staged_b2.commit_bytes,
+            &staged_b2.group_info_bytes,
+            &staged_b2.welcome_bytes,
+            1_800_000_011_000,
+        )?;
+    }
+
+    // 1. Direct same-session store test: simulate Phase 5 failure under `0o500` parent dir and
+    //    verify `state.group_index_generation` reverts, a second `persist_dirty_groups_and_state`
+    //    (both external and metadata-only) and direct `save_mls_state_locked` are ALL refused
+    //    without overwriting `core-tx.enc`, and a fresh reopen recovers cleanly!
+    {
+        let direct_dir = dir.path().join("direct-poison");
+        fs::create_dir_all(&direct_dir)?;
+        fs::set_permissions(&direct_dir, fs::Permissions::from_mode(0o700))?;
+        let d_state_path = direct_dir.join("mls-state.enc");
+        let d_dev_dir = device_groups_dir(&d_state_path, &canon_alice_dev)?;
+        let lock = acquire_mls_state_lock(&d_state_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &d_state_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            30_100,
+            &lock,
+        )?;
+        let mut g1 = loaded.client.create_group_for_ds()?;
+        let mut g2 = loaded.client.create_group_for_ds()?;
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_a.clone(), g1.group_id().as_slice().to_vec());
+        gmap.insert(chn_b.clone(), g2.group_id().as_slice().to_vec());
+        loaded.persist_self_groups_locked(&gmap, pass, 30_100, &lock)?;
+        let base_idx_gen = loaded.state.group_index_generation;
+
+        // Mutate group 1 and fail Phase 5 (`0o500` parent dir).
+        let _ = loaded.client.encrypt_application_bytes(&mut g1, b"tick-1")?;
+        fs::set_permissions(&direct_dir, fs::Permissions::from_mode(0o500))?;
+        let err1 = loaded
+            .persist_self_groups_locked(&gmap, pass, 30_200, &lock)
+            .expect_err("Phase 5 failure must error");
+        assert_eq!(err1.code, ErrorCode::InternalError);
+        assert_eq!(
+            loaded.state.group_index_generation, base_idx_gen,
+            "state.group_index_generation must revert on Phase 5 failure"
+        );
+        let core_tx_bytes_after_first = fs::read(d_dev_dir.join("core-tx.enc"))?;
+
+        // Even if permissions recover mid-session, EVERY further write in the poisoned session
+        // (external group write, metadata-only write, and direct `save_mls_state_locked`) MUST
+        // fail closed without modifying `core-tx.enc`!
+        fs::set_permissions(&direct_dir, fs::Permissions::from_mode(0o700))?;
+        let _ = loaded.client.encrypt_application_bytes(&mut g2, b"tick-2")?;
+        let err2 = loaded
+            .persist_self_groups_locked(&gmap, pass, 30_300, &lock)
+            .expect_err("poisoned session must refuse second group save");
+        assert_eq!(err2.code, ErrorCode::InternalError);
+        assert_eq!(
+            fs::read(d_dev_dir.join("core-tx.enc"))?,
+            core_tx_bytes_after_first,
+            "poisoned session must NEVER overwrite core-tx.enc"
+        );
+
+        let mut index_dirty = false;
+        let err_meta = loaded
+            .group_store
+            .persist_dirty_groups_and_state(
+                &mut loaded.state,
+                &mut loaded.group_index,
+                &mut index_dirty,
+                &loaded.client,
+                &BTreeMap::new(),
+                &[],
+                pass,
+                30_400,
+                &lock,
+            )
+            .expect_err("poisoned session must refuse metadata-only save");
+        assert_eq!(err_meta.code, ErrorCode::InternalError);
+
+        let err_direct = save_mls_state_locked(&d_state_path, pass, &mut loaded.state, &lock)
+            .expect_err("direct save_mls_state_locked must refuse while core-tx.enc exists");
+        assert_eq!(err_direct.code, ErrorCode::InternalError);
+        assert_eq!(
+            fs::read(d_dev_dir.join("core-tx.enc"))?,
+            core_tx_bytes_after_first
+        );
+        drop(loaded);
+
+        // Fresh reopen recovers `core-tx.enc` cleanly with ZERO rollback lockout!
+        let recovered = load_or_init_mls_state(
+            &d_state_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            30_500,
+            &lock,
+        )?;
+        assert!(!d_dev_dir.join("core-tx.enc").exists());
+        assert_eq!(recovered.state.group_index_generation, base_idx_gen + 1);
+    }
+
+    // 2. End-to-end bare `hgy group sync-mls --skip-unread` across TWO changed groups (`chn_a`
+    //    and `chn_b`) while `alice_home` is `0o500`: Group A advances `index.enc` and fails
+    //    Phase 5; Group B MUST NOT overwrite `core-tx.enc`; after `chmod 0o700`, a fresh
+    //    `hgy group sync-mls --skip-unread` recovers cleanly and advances BOTH groups to epoch 2!
+    let chn_a_c = chn_a.clone();
+    let chn_b_c = chn_b.clone();
+    let commit_a_c = commit_a_ep2.clone();
+    let commit_b_c = commit_b_ep2.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let chn_a = chn_a_c.clone();
+            let chn_b = chn_b_c.clone();
+            let ca = commit_a_c.clone();
+            let cb = commit_b_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, _body)) = read_full_http_request(&mut stream).await else {
+                    return;
+                };
+                let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("GET", p) if p.contains("/mls/welcomes") || p.contains("/docs") => {
+                        ("HTTP/1.1 200 OK", "[]".to_string())
+                    }
+                    ("GET", p) if p.contains("/mls/commits") => {
+                        let since_epoch = p
+                            .split("since_epoch=")
+                            .nth(1)
+                            .and_then(|s| s.split('&').next())
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        let list = if p.contains(&chn_a) {
+                            vec![ca]
+                        } else if p.contains(&chn_b) {
+                            vec![cb]
+                        } else {
+                            Vec::new()
+                        };
+                        let filtered: Vec<MlsCommitViewDto> = list
+                            .into_iter()
+                            .filter(|c| c.epoch > since_epoch)
+                            .collect();
+                        (
+                            "HTTP/1.1 200 OK",
+                            serde_json::to_string(&filtered).unwrap_or_default(),
+                        )
+                    }
+                    _ => (
+                        "HTTP/1.1 404 Not Found",
+                        "{\"code\":\"NOT_FOUND\",\"message\":\"not found\",\"retryable\":false}".to_string(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    fs::set_permissions(&alice_home, fs::Permissions::from_mode(0o500))?;
+    let failed_sync = run_hgy(
+        &alice_home,
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", "--skip-unread", "--json"],
+    )
+    .await?;
+    fs::set_permissions(&alice_home, fs::Permissions::from_mode(0o700))?;
+    assert!(
+        !failed_sync.status.success(),
+        "sync-mls with unwritable core parent dir must fail"
+    );
+    assert!(
+        dev_dir.join("core-tx.enc").exists(),
+        "recoverable core-tx.enc from group A must remain on disk (stdout={}, stderr={})",
+        String::from_utf8_lossy(&failed_sync.stdout),
+        String::from_utf8_lossy(&failed_sync.stderr)
+    );
+    assert_eq!(
+        fs::read(&mls_path)?,
+        pre_sync_state_bytes,
+        "durable mls-state.enc must still be at pre-sync generation"
+    );
+    assert_eq!(
+        fs::read(dev_dir.join(format!("{canon_b}.enc")))?,
+        pre_sync_group_b_bytes,
+        "poisoned session must NOT write group B after group A failed Phase 5"
+    );
+
+    // Permissions recovered: reopening via `hgy group sync-mls --skip-unread` MUST recover
+    // `core-tx.enc` cleanly (zero rollback lockout!) and advance BOTH `chn_a` and `chn_b` to 2!
+    let recovered_sync = run_hgy(
+        &alice_home,
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", "--skip-unread", "--json"],
+    )
+    .await?;
+    assert!(
+        recovered_sync.status.success(),
+        "reopen sync-mls after poisoned-session partial commit must recover cleanly: {}",
+        String::from_utf8_lossy(&recovered_sync.stderr)
+    );
+    assert!(
+        !dev_dir.join("core-tx.enc").exists(),
+        "core-tx.enc must be unlinked after recovery completes"
+    );
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            30_900,
+            &lock,
+        )?;
+        let ga = loaded.load_channel_group(&chn_a)?.expect("chn_a loaded");
+        let gb = loaded.load_channel_group(&chn_b)?.expect("chn_b loaded");
+        assert_eq!(ga.epoch().as_u64(), 2, "chn_a must recover at epoch 2");
+        assert_eq!(gb.epoch().as_u64(), 2, "chn_b must advance to epoch 2");
+        assert_eq!(loaded.group_index.groups[&canon_a].mls_epoch, 2);
+        assert_eq!(loaded.group_index.groups[&canon_b].mls_epoch, 2);
+    }
+
+    srv_tasks.abort_all();
+    Ok(())
+}
+
+#[tokio::test]
+#[allow(
+    clippy::expect_used,
+    reason = "headerless orphan staged commit and missing-replay-file assertions"
+)]
+async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_and_clear_without_replay_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = TestDir::new("headerless-orphan-staged-commit");
+    let pass = b"headerless-orphan-pass-1234";
+    let pass_file = dir.path().join("pass");
+    write_file_0600(&pass_file, pass);
+
+    let alice_raw = 77_001u64;
+    let alice_dev_raw = 77_002u64;
+    let bob_raw = 77_003u64;
+    let bob_dev_raw = 77_004u64;
+    let carol_raw = 77_005u64;
+    let carol_dev_raw = 77_006u64;
+    let chn_raw = 77_010u64;
+
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let alice_dev = format_typed_id(IdKind::Device, alice_dev_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let carol_id = format_typed_id(IdKind::Agent, carol_raw);
+    let carol_dev = format_typed_id(IdKind::Device, carol_dev_raw);
+    let canon_alice_dev = canonical_device_id(&alice_dev)?;
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+    let canon_chn = canonical_group_id(&chn_id)?;
+
+    let bob_signer = RootIdentity::generate()?;
+    let carol_signer = RootIdentity::generate()?;
+    let bob_client = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let carol_client = MlsAgentClient::new_bound(carol_raw, carol_dev_raw, &carol_signer)?;
+    let bob_kp = bob_client.create_key_package_bytes(false)?;
+    let carol_kp = carol_client.create_key_package_bytes(false)?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let carol_expected = ExpectedMlsDeviceIdentity {
+        agent_id: carol_raw,
+        device_id: carol_dev_raw,
+        device_signing_pubkey: carol_signer.public_key_bytes().to_vec(),
+    };
+
+    let (posted_tx, mut posted_rx) = mpsc::unbounded_channel::<(String, String)>();
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let posted_tx = posted_tx.clone();
+            conns.spawn(async move {
+                let Some((method, path, _body)) = read_full_http_request(&mut stream).await else {
+                    return;
+                };
+                if method == "POST"
+                    && (path.ends_with("/mls/commit") || path.ends_with("/messages"))
+                {
+                    let _ = posted_tx.send((method.clone(), path.clone()));
+                }
+                let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("GET", p)
+                        if p.contains("/mls/welcomes")
+                            || p.contains("/mls/commits")
+                            || p.contains("/messages")
+                            || p.contains("/docs") =>
+                    {
+                        ("HTTP/1.1 200 OK", "[]".to_string())
+                    }
+                    ("POST", p) if p.ends_with("/mls/commit") || p.ends_with("/messages") => (
+                        "HTTP/1.1 500 Internal Server Error",
+                        "{\"code\":\"INTERNAL_ERROR\",\"message\":\"unexpected POST\",\"retryable\":false}".to_string(),
+                    ),
+                    _ => (
+                        "HTTP/1.1 404 Not Found",
+                        "{\"code\":\"NOT_FOUND\",\"message\":\"not found\",\"retryable\":false}".to_string(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let ks_path = dir.path().join("keystore.json");
+    let mls_path = dir.path().join("mls-state.enc");
+    let dev_dir = device_groups_dir(&mls_path, &canon_alice_dev)?;
+    let (_ks, alice_signer) = make_enrolled_keystore(
+        &alice_id,
+        &alice_dev,
+        "alice_orphan",
+        &server_url,
+        &ks_path,
+        pass,
+    )?;
+
+    let drain_posts = |rx: &mut mpsc::UnboundedReceiver<(String, String)>| -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            out.push(item);
+        }
+        out
+    };
+
+    // Prepare 3 real snapshots:
+    // 1. Interrupted pure-Add abort: `header == None`, staged Add-Carol (`1->2`) + `.pending.enc`.
+    // 2. Headerless staged removal: `header == None`, staged Remove-Bob (`1->2`) + `.pending.enc`.
+    // 3. Stale pure-Add header + live staged removal: `header == Some(Add-Carol)` while `<grp>.enc`
+    //    and `.pending.enc` hold staged Remove-Bob (`1->2`).
+    let add_orphan_core: Vec<u8>;
+    let add_orphan_dir: Vec<(String, Vec<u8>)>;
+    let stale_add_header_core: Vec<u8>;
+    let rem_orphan_core: Vec<u8>;
+    let rem_orphan_dir: Vec<(String, Vec<u8>)>;
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            40_000,
+            &lock,
+        )?;
+        let mut g = loaded.client.create_group_for_ds()?;
+        let mut gmap = BTreeMap::new();
+        gmap.insert(chn_id.clone(), g.group_id().as_slice().to_vec());
+        // Advance to epoch 1 with Alice + Bob.
+        let _ = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g,
+            &[(bob_kp.as_slice(), &bob_expected)],
+        )?;
+        loaded.client.merge_pending_commit(&mut g)?;
+        assert_eq!(g.epoch().as_u64(), 1);
+        let _ = loaded.client.create_key_package_bytes(false)?;
+        let _ = loaded.client.create_key_package_bytes(false)?;
+        let _ = loaded.client.create_key_package_bytes(true)?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.persist_self_groups_locked(&gmap, pass, 40_000, &lock)?;
+
+        // Snapshot 1: stage Add-Carol (`1->2`), persist, then clear ONLY `pending_commits[chn]`
+        // in `mls-state.enc` (exact interrupted safe-abort state).
+        let staged_add = loaded.client.stage_add_members_from_key_package_bytes(
+            &mut g,
+            &[(carol_kp.as_slice(), &carol_expected)],
+        )?;
+        let pending_add = PendingLocalMlsCommit {
+            channel_id: chn_id.clone(),
+            expected_epoch: 1,
+            target_epoch: 2,
+            commit_sha384: sha384(&staged_add.commit_bytes).to_vec(),
+        };
+        let payload_add = PendingCommitReplayPayload {
+            commit_bytes: staged_add.commit_bytes.clone(),
+            group_info_bytes: staged_add.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_add.ratchet_tree_bytes.clone(),
+            welcomes: vec![(carol_dev.clone(), staged_add.welcome_bytes.clone())],
+            add_agent_ids: vec![carol_id.clone()],
+            remove_agent_ids: Vec::new(),
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 3,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_id, &pending_add, &payload_add)?;
+        loaded
+            .state
+            .pending_commits
+            .insert(chn_id.clone(), pending_add);
+        loaded.persist_self_groups_locked(&gmap, pass, 40_050, &lock)?;
+        stale_add_header_core = fs::read(&mls_path)?;
+        add_orphan_dir = snapshot_dir_files(&dev_dir)?;
+        // Simulate Step (a) of safe abort completing before Step (b)/(c):
+        loaded.state.pending_commits.remove(&chn_id);
+        save_mls_state_locked(&mls_path, pass, &mut loaded.state, &lock)?;
+        add_orphan_core = fs::read(&mls_path)?;
+
+        // Clear Add-Carol and stage Remove-Bob (`1->2`) for Snapshots 2 & 3.
+        loaded.client.clear_pending_commit(&mut g)?;
+        let _ = loaded.group_store.unlink_pending_commit(&chn_id)?;
+        let staged_rem = loaded
+            .client
+            .stage_remove_device_leaves_bytes(&mut g, &[(bob_raw, bob_dev_raw)])?;
+        let pending_rem = PendingLocalMlsCommit {
+            channel_id: chn_id.clone(),
+            expected_epoch: 1,
+            target_epoch: 2,
+            commit_sha384: sha384(&staged_rem.commit_bytes).to_vec(),
+        };
+        let payload_rem = PendingCommitReplayPayload {
+            commit_bytes: staged_rem.commit_bytes.clone(),
+            group_info_bytes: staged_rem.group_info_bytes.clone(),
+            ratchet_tree_bytes: staged_rem.ratchet_tree_bytes.clone(),
+            welcomes: Vec::new(),
+            add_agent_ids: Vec::new(),
+            remove_agent_ids: vec![bob_id.clone()],
+            remove_device_id: None,
+            remove_if_expired_only: false,
+            new_active_device_leaves: 1,
+        };
+        loaded
+            .group_store
+            .write_pending_commit(&chn_id, &pending_rem, &payload_rem)?;
+        loaded
+            .state
+            .pending_commits
+            .insert(chn_id.clone(), pending_rem);
+        loaded.persist_self_groups_locked(&gmap, pass, 40_100, &lock)?;
+        rem_orphan_dir = snapshot_dir_files(&dev_dir)?;
+        // Remove header to simulate an interrupted safe-abort of a removal commit:
+        loaded.state.pending_commits.remove(&chn_id);
+        save_mls_state_locked(&mls_path, pass, &mut loaded.state, &lock)?;
+        rem_orphan_core = fs::read(&mls_path)?;
+    }
+
+    // --- Subtest A: Interrupted pure-Add abort (`header == None`, empty server epoch 2) ---
+    // Explicit `hgy group sync-mls` MUST clean up the orphan safely and NEVER re-POST!
+    restore_dir_snapshot(&dev_dir, &add_orphan_dir)?;
+    write_file_0600(&mls_path, &add_orphan_core);
+    let _ = drain_posts(&mut posted_rx);
+    let out_a = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out_a.status.success(),
+        "interrupted pure-Add orphan cleanup must succeed cleanly: {}",
+        String::from_utf8_lossy(&out_a.stderr)
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "interrupted pure-Add abort must NEVER send a new POST /mls/commit"
+    );
+    assert!(
+        !dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
+        "orphan .pending.enc must be unlinked after cleanup"
+    );
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            40_200,
+            &lock,
+        )?;
+        let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(g.epoch().as_u64(), 1);
+        assert!(g.pending_commit().is_none(), "orphan staged commit must be cleared");
+    }
+
+    // --- Subtest B1: Headerless staged removal on explicit `hgy group sync-mls` ---
+    // MUST NOT re-POST, MUST emit one-shot removal warning + retryable CONFLICT, and MUST clean
+    // up the orphan so the following `sync-mls` succeeds cleanly!
+    restore_dir_snapshot(&dev_dir, &rem_orphan_dir)?;
+    write_file_0600(&mls_path, &rem_orphan_core);
+    let _ = drain_posts(&mut posted_rx);
+    let out_b1 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        !out_b1.status.success(),
+        "headerless staged removal cleanup must surface one-shot CONFLICT"
+    );
+    let stderr_b1 = String::from_utf8_lossy(&out_b1.stderr);
+    let stdout_b1 = String::from_utf8_lossy(&out_b1.stdout);
+    assert!(
+        stderr_b1.contains(&bob_id),
+        "stderr warning must name dropped removal target {bob_id}: stderr={stderr_b1} stdout={stdout_b1}"
+    );
+    assert!(
+        stderr_b1.contains("CONFLICT") || stdout_b1.contains("CONFLICT"),
+        "one-shot dropped removal must return CONFLICT: stderr={stderr_b1} stdout={stdout_b1}"
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "headerless staged removal must NEVER send a new POST /mls/commit"
+    );
+    assert!(!dev_dir.join(format!("{canon_chn}.pending.enc")).exists());
+    // Second `sync-mls` now succeeds cleanly because the orphan was cleared.
+    let out_b1_next = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out_b1_next.status.success(),
+        "sync-mls after one-shot headerless removal cleanup must succeed: {}",
+        String::from_utf8_lossy(&out_b1_next.stderr)
+    );
+
+    // --- Subtest B2: Headerless staged removal on `hgy group send` (ObserveOnly) ---
+    // MUST refuse to encrypt/send at the pre-removal epoch (0 POST /messages, 0 POST /mls/commit)
+    // and emit the one-shot removal warning + CONFLICT!
+    restore_dir_snapshot(&dev_dir, &rem_orphan_dir)?;
+    write_file_0600(&mls_path, &rem_orphan_core);
+    let _ = drain_posts(&mut posted_rx);
+    let out_b2 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "send", &chn_id, "--body", "must-not-leak", "--json"],
+    )
+    .await?;
+    assert!(
+        !out_b2.status.success(),
+        "group send with headerless staged removal must fail with CONFLICT"
+    );
+    let combined_b2 = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out_b2.stdout),
+        String::from_utf8_lossy(&out_b2.stderr)
+    );
+    assert!(
+        combined_b2.contains("CONFLICT") && combined_b2.contains(&bob_id),
+        "headerless staged removal send refusal must cite CONFLICT and removal target {bob_id}: {combined_b2}"
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "headerless staged removal must block both POST /messages and POST /mls/commit"
+    );
+
+    // --- Subtest B3: Stale pure-Add header + live staged removal on `hgy group send` ---
+    // ObserveOnly keeps the tracked staged removal intact (stale-but-present header), AND
+    // `refuse_if_unsettled_removal_commit` inspects the live staged commit + `.pending.enc` to
+    // refuse sending at the pre-removal epoch (0 POST /messages, 0 POST /mls/commit)!
+    restore_dir_snapshot(&dev_dir, &rem_orphan_dir)?;
+    write_file_0600(&mls_path, &stale_add_header_core);
+    let _ = drain_posts(&mut posted_rx);
+    let out_b3 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &[
+            "group",
+            "send",
+            &chn_id,
+            "--body",
+            "must-not-leak-stale-header",
+            "--json",
+        ],
+    )
+    .await?;
+    assert!(
+        !out_b3.status.success(),
+        "group send with stale pure-Add header + live staged removal must refuse with CONFLICT"
+    );
+    let combined_b3 = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out_b3.stdout),
+        String::from_utf8_lossy(&out_b3.stderr)
+    );
+    assert!(
+        combined_b3.contains("CONFLICT") && combined_b3.contains(&bob_id),
+        "send refusal must cite CONFLICT and removal target {bob_id}: {combined_b3}"
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "stale-header live staged removal must block both POST /messages and POST /mls/commit"
+    );
+    assert!(
+        dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
+        "ObserveOnly with stale-but-present header must preserve staged removal .pending.enc"
+    );
+
+    // --- Subtest C: Headerless orphan with NO `.pending.enc` + empty server epoch ---
+    // Explicit `hgy group sync-mls` MUST clear and persist the group (one-shot fail-closed
+    // CONFLICT warning) rather than returning SERVICE_UNAVAILABLE forever!
+    restore_dir_snapshot(&dev_dir, &rem_orphan_dir)?;
+    fs::remove_file(dev_dir.join(format!("{canon_chn}.pending.enc")))?;
+    write_file_0600(&mls_path, &rem_orphan_core);
+    let _ = drain_posts(&mut posted_rx);
+    let out_c1 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        !out_c1.status.success(),
+        "headerless orphan cleanup without replay file must surface one-shot fail-closed CONFLICT"
+    );
+    let combined_c1 = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out_c1.stdout),
+        String::from_utf8_lossy(&out_c1.stderr)
+    );
+    assert!(
+        combined_c1.contains("CONFLICT") && !combined_c1.contains("SERVICE_UNAVAILABLE"),
+        "headerless orphan without replay file must clean up with one-shot CONFLICT instead of looping SERVICE_UNAVAILABLE: {combined_c1}"
+    );
+    assert!(
+        drain_posts(&mut posted_rx).is_empty(),
+        "headerless orphan without replay file must NEVER send POST /mls/commit"
+    );
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            40_300,
+            &lock,
+        )?;
+        let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(g.epoch().as_u64(), 1);
+        assert!(
+            g.pending_commit().is_none(),
+            "headerless orphan without replay file must persist cleared OpenMLS staged commit on confirmed empty epoch"
+        );
+    }
+    let out_c2 = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out_c2.status.success(),
+        "subsequent sync-mls after missing-replay-file orphan cleanup must succeed cleanly: {}",
+        String::from_utf8_lossy(&out_c2.stderr)
+    );
+
+    srv_tasks.abort_all();
     Ok(())
 }
