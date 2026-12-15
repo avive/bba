@@ -3231,6 +3231,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let eval_now_ms = hooks_runtime::now_unix_ms();
     let initial_since = since.clone();
     let is_default_filtered = !include_filtered && !no_filter;
+    let mut recovery_key_cache = bba_crypto::InboxRecoveryKeyCache::default();
+    let mut server_clock: Option<crate::client::ServerClockAnchor> = None;
+    let mut clock_skew_warned = false;
 
     // Preflight encrypted local inbox recovery **before** any consuming `GET /v1/inbox` request
     // leaves the machine so permission/tamper/wrong-device errors or full Tier-1 irreplaceable
@@ -3245,12 +3248,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             trusted_origin: &recovery_origin,
             now_ms: eval_now_ms,
         };
-        Some(inbox_recovery::preflight_inbox_recovery(
+        Some(inbox_recovery::preflight_inbox_recovery_cached(
             &rec_ctx,
             &lane,
             initial_since.as_deref(),
             include_filtered || no_filter,
             is_default_filtered,
+            Some(&mut recovery_key_cache),
         )?)
     } else {
         None
@@ -3339,6 +3343,15 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             Err(err) => return Err(err),
         };
+        if let Some(anchor) = crate::client::ServerClockAnchor::from_headers(&headers) {
+            crate::client::warn_if_large_clock_skew(
+                "hgy inbox: ",
+                hooks_runtime::now_unix_ms(),
+                anchor.base_date_ms(),
+                &mut clock_skew_warned,
+            );
+            server_clock = Some(anchor);
+        }
         if headers
             .get("x-bba-cursor-truncated")
             .and_then(|v| v.to_str().ok())
@@ -3364,6 +3377,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err());
             let check_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
+            let check_server_now_ms = server_clock.map(|a| a.now_ms());
             for item in &page_items {
                 if initial_opaque_cursor.is_some() || page_opaque_cursor.is_some() {
                     let entry = item_source_cursors.entry(item.event_id.clone()).or_default();
@@ -3378,7 +3392,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         entry.push(c.to_string());
                     }
                 }
-                if inbox_recovery::is_irreplaceable_suppressed_item(item, check_now_ms) {
+                if inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
+                    item,
+                    check_now_ms,
+                    check_server_now_ms,
+                ) {
                     fetched_irreplaceable_items =
                         fetched_irreplaceable_items.saturating_add(1);
                     fetched_irreplaceable_bytes = fetched_irreplaceable_bytes
@@ -3497,9 +3515,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     trusted_origin: &recovery_origin,
                     now_ms: display_check_now,
                 };
-                if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines(
+                if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines_cached(
                     &tighten_ctx,
                     &observed_tightenings,
+                    Some(&mut recovery_key_cache),
                 ) {
                     eprintln!(
                         "warning: failed to persist tightened recovery deadline(s): {}",
@@ -3529,6 +3548,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     let merged_exp = entry.item.expires_at_ms.min(srv_exp);
                     let effective_deadline = if merged_burned == Some(true) {
                         retain_until
+                    } else if let Some(anchor) = server_clock {
+                        inbox_recovery::translate_server_deadline_to_local(
+                            merged_exp,
+                            anchor.now_ms(),
+                            display_check_now,
+                        )
+                    } else if let Some(saved_srv) = entry.saved_server_now_ms {
+                        inbox_recovery::translate_server_deadline_to_local(
+                            merged_exp,
+                            saved_srv,
+                            entry.saved_at_ms,
+                        )
                     } else {
                         merged_exp
                     };
@@ -3650,24 +3681,45 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
             let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
 
-            fn resolve_mls_tombstone_fallback(
-                item: &SealedInboxItemDto,
-                eval_now_ms: u64,
-                fingerprint_hex: Option<String>,
-                filter_ref: Option<&inbox_filter::InboxFilterEngine>,
-                seen_mls_mutes_by_fp: &std::collections::HashMap<
-                    String,
-                    inbox_filter::MatchedMlsMute,
-                >,
-                persisted_suppressed_mls_fps: &std::collections::HashMap<
-                    String,
-                    inbox_recovery::SuppressedMlsFingerprintRecord,
-                >,
-                newly_suppressed_mls_fps: &mut Vec<(
-                    String,
-                    inbox_recovery::SuppressedMlsFingerprintRecord,
-                )>,
-            ) -> Option<&'static str> {
+            let mls_tombstone_local_exp = |item: &SealedInboxItemDto| -> Option<u64> {
+                if item.burned_on_read == Some(true) {
+                    return None;
+                }
+                let local_now = eval_now_ms.max(hooks_runtime::now_unix_ms());
+                match server_clock {
+                    Some(anchor) => {
+                        let srv_now = anchor.now_ms();
+                        (item.expires_at_ms > srv_now).then(|| {
+                            inbox_recovery::translate_server_deadline_to_local(
+                                item.expires_at_ms,
+                                srv_now,
+                                local_now,
+                            )
+                            .min(local_now.saturating_add(90 * 86_400_000))
+                        })
+                    }
+                    None => (item.expires_at_ms > eval_now_ms).then_some(item.expires_at_ms),
+                }
+            };
+            let resolve_mls_tombstone_fallback = |item: &SealedInboxItemDto,
+                                                  eval_now_ms: u64,
+                                                  fingerprint_hex: Option<String>,
+                                                  filter_ref: Option<
+                &inbox_filter::InboxFilterEngine,
+            >,
+                                                  seen_mls_mutes_by_fp: &std::collections::HashMap<
+                String,
+                inbox_filter::MatchedMlsMute,
+            >,
+                                                  persisted_suppressed_mls_fps: &std::collections::HashMap<
+                String,
+                inbox_recovery::SuppressedMlsFingerprintRecord,
+            >,
+                                                  newly_suppressed_mls_fps: &mut Vec<(
+                String,
+                inbox_recovery::SuppressedMlsFingerprintRecord,
+            )>|
+             -> Option<&'static str> {
                 let fp = fingerprint_hex?;
                 if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
                     return Some(seen.reason);
@@ -3682,7 +3734,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     &rec.rule_hashes_hex,
                     eval_now_ms,
                 )?;
-                if item.burned_on_read != Some(true) && item.expires_at_ms > eval_now_ms {
+                if let Some(fp_exp) = mls_tombstone_local_exp(item) {
                     let refreshed_expiries = eng.refresh_mls_rule_expiries(
                         &rec.rule_hashes_hex,
                         &rec.rule_expiries_ms,
@@ -3694,12 +3746,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             lane: item.lane.clone(),
                             rule_hashes_hex: rec.rule_hashes_hex.clone(),
                             rule_expiries_ms: refreshed_expiries,
-                            expires_at_ms: item.expires_at_ms,
+                            expires_at_ms: fp_exp,
                         },
                     ));
                 }
                 Some(active_reason)
-            }
+            };
 
             // Build plain-text display representation only when emitting non-JSON stdout:
             // - Non-MLS opaque envelopes collapse to a concise 1-line summary.
@@ -3753,16 +3805,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 // `--no-filter --run-hooks` where the active mute rule was
                                 // evaluated) so a later epoch advance or direct read cannot cause
                                 // subsequent `hgy inbox --json --run-hooks` polls to leak the item.
-                                if item.burned_on_read != Some(true)
-                                    && item.expires_at_ms > eval_now_ms
-                                {
+                                if let Some(fp_exp) = mls_tombstone_local_exp(item) {
                                     newly_suppressed_mls_fps.push((
                                         fingerprint_hex,
                                         inbox_recovery::SuppressedMlsFingerprintRecord {
                                             lane: item.lane.clone(),
                                             rule_hashes_hex: matched.rule_hashes_hex,
                                             rule_expiries_ms: matched.rule_expiries_ms,
-                                            expires_at_ms: item.expires_at_ms,
+                                            expires_at_ms: fp_exp,
                                         },
                                     ));
                                 }
@@ -3830,14 +3880,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     let mut mls_mute_reason = rendered.mute_reason;
                     if let Some((matched, fp)) = rendered.matched_mute {
                         seen_mls_mutes_by_fp.insert(fp.clone(), matched.clone());
-                        if item.burned_on_read != Some(true) && item.expires_at_ms > eval_now_ms {
+                        if let Some(fp_exp) = mls_tombstone_local_exp(item) {
                             newly_suppressed_mls_fps.push((
                                 fp,
                                 inbox_recovery::SuppressedMlsFingerprintRecord {
                                     lane: item.lane.clone(),
                                     rule_hashes_hex: matched.rule_hashes_hex,
                                     rule_expiries_ms: matched.rule_expiries_ms,
-                                    expires_at_ms: item.expires_at_ms,
+                                    expires_at_ms: fp_exp,
                                 },
                             ));
                         }
@@ -4037,9 +4087,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let save_mls_fps = !newly_suppressed_mls_fps.is_empty();
     if (save_envelopes || save_mls_fps) && !self_device_id.is_empty() {
         let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
+        let save_server_now_ms = server_clock.map(|a| a.now_ms());
         let any_irreplaceable = save_envelopes
             && newly_suppressed.iter().any(|(item, _)| {
-                inbox_recovery::is_irreplaceable_suppressed_item(item, save_now_ms)
+                inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
+                    item,
+                    save_now_ms,
+                    save_server_now_ms,
+                )
             });
         let rec_ctx = inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
@@ -4064,10 +4119,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             } else {
                 Vec::new()
             };
-        match inbox_recovery::save_suppressed_inbox_items_with_mls_fingerprints(
+        match inbox_recovery::save_suppressed_inbox_items_with_mls_fingerprints_cached(
             &rec_ctx,
             &suppressed_with_cursors,
             &newly_suppressed_mls_fps,
+            save_server_now_ms,
+            Some(&mut recovery_key_cache),
         ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
@@ -4142,6 +4199,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             &opts.server_url,
             &self_agent_id,
             &self_device_id,
+            server_clock,
         )
         .await?;
         if failed > 0 {
@@ -4210,9 +4268,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             trusted_origin: &recovery_origin,
             now_ms: eval_now_ms.max(hooks_runtime::now_unix_ms()),
         };
-        if let Err(err) =
-            inbox_recovery::drain_recovered_inbox_items(&drain_ctx, &recovered_displayed_ids)
-        {
+        if let Err(err) = inbox_recovery::drain_recovered_inbox_items_cached(
+            &drain_ctx,
+            &recovered_displayed_ids,
+            Some(&mut recovery_key_cache),
+        ) {
             eprintln!(
                 "warning: failed to drain inspected recovered inbox item(s) from local recovery: {}",
                 err.body.message

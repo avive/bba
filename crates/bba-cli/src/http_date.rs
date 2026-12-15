@@ -8,6 +8,86 @@
 //! unrecognized headers lets callers fall back cleanly to the local system clock.
 
 use http::HeaderMap;
+use std::time::Instant;
+
+/// Sub-second truncation slack (999 ms) added on the keep side when comparing server-stamped
+/// millisecond `expires_at_ms` against a whole-second HTTP `Date` response header.
+pub const HTTP_DATE_TRUNCATION_SLACK_MS: u64 = 999;
+
+/// Clock skew threshold (60 seconds) above which a one-time diagnostic warning is emitted to
+/// `stderr` noting that the local system clock differs significantly from the server HTTP `Date`.
+pub const LARGE_CLOCK_SKEW_WARN_MS: u64 = 60_000;
+
+/// Monotonic server-clock anchor derived strictly from HTTP `Date` response headers and
+/// [`Instant`], used exclusively for comparing against server-stamped `expires_at_ms` fields.
+#[derive(Debug, Clone, Copy)]
+pub struct ServerClockAnchor {
+    base_date_ms: u64,
+    anchored_at: Instant,
+}
+
+impl ServerClockAnchor {
+    /// Capture a fresh anchor from an HTTP response's `Date` header (returns `None` when absent
+    /// or malformed so callers fall back cleanly to the local system clock).
+    #[must_use]
+    pub fn from_headers(headers: &HeaderMap) -> Option<Self> {
+        let base_date_ms = parse_http_date_header_ms(headers)?;
+        Some(Self {
+            base_date_ms,
+            anchored_at: Instant::now(),
+        })
+    }
+
+    /// Construct an anchor directly from a known server Unix millisecond timestamp.
+    #[must_use]
+    pub fn from_unix_ms(base_date_ms: u64) -> Self {
+        Self {
+            base_date_ms,
+            anchored_at: Instant::now(),
+        }
+    }
+
+    /// Return the raw whole-second server timestamp captured when this anchor was created.
+    #[must_use]
+    pub const fn base_date_ms(&self) -> u64 {
+        self.base_date_ms
+    }
+
+    /// Estimate the current server Unix time in milliseconds by adding monotonic elapsed time
+    /// since the response was received (immune to local wall-clock jumps and hours-long SSE drift).
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        let elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.base_date_ms.saturating_add(elapsed)
+    }
+}
+
+/// Emit a one-time diagnostic warning on `stderr` when `server_now_ms` differs from `local_now_ms`
+/// by more than [`LARGE_CLOCK_SKEW_WARN_MS`]. Never modifies local time or uses the server `Date`
+/// header for anything beyond comparing against server-stamped `expires_at_ms`.
+pub fn warn_if_large_clock_skew(
+    prefix: &str,
+    local_now_ms: u64,
+    server_now_ms: u64,
+    warned: &mut bool,
+) {
+    if *warned {
+        return;
+    }
+    let diff_ms = local_now_ms.abs_diff(server_now_ms);
+    if diff_ms > LARGE_CLOCK_SKEW_WARN_MS {
+        *warned = true;
+        let direction = if local_now_ms > server_now_ms {
+            "ahead of"
+        } else {
+            "behind"
+        };
+        eprintln!(
+            "{prefix}warning: local clock is ~{}s {direction} server HTTP Date; using server Date only for disappearing-message expiry comparisons (check system clock / NTP)",
+            diff_ms / 1_000
+        );
+    }
+}
 
 /// Parse an HTTP `Date` response header (RFC 9110 §5.6.7 IMF-fixdate, e.g.
 /// `Mon, 14 Dec 2026 23:20:00 GMT`) into whole-second Unix epoch milliseconds without external

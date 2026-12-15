@@ -748,6 +748,9 @@ pub(crate) async fn run_mls_read(
         .map(str::to_string)
         .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
     let is_default_filtered_mls = !args.include_filtered && !args.no_filter;
+    let mut recovery_key_cache = bba_crypto::InboxRecoveryKeyCache::default();
+    let mut mls_server_clock: Option<crate::client::ServerClockAnchor> = None;
+    let mut mls_clock_skew_warned = false;
     // Preflight encrypted local recovery **before** any consuming `GET /messages` request leaves
     // the machine so permission/tamper/wrong-device errors or unwritable local paths fail closed
     // without burning waiting `delete_after_read_ms = 0` messages on the server.
@@ -760,13 +763,14 @@ pub(crate) async fn run_mls_read(
             trusted_origin: &mls_rec_origin,
             now_ms: now_pre,
         };
-        Some(crate::inbox_recovery::preflight_mls_recovery(
+        Some(crate::inbox_recovery::preflight_mls_recovery_cached(
             &rec_ctx,
             channel_id,
             since_event_raw,
             args.topic.as_deref(),
             args.include_filtered || args.no_filter,
             is_default_filtered_mls,
+            Some(&mut recovery_key_cache),
         )?)
     } else {
         None
@@ -847,9 +851,24 @@ pub(crate) async fn run_mls_read(
     let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = if drain_local_pending_only {
         Vec::new()
     } else {
-        client
-            .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-            .await?
+        let (msgs, resp_headers) = client
+            .authed_get_json_with_response_headers(&path, &mut ks, &opts.keystore_path, pass)
+            .await?;
+        if let Some(anchor) = crate::client::ServerClockAnchor::from_headers(&resp_headers) {
+            let warn_prefix = if target.is_dm() {
+                "hgy dm read: "
+            } else {
+                "hgy channel read: "
+            };
+            crate::client::warn_if_large_clock_skew(
+                warn_prefix,
+                now_unix_ms(),
+                anchor.base_date_ms(),
+                &mut mls_clock_skew_warned,
+            );
+            mls_server_clock = Some(anchor);
+        }
+        msgs
     };
 
     // Capture untouched server-page epoch evidence and pagination cursor BEFORE merging locally
@@ -867,6 +886,7 @@ pub(crate) async fn run_mls_read(
     // merging each newer server commit (keeping `max_past_epochs(0)` strictly intact — zero old
     // epoch keys retained on disk, while continuing members never lose unread current-epoch mail!).
     let now = now_unix_ms();
+    let server_now_at_fetch = mls_server_clock.map(|a| a.now_ms());
     let mut state_mutated = false;
 
     if !topic_filtered_pre
@@ -1015,10 +1035,13 @@ pub(crate) async fn run_mls_read(
                     trusted_origin: &mls_rec_origin,
                     now_ms: now.max(now_unix_ms()),
                 };
-                if let Err(err) = crate::inbox_recovery::tighten_existing_recovered_mls_deadlines(
-                    &tighten_ctx,
-                    &observed_mls_tightenings,
-                ) {
+                if let Err(err) =
+                    crate::inbox_recovery::tighten_existing_recovered_mls_deadlines_cached(
+                        &tighten_ctx,
+                        &observed_mls_tightenings,
+                        Some(&mut recovery_key_cache),
+                    )
+                {
                     eprintln!(
                         "warning: failed to persist tightened recovery deadline(s) for {channel_id}: {}",
                         err.body.message
@@ -1952,7 +1975,11 @@ pub(crate) async fn run_mls_read(
             continue;
         };
         let keep_for_muted_recovery = is_default_filtered_mls
-            && crate::inbox_recovery::is_irreplaceable_suppressed_mls_message(&wire, now);
+            && crate::inbox_recovery::is_irreplaceable_suppressed_mls_message_at_server_time(
+                &wire,
+                now,
+                server_now_at_fetch,
+            );
         match render_inbound_mls_payload(&wire.msg_id, &plain, &cached_bodies, opts.unsafe_raw) {
             Ok(rendered) => {
                 if let Some(ref clean_body) = rendered.sanitized_body_for_cache {
@@ -2093,14 +2120,24 @@ pub(crate) async fn run_mls_read(
             //   recipient/device remains unread) carry a future `expires_at_ms > now` and persist
             //   a tombstone so follow-up `hgy inbox --json --run-hooks` polls keep suppressing the
             //   still-live inbox copy after local OpenMLS ratchet advancement.
-            let fp_exp = if entry.wire.expires_at_ms > 0 {
-                entry.wire.expires_at_ms
+            let fp_exp_local: Option<u64> = if entry.wire.expires_at_ms > 0 {
+                match server_now_at_fetch {
+                    Some(srv_now) => (entry.wire.expires_at_ms > srv_now).then(|| {
+                        crate::inbox_recovery::translate_server_deadline_to_local(
+                            entry.wire.expires_at_ms,
+                            srv_now,
+                            now,
+                        )
+                        .min(now.saturating_add(90 * 86_400_000))
+                    }),
+                    None => (entry.wire.expires_at_ms > now).then_some(entry.wire.expires_at_ms),
+                }
             } else if entry.wire.delete_after_read_ms == Some(0) {
-                0
+                None
             } else {
-                now.saturating_add(90 * 86_400_000)
+                Some(now.saturating_add(90 * 86_400_000))
             };
-            if fp_exp > now {
+            if let Some(fp_exp) = fp_exp_local {
                 let fp = crate::inbox_filter::mls_ciphertext_fingerprint_hex(channel_id, &ct_bytes);
                 newly_suppressed_mls_fps.push((
                     fp,
@@ -2129,6 +2166,7 @@ pub(crate) async fn run_mls_read(
                 newly_suppressed_mls.push(crate::inbox_recovery::RecoveredSuppressedMlsMessage {
                     channel_id: channel_id.to_string(),
                     saved_at_ms: now,
+                    saved_server_now_ms: server_now_at_fetch,
                     reason: reason.clone(),
                     wire: entry.wire,
                     sender_device_id: entry.sender_device_id,
@@ -2358,10 +2396,11 @@ pub(crate) async fn run_mls_read(
             } else {
                 &[]
             };
-        match crate::inbox_recovery::save_suppressed_mls_messages_with_fingerprints(
+        match crate::inbox_recovery::save_suppressed_mls_messages_with_fingerprints_cached(
             &rec_ctx,
             mls_to_save,
             &newly_suppressed_mls_fps,
+            Some(&mut recovery_key_cache),
         ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
@@ -2617,9 +2656,10 @@ pub(crate) async fn run_mls_read(
             trusted_origin: &mls_rec_origin,
             now_ms: now.max(now_unix_ms()),
         };
-        if let Err(err) = crate::inbox_recovery::drain_recovered_mls_messages(
+        if let Err(err) = crate::inbox_recovery::drain_recovered_mls_messages_cached(
             &rec_ctx,
             &recovered_displayed_msg_ids,
+            Some(&mut recovery_key_cache),
         ) {
             eprintln!(
                 "warning: failed to drain inspected recovered message(s) from local recovery: {}",

@@ -64,13 +64,15 @@ fn dlq_entry_for_item(
     agent_id: &str,
     device_id: &str,
     err: String,
+    server_now_ms: Option<u64>,
 ) -> WatchDlqEntry {
     let failed_at_ms = now_unix_ms();
-    let retain_until_ms = crate::hooks_state::callback_failure_retain_until_ms(
+    let retain_until_ms = crate::hooks_state::callback_failure_retain_until_ms_at_server_time(
         dec.created_at_ms,
         dec.expires_at_ms,
         dec.burned_on_read,
         failed_at_ms,
+        server_now_ms,
     );
     WatchDlqEntry {
         entry_id: generate_dlq_entry_id(),
@@ -97,14 +99,16 @@ fn dlq_entry_for_item(
 fn dlq_entry_for_suppressed_recovery_fallback(
     item: &SealedInboxItemDto,
     reason: &str,
-    save_now_ms: u64,
+    saved_timestamps: (u64, Option<u64>),
     server_url: &str,
     agent_id: &str,
     device_id: &str,
     err: String,
 ) -> WatchDlqEntry {
+    let (save_now_ms, save_server_now_ms) = saved_timestamps;
     let rec_view = crate::inbox_recovery::RecoveredSuppressedInboxItem {
         saved_at_ms: save_now_ms,
+        saved_server_now_ms: save_server_now_ms,
         reason: reason.to_string(),
         irreplaceable: true,
         source_cursors: Vec::new(),
@@ -162,13 +166,15 @@ enum InboxHookTaskOutcome {
 }
 
 /// Dispatch decrypted `hgy inbox --run-hooks` items through the exact same `[watch.routes.*]`
-/// anti-storm / origin-bound DLQ pipeline as `hgy watch`.
+/// anti-storm / origin-bound DLQ pipeline as `hgy watch`, translating disappearing callback-failure
+/// DLQ retention deadlines using the HTTP `Date` [`ServerClockAnchor`] when present.
 pub async fn run_inbox_hooks_for_items(
     watch_cfg: &WatchDaemonConfig,
     items: &[DecryptedInboxItem],
     server_url: &str,
     agent_id: &str,
     device_id: &str,
+    server_clock: Option<crate::client::ServerClockAnchor>,
 ) -> Result<(usize, usize), CliError> {
     let sem = Arc::new(Semaphore::new(watch_cfg.max_concurrent_callbacks));
     let mut join_set: JoinSet<InboxHookTaskOutcome> = JoinSet::new();
@@ -190,8 +196,14 @@ pub async fn run_inbox_hooks_for_items(
         else {
             continue;
         };
-        let mut template =
-            dlq_entry_for_item(dec, server_url, agent_id, device_id, String::new());
+        let mut template = dlq_entry_for_item(
+            dec,
+            server_url,
+            agent_id,
+            device_id,
+            String::new(),
+            server_clock.map(|a| a.now_ms()),
+        );
         let callback_deadline = template.retain_until_ms;
         let now = Instant::now();
         while recent_window
@@ -667,6 +679,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         .trusted_origin_str()
         .map(str::to_string)
         .unwrap_or_else(|| crate::keystore::normalize_server_origin(&opts.server_url));
+    // Hold one process-local `InboxRecoveryKeyCache` across startup preflight, SSE reconnect
+    // preflights, deadline tightening, and suppressed-item saves, moving it by value into each
+    // `spawn_blocking` job and back with zero locks.
+    let mut recovery_key_cache = bba_crypto::InboxRecoveryKeyCache::default();
     let mut retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)> = {
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
@@ -680,12 +696,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             .first()
             .map(String::as_str)
             .unwrap_or("dm");
-        let pf = crate::inbox_recovery::preflight_inbox_recovery(
+        let pf = crate::inbox_recovery::preflight_inbox_recovery_cached(
             &rec_ctx,
             first_lane,
             None,
             false,
             !no_filter,
+            Some(&mut recovery_key_cache),
         )?;
         pf.retained_inbox_deadlines
     };
@@ -772,6 +789,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut exit_loop = false;
     let mut signaled_shutdown = false;
     let mut is_first_connect = true;
+    let mut sse_clock_skew_warned = false;
     while !exit_loop {
         reap_completed_callbacks(
             &mut join_set,
@@ -798,7 +816,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 .first()
                 .cloned()
                 .unwrap_or_else(|| "dm".to_string());
-            let pf_res = tokio::task::spawn_blocking(move || {
+            let mut cache_for_job = std::mem::take(&mut recovery_key_cache);
+            let pf_join = tokio::task::spawn_blocking(move || {
                 let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
                     keystore_path: &ks_path,
                     passphrase: &pass_z,
@@ -807,22 +826,27 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     trusted_origin: &orig,
                     now_ms: now_unix_ms(),
                 };
-                crate::inbox_recovery::preflight_inbox_recovery(
+                let res = crate::inbox_recovery::preflight_inbox_recovery_cached(
                     &rec_ctx,
                     &first_lane,
                     None,
                     false,
                     true,
-                )
+                    Some(&mut cache_for_job),
+                );
+                (res, cache_for_job)
             })
-            .await
-            .map_err(|e| {
-                CliError::local(
+            .await;
+            let pf_res = match pf_join {
+                Ok((res, returned_cache)) => {
+                    recovery_key_cache = returned_cache;
+                    res
+                }
+                Err(e) => Err(CliError::local(
                     ErrorCode::InternalError,
                     format!("inbox recovery reconnect preflight worker failed: {e}"),
-                )
-            })
-            .and_then(|r| r);
+                )),
+            };
             match pf_res {
                 Ok(pf) => {
                     retained_inbox_deadlines = pf.retained_inbox_deadlines;
@@ -942,6 +966,15 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
         };
 
+        let sse_server_clock = crate::client::ServerClockAnchor::from_headers(resp.headers());
+        if let Some(anchor) = sse_server_clock {
+            crate::client::warn_if_large_clock_skew(
+                "hgy watch: ",
+                now_unix_ms(),
+                anchor.base_date_ms(),
+                &mut sse_clock_skew_warned,
+            );
+        }
         let mut body = resp.into_body();
         let mut sse_parser = SseStreamParser::default();
         let mut resync_immediate = false;
@@ -1151,6 +1184,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             item.expires_at_ms,
                         )];
                         let tighten_now = now_unix_ms();
+                        let mut cache_for_job = std::mem::take(&mut recovery_key_cache);
                         match tokio::task::spawn_blocking(move || {
                             let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
                                 keystore_path: &ks_path,
@@ -1160,18 +1194,23 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 trusted_origin: &orig,
                                 now_ms: tighten_now,
                             };
-                            crate::inbox_recovery::tighten_existing_recovered_inbox_deadlines(
-                                &rec_ctx,
-                                &observed,
-                            )
+                            let res =
+                                crate::inbox_recovery::tighten_existing_recovered_inbox_deadlines_cached(
+                                    &rec_ctx,
+                                    &observed,
+                                    Some(&mut cache_for_job),
+                                );
+                            (res, cache_for_job)
                         })
                         .await
                         {
-                            Ok(Ok(_)) => {
+                            Ok((Ok(_), returned_cache)) => {
+                                recovery_key_cache = returned_cache;
                                 retained_inbox_deadlines
                                     .insert(item.event_id.clone(), (merged_burned, merged_exp));
                             }
-                            Ok(Err(err)) => {
+                            Ok((Err(err), returned_cache)) => {
+                                recovery_key_cache = returned_cache;
                                 eprintln!(
                                     "hgy watch: warning: failed persisting tightened recovery deadline for {}: {}",
                                     item.event_id, err.body.message
@@ -1239,8 +1278,13 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 let suppressed_by_filter = suppressed_reason.is_some();
                 if let Some(reason) = suppressed_reason {
                     let save_now_ms = now_unix_ms();
+                    let save_server_now_ms = sse_server_clock.map(|a| a.now_ms());
                     let irreplaceable =
-                        crate::inbox_recovery::is_irreplaceable_suppressed_item(&item, save_now_ms);
+                        crate::inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
+                            &item,
+                            save_now_ms,
+                            save_server_now_ms,
+                        );
                     let ks_path = opts.keystore_path.clone();
                     let pass_z = Zeroizing::new(pass.clone());
                     let agt = agent_id.clone();
@@ -1248,7 +1292,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     let orig = recovery_origin.clone();
                     let item_clone = item.clone();
                     let reason_str = reason.to_string();
-                    let save_res = tokio::task::spawn_blocking(move || {
+                    let mut cache_for_job = std::mem::take(&mut recovery_key_cache);
+                    let save_join = tokio::task::spawn_blocking(move || {
                         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
                             keystore_path: &ks_path,
                             passphrase: &pass_z,
@@ -1257,19 +1302,25 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             trusted_origin: &orig,
                             now_ms: save_now_ms,
                         };
-                        crate::inbox_recovery::save_suppressed_inbox_items_with_cursors(
+                        let res = crate::inbox_recovery::save_suppressed_inbox_items_with_cursors_cached(
                             &rec_ctx,
                             &[(item_clone, reason_str, Vec::new())],
-                        )
+                            save_server_now_ms,
+                            Some(&mut cache_for_job),
+                        );
+                        (res, cache_for_job)
                     })
-                    .await
-                    .map_err(|e| {
-                        CliError::local(
+                    .await;
+                    let save_res = match save_join {
+                        Ok((res, returned_cache)) => {
+                            recovery_key_cache = returned_cache;
+                            res
+                        }
+                        Err(e) => Err(CliError::local(
                             ErrorCode::InternalError,
                             format!("inbox recovery worker failed: {e}"),
-                        )
-                    })
-                    .and_then(|r| r);
+                        )),
+                    };
                     match save_res {
                         Ok(outcome) => {
                             // Refresh the watch tightening index strictly from the bounded
@@ -1306,7 +1357,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 let entry = dlq_entry_for_suppressed_recovery_fallback(
                                     &item,
                                     reason,
-                                    save_now_ms,
+                                    (save_now_ms, save_server_now_ms),
                                     &opts.server_url,
                                     &agent_id,
                                     &device_id,
@@ -1367,6 +1418,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         String::new(),
+                        sse_server_clock.map(|a| a.now_ms()),
                     );
                     if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken

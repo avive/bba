@@ -7,10 +7,9 @@
 //! invocation or `hgy watch` session.
 
 use crate::{
-    CryptoError, SealedKeystore, aes256_gcm_open, aes256_gcm_seal, open_passphrase_blob,
-    random_bytes, seal_passphrase_blob,
+    CryptoError, SealedKeystore, aes256_gcm_open, aes256_gcm_seal, derive_passphrase_key_into,
+    open_passphrase_blob, random_bytes, seal_passphrase_blob,
 };
-use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::hmac;
 use bba_proto::CipherSuiteId;
 use zeroize::{Zeroize as _, Zeroizing};
@@ -105,9 +104,7 @@ impl InboxRecoveryKeyCache {
 
     fn ensure_hmac_key(&mut self) -> Result<(), CryptoError> {
         if !self.hmac_key_initialized {
-            let mut raw = Zeroizing::new(random_bytes::<32>()?);
-            self.hmac_key.copy_from_slice(&*raw);
-            raw.zeroize();
+            getrandom::fill(&mut *self.hmac_key).map_err(|_| CryptoError::Rng)?;
             self.hmac_key_initialized = true;
         }
         Ok(())
@@ -131,22 +128,6 @@ fn compute_pass_hmac_into(hmac_key: &[u8; 32], passphrase: &[u8], out: &mut [u8;
 
 fn pass_digest_ct_eq(a: &[u8; 48], b: &[u8; 48]) -> bool {
     aws_lc_rs::constant_time::verify_slices_are_equal(a, b).is_ok()
-}
-
-/// Derive a 32-byte AES-256-GCM key directly into `out_key` using production-grade interactive
-/// RFC 9106 Argon2id (`v0x13`, 64 MiB, 3 iterations, 1 lane).
-pub(crate) fn derive_passphrase_key_into(
-    passphrase: &[u8],
-    salt: &[u8; 16],
-    out_key: &mut [u8; 32],
-) -> Result<(), CryptoError> {
-    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
-    let params = Params::new(64 * 1024, 3, 1, Some(32))
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    argon2
-        .hash_password_into(passphrase, salt, out_key)
-        .map_err(|e| CryptoError::Argon2(e.to_string()))
 }
 
 /// Seal a local `~/.hgy/inbox-filtered-recovery.enc` payload at rest using Argon2id + AES-256-GCM

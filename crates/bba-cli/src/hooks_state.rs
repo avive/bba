@@ -938,10 +938,10 @@ impl WatchDlqEntry {
 /// the same clamp policy as local encrypted inbox recovery:
 /// - Authoritative zero-delay burn-on-read (`burned_on_read == Some(true)`): `failed_at_ms + 15 min`.
 /// - Legacy pre-`v0.1.3` absent-flag fallback (`burned_on_read == None` and
-///   `expires_at_ms <= failed_at_ms + 5 s`): `failed_at_ms + 15 min`.
+///   `expires_at_ms <= server_or_local_now + 5 s`): `failed_at_ms + 15 min`.
 /// - Timed disappearing items (expiring within `15 min` of failure, or total lifetime strictly
 ///   shorter than the minimum 24-hour `InboxRetentionTier::Hours24`):
-///   `min(failed_at_ms + 15 min, expires_at_ms)`.
+///   `min(failed_at_ms + 15 min, translated_expires_at_ms)`.
 /// - Non-disappearing items (`24h`/`7d`/`30d`/`90d` retention with `> 15 min` remaining, or unset
 ///   `expires_at_ms == 0`): `None` (unchanged; retained across outages until replayed).
 #[must_use]
@@ -951,12 +951,44 @@ pub fn callback_failure_retain_until_ms(
     burned_on_read: Option<bool>,
     failed_at_ms: u64,
 ) -> Option<u64> {
+    callback_failure_retain_until_ms_at_server_time(
+        created_at_ms,
+        expires_at_ms,
+        burned_on_read,
+        failed_at_ms,
+        None,
+    )
+}
+
+/// Server-clock-aware variant of [`callback_failure_retain_until_ms`], using an HTTP
+/// `Date`-anchored `server_now_ms` (+ `999 ms` IMF-fixdate truncation slack on the keep side)
+/// whenever available so client clock skew never misclassifies or prematurely expires/extends
+/// disappearing callback-failure DLQ entries.
+#[must_use]
+pub fn callback_failure_retain_until_ms_at_server_time(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    burned_on_read: Option<bool>,
+    failed_at_ms: u64,
+    server_now_ms: Option<u64>,
+) -> Option<u64> {
     const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
     let max_window = failed_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
+    let tier_now_ms = server_now_ms
+        .map(|s| s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS))
+        .unwrap_or(failed_at_ms);
+    let translated_exp = match server_now_ms {
+        Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
+            expires_at_ms,
+            s,
+            failed_at_ms,
+        ),
+        None => expires_at_ms,
+    };
     match burned_on_read {
         Some(true) => Some(max_window),
         None if expires_at_ms > 0
-            && expires_at_ms <= failed_at_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
+            && expires_at_ms <= tier_now_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
         {
             Some(max_window)
         }
@@ -964,12 +996,13 @@ pub fn callback_failure_retain_until_ms(
             if expires_at_ms == 0 {
                 return None;
             }
-            let expires_within_recovery_window = expires_at_ms <= max_window;
+            let expires_within_recovery_window = expires_at_ms
+                <= tier_now_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
             let short_disappearing_ttl = created_at_ms > 0
                 && expires_at_ms.saturating_sub(created_at_ms)
                     < bba_proto::InboxRetentionTier::Hours24.retention_ms();
             if expires_within_recovery_window || short_disappearing_ttl {
-                Some(max_window.min(expires_at_ms))
+                Some(max_window.min(translated_exp))
             } else {
                 None
             }

@@ -1639,4 +1639,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-pub use crate::http_date::{parse_http_date_header_ms, parse_imf_fixdate_ms};
+pub use crate::http_date::{
+    HTTP_DATE_TRUNCATION_SLACK_MS, LARGE_CLOCK_SKEW_WARN_MS, ServerClockAnchor,
+    parse_http_date_header_ms, parse_imf_fixdate_ms, warn_if_large_clock_skew,
+};

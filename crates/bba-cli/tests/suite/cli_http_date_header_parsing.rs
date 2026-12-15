@@ -1,7 +1,10 @@
 //! Unit tests for RFC 9110 §5.6.7 IMF-fixdate HTTP `Date` response header parsing in
 //! `hgy::client` (`parse_imf_fixdate_ms` and `parse_http_date_header_ms`).
 
-use bba_cli::client::{parse_http_date_header_ms, parse_imf_fixdate_ms};
+use bba_cli::client::{
+    HTTP_DATE_TRUNCATION_SLACK_MS, LARGE_CLOCK_SKEW_WARN_MS, ServerClockAnchor,
+    parse_http_date_header_ms, parse_imf_fixdate_ms, warn_if_large_clock_skew,
+};
 use http::HeaderMap;
 use http::header::{DATE, HeaderValue};
 
@@ -83,4 +86,16 @@ fn http_date_header_imf_fixdate_parsing_and_rejection_matrix() {
         parse_http_date_header_ms(&headers),
         Some(1_797_290_400_000)
     );
+    let anchor = ServerClockAnchor::from_headers(&headers).expect("anchor from Date header");
+    assert_eq!(anchor.base_date_ms(), 1_797_290_400_000);
+    assert!(anchor.now_ms() >= 1_797_290_400_000);
+    assert_eq!(HTTP_DATE_TRUNCATION_SLACK_MS, 999);
+    assert_eq!(LARGE_CLOCK_SKEW_WARN_MS, 60_000);
+
+    // One-time skew warning flips `warned` only when |local - server| > 60 s.
+    let mut warned = false;
+    warn_if_large_clock_skew("test: ", 1_000_000, 1_060_000, &mut warned);
+    assert!(!warned, "exactly 60 s skew must not trigger large-skew warning");
+    warn_if_large_clock_skew("test: ", 1_000_000, 1_060_001, &mut warned);
+    assert!(warned, "> 60 s skew must flip warned once");
 }

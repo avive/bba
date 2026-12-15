@@ -607,6 +607,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
     let make_burned_mls = |msg_id: &str, raw: Vec<u8>| RecoveredSuppressedMlsMessage {
         channel_id: chn_id.clone(),
         saved_at_ms: dm_now,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
@@ -991,6 +992,7 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
     let make_mls_entry = |mid: &str| RecoveredSuppressedMlsMessage {
         channel_id: chn_id.clone(),
         saved_at_ms: unit_now,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
@@ -2141,6 +2143,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         &[RecoveredSuppressedMlsMessage {
             channel_id: chn_id.clone(),
             saved_at_ms: base_now,
+            saved_server_now_ms: None,
             reason: "muted_keyword".to_string(),
             wire: direct_wire(long_exp, 600_000),
             sender_device_id: Some(alice_dev.clone()),

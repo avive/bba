@@ -41,6 +41,7 @@ pub use signing_mls::*;
 pub use signing_v2::*;
 pub use tls::*;
 
+use argon2::{Algorithm, Argon2, Params, Version};
 use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use aws_lc_rs::digest::{self, SHA384};
 use aws_lc_rs::hkdf;
@@ -551,6 +552,22 @@ pub struct SealedKeystore {
     pub ciphertext: Vec<u8>,
 }
 
+/// Derive a 32-byte AES-256-GCM key directly into `out_key` using production-grade interactive
+/// RFC 9106 Argon2id (`v0x13`, 64 MiB, 3 iterations, 1 lane).
+pub(crate) fn derive_passphrase_key_into(
+    passphrase: &[u8],
+    salt: &[u8; 16],
+    out_key: &mut [u8; 32],
+) -> Result<(), CryptoError> {
+    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
+    let params = Params::new(64 * 1024, 3, 1, Some(32))
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    argon2
+        .hash_password_into(passphrase, salt, out_key)
+        .map_err(|e| CryptoError::Argon2(e.to_string()))
+}
+
 /// Domain-separated Argon2id (64 MiB, t=3, p=1) + AES-256-GCM encryption for local client
 /// secret blobs (`keystore.json` under `aad = b"bba-keystore-v1"`, `mls-state.enc` under
 /// `aad = b"bba-mls-state-v1"`). Rejects empty or whitespace-only passphrases.
@@ -564,7 +581,7 @@ pub fn seal_passphrase_blob(
     }
     let salt = random_bytes::<16>()?;
     let mut key = Zeroizing::new([0u8; 32]);
-    inbox_recovery_cache::derive_passphrase_key_into(passphrase, &salt, &mut key)?;
+    derive_passphrase_key_into(passphrase, &salt, &mut key)?;
     let (nonce, ciphertext) = aes256_gcm_seal(&key, aad, secret_payload)?;
     Ok(SealedKeystore {
         suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
@@ -588,7 +605,7 @@ pub fn open_passphrase_blob(
         return Err(CryptoError::UnsupportedSuite(sealed.suite));
     }
     let mut key = Zeroizing::new([0u8; 32]);
-    inbox_recovery_cache::derive_passphrase_key_into(passphrase, &sealed.salt, &mut key)?;
+    derive_passphrase_key_into(passphrase, &sealed.salt, &mut key)?;
     aes256_gcm_open(&key, &sealed.nonce, aad, &sealed.ciphertext)
 }
 

@@ -792,6 +792,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         RecoveredSuppressedMlsMessage {
             channel_id: chn_id.clone(),
             saved_at_ms: dm_now,
+            saved_server_now_ms: None,
             reason: "muted_keyword".to_string(),
             wire: EncryptedChannelMessageViewDto {
                 protocol_version: Some(2),

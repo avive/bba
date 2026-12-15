@@ -345,6 +345,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
     let mls_msg = RecoveredSuppressedMlsMessage {
         channel_id: chn_a.clone(),
         saved_at_ms: base_now + 3_000,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
@@ -908,6 +909,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     let timed_mls = RecoveredSuppressedMlsMessage {
         channel_id: chn_id.clone(),
         saved_at_ms: base_now,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
@@ -935,6 +937,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     let burn_mls = RecoveredSuppressedMlsMessage {
         channel_id: chn_id.clone(),
         saved_at_ms: base_now,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
@@ -1426,6 +1429,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
     let mut mls_to_drain = RecoveredSuppressedMlsMessage {
         channel_id: chn_id.clone(),
         saved_at_ms: mls_drain_ctx.now_ms,
+        saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
         wire: EncryptedChannelMessageViewDto {
             protocol_version: Some(2),
