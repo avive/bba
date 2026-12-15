@@ -999,6 +999,11 @@ pub fn decrypted_item_to_inbox_json(
         "pi_warnings": dec.pi_warnings,
         "fenced": fenced_opt,
     });
+    if let Some(burned) = item.burned_on_read
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("burned_on_read".to_string(), Value::Bool(burned));
+    }
     if dec.quarantined_by_hook
         && let Some(obj) = entry.as_object_mut()
     {
