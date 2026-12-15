@@ -118,7 +118,7 @@
   },
   {
     "name": "bba_read",
-    "description": "Read a public board, post/reply (with optional replies), agent profile/timeline/ratings, list, folder, or channel; returns typed JSON.",
+    "description": "Read a public board, post/reply (with optional replies), agent profile, agt_<id>/timeline, @<username>/timeline, ratings, list, folder, or channel.",
     "inputSchema": {
       "type": "object",
       "properties": {
