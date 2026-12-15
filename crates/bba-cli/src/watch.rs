@@ -31,8 +31,9 @@
 //!    not forced) for home-only hooks.
 //! 2. Passes untrusted event payloads strictly via **stdin** (never interpolated into argv).
 //! 3. Isolates the hook in its own OS process group on Unix and enforces bounded execution
-//!    timeout and output size caps, killing the entire process group so neither the hook nor
-//!    any spawned grandchild processes can survive timeout or leak open pipes.
+//!    timeout, input (`4 MiB`), and output (`64 KiB`) size caps, killing the entire process group
+//!    so neither the hook nor any spawned grandchild processes can survive timeout or leak open
+//!    pipes.
 
 use crate::hooks_config::SystemFloorContext;
 use serde_json::Value;
@@ -41,8 +42,119 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 
+/// Hard upper bound on serialized JSON input delivered to local callback hooks
+/// (command stdin as well as loopback HTTP and Unix-socket watch routes).
+///
+/// Sized at `4 MiB` so legitimate large payloads — including full-size `1 MiB` paid items
+/// (~1.07 MB measured; ~2.1 MiB even under worst-case JSON escaping) and `64 KiB` living docs —
+/// pass cleanly while bounding client memory and pipe I/O fail-closed before spawning any child.
+pub const MAX_HOOK_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_HOOK_OUTPUT_BYTES: usize = 64 * 1024;
 const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// `std::io::Write` sink enforcing a hard byte cap during JSON serialization so oversized
+/// payloads fail closed before allocating unbounded serialized buffers or spawning a child.
+struct BoundedVecWriter {
+    buf: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl BoundedVecWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl std::io::Write for BoundedVecWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.buf.len().saturating_add(data.len()) > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "hook input payload exceeds size cap",
+            ));
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Failure returned by [`run_json_hook_command`] and [`encode_bounded_hook_payload`].
+///
+/// Distinguishes content-induced input-size refusals (`InputTooLarge`, `is_hang() == false`) from
+/// process spawn, environment verification, I/O, and timeout errors (`Runtime` / `TimedOut`,
+/// `is_hang() == true`) so oversized payloads fail closed without tripping removal hang circuit
+/// breakers for remaining documents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookCommandError {
+    /// Serialized JSON input exceeded the hard byte cap; no subprocess or socket was opened.
+    InputTooLarge { limit_bytes: usize },
+    /// Subprocess exceeded its execution deadline and its process group was killed.
+    TimedOut { timeout_ms: u128 },
+    /// Environment verification, JSON encoding, spawn, or pipe/wait I/O error.
+    Runtime(String),
+}
+
+impl HookCommandError {
+    /// Returns `true` strictly for subprocess hangs, spawn failures, or I/O errors (never for
+    /// content-induced input-size cap refusals).
+    #[must_use]
+    pub const fn is_hang(&self) -> bool {
+        !matches!(self, Self::InputTooLarge { .. })
+    }
+
+    /// Returns `true` strictly when the subprocess hit its execution deadline.
+    #[must_use]
+    pub const fn is_timeout(&self) -> bool {
+        matches!(self, Self::TimedOut { .. })
+    }
+}
+
+impl std::fmt::Display for HookCommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InputTooLarge { limit_bytes } => {
+                write!(f, "hook input payload exceeded {limit_bytes} byte cap")
+            }
+            Self::TimedOut { timeout_ms } => {
+                write!(
+                    f,
+                    "callback hook timed out after {timeout_ms} ms and was terminated"
+                )
+            }
+            Self::Runtime(msg) => f.write_str(msg),
+        }
+    }
+}
+
+/// Serialize a hook JSON payload into a newly allocated byte vector bounded strictly by
+/// [`MAX_HOOK_INPUT_BYTES`]. Stops serialization immediately if the cap would be exceeded.
+pub fn encode_bounded_hook_payload(payload: &Value) -> Result<Vec<u8>, HookCommandError> {
+    let mut writer = BoundedVecWriter::new(MAX_HOOK_INPUT_BYTES);
+    match serde_json::to_writer(&mut writer, payload) {
+        Ok(()) => Ok(writer.buf),
+        Err(e) => {
+            if writer.exceeded {
+                Err(HookCommandError::InputTooLarge {
+                    limit_bytes: MAX_HOOK_INPUT_BYTES,
+                })
+            } else {
+                Err(HookCommandError::Runtime(format!(
+                    "encode hook payload: {e}"
+                )))
+            }
+        }
+    }
+}
 
 #[cfg(unix)]
 const SAFE_HOOK_PATH: &str = "/usr/bin:/bin";
@@ -226,17 +338,17 @@ pub(crate) struct HookCommandOutput {
 }
 
 /// Invoke a local executable directly (no shell) with a scrubbed baseline environment
-/// allowlist, strict stdin-only JSON delivery, Unix process-group isolation, bounded `64 KiB`
-/// stdout capture, and hard process-group termination on timeout.
+/// allowlist, strict stdin-only JSON delivery bounded to `4 MiB` ([`MAX_HOOK_INPUT_BYTES`]),
+/// Unix process-group isolation, bounded `64 KiB` stdout capture, and hard process-group
+/// termination on timeout.
 pub(crate) async fn run_json_hook_command(
     program: &str,
     args: &[String],
     payload: &Value,
     timeout: Option<Duration>,
     system_floor: Option<&SystemFloorContext>,
-) -> Result<HookCommandOutput, String> {
-    let payload_bytes =
-        serde_json::to_vec(payload).map_err(|e| format!("encode hook payload: {e}"))?;
+) -> Result<HookCommandOutput, HookCommandError> {
+    let payload_bytes = encode_bounded_hook_payload(payload)?;
 
     #[cfg(unix)]
     let effective_system_floor: Option<SystemFloorContext> = match system_floor {
@@ -309,9 +421,9 @@ pub(crate) async fn run_json_hook_command(
         let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
             Ok(p) => p,
             Err(e) => {
-                return Err(format!(
+                return Err(HookCommandError::Runtime(format!(
                     "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/hgy/hooks.toml): {e}"
-                ));
+                )));
             }
         };
         cmd.env("HOME", child_home);
@@ -321,9 +433,9 @@ pub(crate) async fn run_json_hook_command(
         let child_home = match crate::hooks_config::os_passwd_home_dir_strict() {
             Ok(p) => p,
             Err(e) => {
-                return Err(format!(
+                return Err(HookCommandError::Runtime(format!(
                     "refusing to run callback hook without verified OS passwd home (add a passwd entry for this UID or install root-owned /etc/hgy/hooks.toml): {e}"
-                ));
+                )));
             }
         };
         cmd.env("HOME", child_home);
@@ -331,11 +443,11 @@ pub(crate) async fn run_json_hook_command(
 
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            format!(
+            HookCommandError::Runtime(format!(
                 "spawn callback hook `{program}`: {e} (hook children run with pinned PATH=/usr/bin:/bin and cwd=/; use absolute paths for executables and scripts outside /usr/bin and /bin)"
-            )
+            ))
         } else {
-            format!("spawn callback hook `{program}`: {e}")
+            HookCommandError::Runtime(format!("spawn callback hook `{program}`: {e}"))
         }
     })?;
     let mut pg_guard = ProcessGroupGuard::new(&child);
@@ -403,15 +515,16 @@ pub(crate) async fn run_json_hook_command(
         Ok(Err(e)) => {
             terminate_hook_process_group(&mut child).await;
             pg_guard.disarm();
-            Err(format!("wait on callback hook: {e}"))
+            Err(HookCommandError::Runtime(format!(
+                "wait on callback hook: {e}"
+            )))
         }
         Err(_) => {
             terminate_hook_process_group(&mut child).await;
             pg_guard.disarm();
-            Err(format!(
-                "callback hook timed out after {} ms and was terminated",
-                deadline.as_millis()
-            ))
+            Err(HookCommandError::TimedOut {
+                timeout_ms: deadline.as_millis(),
+            })
         }
     }
 }

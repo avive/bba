@@ -73,8 +73,10 @@ pub use cli_app::{run_watch_with_clock_and_shutdown, run_with_args_and_floor_pat
 #[cfg(feature = "test-doubles")]
 pub use cmd_market_trust::run_market_get_with_keychain_for_test;
 pub use hooks_runtime::{
-    ResolvedPaymentDetails, resolve_authoritative_payment_details, resolve_watch_route_name,
+    PostDecryptOutcome, ResolvedPaymentDetails, apply_post_decrypt_hook, dispatch_watch_route,
+    resolve_authoritative_payment_details, resolve_watch_route_name,
 };
+pub use watch::{HookCommandError, MAX_HOOK_INPUT_BYTES, encode_bounded_hook_payload};
 pub use watch_stream::{save_watch_cursor, wipe_watch_cursor_if_owned};
 pub(crate) use cli_app::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,

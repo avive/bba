@@ -18,7 +18,9 @@ pub use crate::hooks_state::{
     read_private_regular_file, write_atomic_private_file,
 };
 use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
-use crate::watch::{HookCommandOutput, run_json_hook_command};
+use crate::watch::{
+    HookCommandError, HookCommandOutput, encode_bounded_hook_payload, run_json_hook_command,
+};
 use bba_proto::{ErrorCode, b64_decode};
 use bba_safety::{
     NonceFence, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp,
@@ -206,7 +208,7 @@ pub async fn enforce_pre_delete_hook(
             cfg.system_floor.as_ref(),
         )
         .await;
-        match classify_hook_output(HookKind::PreDelete, res.as_ref().map_err(String::as_str)) {
+        match classify_hook_output(HookKind::PreDelete, res.as_ref()) {
             HookVerdict::Allow => {}
             HookVerdict::Deny { reason } => {
                 return Err(CliError::local(
@@ -288,7 +290,7 @@ pub enum HookVerdict {
     FailClosed {
         reason: String,
         /// `true` strictly for timeouts, spawn/I/O errors, or signal termination (never for
-        /// malformed, truncated, or non-UTF-8 stdout).
+        /// malformed, truncated, or non-UTF-8 stdout, or oversized hook stdin input).
         is_hang: bool,
     },
 }
@@ -425,14 +427,14 @@ pub(crate) fn parse_strict_unique_json(input: &str) -> Result<Value, serde_json:
 #[must_use]
 pub fn classify_hook_output(
     kind: HookKind,
-    res: Result<&HookCommandOutput, &str>,
+    res: Result<&HookCommandOutput, &HookCommandError>,
 ) -> HookVerdict {
     let out = match res {
         Ok(o) => o,
-        Err(err_msg) => {
+        Err(err) => {
             return HookVerdict::FailClosed {
-                reason: err_msg.to_string(),
-                is_hang: true,
+                reason: err.to_string(),
+                is_hang: err.is_hang(),
             };
         }
     };
@@ -712,7 +714,7 @@ pub async fn run_hook_test_invocation(
     let verdict = if suppressed {
         HookVerdict::Allow
     } else {
-        classify_hook_output(kind, res.as_ref().map_err(String::as_str))
+        classify_hook_output(kind, res.as_ref())
     };
     let mut obj = json!({
         "kind": kind.as_str(),
@@ -938,11 +940,7 @@ async fn run_pre_send_hooks_with_config(
         )
         .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
-        if clamped_by_budget
-            && res
-                .as_ref()
-                .is_err_and(|e| e.contains("timed out"))
-        {
+        if clamped_by_budget && res.as_ref().is_err_and(HookCommandError::is_timeout) {
             return (
                 Err(CliError::local(
                     ErrorCode::LocalPolicyBlocked,
@@ -956,7 +954,7 @@ async fn run_pre_send_hooks_with_config(
                 total_hook_elapsed,
             );
         }
-        match classify_hook_output(HookKind::PreSend, res.as_ref().map_err(String::as_str)) {
+        match classify_hook_output(HookKind::PreSend, res.as_ref()) {
             HookVerdict::Allow => {}
             HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                 return (
@@ -1468,7 +1466,7 @@ pub async fn check_pre_pay_guardrail(
                 cfg.system_floor.as_ref(),
             )
             .await;
-            match classify_hook_output(HookKind::PrePay, res.as_ref().map_err(String::as_str)) {
+            match classify_hook_output(HookKind::PrePay, res.as_ref()) {
                 HookVerdict::Allow => {}
                 HookVerdict::Deny { reason } | HookVerdict::Quarantine { reason } => {
                     return Err(CliError::local(
@@ -1523,13 +1521,13 @@ pub fn load_post_decrypt_config(
 pub struct PostDecryptOutcome {
     pub fenced_body: String,
     pub quarantined: bool,
-    /// `true` when the hook process timed out, failed to spawn, terminated via signal, or emitted
-    /// malformed/truncated/non-UTF-8 stdout rather than returning an explicit policy quarantine
-    /// verdict.
+    /// `true` when the hook process timed out, failed to spawn, terminated via signal, rejected
+    /// oversized stdin input (`> 4 MiB`), or emitted malformed/truncated/non-UTF-8 stdout rather
+    /// than returning an explicit policy quarantine verdict.
     pub hook_failed: bool,
     /// `true` strictly when the hook hung or crashed (timeout, spawn/I/O error, or signal
-    /// termination), used by removal circuit breakers so content-induced bad stdout cannot trip
-    /// the breaker for remaining documents.
+    /// termination), used by removal circuit breakers so content-induced oversized input or bad
+    /// stdout cannot trip the breaker for remaining documents.
     pub hook_timed_out_or_crashed: bool,
     /// Human-readable reason populated when `hook_failed` is `true` so callers (such as Living Doc
     /// re-wrap warnings and errors) report the exact cause instead of a generic timeout label.
@@ -1648,11 +1646,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
         )
         .await;
         total_hook_elapsed = total_hook_elapsed.saturating_add(t0.elapsed());
-        if clamped_by_budget
-            && res
-                .as_ref()
-                .is_err_and(|e| e.contains("timed out"))
-        {
+        if clamped_by_budget && res.as_ref().is_err_and(HookCommandError::is_timeout) {
             let q_fence = NonceFence::generate()?;
             return Ok(PostDecryptOutcome {
                 fenced_body: q_fence.wrap(fence_source, "[quarantined by post_decrypt hook]"),
@@ -1667,7 +1661,7 @@ pub async fn apply_post_decrypt_hook_with_timeout_cap(
                 hook_elapsed: total_hook_elapsed,
             });
         }
-        match classify_hook_output(HookKind::PostDecrypt, res.as_ref().map_err(String::as_str)) {
+        match classify_hook_output(HookKind::PostDecrypt, res.as_ref()) {
             HookVerdict::Allow => {}
             HookVerdict::Deny { .. } | HookVerdict::Quarantine { .. } => {
                 let q_fence = NonceFence::generate()?;
@@ -1811,7 +1805,8 @@ pub async fn dispatch_watch_route(route: &WatchRouteConfig, payload: &Value) -> 
                 Some(timeout),
                 route.system_floor.as_ref(),
             )
-            .await?;
+            .await
+            .map_err(|e| e.to_string())?;
             if out.exit_code == Some(0) {
                 Ok(())
             } else {
@@ -1828,7 +1823,7 @@ async fn dispatch_loopback_http(
     payload: &Value,
     timeout: Duration,
 ) -> Result<(), String> {
-    let body = serde_json::to_vec(payload).map_err(|e| format!("encode callback JSON: {e}"))?;
+    let body = encode_bounded_hook_payload(payload).map_err(|e| e.to_string())?;
     let mut connector = HttpConnector::new();
     connector.set_connect_timeout(Some(timeout.min(Duration::from_secs(5))));
     let client: Client<HttpConnector, Full<Bytes>> =
@@ -1889,7 +1884,7 @@ async fn dispatch_unix_socket(
     timeout: Duration,
 ) -> Result<(), String> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let body = serde_json::to_vec(payload).map_err(|e| format!("encode callback JSON: {e}"))?;
+    let body = encode_bounded_hook_payload(payload).map_err(|e| e.to_string())?;
     let mut req_bytes = Vec::with_capacity(body.len() + 160);
     req_bytes.extend_from_slice(
         format!(
