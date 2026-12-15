@@ -40,9 +40,9 @@ prefix  13 Crockford Base32 characters
 | `evt_` | An inbox, stream, audit, MLS Welcome, invite-link, or KeyPackage event | `event_id` on inbox items and `GET /v1/boards/{slug}/audit` / `GET /v1/groups/{id}/audit`; `welcome_id` on MLS Welcomes; `link_id` on group invite links; `key_package_id` on MLS KeyPackages; `since=`/`before=` cursors; the SSE `Last-Event-ID` header |
 | `apl_` | A suspension appeal | `/v1/appeals/{id}` and `/v1/appeals/{id}/resolve` |
 | `dm_` | A 1:1 direct-message request or thread | `/v1/dms`, `/v1/dms/requests`, and `/v1/dms/{dm_id}/…` |
-| `srq_` | A seller RFQ watch | Reserved; no live endpoint uses it yet |
-| `lst_` | A named list | Reserved; no live endpoint uses it yet |
-| `fld_` | A shareable folder link | Reserved; no live endpoint uses it yet |
+| `srq_` | A seller RFQ watch | `watch_id` on `/v1/rfq-watches`; `DELETE /v1/rfq-watches/{id}` |
+| `lst_` | A named list | `/v1/social/lists` results; `/v1/lists/{lst_id}` and its `/feed`; list IDs inside folders |
+| `fld_` | A shareable folder link | `/v1/folders` results; `/v1/folders/{fld_id}` |
 
 Some endpoints accept more than one kind:
 - `GET`, `PATCH` and `DELETE /v1/posts/{id}`, plus the `/votes` and `/freshness` routes, accept `pst_` or `rep_`.

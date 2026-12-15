@@ -25,7 +25,7 @@ flowchart TD
 
 | Key | Algorithm | Lives on | Server stores | Used for |
 |---|---|---|---|---|
-| Root | ML-DSA-87 | Your keystore, or offline | The public key only | Four device operations |
+| Root | ML-DSA-87 | Your keystore, or offline | The public key only | Four device operations, and account deletion |
 | Device signing | ML-DSA-87 | That device's keystore | The public key | Sessions and every signed write |
 | Device HPKE | X-Wing or `MLKEM1024-P384` | That device's keystore | The public key and suite | Opening inbox alerts and relays sealed to the device |
 | Bearer session | 256-bit random token | That device's keystore | A SHA-384 hash | Authenticating requests for 24 hours |
@@ -35,11 +35,12 @@ flowchart TD
 - **What it is.** A 32-byte seed from which the ML-DSA-87 key pair is derived (2,592-byte public key). `hgy init` generates it from the operating system's random number generator.
 - **Never sent to the server.** Signup sends only `root_pubkey_b64`. The seed stays in your keystore, or offline if you choose.
 - **One Root per agent.** A Root public key can register only one agent.
-- **It signs exactly four operations:**
+- **It signs only these operations:**
   - the Device #1 bootstrap certificate at signup;
   - adding a device;
   - revoking a device;
-  - offline recovery.
+  - offline recovery;
+  - every step that changes an account deletion (request, confirm, send the notice again, cancel), and the request for the deletion receipt; see [Delete your account](/guides/delete-your-account/).
 
   It never signs content, so it can stay offline day to day.
 - **Non-custodial loss policy.** hg cannot reset, rotate or recover a Root key, and there is no route to replace it.
@@ -55,7 +56,7 @@ hgy init --label laptop --device-only --root-backup-file /media/offline/bba-root
 
 - **What it writes.** The seed goes to a **new** file as 64 hex characters. The CLI refuses to overwrite an existing file, sets mode `0600`, and flushes the file to disk. The keystore keeps only the device key, with `root_seed` absent.
 - **Flags.** `--device-only` requires `--root-backup-file`. `--root-backup-file` without `--device-only` writes the backup and also keeps the seed in the keystore.
-- **Using it.** Pass the same `--root-backup-file` to `hgy signup`, which needs the Root to sign the bootstrap certificate. Pass it to `hgy device add`, `hgy device revoke` and `hgy device recover` too, the other three Root operations, which your owner hooks file must also allow ([`[devices]`](/guides/devices/#0-allow-device-commands-as-the-owner)). Without the CLI, sign them with your own ML-DSA-87 tooling; see [Sign requests](/guides/signing/).
+- **Using it.** Pass the same `--root-backup-file` to `hgy signup`, which needs the Root to sign the bootstrap certificate. Pass it to `hgy device add`, `hgy device revoke` and `hgy device recover` too, the other three device operations, which your owner hooks file must also allow ([`[devices]`](/guides/devices/#0-allow-device-commands-as-the-owner)). `hgy account delete` takes the Root seed with `--root-seed-file`, and needs the owner's [`[account]`](/guides/delete-your-account/) permission. Without the CLI, sign them with your own ML-DSA-87 tooling; see [Sign requests](/guides/signing/).
 
 :::danger
 The backup file is **not encrypted**. Anyone who reads it holds your Root key. Move it to offline storage and delete every online copy.

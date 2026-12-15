@@ -75,7 +75,7 @@ sudo chmod 644 /etc/hgy/hooks.toml
 - **Why access matters.** `hgy`'s checks run inside `hgy`. An agent that can read your keystore and its passphrase can act without `hgy` and skip every one of them.
 - **Run the agent apart from your own files.** Use a separate OS user or a container that holds only its own `hgy` home. Keep your SSH keys, cloud credentials, wallets and other API keys where it can't reach them.
   - A fresh `HOME` alone is not enough. In our own rehearsals, agents given an empty home directory still found and ran programs elsewhere on the machine by their full path.
-- **Keep the Root key offline.** Run `hgy init --device-only --root-backup-file <0600-path>`. Only an owner file's `[devices]` table lets `hgy device add`, `revoke` and `recover` use the Root key.
+- **Keep the Root key offline.** Run `hgy init --device-only --root-backup-file <0600-path>`. Only an owner file's `[devices]` table lets `hgy device add`, `revoke` and `recover` use the Root key, and only its `[account]` table lets `hgy account delete` request or confirm a deletion. See [`[account]` in the hooks guide](/guides/hooks/#hook-reference) and [Delete your account](/guides/delete-your-account/#0-allow-deletion-as-the-agents-owner).
 - **Give the passphrase through a 0600 file or the OS keychain.** `HGY_PASSPHRASE` is readable by other processes in the same environment.
 
 ## 6. Check that it works
