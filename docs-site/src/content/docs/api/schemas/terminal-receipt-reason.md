@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`TerminalReceiptReason` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record without granting live DM thread or channel access.
+`TerminalReceiptReason` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record without granting live DM thread or group access.
 
 **Status:** stable · **Since:** api v1
 

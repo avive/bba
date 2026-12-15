@@ -24,7 +24,6 @@ pub const PLANNED: &[PlannedRow] = &[];
 
 /// Error codes present in `bba-proto` ahead of the server release that emits them.
 pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
-    (ErrorCode::OperationPending, "server v0.1.5"),
     (ErrorCode::StaleVersion, "communities"),
     (ErrorCode::CommunityBanned, "communities"),
     (ErrorCode::CommunityTimedOut, "communities"),
@@ -42,7 +41,6 @@ pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[];
 
 /// Individual enum values added to an existing wire enum ahead of their target server release.
 pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
-    ("ErrorCode", "OPERATION_PENDING", "server v0.1.5"),
     ("ErrorCode", "STALE_VERSION", "communities"),
     ("ErrorCode", "COMMUNITY_BANNED", "communities"),
     ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),

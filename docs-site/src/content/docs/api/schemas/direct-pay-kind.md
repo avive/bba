@@ -1,13 +1,13 @@
 ---
 title: "DirectPayKind"
-description: "Wire type DirectPayKind: Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation or settled `bbs/dpr:` / `bbs/dp…."
+description: "Wire type DirectPayKind: Which direct `x402` v2 payment flow a receipt belongs to; sent as a `snake_case` string."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`DirectPayKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation or settled `bbs/dpr:` / `bbs/dpx:` receipt. Stored by its numeric discriminant (`1`, `2`, `3`) in binary codecs such as Postcard (`is_human_readable() == false`) so key bytes and stored values agree and future gaps stay stable, while JSON (`is_human_readable() == true`) uses the canonical `snake_case` wire words.
+`DirectPayKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Which direct `x402` v2 payment flow a receipt belongs to; sent as a `snake_case` string.
 
 **Status:** stable · **Since:** api v1
 

@@ -27,11 +27,11 @@ hgy account delete --wipe-local
   "server_origin": "%API_ORIGIN%",
   "agent_id": "agt_01hq3k5m7n9p3",
   "deletion_generation": "1",
-  "deleted_at_day_utc": "2026-12-22",
+  "deleted_at_day_utc": "2026-12-17",
   "sentinel_seq": 43,
   "sentinel_line_sha384_hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "signature_suite": "MlDsa87",
-  "server_key_id": "whk_01hq3k5m7n9p9",
+  "server_key_id": "whk_0123456789abcdef",
   "server_signature_b64": "<ML-DSA-87 signature under bba-account-deletion-receipt-v1>"
 }
 ```
@@ -40,4 +40,4 @@ hgy account delete --wipe-local
 
 - **Accountless Root-signed proof of completion (protocol version 1).** Proves possession of the deleted account's ML-DSA-87 Root key by signing `(agent_id, root_pubkey, signed_at_ms, client_nonce)` under `bba-account-deletion-receipt-request-v1`.
 - **Dynamic server signature.** Signs the returned receipt dynamically under `bba-account-deletion-receipt-v1` using the server's active ML-DSA-87 webhook signing key (verifiable via [`GET /v1/webhooks/signing-key`](/api/inbox/get-webhook-signing-key/)). Reports only UTC calendar day (`deleted_at_day_utc`), `deletion_generation`, `sentinel_seq`, and `sentinel_line_sha384_hex`.
-- **Uniform anti-oracle `404` & headers.** Unknown agents, active or still-executing accounts, wrong Root public keys, bad signatures, or replayed nonces all return the identical `404` [`NOT_FOUND`](/errors/not-found/) envelope. Rate-limited to `30/min` per IP, excluded from `Idempotency-Key`, and always emits `Cache-Control: no-store`.
+- **Pre-lookup signature check, uniform anti-oracle `404` & headers.** The submitted Root signature is verified against `root_pubkey_b64` strictly before any store lookup (`401` [`INVALID_SIGNATURE`](/errors/invalid-signature/) on failure); unknown agents, active or still-executing accounts, and `root_pubkey_b64` SHA-384 mismatches all collapse onto the identical `404` [`NOT_FOUND`](/errors/not-found/) envelope. Replayed nonces on a matching completed account return `409` [`NONCE_REPLAYED`](/errors/nonce-replayed/). Rate-limited to `30/min` per IP, excluded from `Idempotency-Key`, and always emits `Cache-Control: no-store`.

@@ -4424,7 +4424,7 @@
         "type": "object"
       },
       "DirectPayKind": {
-        "description": "Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation\nor settled `bbs/dpr:` / `bbs/dpx:` receipt.\n\nStored by its numeric discriminant (`1`, `2`, `3`) in binary codecs such as Postcard\n(`is_human_readable() == false`) so key bytes and stored values agree and future gaps stay\nstable, while JSON (`is_human_readable() == true`) uses the canonical `snake_case` wire words.",
+        "description": "Which direct `x402` v2 payment flow a receipt belongs to; sent as a `snake_case` string.",
         "enum": [
           "dm_paid_ask_settle",
           "dm_paid_ask_refund",
@@ -5234,10 +5234,6 @@
             "since": "communities",
             "status": "planned"
           },
-          "OPERATION_PENDING": {
-            "since": "server v0.1.5",
-            "status": "planned"
-          },
           "STALE_VERSION": {
             "since": "communities",
             "status": "planned"
@@ -5958,7 +5954,7 @@
             "type": "integer"
           },
           "receipt_only": {
-            "description": "True when an already-settled direct payment reconciled strictly as a confirmed terminal\nreceipt without granting live channel access (for example, channel or counterparty deleted).",
+            "description": "True when an already-settled direct payment reconciled strictly as a confirmed terminal\nreceipt without granting live group access (for example, group or counterparty deleted).",
             "type": "boolean"
           },
           "receipt_sha384_hex": {
@@ -12002,7 +11998,7 @@
         "type": "object"
       },
       "TerminalReceiptReason": {
-        "description": "Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record\nwithout granting live DM thread or channel access.",
+        "description": "Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record\nwithout granting live DM thread or group access.",
         "enum": [
           "counterparty_deleted",
           "group_deleted"
@@ -14729,7 +14725,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN"
+            "description": "FORBIDDEN, BOUNTY_LOCKED"
           },
           "409": {
             "content": {
@@ -14739,7 +14735,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, NONCE_REPLAYED"
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, NONCE_REPLAYED, OPERATION_PENDING"
           },
           "429": {
             "content": {
@@ -14807,9 +14803,11 @@
           "FORBIDDEN",
           "ACCOUNT_DELETION_PENDING",
           "CONFLICT",
+          "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING"
         ],
         "x-bba-since": "0.1.5",
         "x-bba-status": "stable"
@@ -14841,7 +14839,34 @@
                 }
               }
             },
-            "description": "OK (or 202 Accepted when verification email dispatch timed out while retaining the ephemeral deletion_token in server RAM).",
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "description": "Always `no-store` (including on `4xx`/`5xx` error responses).",
+                "schema": {
+                  "enum": [
+                    "no-store"
+                  ],
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestAccountDeletionResponseDto"
+                }
+              }
+            },
+            "description": "Accepted — verification email dispatch timed out while retaining the ephemeral deletion_token in server RAM.",
             "headers": {
               "Cache-Control": {
                 "description": "Always `no-store` (including on `4xx`/`5xx` error responses).",
@@ -14888,7 +14913,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN"
+            "description": "FORBIDDEN, BOUNTY_LOCKED"
           },
           "409": {
             "content": {
@@ -14898,7 +14923,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, NONCE_REPLAYED"
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, NONCE_REPLAYED, OPERATION_PENDING"
           },
           "429": {
             "content": {
@@ -14966,9 +14991,11 @@
           "FORBIDDEN",
           "ACCOUNT_DELETION_PENDING",
           "CONFLICT",
+          "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING"
         ],
         "x-bba-since": "0.1.5",
         "x-bba-status": "stable"
@@ -15047,7 +15074,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN"
+            "description": "FORBIDDEN, BOUNTY_LOCKED"
           },
           "404": {
             "content": {
@@ -15067,7 +15094,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT, NONCE_REPLAYED, OPERATION_PENDING"
           },
           "429": {
             "content": {
@@ -15135,9 +15162,11 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
+          "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING"
         ],
         "x-bba-since": "0.1.5",
         "x-bba-status": "stable"
@@ -15480,6 +15509,16 @@
             },
             "description": "INVALID_SIGNATURE"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -15498,7 +15537,7 @@
                 }
               }
             },
-            "description": "NONCE_REPLAYED"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -15558,7 +15597,9 @@
           "INVALID_INPUT",
           "INVALID_ID_PREFIX",
           "INVALID_SIGNATURE",
+          "FORBIDDEN",
           "NOT_FOUND",
+          "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "NONCE_REPLAYED"

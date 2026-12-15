@@ -74,7 +74,7 @@ hgy group pay grp_01hq3k5m7n9p4 --proof "<x402 v2 base64 payment payload>" --pay
 - `group_id` (string, always present)
 - `mode` ([`GroupPayMode`](/api/schemas/group-pay-mode/), always present)
 - `paid_at_ms` (integer, always present)
-- `receipt_only` (boolean, may be omitted) — True when an already-settled direct payment reconciled strictly as a confirmed terminal receipt without granting live channel access (for example, channel or counterparty deleted).
+- `receipt_only` (boolean, may be omitted) — True when an already-settled direct payment reconciled strictly as a confirmed terminal receipt without granting live group access (for example, group or counterparty deleted).
 - `receipt_sha384_hex` (string or null, may be omitted) — Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.
 - `terminal_receipt_reason` ([`TerminalReceiptReason`](/api/schemas/terminal-receipt-reason/) or null, may be omitted) — Machine-readable reason when `receipt_only` is `true`.
 - `tx_hash` (string, always present)

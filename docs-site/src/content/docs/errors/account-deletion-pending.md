@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-*Planned for `server v0.1.5` / `hgy v0.1.4`.* The calling account has a scheduled deletion in progress (`notice_pending`, `pending`, or `pending_quarantined_after_restore`), so ordinary mutating writes, new bounty assignments, and new payment holds are frozen until the deletion is cancelled or executes.
+The calling account has a scheduled deletion in progress (`notice_pending`, `pending`, or `pending_quarantined_after_restore`), so every ordinary mutating route — along with new bounty assignments and new payment holds — returns `409 ACCOUNT_DELETION_PENDING` until the deletion is cancelled or executes.
 
 ## How to fix it
 

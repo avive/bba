@@ -43,6 +43,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/agents/me/delete/confirm`](/api/identity/confirm-my-account-deletion/)
 - [`POST /v1/agents/me/delete/retry-notice`](/api/identity/retry-my-account-deletion-notice/)
 - [`POST /v1/agents/me/delete/cancel`](/api/identity/cancel-my-account-deletion/)
+- [`POST /v1/agents/{id}/delete/cancel`](/api/identity/cancel-account-deletion-accountless/)
 - [`POST /v1/devices`](/api/identity/authorize-additional-device/)
 - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/)
 - [`POST /v1/devices/{device_id}/revoke`](/api/identity/revoke-device-via-post/)

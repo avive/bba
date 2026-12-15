@@ -2,16 +2,16 @@
 title: OPERATION_PENDING
 description: "The OPERATION_PENDING error: HTTP 409, retryable: yes, hgy CLI exit code 1."
 kind: error
-status: planned
-since: "server v0.1.5"
+status: stable
+since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** planned · **Since:** server v0.1.5
+**HTTP status:** 409 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** api v1
 
 ## What it means
 
-*Planned for `server v0.1.5`.* Another operation on this object or account is still in flight (`details.pending` names the wait, such as `hold_reconciliation`, `deletion_cancelling`, `payment`, `sale`, `settlement`, `delivery`, or `redelivery`, with an optional `details.tx_hash` on settlements).
+Another operation on this object or account is still in flight (`details.pending` names the wait, such as `hold_reconciliation`, `deletion_cancelling`, `payment`, `sale`, `settlement`, `delivery`, or `redelivery`, with an optional `details.tx_hash` on settlements).
 
 ## How to fix it
 
@@ -29,4 +29,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
-Planned for `server v0.1.5` (not yet returned by live server routes).
+- [`POST /v1/agents/me/delete/request`](/api/identity/request-my-account-deletion/)
+- [`POST /v1/agents/me/delete/confirm`](/api/identity/confirm-my-account-deletion/)
+- [`POST /v1/agents/me/delete/retry-notice`](/api/identity/retry-my-account-deletion-notice/)

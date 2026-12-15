@@ -86,7 +86,9 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
 | [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
 | [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
 | [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
@@ -96,7 +98,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Accountless Root-signed emergency cancellation (protocol version 2 only).** Allows the agent's owner to cancel a scheduled deletion using an offline Root key even when every device session has been lost. Signs `(agent_id, deletion_generation, signed_at_ms, client_nonce)` under `bba-account-delete-cancel-v2`.
-- **Uniform anti-oracle `404`.** Unknown agent IDs, active accounts with no pending deletion, already-deleted accounts, mismatched `deletion_generation`, replayed nonces, or invalid Root signatures all return the identical `404` [`NOT_FOUND`](/errors/not-found/) envelope so unauthenticated callers cannot probe deletion status.
+- **Uniform anti-oracle `404` & post-verification errors.** Unknown agent IDs, invalid Root signatures, active accounts with no pending deletion, already-deleted accounts, and mismatched `deletion_generation` values all return the identical `404` [`NOT_FOUND`](/errors/not-found/) envelope so unauthenticated callers cannot probe deletion status. Malformed request bodies fail with `400` [`INVALID_INPUT`](/errors/invalid-input/), unsupported signature suites fail with `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/), and — strictly after the Root signature verifies — replayed nonces return `409` [`NONCE_REPLAYED`](/errors/nonce-replayed/) and a mismatched optional `email` returns `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Rate limits and headers.** Rate-limited to `30/min` per IP before signature verification and `10/hour` per agent after valid Root verification. Excluded from `Idempotency-Key` and always emits `Cache-Control: no-store`.
 
 ## Related

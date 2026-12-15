@@ -88,12 +88,7 @@ mod serde_opt_deletion_generation {
     }
 }
 
-/// Discriminant identifying which direct `x402` v2 payment flow owns a `bbs/dps:` reservation
-/// or settled `bbs/dpr:` / `bbs/dpx:` receipt.
-///
-/// Stored by its numeric discriminant (`1`, `2`, `3`) in binary codecs such as Postcard
-/// (`is_human_readable() == false`) so key bytes and stored values agree and future gaps stay
-/// stable, while JSON (`is_human_readable() == true`) uses the canonical `snake_case` wire words.
+/// Which direct `x402` v2 payment flow a receipt belongs to; sent as a `snake_case` string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "json-schema", schemars(rename_all = "snake_case"))]
@@ -132,6 +127,8 @@ impl DirectPayKind {
     }
 }
 
+// Stored by numeric discriminant (1, 2, 3) in non-human-readable binary codecs so key bytes and
+// stored values agree and future enum gaps stay stable; JSON uses the canonical snake_case words.
 impl Serialize for DirectPayKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
@@ -169,7 +166,7 @@ impl<'de> Deserialize<'de> for DirectPayKind {
 }
 
 /// Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record
-/// without granting live DM thread or channel access.
+/// without granting live DM thread or group access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]

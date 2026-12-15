@@ -116,7 +116,7 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`DeviceAuthCert`](/api/schemas/device-auth-cert/) | Root-signed Device Authorization Certificate binding an… |
 | [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/) | Per-device PQ-HPKE sealed inbox payload returned inside… |
 | [`DeviceSummaryDto`](/api/schemas/device-summary-dto/) | Summary of an enrolled or revoked device returned by… |
-| [`DirectPayKind`](/api/schemas/direct-pay-kind/) | Discriminant identifying which direct `x402` v2 payment flow… |
+| [`DirectPayKind`](/api/schemas/direct-pay-kind/) | Which direct `x402` v2 payment flow a receipt belongs to; sent… |
 | [`DirectPayReceiptLookupRequestDto`](/api/schemas/direct-pay-receipt-lookup-request-dto/) | Authenticated read-only lookup request for… |
 | [`DirectoryJoinMode`](/api/schemas/directory-join-mode/) | Public directory admission mode for a discoverable private… |
 | [`DmActionRequestDto`](/api/schemas/dm-action-request-dto/) | Signed recipient action (`POST /v1/dms/{dm_id}/accept`,… |

@@ -274,6 +274,60 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         problems.push("GET /.well-known/search missing 400 response in OpenAPI".into());
     }
 
+    // Account deletion `/request` must document both `200` and `202` success responses with the
+    // exact same `RequestAccountDeletionResponseDto` schema and `Cache-Control: no-store` header,
+    // and `OPERATION_PENDING` must be published as live on `/request` and `/confirm` `409` responses.
+    if let Some(del_req_responses) = paths
+        .get("/v1/agents/me/delete/request")
+        .and_then(|p| p.get("post"))
+        .and_then(|op| op.get("responses"))
+    {
+        for status in ["200", "202"] {
+            match del_req_responses.get(status) {
+                Some(resp) => {
+                    if resp
+                        .pointer("/content/application~1json/schema/$ref")
+                        .and_then(Value::as_str)
+                        != Some("#/components/schemas/RequestAccountDeletionResponseDto")
+                    {
+                        problems.push(format!(
+                            "POST /v1/agents/me/delete/request {status} response missing RequestAccountDeletionResponseDto schema ref"
+                        ));
+                    }
+                    if resp.pointer("/headers/Cache-Control").is_none() {
+                        problems.push(format!(
+                            "POST /v1/agents/me/delete/request {status} response missing Cache-Control header"
+                        ));
+                    }
+                }
+                None => problems.push(format!(
+                    "POST /v1/agents/me/delete/request missing explicit {status} response in OpenAPI"
+                )),
+            }
+        }
+    } else {
+        problems.push("POST /v1/agents/me/delete/request missing from OpenAPI paths".into());
+    }
+    for del_path in [
+        "/v1/agents/me/delete/request",
+        "/v1/agents/me/delete/confirm",
+    ] {
+        let desc_409 = paths
+            .get(del_path)
+            .and_then(|p| p.get("post"))
+            .and_then(|op| op.pointer("/responses/409/description"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !desc_409.contains("OPERATION_PENDING") {
+            problems.push(format!(
+                "POST {del_path} 409 response missing OPERATION_PENDING (got: {desc_409:?})"
+            ));
+        }
+    }
+    if bba_docgen::planned::planned_error(bba_proto::ErrorCode::OperationPending).is_some() {
+        problems.push("ErrorCode::OperationPending must not be marked planned".into());
+    }
+
     // Every registered planned schema, field, enum value, and error code must resolve to a live
     // component/entry and emit matching planned status/since annotations across OpenAPI, errors.json,
     // and rendered Markdown pages so unreleased protocol surfaces never read as already live.

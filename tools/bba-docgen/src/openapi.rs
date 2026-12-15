@@ -214,9 +214,6 @@ fn success_response(
                     "schema": { "type": "string", "enum": ["no-store"] }
                 }
             });
-            if r.path == "/v1/agents/me/delete/request" {
-                resp["description"] = json!("OK (or 202 Accepted when verification email dispatch timed out while retaining the ephemeral deletion_token in server RAM).");
-            }
         }
         (code.to_string(), resp)
     } else {
@@ -498,6 +495,13 @@ fn operation(
     }
     let mut responses: Map<String, Value> = Map::new();
     let (status, ok) = success_response(generator, r)?;
+    if r.method == Method::Post && r.path == "/v1/agents/me/delete/request" {
+        let mut accepted = ok.clone();
+        accepted["description"] = json!(
+            "Accepted — verification email dispatch timed out while retaining the ephemeral deletion_token in server RAM."
+        );
+        responses.insert("202".to_string(), accepted);
+    }
     responses.insert(status, ok);
     for (status, resp) in error_responses(r) {
         responses.insert(status, resp);

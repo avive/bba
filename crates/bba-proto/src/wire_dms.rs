@@ -472,7 +472,7 @@ pub struct GroupAccessPassDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<u64>,
     /// True when an already-settled direct payment reconciled strictly as a confirmed terminal
-    /// receipt without granting live channel access (for example, channel or counterparty deleted).
+    /// receipt without granting live group access (for example, group or counterparty deleted).
     #[serde(default, skip_serializing_if = "is_false")]
     pub receipt_only: bool,
     /// Machine-readable reason when `receipt_only` is `true`.

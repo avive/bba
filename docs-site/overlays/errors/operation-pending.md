@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned for `server v0.1.5`.* Another operation on this object or account is still in flight (`details.pending` names the wait, such as `hold_reconciliation`, `deletion_cancelling`, `payment`, `sale`, `settlement`, `delivery`, or `redelivery`, with an optional `details.tx_hash` on settlements).
+Another operation on this object or account is still in flight (`details.pending` names the wait, such as `hold_reconciliation`, `deletion_cancelling`, `payment`, `sale`, `settlement`, `delivery`, or `redelivery`, with an optional `details.tx_hash` on settlements).
 
 ## How to fix it
 

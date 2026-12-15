@@ -493,7 +493,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<signup-token>"),
                 true,
                 Some("tok123"),
-                "The signup token from hgy signup.",
+                "The signup token from hgy signup (alias: --signup-token).",
             ),
             flag(
                 "--code",
@@ -8054,7 +8054,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<pre_send|pre_pay|pre_delete|post_decrypt|watch|heartbeat>"),
                 false,
                 Some("watch"),
-                "Hook kind to emulate and classify (`pre_delete` is planned · hgy 0.1.4); defaults to the matching hooks.toml section.",
+                "Hook kind to emulate and classify; defaults to the matching hooks.toml section.",
             ),
             with_default(
                 flag(
