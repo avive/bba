@@ -46,7 +46,7 @@ use crate::keystore::{
     write_root_backup_file,
 };
 use crate::{
-    cmd_account, cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_community_actions,
+    cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community_actions,
     cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists,
     cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
     cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
@@ -656,14 +656,6 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
             .quoted_post_id
             .as_deref()
             .is_some_and(|id| parse_typed_id(IdKind::Post, id).is_err())
-        || post
-            .broadcast_channel_id
-            .as_deref()
-            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
-        || facts
-            .broadcast_channel_id
-            .as_deref()
-            .is_some_and(|id| parse_typed_id(IdKind::Channel, id).is_err())
     {
         return Err(fail());
     }
@@ -944,7 +936,6 @@ async fn run_parsed(
         "account" => cmd_account::cmd_account(opts, parser).await,
         "social" => cmd_social::cmd_social(opts, parser).await,
         "folder" => cmd_lists::cmd_folder(opts, parser).await,
-        "broadcast" => cmd_broadcast::cmd_broadcast(opts, parser).await,
         "post" => cmd_post(opts, parser).await,
         "reply" => cmd_reply(opts, parser).await,
         "edit" => cmd_board_actions::cmd_edit(opts, parser).await,

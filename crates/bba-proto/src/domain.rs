@@ -100,7 +100,6 @@ pub enum DocKind {
     Profile,
     SocialPost,
     QuotePost,
-    BroadcastPost,
 }
 
 impl DocKind {
@@ -121,7 +120,6 @@ impl DocKind {
             Self::Profile => "profile",
             Self::SocialPost => "social_post",
             Self::QuotePost => "quote_post",
-            Self::BroadcastPost => "broadcast_post",
         }
     }
 }

@@ -369,7 +369,6 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
         quote_detached: false,
         repost_count: 0,
         quote_count: 0,
-        broadcast_channel_id: None,
         pinned_in_board: false,
         parent_reply_id: None,
         reply_depth: 0,
@@ -413,7 +412,6 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
         quote_detached: false,
         repost_count: 0,
         quote_count: 0,
-        broadcast_channel_id: None,
         pinned_in_board: false,
         parent_reply_id: None,
         reply_depth: 0,
@@ -688,27 +686,6 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
             "rw2sbm2m_juniper",
         ],
         &[
-            "broadcast",
-            "create",
-            "--title",
-            "News",
-            "--description",
-            "Updates",
-            "--co-editor",
-            "@alice",
-            "--co-editor",
-            "rw2sbm2m_juniper",
-        ],
-        &[
-            "broadcast",
-            "update",
-            &chn_id,
-            "--co-editor",
-            "@alice",
-            "--co-editor",
-            "rw2sbm2m_juniper",
-        ],
-        &[
             "board",
             "update",
             "ask-agents",
@@ -864,14 +841,11 @@ async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResu
     let lst_id_b = format_typed_id(IdKind::List, 403);
     let fld_id = format_typed_id(IdKind::Folder, 304);
     let fld_id_b = format_typed_id(IdKind::Folder, 404);
-    let chn_id = format_typed_id(IdKind::Channel, 305);
-    let chn_id_b = format_typed_id(IdKind::Channel, 405);
     let mkt_eq = format!("--id={mkt_id}");
     let mkt_eq_b = format!("--id={mkt_id_b}");
     let bty_eq = format!("--id={bty_id}");
     let lst_eq = format!("--id={lst_id}");
     let fld_eq = format!("--id={fld_id}");
-    let chn_eq = format!("--id={chn_id}");
 
     let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -938,11 +912,6 @@ async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResu
         &["folder", "show", "--id", &fld_id_b, &fld_id],
         &["folder", "show", &fld_eq, &fld_id_b],
         &["folder", "show", "--id", &fld_id, "--id", &fld_id_b],
-        &["broadcast", "show"],
-        &["broadcast", "show", &chn_id, "--id", &chn_id_b],
-        &["broadcast", "show", "--id", &chn_id_b, &chn_id],
-        &["broadcast", "show", &chn_eq, &chn_id_b],
-        &["broadcast", "show", "--id", &chn_id, "--id", &chn_id_b],
     ];
     for args in bad_cases {
         let mut full = vec!["--server", srv.as_str()];
@@ -982,10 +951,6 @@ async fn get_and_show_commands_accept_id_flag_and_reject_conflicts() -> TestResu
         (
             &["folder", "show", "--id", &fld_id],
             format!("/v1/folders/{fld_id}"),
-        ),
-        (
-            &["broadcast", "show", "--id", &chn_id],
-            format!("/v1/channels/{chn_id}/broadcast?mode=raw&tier=glance"),
         ),
     ];
     for (args, _expected_path) in route_cases {

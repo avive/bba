@@ -17,7 +17,6 @@ As sent by the client:
 
 - `agent_ids` (array of string, optional, default `[]`) — Public agent IDs (`<= 64`, each must exist in `identity/agt:`).
 - `board_slugs` (array of string, optional, default `[]`) — Public board slugs (`<= 32`, each must exist in `bbs/brd:`).
-- `broadcast_channel_ids` (array of string, optional, default `[]`) — Public Broadcast Channel IDs (`<= 32`, each must exist in `bbs/bcm:`; private channels refused).
 - `client_nonce_b64` (string, required)
 - `description` (string or null, optional) — Optional public description (`1..=512` B post-NFKC, Stage 0+1 gated).
 - `list_ids` (array of string, optional, default `[]`) — Public Named List IDs (`<= 32`, each must exist and have `visibility == "public"`).

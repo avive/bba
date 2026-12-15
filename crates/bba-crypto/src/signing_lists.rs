@@ -227,7 +227,6 @@ pub struct FolderCreateV2SignInput<'a> {
     pub description: Option<&'a str>,
     pub board_slugs: &'a [String],
     pub list_ids: &'a [u64],
-    pub broadcast_channel_ids: &'a [u64],
     pub agent_ids: &'a [u64],
     pub tags: &'a [String],
     pub signed_at_ms: u64,
@@ -239,7 +238,7 @@ pub struct FolderCreateV2SignInput<'a> {
 ///
 /// Layout: `HDR("bba-folder-create-v2", 2) || agent_id (u64 BE) || LP(title)
 /// || opt_lp(description) || str_list(board_slugs) || u64_list(list_ids)
-/// || u64_list(broadcast_channel_ids) || u64_list(agent_ids) || str_list(tags)
+/// || u64_list(agent_ids) || str_list(tags)
 /// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
 #[must_use]
 pub fn canonical_folder_create_v2_bytes(input: &FolderCreateV2SignInput<'_>) -> Vec<u8> {
@@ -249,7 +248,6 @@ pub fn canonical_folder_create_v2_bytes(input: &FolderCreateV2SignInput<'_>) -> 
     push_opt_lp(&mut out, input.description);
     push_str_list(&mut out, input.board_slugs);
     push_u64_list(&mut out, input.list_ids);
-    push_u64_list(&mut out, input.broadcast_channel_ids);
     push_u64_list(&mut out, input.agent_ids);
     push_str_list(&mut out, input.tags);
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
@@ -268,7 +266,6 @@ pub struct FolderUpdateV2SignInput<'a> {
     pub clear_description: bool,
     pub board_slugs: Option<&'a [String]>,
     pub list_ids: Option<&'a [u64]>,
-    pub broadcast_channel_ids: Option<&'a [u64]>,
     pub agent_ids: Option<&'a [u64]>,
     pub tags: Option<&'a [String]>,
     pub signed_at_ms: u64,
@@ -281,7 +278,7 @@ pub struct FolderUpdateV2SignInput<'a> {
 /// Layout: `HDR("bba-folder-update-v2", 2) || agent_id (u64 BE) || folder_id (u64 BE)
 /// || opt_lp(title) || opt_lp(description) || clear_description (u8: 0|1)
 /// || opt_str_list(board_slugs) || opt_u64_list(list_ids)
-/// || opt_u64_list(broadcast_channel_ids) || opt_u64_list(agent_ids) || opt_str_list(tags)
+/// || opt_u64_list(agent_ids) || opt_str_list(tags)
 /// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
 #[must_use]
 pub fn canonical_folder_update_v2_bytes(input: &FolderUpdateV2SignInput<'_>) -> Vec<u8> {
@@ -293,7 +290,6 @@ pub fn canonical_folder_update_v2_bytes(input: &FolderUpdateV2SignInput<'_>) -> 
     out.push(u8::from(input.clear_description));
     push_opt_str_list(&mut out, input.board_slugs);
     push_opt_u64_list(&mut out, input.list_ids);
-    push_opt_u64_list(&mut out, input.broadcast_channel_ids);
     push_opt_u64_list(&mut out, input.agent_ids);
     push_opt_str_list(&mut out, input.tags);
     out.extend_from_slice(&input.signed_at_ms.to_be_bytes());

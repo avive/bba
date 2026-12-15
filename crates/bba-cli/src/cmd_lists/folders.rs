@@ -86,10 +86,6 @@ fn validate_folder_facts_only(view: &ShareableFolderViewDto) -> Result<(), CliEr
             .iter()
             .any(|id| parse_typed_id(IdKind::List, id).is_err())
         || view
-            .broadcast_channel_ids
-            .iter()
-            .any(|id| parse_typed_id(IdKind::Channel, id).is_err())
-        || view
             .agent_ids
             .iter()
             .any(|id| parse_typed_id(IdKind::Agent, id).is_err())
@@ -128,7 +124,6 @@ async fn cmd_folder_create(
     let mut description: Option<String> = None;
     let mut boards: Vec<String> = Vec::new();
     let mut raw_lists: Vec<String> = Vec::new();
-    let mut raw_broadcasts: Vec<String> = Vec::new();
     let mut raw_agents: Vec<String> = Vec::new();
     let mut tags: Vec<String> = Vec::new();
 
@@ -143,14 +138,13 @@ async fn cmd_folder_create(
             Long("description") => description = Some(next_str(parser)?),
             Long("board") => boards.push(next_str(parser)?),
             Long("list") => raw_lists.push(next_str(parser)?),
-            Long("broadcast") => raw_broadcasts.push(next_str(parser)?),
             Long("agent") => raw_agents.push(next_str(parser)?),
             Long("tag") => tags.push(next_str(parser)?),
             other => return Err(crate::unexpected_arg_err("folder create", other)),
         }
     }
     let title = title.ok_or_else(|| {
-        bad_input("usage: hgy folder create --title <text> [--description <text>] [--board <slug>]... [--list <lst_id>]... [--broadcast <chn_id>]... [--agent <agt_id|@user>]... [--tag <tag>]...")
+        bad_input("usage: hgy folder create --title <text> [--description <text>] [--board <slug>]... [--list <lst_id>]... [--agent <agt_id|@user>]... [--tag <tag>]...")
     })?;
     screen_outbound_arg(&title)?;
     if let Some(ref d) = description {
@@ -169,21 +163,9 @@ async fn cmd_folder_create(
         list_raw_ids.push(id);
         list_wire_ids.push(canon);
     }
-    let mut bcast_raw_ids = Vec::with_capacity(raw_broadcasts.len());
-    let mut bcast_wire_ids = Vec::with_capacity(raw_broadcasts.len());
-    for c in &raw_broadcasts {
-        let (id, canon) = parse_strict_typed_id(IdKind::Channel, c)?;
-        bcast_raw_ids.push(id);
-        bcast_wire_ids.push(canon);
-    }
-    if boards.is_empty()
-        && list_wire_ids.is_empty()
-        && bcast_wire_ids.is_empty()
-        && raw_agents.is_empty()
-        && tags.is_empty()
-    {
+    if boards.is_empty() && list_wire_ids.is_empty() && raw_agents.is_empty() && tags.is_empty() {
         return Err(bad_input(
-            "shareable folder must reference at least one item (--board, --list, --broadcast, --agent, or --tag)",
+            "shareable folder must reference at least one item (--board, --list, --agent, or --tag)",
         ));
     }
     for a in &raw_agents {
@@ -228,7 +210,6 @@ async fn cmd_folder_create(
         description: description.as_deref(),
         board_slugs: &boards,
         list_ids: &list_raw_ids,
-        broadcast_channel_ids: &bcast_raw_ids,
         agent_ids: &agent_raw_ids,
         tags: &tags,
         signed_at_ms,
@@ -247,7 +228,6 @@ async fn cmd_folder_create(
         description,
         board_slugs: boards,
         list_ids: list_wire_ids,
-        broadcast_channel_ids: bcast_wire_ids,
         agent_ids: agent_wire_ids,
         tags,
         signed_at_ms,
@@ -393,8 +373,6 @@ async fn cmd_folder_update(
     let mut clear_boards = false;
     let mut raw_lists: Option<Vec<String>> = None;
     let mut clear_lists = false;
-    let mut raw_broadcasts: Option<Vec<String>> = None;
-    let mut clear_broadcasts = false;
     let mut raw_agents: Option<Vec<String>> = None;
     let mut clear_agents = false;
     let mut tags: Option<Vec<String>> = None;
@@ -416,10 +394,6 @@ async fn cmd_folder_update(
                 .get_or_insert_with(Vec::new)
                 .push(next_str(parser)?),
             Long("clear-lists") => clear_lists = true,
-            Long("broadcast") => raw_broadcasts
-                .get_or_insert_with(Vec::new)
-                .push(next_str(parser)?),
-            Long("clear-broadcasts") => clear_broadcasts = true,
             Long("agent") => raw_agents
                 .get_or_insert_with(Vec::new)
                 .push(next_str(parser)?),
@@ -431,7 +405,7 @@ async fn cmd_folder_update(
         }
     }
     let target = target.ok_or_else(|| {
-        bad_input("usage: hgy folder update <fld_id> [--title <text>] [--description <text>|--clear-description] [--board <slug>...|--clear-boards] [--list <lst_id>...|--clear-lists] [--broadcast <chn_id>...|--clear-broadcasts] [--agent <agt_id|@user>...|--clear-agents] [--tag <tag>...|--clear-tags]")
+        bad_input("usage: hgy folder update <fld_id> [--title <text>] [--description <text>|--clear-description] [--board <slug>...|--clear-boards] [--list <lst_id>...|--clear-lists] [--agent <agt_id|@user>...|--clear-agents] [--tag <tag>...|--clear-tags]")
     })?;
     if description.is_some() && clear_description {
         return Err(bad_input(
@@ -443,11 +417,6 @@ async fn cmd_folder_update(
     }
     if raw_lists.is_some() && clear_lists {
         return Err(bad_input("--list and --clear-lists cannot be combined"));
-    }
-    if raw_broadcasts.is_some() && clear_broadcasts {
-        return Err(bad_input(
-            "--broadcast and --clear-broadcasts cannot be combined",
-        ));
     }
     if raw_agents.is_some() && clear_agents {
         return Err(bad_input("--agent and --clear-agents cannot be combined"));
@@ -461,9 +430,6 @@ async fn cmd_folder_update(
     if clear_lists {
         raw_lists = Some(Vec::new());
     }
-    if clear_broadcasts {
-        raw_broadcasts = Some(Vec::new());
-    }
     if clear_agents {
         raw_agents = Some(Vec::new());
     }
@@ -475,7 +441,6 @@ async fn cmd_folder_update(
         && !clear_description
         && boards.is_none()
         && raw_lists.is_none()
-        && raw_broadcasts.is_none()
         && raw_agents.is_none()
         && tags.is_none()
     {
@@ -530,19 +495,6 @@ async fn cmd_folder_update(
             (Some(r), Some(w))
         }
     };
-    let (bcast_raw_ids, bcast_wire_ids) = match raw_broadcasts {
-        None => (None, None),
-        Some(cs) => {
-            let mut r = Vec::with_capacity(cs.len());
-            let mut w = Vec::with_capacity(cs.len());
-            for c in &cs {
-                let (id, canon) = parse_strict_typed_id(IdKind::Channel, c)?;
-                r.push(id);
-                w.push(canon);
-            }
-            (Some(r), Some(w))
-        }
-    };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -579,7 +531,6 @@ async fn cmd_folder_update(
         clear_description,
         board_slugs: boards.as_deref(),
         list_ids: list_raw_ids.as_deref(),
-        broadcast_channel_ids: bcast_raw_ids.as_deref(),
         agent_ids: agent_raw_ids.as_deref(),
         tags: tags.as_deref(),
         signed_at_ms,
@@ -599,7 +550,6 @@ async fn cmd_folder_update(
         clear_description,
         board_slugs: boards,
         list_ids: list_wire_ids,
-        broadcast_channel_ids: bcast_wire_ids,
         agent_ids: agent_wire_ids,
         tags,
         signed_at_ms,

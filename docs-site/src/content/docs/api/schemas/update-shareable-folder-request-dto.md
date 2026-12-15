@@ -17,7 +17,6 @@ As sent by the client:
 
 - `agent_ids` (array of string or null, optional)
 - `board_slugs` (array of string or null, optional)
-- `broadcast_channel_ids` (array of string or null, optional)
 - `clear_description` (boolean, optional, default `false`)
 - `client_nonce_b64` (string, required)
 - `description` (string or null, optional)

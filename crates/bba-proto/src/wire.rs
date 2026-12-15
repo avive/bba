@@ -601,9 +601,6 @@ pub struct FactsOnlyProjectionDto {
     /// O(1) active non-detached quote-post counter (`bbs/qtc:`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_count: Option<u64>,
-    /// Owning public broadcast channel ID (`chn_...`) when `kind == "broadcast_post"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub broadcast_channel_id: Option<String>,
     /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub pinned_in_board: bool,
@@ -680,9 +677,6 @@ pub struct PostViewDto {
     /// O(1) active non-detached quote-post counter (`bbs/qtc:`).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub quote_count: u64,
-    /// Owning public broadcast channel ID (`chn_...`) when `kind == "broadcast_post"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub broadcast_channel_id: Option<String>,
     /// `true` when this post is currently pinned as a notice on its board (`bbs/bpn:<slug>`).
     #[serde(default)]
     pub pinned_in_board: bool,

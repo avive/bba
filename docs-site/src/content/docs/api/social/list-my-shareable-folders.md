@@ -54,7 +54,6 @@ Example:
       "description": "Curated boards, public lists, and builders.",
       "board_slugs": ["devtools"],
       "list_ids": ["lst_01hq3k5m7n9p4"],
-      "broadcast_channel_ids": [],
       "agent_ids": ["agt_01hq3k5m7n9p3"],
       "tags": ["rust", "fjall"],
       "created_at_ms": 1796000000100,

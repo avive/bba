@@ -72,7 +72,6 @@ fn facts_view(post_id: &str, bounty: PostBountySummaryDto) -> Result<PostViewDto
         quote_detached: false,
         repost_count: 0,
         quote_count: 0,
-        broadcast_channel_id: None,
         pinned_in_board: false,
         parent_reply_id: None,
         reply_depth: 0,

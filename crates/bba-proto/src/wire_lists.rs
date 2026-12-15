@@ -30,8 +30,6 @@ pub const MAX_FOLDER_TOTAL_ITEMS: usize = 100;
 pub const MAX_FOLDER_BOARDS: usize = 32;
 /// Maximum public Named List IDs referenced by a single Shareable Folder Link.
 pub const MAX_FOLDER_LISTS: usize = 32;
-/// Maximum public Broadcast Channel IDs referenced by a single Shareable Folder Link.
-pub const MAX_FOLDER_BROADCAST_CHANNELS: usize = 32;
 /// Maximum agent IDs referenced by a single Shareable Folder Link.
 pub const MAX_FOLDER_AGENTS: usize = 64;
 /// Maximum distinct `#tags` referenced by a single Shareable Folder Link.
@@ -122,7 +120,6 @@ pub struct PublicShareableFolderRecord {
     pub description: Option<String>,
     pub board_slugs: Vec<String>,
     pub list_ids: Vec<u64>,
-    pub broadcast_channel_ids: Vec<u64>,
     pub agent_ids: Vec<u64>,
     pub tags: Vec<String>,
     pub created_at_ms: u64,
@@ -371,9 +368,6 @@ pub struct CreateShareableFolderRequestDto {
     /// Public Named List IDs (`<= 32`, each must exist and have `visibility == "public"`).
     #[serde(default)]
     pub list_ids: Vec<String>,
-    /// Public Broadcast Channel IDs (`<= 32`, each must exist in `bbs/bcm:`; private channels refused).
-    #[serde(default)]
-    pub broadcast_channel_ids: Vec<String>,
     /// Public agent IDs (`<= 64`, each must exist in `identity/agt:`).
     #[serde(default)]
     pub agent_ids: Vec<String>,
@@ -394,7 +388,6 @@ impl Default for CreateShareableFolderRequestDto {
             description: None,
             board_slugs: Vec::new(),
             list_ids: Vec::new(),
-            broadcast_channel_ids: Vec::new(),
             agent_ids: Vec::new(),
             tags: Vec::new(),
             signed_at_ms: 0,
@@ -423,8 +416,6 @@ pub struct UpdateShareableFolderRequestDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub broadcast_channel_ids: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
@@ -443,7 +434,6 @@ impl Default for UpdateShareableFolderRequestDto {
             clear_description: false,
             board_slugs: None,
             list_ids: None,
-            broadcast_channel_ids: None,
             agent_ids: None,
             tags: None,
             signed_at_ms: 0,
@@ -503,7 +493,6 @@ pub struct ShareableFolderViewDto {
     pub description: Option<String>,
     pub board_slugs: Vec<String>,
     pub list_ids: Vec<String>,
-    pub broadcast_channel_ids: Vec<String>,
     pub agent_ids: Vec<String>,
     /// Empty in `mode=facts_only`.
     pub tags: Vec<String>,

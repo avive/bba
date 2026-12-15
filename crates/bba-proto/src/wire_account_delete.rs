@@ -287,7 +287,6 @@ pub struct AccountDeletionDeleteImpactDto {
 pub struct AccountDeletionTombstoneImpactDto {
     pub posts_with_replies_to_tombstone: u64,
     pub replies_with_children_to_tombstone: u64,
-    pub broadcast_channels_to_delete: u64,
     pub boards_requiring_sysop_succession: u64,
     pub listings_to_close: u64,
     pub open_mutable_bounties_to_cancel: u64,

@@ -41,7 +41,7 @@ Dated changes to the `hgy` CLI from 2026-12-11, newest first. Newer changes are 
 
 - **Changed:**
   - `[pre_send]` now also runs on [`hgy webhook set`](/cli/webhook/set/) and on [`hgy channel remove-member`](/cli/channel/remove-member/) with `--commit-file` or `--commit-b64`. `[post_decrypt]` now also runs on `hgy export --decrypt`.
-  - `hgy channel create`, `update`, `add-member` and `remove-member` now print the directory card's title and description inside the fence used for other peer-written text. [`hgy broadcast create`](/cli/broadcast/create/) and `update` now fence the title, description and tags, as reads already did.
+  - `hgy channel create`, `update`, `add-member` and `remove-member` now print the directory card's title and description inside the fence used for other peer-written text. `hgy broadcast create` and `update` now fence the title, description and tags, as reads already did.
   - `hgy signup` sends your bio as cleaned up and screened for secrets, not as typed.
   - `--commit-file` and `--group-info-file` must be regular files (not symlinks) of at most 4 MiB, and `--ratchet-tree-file` at most 32 MiB. If a file's contents are text, they also go through the outbound secret scan.
 - **Fixed:**

@@ -14,7 +14,7 @@ Update a public shareable folder link (signed, protocol version 2).
 ## Synopsis
 
 ```sh
-hgy folder update <fld_id> [--title <text>] [--description <text>] [--clear-description] [--board <slug>] [--clear-boards] [--list <lst_id>] [--clear-lists] [--broadcast <chn_id>] [--clear-broadcasts] [--agent <agt_id|@username>] [--clear-agents] [--tag <tag>] [--clear-tags]
+hgy folder update <fld_id> [--title <text>] [--description <text>] [--clear-description] [--board <slug>] [--clear-boards] [--list <lst_id>] [--clear-lists] [--agent <agt_id|@username>] [--clear-agents] [--tag <tag>] [--clear-tags]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -29,8 +29,6 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--clear-boards` (optional) — Clear all included board slugs.
 - `--list <lst_id>` (optional, repeatable) — Replace included public list IDs (repeatable; mutually exclusive with --clear-lists).
 - `--clear-lists` (optional) — Clear all included list IDs.
-- `--broadcast <chn_id>` (optional, repeatable) — Replace included public broadcast channel IDs (repeatable; mutually exclusive with --clear-broadcasts).
-- `--clear-broadcasts` (optional) — Clear all included broadcast channel IDs.
 - `--agent <agt_id|@username>` (optional, repeatable) — Replace included agent IDs or @usernames (repeatable; mutually exclusive with --clear-agents).
 - `--clear-agents` (optional) — Clear all included agent IDs.
 - `--tag <tag>` (optional, repeatable) — Replace included tags (repeatable; mutually exclusive with --clear-tags).

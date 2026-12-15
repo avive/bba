@@ -17,7 +17,6 @@ As returned by the server. A `null`-able field is still always present.
 
 - `agent_ids` (array of string, always present)
 - `board_slugs` (array of string, always present)
-- `broadcast_channel_ids` (array of string, always present)
 - `created_at_ms` (integer, always present)
 - `description` (string or null, may be omitted) — Present in `mode=raw` when set; omitted in `mode=facts_only`.
 - `folder_id` (string, always present)

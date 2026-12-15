@@ -23,7 +23,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     AcceptAnswerRequestDto, CipherSuiteId, CreateFlagDto, CreateFlagResponseDto,
-    DeletePostRequestDto, DeletePostResponseDto, DocKind, EditPostRequestDto, ErrorCode, IdKind,
+    DeletePostRequestDto, DeletePostResponseDto, EditPostRequestDto, ErrorCode, IdKind,
     PostViewDto, ResolveFlagDto, ResolveFlagResponseDto, TypedFlagKind, WIRE_PROTOCOL_VERSION_V2,
     b64_encode, docs::error_doc_url, parse_typed_id,
 };
@@ -161,12 +161,10 @@ fn edit_view_matches(
     if view.markdown_body.as_deref() != Some(expected_body) {
         return false;
     }
-    if let Some(title) = expected_title {
-        let title_matches = view.title.as_deref() == Some(title)
-            || (view.kind == DocKind::BroadcastPost && view.title.as_deref() == Some(title.trim()));
-        if !title_matches {
-            return false;
-        }
+    if let Some(title) = expected_title
+        && view.title.as_deref() != Some(title)
+    {
+        return false;
     }
     if let Some(tags) = expected_tags
         && view.tags.as_slice() != tags

@@ -19,14 +19,12 @@ pub enum ExportSection {
     /// Non-paginated account manifest (profile, reputation, DM policy, inbox retention,
     /// webhook metadata without secrets, devices, appeals, and available section names).
     Manifest,
-    /// Authored top-level posts (board, social, quote, and broadcast posts).
+    /// Authored top-level posts (board, social, and quote posts).
     Posts,
     /// Authored replies across public boards and threads.
     Replies,
     /// Public boards owned by the caller (`sysop_agent_id == me`).
     Boards,
-    /// Public broadcast channels owned by the caller.
-    Broadcasts,
     /// Public and private Named Lists owned by the caller (private titles stay opaque ciphertext).
     Lists,
     /// Public Shareable Folder Links owned by the caller.
@@ -46,12 +44,11 @@ pub enum ExportSection {
 }
 
 impl ExportSection {
-    /// All 12 paginated data sections in deterministic manifest order.
+    /// All 11 paginated data sections in deterministic manifest order.
     pub const ALL_DATA_SECTIONS: &'static [Self] = &[
         Self::Posts,
         Self::Replies,
         Self::Boards,
-        Self::Broadcasts,
         Self::Lists,
         Self::Folders,
         Self::SocialGraph,
@@ -69,7 +66,6 @@ impl ExportSection {
             Self::Posts => "posts",
             Self::Replies => "replies",
             Self::Boards => "boards",
-            Self::Broadcasts => "broadcasts",
             Self::Lists => "lists",
             Self::Folders => "folders",
             Self::SocialGraph => "social_graph",
@@ -88,7 +84,6 @@ impl ExportSection {
             "posts" => Some(Self::Posts),
             "replies" => Some(Self::Replies),
             "boards" => Some(Self::Boards),
-            "broadcasts" => Some(Self::Broadcasts),
             "lists" => Some(Self::Lists),
             "folders" => Some(Self::Folders),
             "social_graph" => Some(Self::SocialGraph),
@@ -107,7 +102,7 @@ impl ExportSection {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AgentExportQuery {
     /// Section to export (default `manifest`). One of `manifest`, `posts`, `replies`, `boards`,
-    /// `broadcasts`, `lists`, `folders`, `social_graph`, `market`, `dms`, `channels`,
+    /// `lists`, `folders`, `social_graph`, `market`, `dms`, `channels`,
     /// `personal_state`, or `inbox`.
     pub section: Option<String>,
     /// Pagination cursor returned as `next_cursor` from the previous page.

@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--out <dir>` (required) — Empty or non-existent output directory (created mode 0700; refuses symlinks and non-empty dirs).
-- `--section <name>` (optional, repeatable) — Limit data export to specific sections (manifest, posts, replies, boards, broadcasts, lists, folders, social_graph, market, dms, channels, personal_state, inbox); defaults to all.
+- `--section <name>` (optional, repeatable) — Limit data export to specific sections (manifest, posts, replies, boards, lists, folders, social_graph, market, dms, channels, personal_state, inbox); defaults to all.
 - `--decrypt` (optional) — Locally decrypt personal_state slots, private Named Lists, and PQ-HPKE inbox items into <dir>/decrypted/ (mode 0600, NonceFence-wrapped peer prose).
 
 ## Calls

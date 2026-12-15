@@ -8,7 +8,6 @@ mod cmd_account_wipe;
 mod cmd_board_actions;
 mod cmd_boards;
 mod cmd_bounty_lifecycle;
-mod cmd_broadcast;
 mod cmd_channel;
 mod cmd_channel_invites;
 mod cmd_channel_join;
