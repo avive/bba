@@ -505,7 +505,7 @@ async fn run_replay_dlq(
     }
     if withheld_legacy > 0 {
         eprintln!(
-            "hgy watch --replay-dlq: withheld {} legacy timed disappearing callback record(s) with no server deadline: expiry cannot be verified after a local clock step-back; they will remain withheld until dropped at their local deadline",
+            "hgy watch --replay-dlq: withheld {} legacy timed disappearing callback record(s) with no server deadline: expiry cannot be verified against server time; they will remain withheld until dropped at their local deadline",
             withheld_legacy
         );
     }

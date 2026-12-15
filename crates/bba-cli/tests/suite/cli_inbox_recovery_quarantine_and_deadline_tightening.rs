@@ -164,6 +164,40 @@ fn seal_inbox_alert_item(
     })
 }
 
+fn format_imf_fixdate(unix_ms: u64) -> String {
+    let secs = unix_ms / 1_000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    let dow_idx = (days + 4).rem_euclid(7) as usize;
+    const DOW: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MON: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
+        DOW[dow_idx],
+        day,
+        MON[(month - 1) as usize],
+        year,
+        hour,
+        min,
+        sec
+    )
+}
+
 async fn start_dynamic_mock_server(
     routes: BTreeMap<String, (u16, Vec<u8>)>,
     inbox_phase1_body: Vec<u8>,
@@ -187,11 +221,9 @@ async fn start_dynamic_mock_server(
                     if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
                         continue;
                     }
-                    let path = req_line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("/")
-                        .to_string();
+                    let mut req_parts = req_line.split_whitespace();
+                    let method = req_parts.next().unwrap_or("GET").to_string();
+                    let path = req_parts.next().unwrap_or("/").to_string();
                     loop {
                         let mut hdr = String::new();
                         if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
@@ -202,6 +234,15 @@ async fn start_dynamic_mock_server(
                         }
                     }
                     let path_no_query = path.split('?').next().unwrap_or(&path);
+                    if method == "HEAD" && path_no_query == "/v1" {
+                        let date_hdr = format_imf_fixdate(now_unix_ms());
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {date_hdr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
                     if path_no_query == "/v1/events/stream" {
                         let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: keepalive\n\n";
                         let _ = stream.write_all(resp.as_bytes()).await;
@@ -1484,11 +1525,9 @@ async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
                     if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
                         continue;
                     }
-                    let path = req_line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("/")
-                        .to_string();
+                    let mut req_parts = req_line.split_whitespace();
+                    let method = req_parts.next().unwrap_or("GET").to_string();
+                    let path = req_parts.next().unwrap_or("/").to_string();
                     loop {
                         let mut hdr = String::new();
                         if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
@@ -1499,6 +1538,15 @@ async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
                         }
                     }
                     let path_no_query = path.split('?').next().unwrap_or(&path);
+                    if method == "HEAD" && path_no_query == "/v1" {
+                        let date_hdr = format_imf_fixdate(now_unix_ms());
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {date_hdr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
                     if path_no_query == "/v1/events/stream" {
                         // Stamp a fresh +1.5 s timed disappearing item at SSE connect time so it
                         // arrives live before the 2.0 s `[post_decrypt]` hook pushes past +1.5 s.
@@ -2070,11 +2118,9 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
                     if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
                         continue;
                     }
-                    let path = req_line
-                        .split_whitespace()
-                        .nth(1)
-                        .unwrap_or("/")
-                        .to_string();
+                    let mut req_parts = req_line.split_whitespace();
+                    let method = req_parts.next().unwrap_or("GET").to_string();
+                    let path = req_parts.next().unwrap_or("/").to_string();
                     loop {
                         let mut hdr = String::new();
                         if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
@@ -2085,6 +2131,15 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
                         }
                     }
                     let path_no_query = path.split('?').next().unwrap_or(&path);
+                    if method == "HEAD" && path_no_query == "/v1" {
+                        let date_hdr = format_imf_fixdate(now_unix_ms());
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {date_hdr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
                     let empty = server_empty_srv.load(Ordering::SeqCst);
                     let (status, body) = if path_no_query == "/v1/inbox" {
                         (200, if empty { b"[]".to_vec() } else { inbox_short_body.clone() })

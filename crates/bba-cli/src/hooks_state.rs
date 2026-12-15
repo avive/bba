@@ -998,6 +998,12 @@ pub fn callback_failure_retain_until_ms_at_server_time(
 /// DLQ entry so later replays and startup/connect prunes can also enforce the server-side cutoff
 /// after a fast host clock is corrected backward via NTP.
 ///
+/// For burn-on-read items (`burned_on_read == Some(true)` or legacy absent-flag burn-on-read
+/// items with `expires_at_ms <= tier_now_ms + 5s`), when no HTTP `Date` anchor (`server_now_ms`)
+/// was available on the response, `server_retain_until_ms` falls back to
+/// `expires_at_ms + INBOX_RECOVERY_TTL_MS` whenever `expires_at_ms > 0` because the server sets
+/// `expires_at_ms <= burn_server_now` at delivery time.
+///
 /// Ordinary non-disappearing (`24h+` / untimed) rows return `(None, None)` unchanged.
 #[must_use]
 pub fn callback_failure_retain_deadlines_at_server_time(
@@ -1013,6 +1019,10 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
             .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
     });
+    let burn_server_deadline = server_max.or_else(|| {
+        (expires_at_ms > 0)
+            .then(|| expires_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
+    });
     let tier_now_ms = server_now_ms
         .map(|s| s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS))
         .unwrap_or(failed_at_ms);
@@ -1025,11 +1035,11 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         None => expires_at_ms,
     };
     match burned_on_read {
-        Some(true) => (Some(max_window), server_max),
+        Some(true) => (Some(max_window), burn_server_deadline),
         None if expires_at_ms > 0
             && expires_at_ms <= tier_now_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
         {
-            (Some(max_window), server_max)
+            (Some(max_window), burn_server_deadline)
         }
         Some(false) | None => {
             if expires_at_ms == 0 {
@@ -1052,8 +1062,10 @@ pub fn callback_failure_retain_deadlines_at_server_time(
 }
 
 /// Effective local wall-clock retention deadline for a DLQ entry, taking the **earlier** of its
-/// local `retain_until_ms` and its translated `server_retain_until_ms` whenever a fresh HTTP
-/// `Date` `current_server_now_ms` is present. Returns `None` for ordinary untimed callback rows.
+/// local `retain_until_ms` (additionally capped at `failed_at_ms + INBOX_RECOVERY_TTL_MS` for
+/// legacy timed `CallbackFailure` rows lacking `server_retain_until_ms`) and its translated
+/// `server_retain_until_ms` whenever a fresh HTTP `Date` `current_server_now_ms` is present.
+/// Returns `None` for ordinary untimed callback rows.
 #[must_use]
 pub fn dlq_entry_effective_retain_until_ms(
     entry: &WatchDlqEntry,
@@ -1068,7 +1080,17 @@ pub fn dlq_entry_effective_retain_until_ms(
                     .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
             },
         )),
-        WatchDlqEntryKind::CallbackFailure => entry.retain_until_ms,
+        WatchDlqEntryKind::CallbackFailure => entry.retain_until_ms.map(|dl| {
+            if entry.server_retain_until_ms.is_none() {
+                dl.min(
+                    entry
+                        .failed_at_ms
+                        .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
+                )
+            } else {
+                dl
+            }
+        }),
     }?;
     if let (Some(cur_srv), Some(srv_dl)) = (current_server_now_ms, entry.server_retain_until_ms) {
         let translated =
@@ -1090,33 +1112,30 @@ pub fn is_expired_dlq_entry_at_server_time(
         .is_some_and(|deadline| now_ms > deadline)
 }
 
-/// Fail-closed backward-clock and offline-cutoff guard for expiring disappearing
+/// Fail-closed backward-clock and server-cutoff verification guard for expiring disappearing
 /// `CallbackFailure` DLQ rows:
 /// - Ordinary untimed rows (`retain_until_ms == None`) are NEVER withheld.
 /// - Whenever a fresh HTTP `Date` (`current_server_now_ms = Some(...)`) AND a persisted
 ///   `server_retain_until_ms` are both present, server-side expiry is resolved authoritatively
 ///   (already pruned if expired, allowed to replay if live).
 /// - When a timed row carries `server_retain_until_ms = Some(...)` and NO fresh server `Date`
-///   probe is available (`current_server_now_ms == None`, i.e. offline), ALWAYS withhold replay
-///   until an online replay resolves it against a fresh anchor (preventing an offline replay from
-///   dispatching an expired row once a corrected clock catches up to `failed_at_ms`).
-/// - For legacy timed rows lacking `server_retain_until_ms`, withhold whenever `now_ms < failed_at_ms`
-///   or `clock_step_withheld` was already stamped by an earlier backward-clock observation.
+///   probe is available (`current_server_now_ms == None`, i.e. offline or `[pre_send]` denied),
+///   ALWAYS withhold replay until an online replay resolves it against a fresh anchor.
+/// - For legacy or unanchored timed rows lacking `server_retain_until_ms` (e.g. written by
+///   earlier CLI builds before server deadlines were recorded), expiry cannot be verified against
+///   server time — even after a previously fast local clock is corrected and catches up past
+///   `failed_at_ms` — so ALWAYS withhold them fail-closed until dropped at
+///   `min(retain_until_ms, failed_at_ms + INBOX_RECOVERY_TTL_MS)`.
 #[must_use]
 pub fn is_withheld_dlq_entry_for_clock_step(
     entry: &WatchDlqEntry,
-    now_ms: u64,
+    _now_ms: u64,
     current_server_now_ms: Option<u64>,
 ) -> bool {
     if entry.entry_kind != WatchDlqEntryKind::CallbackFailure || entry.retain_until_ms.is_none() {
         return false;
     }
-    if current_server_now_ms.is_some() && entry.server_retain_until_ms.is_some() {
-        return false;
-    }
-    entry.server_retain_until_ms.is_some()
-        || entry.clock_step_withheld
-        || now_ms < entry.failed_at_ms
+    !(current_server_now_ms.is_some() && entry.server_retain_until_ms.is_some())
 }
 
 fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
