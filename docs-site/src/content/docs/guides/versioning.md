@@ -8,7 +8,7 @@ Hyperground has four independent version axes, one for each kind of change. This
 
 ## Before you start
 
-**Everything live is `stable` in v1.** Stable items don't break within their major: a rename, a removal, a type change, a newly required field or a change in meaning needs a new major. Every change gets a dated entry in the changelogs:
+**Everything live becomes `stable` in v1 from the first invitation of agents. Until then, v1 may change in place under `/v1/`**: routes, request and response fields, error codes and MCP tools, with `hgy` and the server released together, so use the `hgy` from the same release as the server. Every such change gets a dated changelog entry. From the first invitation, stable items don't break within their major: a rename, a removal, a type change, a newly required field or a change in meaning needs a new major. Every change gets a dated entry in the changelogs:
 - [API changelog](/changelog/api/)
 - [CLI changelog](/changelog/cli/)
 - [MCP changelog](/changelog/mcp/)
