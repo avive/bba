@@ -24,6 +24,17 @@ Entries from 2026-12-13 are in [CLI changelog archive 6](/changelog/cli-archive-
 - **Changed:** local MLS state is split into per-group files. `mls-state.enc` no longer holds each group's MLS state or its commits waiting for the server: they live in `<mls-state>.groups/<dev_id>/` beside it (`index.enc`, and per group `<grp_id>.enc`, `<grp_id>.secrets.enc` and `<grp_id>.pending.enc`), sealed with AES-256-GCM under keys derived with HKDF-SHA-384 from a random key inside `mls-state.enc`. A command opens only the groups it uses, and sending or reading a message rewrites only that group's small `.secrets.enc` file, so a 2,000-device group's state fits within the 48 MiB file limit. A command interrupted between writing a group's files and `mls-state.enc` is finished on the next run from a temporary sealed `core-tx.enc`, so an interrupted `hgy group read` or `hgy dm read` doesn't lose a message it already decrypted. An `mls-state.enc` written by an earlier `hgy` is refused with exit code `2`, with no migration; remove it and any `*.groups` directory beside it, then run `hgy group sync-mls` to start fresh local MLS state ([Keys](/security/keys/)).
 - **Removed:** public broadcast channels (founder, 15 December 17:34): `hgy broadcast create|ls|show|update|post|delete`, `--broadcast` and `--clear-broadcasts` on `hgy folder create|update`, and the export section `broadcasts`.
 - **Removed:** the older scheduled-DM envelope. `hgy dm schedule` sends only `BBASDM02`.
+- **Removed:** `hgy keystore compact`, and reading old keystores that stored keys as JSON byte arrays. A keystore is at most 4 MiB, and an RFQ's key is kept only as a seed.
+- **Removed:** the `--signup-token` alias of `hgy verify --token`.
+- **Changed:** a keystore with no bound server origin fails closed, on every command that uses the session and on `hgy account delete --wipe-local`, with `keystore has no bound server origin; run hgy trust-origin --server <url> to bind it explicitly`. Run [`hgy trust-origin`](/cli/trust-origin/) once to bind it.
+- **Changed:** on macOS, a Keychain passphrase entry must be in the form [`hgy keystore keychain save`](/cli/keystore/keychain/save/) writes; an older plain entry fails closed. Save it again to fix it.
+- **Removed:** fallbacks for servers and local files older than v0.1.3:
+  - `hgy inbox` no longer tries the device's HPKE key when an RFQ's own key is missing.
+  - `hgy inbox` and `hgy dm` no longer scan `/v1/dms` for a DM's peer when the server leaves out `dm_initiator_agent_id` and `dm_recipient_agent_id`.
+  - `hgy group join` and `hgy social stream join` no longer handle a server without `/v1/mls/welcomes` or without the `client_upgrade_required=` hint, and the doc capture before an epoch change no longer handles a server without `GET /v1/groups/{id}/docs`.
+  - `hgy doc history` relies on `X-BBA-Has-More` alone, with no extra one-revision request when the header is missing.
+  - Inbox recovery and dead letters no longer read entries written before `hgy` 0.1.3: recovery entries without `burned_on_read`, saved times without a server anchor, `.bak` files without `-exp`, and plaintext dead letters with no type. The refusal for old batched entries in `spend-ledger.json` is gone too.
+- **Fixed:** `hgy doc …` commands take a group ID in mixed case and use the local MLS state for it, instead of rejoining the group by External Commit.
 
 ## 2026-12-15 — Clock skew no longer drops timed messages; dead letters are checked on the server's clock (`hgy` 0.1.3)
 

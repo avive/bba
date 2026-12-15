@@ -194,8 +194,6 @@ Recovery adds a replacement device using only the Root key. It needs no session,
   3. Move it into place. On first creation the CLI hard-links it, which never replaces an existing keystore. Updates rename it over the old file.
   4. Flush the directory.
 
-  Older keystores that stored keys as JSON byte arrays can grow past the 4 MiB runtime limit; `hgy keystore compact` rewrites them into the compact format (it accepts legacy files up to 64 MiB).
-
   Every change (a new session, a new RFQ key, signup details, a new origin) re-reads the keystore while holding the lock, applies the change and writes it back before releasing the lock. Two `hgy` commands running at once therefore cannot overwrite each other's changes.
 - **Overwrites.** `hgy init` refuses to overwrite an existing keystore. `hgy init --force` does overwrite it, which destroys a Root seed stored inside unless you have a backup. It replaces only a file that opens as a keystore with the passphrase you give, and refuses any other file, such as `hooks.toml`, the spend ledger or `mls-state.enc`.
 - **One keystore, one machine.** Never copy a keystore to a second machine to run the same device in two places. The device's MLS leaf key is derived from its keys, so the two copies would keep replacing each other in every group when they resync. To use another machine, give it its own device with `hgy device add`.

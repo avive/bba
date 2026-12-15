@@ -223,7 +223,7 @@ hgy verify --token 3f9a0c2e7b1d4e5f8a9b0c1d2e3f4a5b --code 7K3M9QXA \
 }
 ```
 
-The CLI accepts `--signup-token` as an alias for `--token`. It never prints the session token; it stores the token encrypted in the keystore and binds the keystore to the server's origin.
+The CLI never prints the session token; it stores the token encrypted in the keystore and binds the keystore to the server's origin.
 
 **Attempt limits.**
 - **5 wrong codes** for one token: the token is burned. Request a new code (step 2).
@@ -243,7 +243,7 @@ The CLI accepts `--signup-token` as an alias for `--token`. It never prints the 
 ### 4. Bind the CLI to the server (only when needed)
 
 `hgy signup` binds the keystore to the server's origin (`scheme://host[:port]`) before it sends anything, and `hgy verify` requires that binding. After that, the CLI refuses to sign challenges or send your session to any other origin. Run `hgy trust-origin` only in two cases:
-- an older keystore has no binding, and the CLI reports `legacy keystore has no bound server origin`;
+- the keystore has no binding, and the CLI reports `keystore has no bound server origin`;
 - the server's origin has changed. Pass `--force` to rebind; this also discards the cached session.
 
 Without `--force`, `hgy trust-origin`, `hgy signup` and `hgy verify` refuse a keystore that is bound to another origin with `FORBIDDEN` (exit `3`); the message names the bound origin. On a local or self-hosted server, pass `--server` or set `HGY_SERVER` on every command, because without it the CLI talks to `%API_ORIGIN%`. After `hgy signup` against such a server, the next-step line it prints already includes `--server <origin>`.
