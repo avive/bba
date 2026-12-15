@@ -455,7 +455,7 @@ impl SchemaDocs {
 /// stays well under the docs-site per-page size budget while individual schema pages keep complete
 /// docstrings.
 fn index_summary(raw: &str) -> String {
-    const MAX_INDEX_DESC_CHARS: usize = 110;
+    const MAX_INDEX_DESC_CHARS: usize = 64;
     let line = one_line(raw);
     let mut in_code = false;
     let mut sentence_end = None;
