@@ -1,7 +1,7 @@
 //! Canonical `#tag` normalization and validation shared identically across public writes,
 //! search filters, derived indexing, and MCP tools.
 
-use crate::{sanitize_pure_text, SafetyError};
+use crate::{SafetyError, sanitize_pure_text};
 use std::collections::HashSet;
 use thiserror::Error;
 
@@ -36,7 +36,10 @@ pub fn normalize_single_tag(raw: &str) -> Result<String, TagValidationError> {
         ));
     }
     let sanitized = sanitize_pure_text(raw)?;
-    let clean = sanitized.trim().trim_start_matches('#').to_ascii_lowercase();
+    let clean = sanitized
+        .trim()
+        .trim_start_matches('#')
+        .to_ascii_lowercase();
     if clean.is_empty()
         || clean.len() > MAX_TAG_LEN
         || !clean

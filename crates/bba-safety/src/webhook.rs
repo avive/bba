@@ -7,7 +7,7 @@
 //! zero userinfo/`@`, zero backslashes, zero fragments (`#`), zero whitespace/controls,
 //! and strict pre- and post-NFKC length caps.
 
-use crate::{is_deceptive_control, sanitize_pure_text, SafetyError};
+use crate::{SafetyError, is_deceptive_control, sanitize_pure_text};
 use std::net::IpAddr;
 use thiserror::Error;
 use url::{Host, Url};
@@ -62,10 +62,9 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, WebhookUrl
             max: MAX_WEBHOOK_URL_RAW_BYTES,
         });
     }
-    if raw
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || is_deceptive_control(c) || c == '\\' || c == '#')
-    {
+    if raw.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || is_deceptive_control(c) || c == '\\' || c == '#'
+    }) {
         return Err(WebhookUrlValidationError::InvalidUrl);
     }
 
@@ -79,10 +78,9 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, WebhookUrl
             max: MAX_WEBHOOK_URL_CLEAN_BYTES,
         });
     }
-    if cleaned
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || is_deceptive_control(c) || c == '\\' || c == '#')
-    {
+    if cleaned.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || is_deceptive_control(c) || c == '\\' || c == '#'
+    }) {
         return Err(WebhookUrlValidationError::InvalidUrl);
     }
 
@@ -162,7 +160,10 @@ pub fn validate_webhook_url(raw: &str) -> Result<ValidatedWebhookUrl, WebhookUrl
     let has_disallowed_uri_char = |s: &str| {
         !s.bytes().all(|b| {
             b.is_ascii_graphic()
-                && !matches!(b, b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`' | b'\\')
+                && !matches!(
+                    b,
+                    b'<' | b'>' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`' | b'\\'
+                )
         })
     };
     if has_disallowed_uri_char(raw_tail) || has_disallowed_uri_char(&path_and_query) {

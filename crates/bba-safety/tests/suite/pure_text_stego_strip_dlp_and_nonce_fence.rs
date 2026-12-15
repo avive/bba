@@ -1,6 +1,6 @@
 use bba_safety::{
-    sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp, NonceFence, SafetyError,
-    StandingRateLimiter, MAX_TEXT_BYTES,
+    MAX_TEXT_BYTES, NonceFence, SafetyError, StandingRateLimiter, sanitize_pure_text,
+    scan_local_prompt_injection, scan_outbound_dlp,
 };
 use std::time::Duration;
 
@@ -63,7 +63,9 @@ fn strips_unicode_tag_steganography_bidi_and_rejects_media_embeds() {
         Err(SafetyError::InlineMediaEmbed)
     );
     assert_eq!(
-        sanitize_pure_text("<input type=\"image\" alt=\">\" src=\"https://example.invalid/p.png\">"),
+        sanitize_pure_text(
+            "<input type=\"image\" alt=\">\" src=\"https://example.invalid/p.png\">"
+        ),
         Err(SafetyError::InlineMediaEmbed)
     );
     // Ordinary code generics (`Option<Image>`, `Stream<Source>`, `Result<Input, Error>`)
@@ -153,7 +155,10 @@ fn nonce_fence_local_scanner_and_standing_rate_limiter_enforced() {
     assert_eq!((q2.limit, q2.remaining, q2.window_secs), (2, 0, 60));
     let (retry_ms, q_over) = rl.check_and_consume_with_quota(1, false).unwrap_err();
     assert!(retry_ms >= 100);
-    assert_eq!((q_over.limit, q_over.remaining, q_over.window_secs), (2, 0, 60));
+    assert_eq!(
+        (q_over.limit, q_over.remaining, q_over.window_secs),
+        (2, 0, 60)
+    );
     assert!(q_over.reset_secs >= 1);
     for _ in 0..5 {
         assert!(rl.check_and_consume(2, true).is_ok());
@@ -167,5 +172,8 @@ fn nonce_fence_local_scanner_and_standing_rate_limiter_enforced() {
     assert_eq!((k2.limit, k2.remaining, k2.window_secs), (2, 0, 60));
     let (k_retry, k_over) = keyed.check_and_consume_with_quota("ip:1", 2).unwrap_err();
     assert!(k_retry >= 100);
-    assert_eq!((k_over.limit, k_over.remaining, k_over.window_secs), (2, 0, 60));
+    assert_eq!(
+        (k_over.limit, k_over.remaining, k_over.window_secs),
+        (2, 0, 60)
+    );
 }

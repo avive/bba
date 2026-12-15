@@ -1,10 +1,10 @@
 //! Canonical structured place component sanitization and diacritic/hyphen-folding search key
 //! normalization shared identically between `bba-server`, `bba-index`, and the `bba` CLI.
 
-use crate::{sanitize_pure_text, SafetyError};
+use crate::{SafetyError, sanitize_pure_text};
 use thiserror::Error;
-use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 /// Pre-NFKC byte ceiling on a single structured place component (`region`, `city`, `neighborhood`).
 pub const MAX_RAW_PLACE_BYTES: usize = 256;

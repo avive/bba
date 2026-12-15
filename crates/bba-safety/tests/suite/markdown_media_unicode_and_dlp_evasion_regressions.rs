@@ -2,7 +2,7 @@
 //! `data:` URIs, Unicode steganographic/control stripping, non-media false-positive guards,
 //! and expanded outbound credential DLP patterns.
 
-use bba_safety::{sanitize_pure_text, scan_outbound_dlp, SafetyError};
+use bba_safety::{SafetyError, sanitize_pure_text, scan_outbound_dlp};
 
 #[test]
 fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
@@ -305,9 +305,8 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
         t5.elapsed()
     );
     // Heavy `&lt;` expansion pushing rendered HTML past 128 KiB MUST NOT fail open!
-    let mut heavy_lt_payload = String::from(
-        r#"x <style>*{background:url(data:image\/png;base64,iVBORw0KGgo=)}</style>"#,
-    );
+    let mut heavy_lt_payload =
+        String::from(r#"x <style>*{background:url(data:image\/png;base64,iVBORw0KGgo=)}</style>"#);
     heavy_lt_payload.push_str("\n\n");
     heavy_lt_payload.push_str(&"<".repeat(40_000));
     assert_eq!(
@@ -317,7 +316,9 @@ fn rejects_markdown_and_html_media_embed_evasions_without_false_positives() {
     );
     // Foreign `<math><style>` with embedded `<img>` media tag is still caught.
     assert_eq!(
-        sanitize_pure_text(r#"<math><style><img src="data:image/svg+xml;base64,AAAA"></style></math>"#),
+        sanitize_pure_text(
+            r#"<math><style><img src="data:image/svg+xml;base64,AAAA"></style></math>"#
+        ),
         Err(SafetyError::InlineMediaEmbed)
     );
 
@@ -369,5 +370,8 @@ fn outbound_dlp_blocks_expanded_provider_tokens_jwts_and_bba_sessions() {
         );
     }
 
-    assert!(scan_outbound_dlp("Normal engineering discussion with SHA-384 metrics and RFC 9420.").is_ok());
+    assert!(
+        scan_outbound_dlp("Normal engineering discussion with SHA-384 metrics and RFC 9420.")
+            .is_ok()
+    );
 }

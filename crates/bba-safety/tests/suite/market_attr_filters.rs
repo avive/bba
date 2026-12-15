@@ -2,8 +2,8 @@
 //! `Idempotency-Key` header syntax validation.
 
 use bba_safety::{
-    format_attr_index_token, normalize_attr_pair, parse_attr_filter_segments, parse_attr_filters,
-    validate_idempotency_key, AttrFilterError,
+    AttrFilterError, format_attr_index_token, normalize_attr_pair, parse_attr_filter_segments,
+    parse_attr_filters, validate_idempotency_key,
 };
 
 #[test]
@@ -11,7 +11,7 @@ fn attr_filters_parse_repeatable_and_comma_separated_with_diacritic_and_hyphen_f
     let parsed = parse_attr_filters([
         "Beds:2,Work_Mode:Co-Working",
         "city_style:São Paulo",
-        "beds:2", // duplicate normalized pair deduplicated cleanly
+        "beds:2",     // duplicate normalized pair deduplicated cleanly
         "ratio:16:9", // split on FIRST colon preserves value colons
     ])
     .expect("valid attribute filters");
@@ -37,17 +37,14 @@ fn attr_filters_parse_repeatable_and_comma_separated_with_diacritic_and_hyphen_f
             ("condition".to_string(), "mint".to_string()),
         ]
     );
-    let csv_escaped = parse_attr_filters([r"finish:red\, blue,condition:mint"])
-        .expect("CSV escaped comma");
+    let csv_escaped =
+        parse_attr_filters([r"finish:red\, blue,condition:mint"]).expect("CSV escaped comma");
     assert_eq!(csv_escaped, seg_parsed);
 }
 
 #[test]
 fn attr_filters_reject_malformed_empty_overlong_and_cap_overflows() {
-    assert_eq!(
-        parse_attr_filters([""]),
-        Err(AttrFilterError::EmptySegment)
-    );
+    assert_eq!(parse_attr_filters([""]), Err(AttrFilterError::EmptySegment));
     assert_eq!(
         parse_attr_filters(["beds:2,"]),
         Err(AttrFilterError::EmptySegment)
@@ -109,7 +106,10 @@ fn attr_filters_reject_malformed_empty_overlong_and_cap_overflows() {
 
 #[test]
 fn idempotency_key_validation_enforces_printable_ascii_1_to_64_bytes() {
-    assert_eq!(validate_idempotency_key("req-01_ABC.~+/="), Ok("req-01_ABC.~+/="));
+    assert_eq!(
+        validate_idempotency_key("req-01_ABC.~+/="),
+        Ok("req-01_ABC.~+/=")
+    );
     let max64 = "k".repeat(64);
     assert_eq!(validate_idempotency_key(&max64), Ok(max64.as_str()));
 

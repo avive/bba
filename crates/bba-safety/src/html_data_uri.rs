@@ -19,7 +19,7 @@
 //!   `<meta content="Response data: 42">` and `<script>// Response data: none</script>` never
 //!   false-positive.
 
-use crate::{is_deceptive_control, MAX_TEXT_BYTES};
+use crate::{MAX_TEXT_BYTES, is_deceptive_control};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// Maximum recursion depth for nested `srcdoc` or JS-string HTML inner scans (keeps worst-case
@@ -540,12 +540,7 @@ fn consume_html_tag_attributes(
 
     while i < bytes.len() {
         let mut saw_slash_immediately_before_gt = false;
-        while i < bytes.len()
-            && matches!(
-                bytes[i],
-                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-            )
-        {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/') {
             // HTML5 §13.2.5.40: self-closing start-tag flag applies ONLY when `/` is immediately
             // followed by `>` (any whitespace or subsequent attribute reconsumes cleanly and does
             // NOT mark the tag self-closing).
@@ -616,10 +611,7 @@ fn consume_html_tag_attributes(
             _ => {
                 let vstart = i;
                 while i < bytes.len()
-                    && !matches!(
-                        bytes[i],
-                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>'
-                    )
+                    && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'>')
                 {
                     i += 1;
                 }
@@ -817,10 +809,7 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                 if j < bytes.len() && bytes[j] == b'>' {
                     i = j + 1;
                 } else if j < bytes.len()
-                    && matches!(
-                        bytes[j],
-                        b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-                    )
+                    && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/')
                 {
                     let (after, _, _, _) =
                         consume_html_tag_attributes(lower, end_tag, j, false, depth);
@@ -858,10 +847,7 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
             i += 1;
             closed_tag = true;
         } else if i < bytes.len()
-            && matches!(
-                bytes[i],
-                b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/'
-            )
+            && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0C' | b'/')
         {
             let (after, closed, is_sc, hit) =
                 consume_html_tag_attributes(lower, tag_name, i, true, depth);
@@ -925,7 +911,9 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                 if tag_name == b"style" && body_start >= scanned_style_end {
                     let body_end = if (missing_close_mask & (1u8 << bit)) != 0 {
                         bytes.len()
-                    } else if let Some((end, _)) = find_raw_text_close_tag(lower, body_start, tag_name) {
+                    } else if let Some((end, _)) =
+                        find_raw_text_close_tag(lower, body_start, tag_name)
+                    {
                         end
                     } else {
                         missing_close_mask |= 1u8 << bit;
@@ -938,7 +926,9 @@ fn scan_html_pass(lower: &str, depth: usize, raw_text_for_dual: bool) -> bool {
                 } else if tag_name == b"script" && body_start >= scanned_script_end {
                     let body_end = if (missing_close_mask & (1u8 << bit)) != 0 {
                         bytes.len()
-                    } else if let Some((end, _)) = find_raw_text_close_tag(lower, body_start, tag_name) {
+                    } else if let Some((end, _)) =
+                        find_raw_text_close_tag(lower, body_start, tag_name)
+                    {
                         end
                     } else {
                         missing_close_mask |= 1u8 << bit;
@@ -1085,7 +1075,12 @@ fn meta_content_contains_refresh_data_uri(stripped_lower: &str) -> bool {
         while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
             i += 1;
         }
-        while i < bytes.len() && !matches!(bytes[i], b';' | b',' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0C') {
+        while i < bytes.len()
+            && !matches!(
+                bytes[i],
+                b';' | b',' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0C'
+            )
+        {
             i += 1;
         }
         while i < bytes.len() && bytes[i] <= b' ' {
@@ -1270,10 +1265,7 @@ fn decode_css_escapes_ascii_lower(input: &str) -> String {
             // CSS Syntax §4.3.7 consumes at most ONE trailing whitespace token (`\r\n` or single ws).
             if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') {
                 i += 2;
-            } else if matches!(
-                bytes.get(i),
-                Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
-            ) {
+            } else if matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')) {
                 i += 1;
             }
             let ch = if cp == 0 || cp > 0x10_FFFF {
@@ -1399,10 +1391,7 @@ fn css_decoded_contains_data_uri(input: &str) -> bool {
                     }
                     if bytes.get(i) == Some(&b'\r') && bytes.get(i + 1) == Some(&b'\n') {
                         i += 2;
-                    } else if matches!(
-                        bytes.get(i),
-                        Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')
-                    ) {
+                    } else if matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0C')) {
                         i += 1;
                     }
                 } else if let Some(ch) = input[i..].chars().next() {
@@ -1543,7 +1532,10 @@ fn css_url_token_is_data_uri(raw_arg: &str) -> bool {
         || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
     {
         &trimmed[1..trimmed.len() - 1]
-    } else if let Some(rest) = trimmed.strip_prefix('"').or_else(|| trimmed.strip_prefix('\'')) {
+    } else if let Some(rest) = trimmed
+        .strip_prefix('"')
+        .or_else(|| trimmed.strip_prefix('\''))
+    {
         rest
     } else {
         trimmed
@@ -1580,7 +1572,11 @@ fn decode_js_string_escapes_ascii_lower(raw: &str) -> String {
         }
         match bytes[i] {
             b'\r' => {
-                i += if bytes.get(i + 1) == Some(&b'\n') { 2 } else { 1 };
+                i += if bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
             }
             b'\n' => {
                 i += 1;

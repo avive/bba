@@ -59,7 +59,10 @@ fn nonce_fence_neutralizes_forged_fence_tags() {
         "plain text with no tags at all",
         "unicode ünïcödé <émoji 🎉> </ fine>",
     ] {
-        assert!(matches!(neutralize_fence_tags(clean), Cow::Borrowed(_)), "{clean:?}");
+        assert!(
+            matches!(neutralize_fence_tags(clean), Cow::Borrowed(_)),
+            "{clean:?}"
+        );
     }
     assert_eq!(
         neutralize_fence_tags("quote: <bba-untrusted-data is the fence tag"),

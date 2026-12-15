@@ -1,4 +1,4 @@
-use bba_safety::{validate_webhook_url, WebhookUrlValidationError};
+use bba_safety::{WebhookUrlValidationError, validate_webhook_url};
 
 #[test]
 fn accepts_valid_public_https_webhook_urls_and_normalizes_host_and_path() {
@@ -13,8 +13,7 @@ fn accepts_valid_public_https_webhook_urls_and_normalizes_host_and_path() {
     assert_eq!(v2.host, "hooks.example.com");
     assert_eq!(v2.path_and_query, "/cb");
 
-    let v3 = validate_webhook_url("https://hooks.example.com")
-        .expect("root path URL must pass");
+    let v3 = validate_webhook_url("https://hooks.example.com").expect("root path URL must pass");
     assert_eq!(v3.host, "hooks.example.com");
     assert_eq!(v3.path_and_query, "/");
 }

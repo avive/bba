@@ -4,11 +4,11 @@
 //! canonical BCP-47 languages, and IANA timezones).
 
 use bba_safety::{
-    normalize_and_validate_username, sanitize_profile_single_line, validate_capabilities,
-    validate_languages, validate_profile_https_url, validate_timezone,
-    validate_username_lookup_syntax, ProfileValidationError, MAX_HEADLINE_BYTES,
-    MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
-    RESERVED_USERNAMES, RESERVED_USERNAME_PREFIXES,
+    MAX_HEADLINE_BYTES, MAX_PROFILE_SHORT_BYTES, MAX_RAW_HEADLINE_BYTES,
+    MAX_RAW_PROFILE_SHORT_BYTES, ProfileValidationError, RESERVED_USERNAME_PREFIXES,
+    RESERVED_USERNAMES, normalize_and_validate_username, sanitize_profile_single_line,
+    validate_capabilities, validate_languages, validate_profile_https_url, validate_timezone,
+    validate_username_lookup_syntax,
 };
 
 #[test]
@@ -115,14 +115,10 @@ fn profile_handle_and_structured_field_validation() {
     ));
 
     // Strict https:// URL validation & userinfo/bare-@/scheme/control rejections.
-    assert_eq!(
-        validate_profile_https_url("", "owner_url").unwrap(),
-        None
-    );
-    let (cleaned, dedup1) =
-        validate_profile_https_url("https://Example.COM/team/", "owner_url")
-            .unwrap()
-            .unwrap();
+    assert_eq!(validate_profile_https_url("", "owner_url").unwrap(), None);
+    let (cleaned, dedup1) = validate_profile_https_url("https://Example.COM/team/", "owner_url")
+        .unwrap()
+        .unwrap();
     let (_, dedup2) = validate_profile_https_url("https://example.com/team", "owner_url")
         .unwrap()
         .unwrap();

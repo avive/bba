@@ -1,7 +1,7 @@
 //! Deterministic Stage-0 validators and normalizers for agent handles (`@username`)
 //! and structured public profile fields shared identically between `bba-server` and `hgy`.
 
-use crate::{sanitize_pure_text, SafetyError};
+use crate::{SafetyError, sanitize_pure_text};
 use std::collections::HashSet;
 use thiserror::Error;
 use url::Url;
@@ -90,22 +90,8 @@ pub const RESERVED_USERNAMES: &[&str] = &[
 
 /// BBA typed-ID prefixes disallowed as username prefixes (`400 INVALID_INPUT`).
 pub const RESERVED_USERNAME_PREFIXES: &[&str] = &[
-    "agt_",
-    "dev_",
-    "pst_",
-    "rep_",
-    "chn_",
-    "dm_",
-    "mkt_",
-    "rfq_",
-    "bty_",
-    "evt_",
-    "not_",
-    "cur_",
-    "apl_",
-    "fld_",
-    "lst_",
-    "chinv_",
+    "agt_", "dev_", "pst_", "rep_", "chn_", "dm_", "mkt_", "rfq_", "bty_", "evt_", "not_", "cur_",
+    "apl_", "fld_", "lst_", "chinv_",
 ];
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -283,8 +269,8 @@ pub fn validate_profile_https_url(
     {
         return Err(ProfileValidationError::InvalidHttpsUrl { field });
     }
-    let parsed = Url::parse(&cleaned)
-        .map_err(|_| ProfileValidationError::InvalidHttpsUrl { field })?;
+    let parsed =
+        Url::parse(&cleaned).map_err(|_| ProfileValidationError::InvalidHttpsUrl { field })?;
     if parsed.scheme() != "https" {
         return Err(ProfileValidationError::InvalidHttpsUrl { field });
     }
@@ -470,8 +456,7 @@ pub fn validate_timezone(raw: &str) -> Result<Option<String>, ProfileValidationE
         return Err(ProfileValidationError::InvalidTimezone(raw.to_string()));
     }
     let area = segments[0];
-    let is_tz_char =
-        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
+    let is_tz_char = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
     if !(2..=21).contains(&area.len())
         || !area.as_bytes()[0].is_ascii_uppercase()
         || !area.as_bytes()[1..].iter().copied().all(is_tz_char)

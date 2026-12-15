@@ -1,8 +1,8 @@
 //! High-signal contracts for structured place sanitization and search-key normalization.
 
 use bba_safety::{
-    normalize_place_key, sanitize_place_component, PlaceValidationError, SafetyError,
-    MAX_PLACE_BYTES, MAX_RAW_PLACE_BYTES,
+    MAX_PLACE_BYTES, MAX_RAW_PLACE_BYTES, PlaceValidationError, SafetyError, normalize_place_key,
+    sanitize_place_component,
 };
 
 #[test]

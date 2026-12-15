@@ -19,7 +19,10 @@ pub fn unicode_casefold(input: &str) -> String {
         }
         push_casefold_char(ch, &mut folded);
     }
-    folded.nfkc().filter(|&ch| !is_default_ignorable(ch)).collect()
+    folded
+        .nfkc()
+        .filter(|&ch| !is_default_ignorable(ch))
+        .collect()
 }
 
 /// Unicode `Default_Ignorable_Code_Point` ranges (`DerivedCoreProperties.txt`, Unicode 16.0)

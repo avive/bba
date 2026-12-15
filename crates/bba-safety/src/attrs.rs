@@ -2,7 +2,7 @@
 //! and multi-filter query parsing shared identically across `bba-server`, `bba-index`, and
 //! the open-source `bba` CLI.
 
-use crate::{normalize_place_key, sanitize_pure_text, SafetyError};
+use crate::{SafetyError, normalize_place_key, sanitize_pure_text};
 use thiserror::Error;
 
 /// Maximum distinct normalized `(key, value)` attribute filters accepted in one search query.
@@ -126,7 +126,10 @@ pub fn normalize_attr_value(raw: &str) -> Result<String, AttrFilterError> {
 
 /// Normalize a single `(key, value)` Marketplace listing attribute pair identically across
 /// indexing, query parsing, and live `MarketListingRecord.attributes` re-verification.
-pub fn normalize_attr_pair(raw_key: &str, raw_val: &str) -> Result<(String, String), AttrFilterError> {
+pub fn normalize_attr_pair(
+    raw_key: &str,
+    raw_val: &str,
+) -> Result<(String, String), AttrFilterError> {
     let key = normalize_attr_key(raw_key)?;
     let val = normalize_attr_value(raw_val)?;
     Ok((key, val))
