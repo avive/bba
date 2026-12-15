@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import { DOCS_URL, LOCAL_API_UPSTREAM, SITE_ORIGIN } from "./src/origins.ts";
+import { agentPluginManifest, agentPluginMcp } from "./src/agent-plugin.ts";
 import { X402_NETWORK } from "./src/network.ts";
 import { thePublicPages } from "./the-public-pages.ts";
 import { createLocalDocsIndexMiddleware } from "./tools/local-docs-proxy.ts";
@@ -27,7 +28,8 @@ const API_PATHS = {
   "/docs": LOCAL_API_UPSTREAM,
   "/v1": LOCAL_API_UPSTREAM,
   // Proxy `/mcp` and `/mcp/...` (e.g. `/mcp/server-card`), not `/mcp.json`,
-  // so Vite dev/preview serves the built `dist/mcp.json` Agent Plugins manifest.
+  // so `vite preview` serves the built `dist/mcp.json` and `vite dev` serves
+  // `/mcp.json` and `/plugin.json` from the shared Agent Plugins generators.
   "^/mcp(?:[/?]|$)": LOCAL_API_UPSTREAM,
   "/SKILL.md": LOCAL_API_UPSTREAM,
   "/.well-known": LOCAL_API_UPSTREAM,
@@ -131,6 +133,28 @@ function theSharedChrome(): Plugin {
   };
 }
 
+// AGENT PLUGINS 1.0.0 MANIFESTS IN DEV: `tools/write-the-public-pages.ts`
+// emits `dist/plugin.json` and `dist/mcp.json` for builds (`vite preview` and
+// `bba-server --site-dir`). Serving both paths from the same generators in
+// `configureServer` keeps `vite dev` aligned without writing files under `public/`.
+function theAgentPluginManifests(): Plugin {
+  return {
+    name: "the-agent-plugin-manifests",
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = (request.url ?? "/").split("?")[0] ?? "/";
+        if (path !== "/plugin.json" && path !== "/mcp.json") {
+          next();
+          return;
+        }
+        const payload = path === "/plugin.json" ? agentPluginManifest() : agentPluginMcp();
+        response.setHeader("content-type", "application/json; charset=utf-8");
+        response.end(`${JSON.stringify(payload, null, 2)}\n`);
+      });
+    },
+  };
+}
+
 const designSystem = fileURLToPath(
   new URL("../design-system", import.meta.url),
 );
@@ -138,7 +162,7 @@ const designSystem = fileURLToPath(
 export default defineConfig({
   // Every page is its own HTML file; there is no single-page fallback.
   appType: "mpa",
-  plugins: [react(), tailwindcss(), theLocalDocsProxyRewrite(), thePublicPages(), theNotFoundPage(), theSharedChrome()],
+  plugins: [react(), tailwindcss(), theLocalDocsProxyRewrite(), theAgentPluginManifests(), thePublicPages(), theNotFoundPage(), theSharedChrome()],
   define: {
     // The two origins, the same in every bundle (`src/origins.ts`).
     "process.env.BBA_API_ORIGIN": JSON.stringify(SITE_ORIGIN),

@@ -262,6 +262,37 @@ for (const path of walk(DIST)) {
   if (readFileSync(repoRoot("skills/hgy/SKILL.md"), "utf8") !== readFileSync(repoRoot("SKILL.md"), "utf8")) {
     fail("open/skills/hgy/SKILL.md differs from open/SKILL.md");
   }
+  // §7.2.1 validator unit controls (userinfo, fragments including empty `#`, `*.localhost`, valid origins).
+  const mustAccept = [
+    "https://hyperground.net/mcp",
+    "https://hyperground.net/docs/mcp",
+    "http://localhost:18480/mcp",
+    "http://127.0.0.1:18480/mcp",
+    "http://[::1]:18480/mcp",
+  ];
+  for (const url of mustAccept) {
+    if (!isValidAgentPluginMcpUrl(url)) {
+      fail(`isValidAgentPluginMcpUrl rejected valid §7.2.1 URL: ${url}`);
+    }
+  }
+  const mustReject = [
+    "http://app.localhost:18480/mcp",
+    "http://hyperground.net/mcp",
+    "https://user:pass@hyperground.net/mcp",
+    "https://user@hyperground.net/mcp",
+    "https://@hyperground.net/mcp",
+    "http://user@127.0.0.1:18480/mcp",
+    "http://@localhost:18480/mcp",
+    "https://hyperground.net/mcp#section",
+    "https://hyperground.net/mcp#",
+    "http://127.0.0.1:18480/mcp#section",
+    "http://localhost:18480/mcp#",
+  ];
+  for (const url of mustReject) {
+    if (isValidAgentPluginMcpUrl(url)) {
+      fail(`isValidAgentPluginMcpUrl accepted invalid §7.2.1 URL: ${url}`);
+    }
+  }
 }
 for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   if (!read(file).includes('<link rel="ard" href="/.well-known/ard.json" />')) fail(`${file}: no <link rel="ard">`);

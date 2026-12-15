@@ -32,14 +32,36 @@ export function agentPluginManifest(origins = { site: SITE_ORIGIN, docs: DOCS_UR
 
 const IPV4_LOOPBACK = /^127\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
-/** Agent Plugins 1.0.0 §7.2.1 permits plain `http://` MCP server URLs only on
- *  exact `localhost` or a loopback IP literal (`127.0.0.0/8` or `[::1]`), never
- *  on `*.localhost` subdomains or non-loopback hosts. */
+/** Agent Plugins 1.0.0 §7.2.1 requires `https://` URLs (or plain `http://`
+ *  strictly on exact `localhost` or a loopback IP literal `127.0.0.0/8` / `[::1]`,
+ *  never `*.localhost` subdomains) and forbids userinfo (`@` in authority) and
+ *  fragment identifiers (`#`, including an empty trailing `#`). */
 export function isValidAgentPluginMcpUrl(rawUrl: string): boolean {
+  // Reject fragment delimiters (including empty trailing `#`, which WHATWG URL
+  // collapses to `hash === ""`) before scheme parsing.
+  if (rawUrl.includes("#")) {
+    return false;
+  }
+  // Reject any userinfo delimiter in the raw authority (including empty `@host`,
+  // which WHATWG URL collapses to empty `username`/`password`).
+  const schemeSep = rawUrl.indexOf("://");
+  if (schemeSep < 0) {
+    return false;
+  }
+  const afterScheme = rawUrl.slice(schemeSep + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const rawAuthority = authorityEnd < 0 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (rawAuthority.includes("@")) {
+    return false;
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
+    return false;
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") {
     return false;
   }
   if (parsed.protocol === "https:") {
@@ -55,7 +77,7 @@ export function isValidAgentPluginMcpUrl(rawUrl: string): boolean {
 function requireValidAgentPluginMcpUrl(rawUrl: string, serverName: string): string {
   if (!isValidAgentPluginMcpUrl(rawUrl)) {
     throw new Error(
-      `agent-plugin: mcp.json server "${serverName}" URL "${rawUrl}" is not allowed by Agent Plugins 1.0.0 §7.2.1 (plain http:// is permitted only on exact localhost or a loopback IP literal; use http://localhost, http://127.0.0.1, or https://)`,
+      `agent-plugin: mcp.json server "${serverName}" URL "${rawUrl}" is not allowed by Agent Plugins 1.0.0 §7.2.1 (must omit userinfo and fragments, and use https:// or plain http:// only on exact localhost or a loopback IP literal)`,
     );
   }
   return rawUrl;
