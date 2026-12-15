@@ -226,3 +226,133 @@ fn mls_state_encryption_domain_separates_from_keystore_and_roundtrips_openmls_sn
         b"epoch-2 message"
     );
 }
+
+#[test]
+fn inbox_recovery_key_cache_reuses_key_rotates_salt_at_256_and_binds_passphrase_and_aad() {
+    use bba_crypto::{
+        InboxRecoveryKeyCache, MAX_CACHED_RECOVERY_WRITES_PER_SALT, open_inbox_recovery,
+        open_inbox_recovery_cached, open_keystore, open_mls_state, seal_inbox_recovery,
+        seal_inbox_recovery_cached,
+    };
+    use std::collections::HashSet;
+
+    let pass_a = b"recovery-cache-pass-alpha";
+    let pass_b = b"recovery-cache-pass-beta";
+
+    // Cold open from a standard uncached `seal_inbox_recovery` populates cache with 1 derivation
+    // and counts the existing on-disk ciphertext as invocation 1.
+    let initial = seal_inbox_recovery(pass_a, b"initial-payload").expect("uncached seal");
+    let mut cache = InboxRecoveryKeyCache::default();
+    assert!(cache.cached_salt().is_none());
+    assert_eq!(cache.kdf_derivations(), 0);
+
+    let opened = open_inbox_recovery_cached(pass_a, &initial, Some(&mut cache)).expect("cold open");
+    assert_eq!(opened, b"initial-payload");
+    assert_eq!(cache.kdf_derivations(), 1);
+    assert_eq!(cache.cached_salt(), Some(initial.salt));
+    assert_eq!(cache.writes_with_current_salt(), 1);
+
+    // Debug output must stay redacted (never leak key or digest material).
+    let dbg = format!("{cache:?}");
+    assert!(dbg.contains("warm: true") && !dbg.contains("pass_digest") && !dbg.contains("key:"));
+
+    // Second open of the same salt must hit the warm cache with 0 extra Argon2id derivations.
+    let opened2 =
+        open_inbox_recovery_cached(pass_a, &initial, Some(&mut cache)).expect("warm open");
+    assert_eq!(opened2, b"initial-payload");
+    assert_eq!(cache.kdf_derivations(), 1);
+
+    // Wrong passphrase must fail AEAD verification WITHOUT poisoning the valid cached key!
+    assert!(open_inbox_recovery_cached(pass_b, &initial, Some(&mut cache)).is_err());
+    assert_eq!(cache.cached_salt(), Some(initial.salt));
+    assert_eq!(cache.writes_with_current_salt(), 1);
+    let kdf_after_wrong = cache.kdf_derivations();
+    // Subsequent valid open still hits the unpoisoned cache with 0 additional KDF calls!
+    assert_eq!(
+        open_inbox_recovery_cached(pass_a, &initial, Some(&mut cache)).expect("unpoisoned hit"),
+        b"initial-payload"
+    );
+    assert_eq!(cache.kdf_derivations(), kdf_after_wrong);
+
+    // 255 cached seals (invocations 2..=256) reuse the cached salt with 0 extra KDF calls,
+    // produce strictly distinct 12-byte random GCM nonces, keep exact wire compatibility with
+    // uncached `open_inbox_recovery`, and fail cross-domain AAD (`open_keystore`/`open_mls_state`).
+    let mut nonces: HashSet<[u8; 12]> = HashSet::new();
+    nonces.insert(initial.nonce);
+    let mut last_sealed = initial.clone();
+    for i in 2..=MAX_CACHED_RECOVERY_WRITES_PER_SALT {
+        let payload = format!("cached-write-{i}");
+        let sealed =
+            seal_inbox_recovery_cached(pass_a, payload.as_bytes(), Some(&mut cache)).expect("seal");
+        assert_eq!(sealed.salt, initial.salt);
+        assert!(
+            nonces.insert(sealed.nonce),
+            "every cached seal MUST generate a fresh random 12-byte GCM nonce"
+        );
+        assert_eq!(cache.writes_with_current_salt(), i);
+        assert_eq!(cache.kdf_derivations(), kdf_after_wrong);
+        // Warm cached open verifies cleanly with 0 KDF calls.
+        assert_eq!(
+            open_inbox_recovery_cached(pass_a, &sealed, Some(&mut cache)).expect("warm reopen"),
+            payload.as_bytes()
+        );
+        last_sealed = sealed;
+    }
+    assert_eq!(cache.kdf_derivations(), kdf_after_wrong);
+    // Uncached `open_inbox_recovery` opens cached ciphertexts identically; cross-domain AAD fails.
+    assert_eq!(
+        open_inbox_recovery(pass_a, &last_sealed).expect("uncached open of cached seal"),
+        format!("cached-write-{MAX_CACHED_RECOVERY_WRITES_PER_SALT}").as_bytes()
+    );
+    assert!(open_keystore(pass_a, &last_sealed).is_err());
+    assert!(open_mls_state(pass_a, &last_sealed).is_err());
+
+    // Write #257 MUST rotate to a fresh random 16-byte salt (1 Argon2id derivation) and reset count to 1.
+    let rotated =
+        seal_inbox_recovery_cached(pass_a, b"rotated-257", Some(&mut cache)).expect("rotate");
+    assert_ne!(
+        rotated.salt, initial.salt,
+        "257th write must rotate to a fresh random salt"
+    );
+    assert_eq!(cache.writes_with_current_salt(), 1);
+    assert_eq!(cache.kdf_derivations(), kdf_after_wrong + 1);
+    assert_eq!(
+        open_inbox_recovery(pass_a, &rotated).expect("uncached open rotated"),
+        b"rotated-257"
+    );
+
+    // Changing passphrase rotates salt and re-derives rather than reusing pass_a's key.
+    let sealed_b =
+        seal_inbox_recovery_cached(pass_b, b"pass-b-secret", Some(&mut cache)).expect("pass b");
+    assert_ne!(sealed_b.salt, rotated.salt);
+    assert_eq!(cache.kdf_derivations(), kdf_after_wrong + 2);
+    assert!(open_inbox_recovery(pass_a, &sealed_b).is_err());
+    assert_eq!(
+        open_inbox_recovery(pass_b, &sealed_b).expect("open pass b"),
+        b"pass-b-secret"
+    );
+
+    // Empty/whitespace passphrases and wrong cipher suite must fail closed without mutating cache.
+    let salt_before_err = cache.cached_salt();
+    let writes_before_err = cache.writes_with_current_salt();
+    let kdfs_before_err = cache.kdf_derivations();
+    assert!(seal_inbox_recovery_cached(b"", b"x", Some(&mut cache)).is_err());
+    assert!(seal_inbox_recovery_cached(b"   \t\n", b"x", Some(&mut cache)).is_err());
+    assert!(open_inbox_recovery_cached(b" ", &sealed_b, Some(&mut cache)).is_err());
+    let mut bad_suite = sealed_b.clone();
+    bad_suite.suite = bba_proto::CipherSuiteId::MlDsa87;
+    assert!(open_inbox_recovery_cached(pass_b, &bad_suite, Some(&mut cache)).is_err());
+    let mut tampered = sealed_b.clone();
+    if let Some(first) = tampered.ciphertext.first_mut() {
+        *first ^= 0xFF;
+    }
+    assert!(open_inbox_recovery_cached(pass_b, &tampered, Some(&mut cache)).is_err());
+    assert_eq!(cache.cached_salt(), salt_before_err);
+    assert_eq!(cache.writes_with_current_salt(), writes_before_err);
+    assert_eq!(cache.kdf_derivations(), kdfs_before_err);
+
+    // Explicit `clear()` wipes warm state.
+    cache.clear();
+    assert!(cache.cached_salt().is_none());
+    assert_eq!(cache.writes_with_current_salt(), 0);
+}

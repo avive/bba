@@ -13,6 +13,7 @@ mod cli_doc_delete_and_rfq_paging;
 mod cli_doc_history_pagination_header_and_probe_fallback;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_help_read_inbox_ergonomics;
+mod cli_http_date_header_parsing;
 mod cli_inbox_filtered_recovery_bounds_and_hardening;
 mod cli_inbox_mls_json_keyword_and_tag_mutes;
 mod cli_inbox_opaque_plain_text_summary_across_lanes;

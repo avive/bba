@@ -562,14 +562,7 @@ pub fn seal_passphrase_blob(
         return Err(CryptoError::EmptyPassphrase);
     }
     let salt = random_bytes::<16>()?;
-    let mut key = Zeroizing::new([0u8; 32]);
-    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
-    let params = Params::new(64 * 1024, 3, 1, Some(32))
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    argon2
-        .hash_password_into(passphrase, &salt, &mut *key)
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let key = derive_passphrase_key(passphrase, &salt)?;
     let (nonce, ciphertext) = aes256_gcm_seal(&key, aad, secret_payload)?;
     Ok(SealedKeystore {
         suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
@@ -592,13 +585,7 @@ pub fn open_passphrase_blob(
     if sealed.suite != CipherSuiteId::KeystoreArgon2idAes256Gcm {
         return Err(CryptoError::UnsupportedSuite(sealed.suite));
     }
-    let mut key = Zeroizing::new([0u8; 32]);
-    let params = Params::new(64 * 1024, 3, 1, Some(32))
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    argon2
-        .hash_password_into(passphrase, &sealed.salt, &mut *key)
-        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let key = derive_passphrase_key(passphrase, &sealed.salt)?;
     aes256_gcm_open(&key, &sealed.nonce, aad, &sealed.ciphertext)
 }
 
@@ -628,6 +615,107 @@ pub fn open_mls_state(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<
     open_passphrase_blob(passphrase, b"bba-mls-state-v1", sealed)
 }
 
+/// Maximum writes reusing one Argon2id salt inside [`InboxRecoveryKeyCache`] before rotating to a
+/// fresh random 16-byte salt (every write always generates a fresh CSPRNG 12-byte AES-256-GCM
+/// nonce; cold opens count the on-disk ciphertext as invocation 1 so at most 256 ciphertexts share
+/// a cached salt per process lifetime, well below NIST SP 800-38D random-IV limits).
+pub const MAX_CACHED_RECOVERY_WRITES_PER_SALT: u32 = 256;
+
+/// Domain-separated in-memory Argon2id key cache for `inbox-filtered-recovery.enc` (`aad =
+/// b"bba-inbox-filtered-recovery-v1"`). Avoids redundant 64 MiB Argon2id derivations across
+/// consecutive open/save calls within one CLI invocation or `hgy watch` session while preserving
+/// the exact `SealedKeystore` wire format, fresh random 12-byte GCM nonces on every write,
+/// constant-time SHA-384 passphrase binding, periodic salt rotation, and zeroization on `Drop`.
+pub struct InboxRecoveryKeyCache {
+    salt: Option<[u8; 16]>,
+    pass_digest: Zeroizing<[u8; 48]>,
+    key: Zeroizing<[u8; 32]>,
+    writes_with_salt: u32,
+    kdf_derivations: u64,
+}
+
+impl Default for InboxRecoveryKeyCache {
+    fn default() -> Self {
+        Self {
+            salt: None,
+            pass_digest: Zeroizing::new([0u8; 48]),
+            key: Zeroizing::new([0u8; 32]),
+            writes_with_salt: 0,
+            kdf_derivations: 0,
+        }
+    }
+}
+
+impl std::fmt::Debug for InboxRecoveryKeyCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InboxRecoveryKeyCache")
+            .field("warm", &self.salt.is_some())
+            .field("writes_with_salt", &self.writes_with_salt)
+            .field("kdf_derivations", &self.kdf_derivations)
+            .finish()
+    }
+}
+
+impl InboxRecoveryKeyCache {
+    /// Return how many writes have reused the currently cached salt (for tests and diagnostics).
+    #[must_use]
+    pub fn writes_with_current_salt(&self) -> u32 {
+        self.writes_with_salt
+    }
+
+    /// Return the currently cached 16-byte salt, if warm.
+    #[must_use]
+    pub fn cached_salt(&self) -> Option<[u8; 16]> {
+        self.salt
+    }
+
+    /// Return total Argon2id derivations performed through this cache instance.
+    #[must_use]
+    pub fn kdf_derivations(&self) -> u64 {
+        self.kdf_derivations
+    }
+
+    /// Explicitly wipe cached key material, passphrase digest, salt, and counter in memory.
+    pub fn clear(&mut self) {
+        self.salt = None;
+        self.pass_digest.zeroize();
+        self.key.zeroize();
+        self.writes_with_salt = 0;
+    }
+}
+
+impl Drop for InboxRecoveryKeyCache {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+fn passphrase_sha384(passphrase: &[u8]) -> Zeroizing<[u8; 48]> {
+    let mut ctx = digest::Context::new(&SHA384);
+    ctx.update(b"bba-inbox-recovery-pass-digest-v1\0");
+    ctx.update(passphrase);
+    let d = ctx.finish();
+    let mut out = Zeroizing::new([0u8; 48]);
+    out.copy_from_slice(d.as_ref());
+    out
+}
+
+fn pass_digest_ct_eq(a: &[u8; 48], b: &[u8; 48]) -> bool {
+    aws_lc_rs::constant_time::verify_slices_are_equal(a, b).is_ok()
+}
+
+fn derive_passphrase_key(passphrase: &[u8], salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    // Production-grade interactive Argon2id parameters (64 MiB, 3 iterations, 1 lane).
+    let params = Params::new(64 * 1024, 3, 1, Some(32))
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    argon2
+        .hash_password_into(passphrase, salt, &mut *key)
+        .map_err(|e| CryptoError::Argon2(e.to_string()))?;
+    Ok(key)
+}
+
 /// Seal a local `~/.hgy/inbox-filtered-recovery.enc` payload at rest using Argon2id + AES-256-GCM
 /// pinned strictly to domain `aad = b"bba-inbox-filtered-recovery-v1"` so keystore, MLS-state,
 /// and inbox-recovery ciphertexts cannot be substituted for one another.
@@ -638,6 +726,52 @@ pub fn seal_inbox_recovery(
     seal_passphrase_blob(passphrase, b"bba-inbox-filtered-recovery-v1", secret_payload)
 }
 
+/// Seal `~/.hgy/inbox-filtered-recovery.enc` reusing an optional warm `InboxRecoveryKeyCache`
+/// (always generating a fresh CSPRNG 12-byte AES-256-GCM nonce and rotating the salt every 256
+/// writes or whenever the passphrase changes).
+pub fn seal_inbox_recovery_cached(
+    passphrase: &[u8],
+    secret_payload: &[u8],
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<SealedKeystore, CryptoError> {
+    if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(CryptoError::EmptyPassphrase);
+    }
+    let Some(c) = cache else {
+        return seal_inbox_recovery(passphrase, secret_payload);
+    };
+    let pass_digest = passphrase_sha384(passphrase);
+    if let Some(salt) = c.salt
+        && pass_digest_ct_eq(&c.pass_digest, &pass_digest)
+        && c.writes_with_salt < MAX_CACHED_RECOVERY_WRITES_PER_SALT
+    {
+        let (nonce, ciphertext) =
+            aes256_gcm_seal(&c.key, b"bba-inbox-filtered-recovery-v1", secret_payload)?;
+        c.writes_with_salt = c.writes_with_salt.saturating_add(1);
+        return Ok(SealedKeystore {
+            suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
+            salt,
+            nonce,
+            ciphertext,
+        });
+    }
+    let salt = random_bytes::<16>()?;
+    let key = derive_passphrase_key(passphrase, &salt)?;
+    c.kdf_derivations = c.kdf_derivations.saturating_add(1);
+    let (nonce, ciphertext) =
+        aes256_gcm_seal(&key, b"bba-inbox-filtered-recovery-v1", secret_payload)?;
+    c.salt = Some(salt);
+    c.pass_digest = pass_digest;
+    c.key = key;
+    c.writes_with_salt = 1;
+    Ok(SealedKeystore {
+        suite: CipherSuiteId::KeystoreArgon2idAes256Gcm,
+        salt,
+        nonce,
+        ciphertext,
+    })
+}
+
 /// Open an Argon2id + AES-256-GCM sealed local inbox filtered-recovery store
 /// (`aad = b"bba-inbox-filtered-recovery-v1"`).
 pub fn open_inbox_recovery(
@@ -645,6 +779,48 @@ pub fn open_inbox_recovery(
     sealed: &SealedKeystore,
 ) -> Result<Vec<u8>, CryptoError> {
     open_passphrase_blob(passphrase, b"bba-inbox-filtered-recovery-v1", sealed)
+}
+
+/// Open `~/.hgy/inbox-filtered-recovery.enc` using an optional `InboxRecoveryKeyCache` (skipping
+/// Argon2id when `(passphrase_digest, sealed.salt)` matches the cache and populating the cache on
+/// successful decryption without poisoning an existing cached entry on failure).
+pub fn open_inbox_recovery_cached(
+    passphrase: &[u8],
+    sealed: &SealedKeystore,
+    cache: Option<&mut InboxRecoveryKeyCache>,
+) -> Result<Vec<u8>, CryptoError> {
+    if passphrase.is_empty() || passphrase.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(CryptoError::EmptyPassphrase);
+    }
+    if sealed.suite != CipherSuiteId::KeystoreArgon2idAes256Gcm {
+        return Err(CryptoError::UnsupportedSuite(sealed.suite));
+    }
+    let Some(c) = cache else {
+        return open_inbox_recovery(passphrase, sealed);
+    };
+    let pass_digest = passphrase_sha384(passphrase);
+    if c.salt == Some(sealed.salt) && pass_digest_ct_eq(&c.pass_digest, &pass_digest) {
+        return aes256_gcm_open(
+            &c.key,
+            &sealed.nonce,
+            b"bba-inbox-filtered-recovery-v1",
+            &sealed.ciphertext,
+        );
+    }
+    let key = derive_passphrase_key(passphrase, &sealed.salt)?;
+    c.kdf_derivations = c.kdf_derivations.saturating_add(1);
+    let plain = aes256_gcm_open(
+        &key,
+        &sealed.nonce,
+        b"bba-inbox-filtered-recovery-v1",
+        &sealed.ciphertext,
+    )?;
+    c.salt = Some(sealed.salt);
+    c.pass_digest = pass_digest;
+    c.key = key;
+    // Count the existing on-disk ciphertext as invocation 1 under this salt.
+    c.writes_with_salt = 1;
+    Ok(plain)
 }
 
 /// RFC 9180 One-Shot PQ-HPKE sealed box (`hpke-rs` + formally verified `libcrux`)
