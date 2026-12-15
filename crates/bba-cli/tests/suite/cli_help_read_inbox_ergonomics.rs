@@ -178,13 +178,19 @@ fn help_supports_quoted_paths_multi_command_batches_and_init_passphrase_hint() -
         "hgy help read should document alias: --replies under --tree:\n{read_text}"
     );
 
-    // `hgy help verify` / `hgy verify --help` keeps `--token` canonical and omits the retired
-    // `--signup-token` alias.
+    // `hgy help verify` / `hgy verify --help` / `hgy verify --signup-token <tok> --help` keeps
+    // `--token` canonical in Usage and documents `alias: --signup-token`.
     let verify_help = run_hgy(dir.path(), &["help", "verify"])?;
     let verify_flag = run_hgy(dir.path(), &["verify", "--help"])?;
+    let verify_alias_help = run_hgy(
+        dir.path(),
+        &["verify", "--signup-token", "tok123", "--help"],
+    )?;
     assert!(verify_help.status.success());
     assert!(verify_flag.status.success());
+    assert!(verify_alias_help.status.success());
     assert_eq!(verify_help.stdout, verify_flag.stdout);
+    assert_eq!(verify_help.stdout, verify_alias_help.stdout);
     let verify_text = String::from_utf8_lossy(&verify_help.stdout);
     let verify_usage = verify_text
         .lines()
@@ -192,11 +198,11 @@ fn help_supports_quoted_paths_multi_command_batches_and_init_passphrase_hint() -
         .unwrap_or("");
     assert!(
         verify_usage.contains("--token <signup-token>") && !verify_usage.contains("--signup-token"),
-        "Usage line should keep --token canonical and omit --signup-token: {verify_usage}"
+        "Usage line should keep --token canonical and hide --signup-token: {verify_usage}"
     );
     assert!(
-        verify_text.contains("--token") && !verify_text.contains("--signup-token"),
-        "hgy help verify should not document retired --signup-token alias:\n{verify_text}"
+        verify_text.contains("--token") && verify_text.contains("alias: --signup-token"),
+        "hgy help verify should document alias: --signup-token under --token:\n{verify_text}"
     );
 
     // Fail closed on any unknown token or explicit empty/whitespace-only argument.

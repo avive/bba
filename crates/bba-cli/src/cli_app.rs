@@ -2397,6 +2397,7 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 
 async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut token: Option<String> = None;
+    let mut signup_token_alias: Option<String> = None;
     let mut code: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2406,16 +2407,28 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         match arg {
             Long("token") => token = Some(next_str(parser)?),
+            Long("signup-token") => signup_token_alias = Some(next_str(parser)?),
             Long("code") => code = Some(next_str(parser)?),
             other => return Err(unexpected_arg_err("verify", other)),
         }
     }
-    let raw_token =
-        token.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?;
+    let raw_token = match (token, signup_token_alias) {
+        (Some(t), Some(a)) if t != a => {
+            return Err(bad_input(
+                "pass either --token or --signup-token, not both with different values",
+            ));
+        }
+        (Some(t), _) | (None, Some(t)) => t,
+        (None, None) => {
+            return Err(bad_input(
+                "usage: hgy verify --token <tok> --code <8-char-code> (alias: --signup-token)",
+            ));
+        }
+    };
     let signup_token = validate_signup_token(&raw_token)?;
-    let verification_code = validate_verification_code(
-        &code.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?,
-    )?;
+    let verification_code = validate_verification_code(&code.ok_or_else(|| {
+        bad_input("usage: hgy verify --token <tok> --code <8-char-code> (alias: --signup-token)")
+    })?)?;
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
     let pass = require_passphrase(opts)?;

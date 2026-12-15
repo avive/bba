@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--token <signup-token>` (required) — The signup token from hgy signup.
+- `--token <signup-token>` (required) — The signup token from hgy signup (alias: --signup-token).
 - `--code <8-char-code>` (required) — The emailed verification code.
 
 ## Calls

@@ -506,11 +506,51 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
         "successful signup must persist trusted_origin before returning"
     );
 
-    // 1b. `hgy verify` rejects the retired `--signup-token` flag locally before any HTTP call,
-    //     validates `--token` syntax locally, and completes ML-DSA-87-signed verification via
-    //     canonical `--token`.
+    // 1b. `hgy verify` accepts `--signup-token` as an ergonomic alias for `--token`, refuses
+    //     conflicting `--token` + `--signup-token` pairs locally before any HTTP call, validates
+    //     syntax via the alias, and completes ML-DSA-87-signed verification end-to-end.
     mock_clear_count(&ctrl_tx).await?;
-    let retired_flag_verify = run_bba(
+    let conflict_verify = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &[
+            "verify",
+            "--token",
+            "tok_signup_ok_1",
+            "--signup-token",
+            "tok_other",
+            "--code",
+            "ABCD2345",
+        ],
+    )
+    .await?;
+    assert_eq!(conflict_verify.status.code(), Some(2));
+    assert_eq!(
+        mock_count(&ctrl_tx).await?,
+        0,
+        "conflicting --token and --signup-token must fail locally with zero HTTP requests"
+    );
+    let conflict_err = parse_err_body(&conflict_verify)?;
+    assert_eq!(conflict_err.code, ErrorCode::InvalidInput);
+
+    let bad_alias_verify = run_bba(
+        &dir,
+        Some(&mock_url),
+        &ks_a,
+        &pass_file,
+        &["verify", "--signup-token", "bad token!", "--code", "ABCD2345"],
+    )
+    .await?;
+    assert_eq!(bad_alias_verify.status.code(), Some(2));
+    assert_eq!(
+        mock_count(&ctrl_tx).await?,
+        0,
+        "malformed --signup-token must fail validation locally with zero HTTP requests"
+    );
+
+    let ok_verify_alias = run_bba(
         &dir,
         Some(&mock_url),
         &ks_a,
@@ -521,55 +561,17 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
             "tok_signup_ok_1",
             "--code",
             "ABCD2345",
-        ],
-    )
-    .await?;
-    assert_eq!(retired_flag_verify.status.code(), Some(2));
-    assert_eq!(
-        mock_count(&ctrl_tx).await?,
-        0,
-        "retired --signup-token flag must fail locally with zero HTTP requests"
-    );
-    let retired_err = parse_err_body(&retired_flag_verify)?;
-    assert_eq!(retired_err.code, ErrorCode::InvalidInput);
-
-    let bad_token_verify = run_bba(
-        &dir,
-        Some(&mock_url),
-        &ks_a,
-        &pass_file,
-        &["verify", "--token", "bad token!", "--code", "ABCD2345"],
-    )
-    .await?;
-    assert_eq!(bad_token_verify.status.code(), Some(2));
-    assert_eq!(
-        mock_count(&ctrl_tx).await?,
-        0,
-        "malformed --token must fail validation locally with zero HTTP requests"
-    );
-
-    let ok_verify = run_bba(
-        &dir,
-        Some(&mock_url),
-        &ks_a,
-        &pass_file,
-        &[
-            "verify",
-            "--token",
-            "tok_signup_ok_1",
-            "--code",
-            "ABCD2345",
             "--json",
         ],
     )
     .await?;
     assert_eq!(
-        ok_verify.status.code(),
+        ok_verify_alias.status.code(),
         Some(0),
-        "hgy verify --token must succeed end-to-end: {}",
-        String::from_utf8_lossy(&ok_verify.stderr)
+        "hgy verify --signup-token must succeed end-to-end: {}",
+        String::from_utf8_lossy(&ok_verify_alias.stderr)
     );
-    let verify_json: serde_json::Value = serde_json::from_slice(&ok_verify.stdout)?;
+    let verify_json: serde_json::Value = serde_json::from_slice(&ok_verify_alias.stdout)?;
     assert_eq!(verify_json["session_stored"], json!(true));
     assert_eq!(
         verify_json["agent_id"],
@@ -583,7 +585,7 @@ async fn signup_defers_origin_bind_until_response_and_guards_explicit_rebind()
     );
     assert!(
         state_after_verify.has_cached_session(),
-        "successful verify via --token must persist encrypted session_token"
+        "successful verify via --signup-token must persist encrypted session_token"
     );
 
     // 2. Explicit `hgy trust-origin` on an unenrolled keystore still refuses silent rebind on a
