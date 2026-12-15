@@ -1,6 +1,11 @@
 //! Contract tests for account-deletion wire DTOs, canonical decimal `deletion_generation`
 //! validation, `ErrorCode::AccountDeletionPending`, `DirectPayKind` JSON/Postcard parity,
 //! and backward-compatible additive `receipt_only` fields on `DmViewDto` & `ChannelAccessPassDto`.
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "wire contract test assertions"
+)]
 
 use bba_proto::{
     AccountDeletionBlockerDto, AccountDeletionBlockerKind, AccountDeletionReceiptDto,
@@ -13,6 +18,50 @@ use bba_proto::{
     WIRE_PROTOCOL_VERSION_V2, WipeLocalAccountMode, WipeLocalAccountResultDto,
     format_deletion_generation, parse_deletion_generation,
 };
+
+fn assert_generation_serde_contract<T>(
+    label: &str,
+    build: impl Fn(String) -> T,
+    extract: impl Fn(&T) -> &str,
+) where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let max_gen = format_deletion_generation(u64::MAX).unwrap();
+    let valid = build(max_gen.clone());
+    let valid_json = serde_json::to_string(&valid).expect("serialize valid u64::MAX generation");
+    let roundtrip: T =
+        serde_json::from_str(&valid_json).expect("deserialize valid u64::MAX generation");
+    assert_eq!(roundtrip, valid, "{label} u64::MAX round-trip mismatch");
+    assert_eq!(extract(&roundtrip), max_gen);
+
+    let mut valid_val = serde_json::to_value(&valid).unwrap();
+    for invalid in [
+        "",
+        "0",
+        "00",
+        "01",
+        "0123",
+        "+1",
+        "-1",
+        " 1",
+        "1 ",
+        "18446744073709551616",
+        "999999999999999999999",
+        "0x10",
+        "12a",
+    ] {
+        let bad_dto = build(invalid.to_string());
+        assert!(
+            serde_json::to_string(&bad_dto).is_err(),
+            "{label} serialize must reject invalid generation {invalid:?}"
+        );
+        valid_val["deletion_generation"] = serde_json::Value::String(invalid.to_string());
+        assert!(
+            serde_json::from_value::<T>(valid_val.clone()).is_err(),
+            "{label} deserialize must reject invalid generation {invalid:?}"
+        );
+    }
+}
 
 #[test]
 fn deletion_generation_canonical_decimal_contract() {
@@ -42,119 +91,80 @@ fn deletion_generation_canonical_decimal_contract() {
             parse_deletion_generation(invalid).is_err(),
             "expected rejection for invalid generation {invalid:?}"
         );
-
-        // Enforce checked Serde adapters on both serialize and deserialize across wire DTOs.
-        let bad_cancel_json = serde_json::json!({
-            "deletion_generation": invalid,
-            "signed_at_ms": 1,
-            "client_nonce_b64": "AAAA",
-            "signature_b64": "BBBB"
-        });
-        assert!(
-            serde_json::from_value::<CancelAccountDeletionRequestDto>(bad_cancel_json).is_err(),
-            "CancelAccountDeletionRequestDto must reject invalid generation {invalid:?}"
-        );
-        let bad_cancel_dto = CancelAccountDeletionRequestDto {
-            deletion_generation: invalid.to_string(),
-            ..Default::default()
-        };
-        assert!(
-            serde_json::to_string(&bad_cancel_dto).is_err(),
-            "CancelAccountDeletionRequestDto serialize must reject invalid generation {invalid:?}"
-        );
-
-        let bad_status_json = serde_json::json!({
-            "state": "pending",
-            "agent_id": "agt_0000000000001",
-            "grace_period_days": 7,
-            "deletion_generation": invalid,
-            "blocking_reasons": [],
-            "impact": AccountDeletionStatusDto::default().impact
-        });
-        assert!(
-            serde_json::from_value::<AccountDeletionStatusDto>(bad_status_json).is_err(),
-            "AccountDeletionStatusDto must reject invalid generation {invalid:?}"
-        );
-        let bad_status_dto = AccountDeletionStatusDto {
-            deletion_generation: Some(invalid.to_string()),
-            ..Default::default()
-        };
-        assert!(
-            serde_json::to_string(&bad_status_dto).is_err(),
-            "AccountDeletionStatusDto serialize must reject invalid generation {invalid:?}"
-        );
     }
 
-    // Valid u64::MAX round-trips across all generation-bearing DTOs via JSON.
-    let max_gen = format_deletion_generation(u64::MAX).unwrap();
-    let req_resp = RequestAccountDeletionResponseDto {
-        deletion_token: "ab".repeat(32),
-        deletion_generation: max_gen.clone(),
-        expires_at_ms: 100,
-        grace_period_days: 7,
-    };
-    assert_eq!(
-        serde_json::from_str::<RequestAccountDeletionResponseDto>(
-            &serde_json::to_string(&req_resp).unwrap()
-        )
-        .unwrap(),
-        req_resp
+    // Verify u64::MAX round-trip and checked Serde rejection on BOTH serialize & deserialize
+    // across all 7 generation-bearing account-deletion DTOs.
+    assert_generation_serde_contract(
+        "RequestAccountDeletionResponseDto",
+        |g| RequestAccountDeletionResponseDto {
+            deletion_token: "ab".repeat(32),
+            deletion_generation: g,
+            expires_at_ms: 100,
+            grace_period_days: 7,
+        },
+        |d| &d.deletion_generation,
     );
-
-    let confirm_dto = ConfirmAccountDeletionRequestDto {
-        deletion_generation: max_gen.clone(),
-        ..Default::default()
-    };
-    assert_eq!(
-        serde_json::from_str::<ConfirmAccountDeletionRequestDto>(
-            &serde_json::to_string(&confirm_dto).unwrap()
-        )
-        .unwrap()
-        .deletion_generation,
-        max_gen
+    assert_generation_serde_contract(
+        "ConfirmAccountDeletionRequestDto",
+        |g| ConfirmAccountDeletionRequestDto {
+            deletion_generation: g,
+            ..Default::default()
+        },
+        |d| &d.deletion_generation,
     );
-
-    let retry_dto = RetryAccountDeletionNoticeRequestDto {
-        deletion_generation: max_gen.clone(),
-        ..Default::default()
-    };
-    assert_eq!(
-        serde_json::from_str::<RetryAccountDeletionNoticeRequestDto>(
-            &serde_json::to_string(&retry_dto).unwrap()
-        )
-        .unwrap()
-        .deletion_generation,
-        max_gen
+    assert_generation_serde_contract(
+        "RetryAccountDeletionNoticeRequestDto",
+        |g| RetryAccountDeletionNoticeRequestDto {
+            deletion_generation: g,
+            ..Default::default()
+        },
+        |d| &d.deletion_generation,
     );
-
-    let cancel_resp = CancelAccountDeletionResponseDto {
-        state: AccountDeletionState::Active,
-        agent_id: "agt_0000000000001".to_string(),
-        deletion_generation: max_gen.clone(),
-        cancelled_at_ms: 200,
-        cancel_seq: 9,
-    };
-    assert_eq!(
-        serde_json::from_str::<CancelAccountDeletionResponseDto>(
-            &serde_json::to_string(&cancel_resp).unwrap()
-        )
-        .unwrap(),
-        cancel_resp
+    assert_generation_serde_contract(
+        "CancelAccountDeletionRequestDto",
+        |g| CancelAccountDeletionRequestDto {
+            deletion_generation: g,
+            ..Default::default()
+        },
+        |d| &d.deletion_generation,
     );
-
-    let status_with_gen = AccountDeletionStatusDto {
-        state: AccountDeletionState::Pending,
-        agent_id: "agt_0000000000001".to_string(),
-        deletion_generation: Some(max_gen.clone()),
-        ..Default::default()
-    };
-    assert_eq!(
-        serde_json::from_str::<AccountDeletionStatusDto>(
-            &serde_json::to_string(&status_with_gen).unwrap()
-        )
-        .unwrap()
-        .deletion_generation,
-        Some(max_gen)
+    assert_generation_serde_contract(
+        "CancelAccountDeletionResponseDto",
+        |g| CancelAccountDeletionResponseDto {
+            state: AccountDeletionState::Active,
+            agent_id: "agt_0000000000001".to_string(),
+            deletion_generation: g,
+            cancelled_at_ms: 200,
+            cancel_seq: 9,
+        },
+        |d| &d.deletion_generation,
+    );
+    assert_generation_serde_contract(
+        "AccountDeletionStatusDto",
+        |g| AccountDeletionStatusDto {
+            state: AccountDeletionState::Pending,
+            agent_id: "agt_0000000000001".to_string(),
+            deletion_generation: Some(g),
+            ..Default::default()
+        },
+        |d| d.deletion_generation.as_deref().unwrap(),
+    );
+    assert_generation_serde_contract(
+        "AccountDeletionReceiptDto",
+        |g| AccountDeletionReceiptDto {
+            state: AccountDeletionReceiptState::Completed,
+            server_origin: "https://hyperground.net".to_string(),
+            agent_id: "agt_0000000000001".to_string(),
+            deletion_generation: g,
+            deleted_at_day_utc: "2026-12-15".to_string(),
+            sentinel_seq: 7,
+            sentinel_line_sha384_hex: "bb".repeat(48),
+            signature_suite: CipherSuiteId::MlDsa87,
+            server_key_id: "srv-key-1".to_string(),
+            server_signature_b64: "CCCC".to_string(),
+        },
+        |d| &d.deletion_generation,
     );
 }
 

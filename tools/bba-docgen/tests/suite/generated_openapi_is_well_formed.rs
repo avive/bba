@@ -255,6 +255,73 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         problems.push("GET /.well-known/search missing 400 response in OpenAPI".into());
     }
 
+    // Every registered planned schema, field, enum value, and error code must resolve to a live
+    // component/entry and emit matching planned status/since annotations across OpenAPI, errors.json,
+    // and rendered Markdown pages so unreleased protocol surfaces never read as already live.
+    for &(schema_name, since) in bba_docgen::planned::PLANNED_SCHEMAS {
+        match schemas.get(schema_name) {
+            Some(s) => {
+                if s.get("x-bba-status").and_then(Value::as_str) != Some("planned")
+                    || s.get("x-bba-since").and_then(Value::as_str) != Some(since)
+                {
+                    problems.push(format!(
+                        "planned schema {schema_name} missing x-bba-status=planned / x-bba-since={since}"
+                    ));
+                }
+            }
+            None => problems.push(format!(
+                "PLANNED_SCHEMAS entry {schema_name} does not exist in components.schemas"
+            )),
+        }
+    }
+    for &(schema_name, field_name, since) in bba_docgen::planned::PLANNED_SCHEMA_FIELDS {
+        match schemas
+            .get(schema_name)
+            .and_then(|s| s.get("properties"))
+            .and_then(|p| p.get(field_name))
+        {
+            Some(prop) => {
+                if prop.get("x-bba-status").and_then(Value::as_str) != Some("planned")
+                    || prop.get("x-bba-since").and_then(Value::as_str) != Some(since)
+                {
+                    problems.push(format!(
+                        "planned field {schema_name}.{field_name} missing x-bba-status=planned / x-bba-since={since}"
+                    ));
+                }
+            }
+            None => problems.push(format!(
+                "PLANNED_SCHEMA_FIELDS entry {schema_name}.{field_name} missing from components.schemas"
+            )),
+        }
+    }
+    for &(schema_name, val, since) in bba_docgen::planned::PLANNED_ENUM_VALUES {
+        let entry = schemas
+            .get(schema_name)
+            .and_then(|s| s.get("x-bba-planned-values"))
+            .and_then(|m| m.get(val));
+        if entry.and_then(|e| e.get("status")).and_then(Value::as_str) != Some("planned")
+            || entry.and_then(|e| e.get("since")).and_then(Value::as_str) != Some(since)
+        {
+            problems.push(format!(
+                "planned enum value {schema_name}::{val} missing x-bba-planned-values planned/{since}"
+            ));
+        }
+    }
+    let errors_json = bba_docgen::machine::errors();
+    for &(code, since) in bba_docgen::planned::PLANNED_ERRORS {
+        let found = errors_json["codes"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|e| e["code"] == code.wire_name()));
+        if found.and_then(|e| e["status"].as_str()) != Some("planned")
+            || found.and_then(|e| e["since"].as_str()) != Some(since)
+        {
+            problems.push(format!(
+                "errors.json entry {} missing status=planned / since={since}",
+                code.wire_name()
+            ));
+        }
+    }
+
     assert!(
         problems.is_empty(),
         "OpenAPI problems:\n  {}",

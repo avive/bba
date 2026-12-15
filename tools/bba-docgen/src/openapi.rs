@@ -513,6 +513,38 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
             .insert(method_str(r.method).to_ascii_lowercase(), op);
     }
 
+    let mut component_schemas = generator.take_definitions(true);
+    for (schema_name, schema_val) in &mut component_schemas {
+        let Some(obj) = schema_val.as_object_mut() else {
+            continue;
+        };
+        if let Some(since) = crate::planned::planned_schema(schema_name) {
+            obj.insert("x-bba-status".to_string(), json!("planned"));
+            obj.insert("x-bba-since".to_string(), json!(since));
+        }
+        if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
+            for (field_name, prop_val) in props {
+                if let Some(since) = crate::planned::planned_schema_field(schema_name, field_name)
+                    && let Some(prop_obj) = prop_val.as_object_mut()
+                {
+                    prop_obj.insert("x-bba-status".to_string(), json!("planned"));
+                    prop_obj.insert("x-bba-since".to_string(), json!(since));
+                }
+            }
+        }
+        let planned_vals = crate::planned::planned_enum_values_for(schema_name);
+        if !planned_vals.is_empty() {
+            let mut map = Map::new();
+            for (val, since) in planned_vals {
+                map.insert(
+                    val.to_string(),
+                    json!({ "status": "planned", "since": since }),
+                );
+            }
+            obj.insert("x-bba-planned-values".to_string(), Value::Object(map));
+        }
+    }
+
     let tags: Vec<Value> = GROUP_ORDER
         .iter()
         .map(|g| json!({ "name": group_slug(*g), "description": group_label(*g) }))
@@ -531,7 +563,7 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
         "tags": tags,
         "paths": paths,
         "components": {
-            "schemas": generator.take_definitions(true),
+            "schemas": component_schemas,
             "headers": {
                 "Retry-After": {
                     "description": "Minimum whole-second wait before retrying a `429` rate-limited or slow-mode response (rounded up from `retry_after_ms`, at least `1`).",

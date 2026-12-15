@@ -119,7 +119,7 @@ pub fn type_str(schema: &Value) -> String {
 }
 
 /// `` - `name` (type, required) — description `` lines for an object schema's properties.
-pub fn field_lines(schema: &Value, response: bool) -> Vec<String> {
+pub fn field_lines(schema_name: Option<&str>, schema: &Value, response: bool) -> Vec<String> {
     let Some(props) = schema.get("properties").and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -141,18 +141,25 @@ pub fn field_lines(schema: &Value, response: bool) -> Vec<String> {
                 .filter(|_| !response)
                 .map(|d| format!(", default `{d}`"))
                 .unwrap_or_default();
+            let planned = schema_name
+                .and_then(|s| crate::planned::planned_schema_field(s, name))
+                .map(|since| format!(", planned · {since}"))
+                .unwrap_or_default();
             let desc = prop
                 .get("description")
                 .and_then(Value::as_str)
                 .map(|d| format!(" — {}", one_line(d)))
                 .unwrap_or_default();
-            format!("- `{name}` ({}, {presence}{default}){desc}", type_str(prop))
+            format!(
+                "- `{name}` ({}, {presence}{default}{planned}){desc}",
+                type_str(prop)
+            )
         })
         .collect()
 }
 
 /// `- `value` — description` lines for a string enum.
-fn value_lines(schema: &Value) -> Vec<String> {
+fn value_lines(schema_name: &str, schema: &Value) -> Vec<String> {
     if let Some(branches) = schema.get("oneOf").and_then(Value::as_array) {
         return branches
             .iter()
@@ -163,12 +170,15 @@ fn value_lines(schema: &Value) -> Vec<String> {
                         .and_then(|e| e.first())
                 })?;
                 let v = c.as_str().map_or_else(|| c.to_string(), str::to_string);
+                let planned = crate::planned::planned_enum_value(schema_name, &v)
+                    .map(|since| format!(" *(planned · {since})*"))
+                    .unwrap_or_default();
                 let d = b
                     .get("description")
                     .and_then(Value::as_str)
                     .map(|d| format!(" — {}", one_line(d)))
                     .unwrap_or_default();
-                Some(format!("- `{v}`{d}"))
+                Some(format!("- `{v}`{planned}{d}"))
             })
             .collect();
     }
@@ -178,10 +188,11 @@ fn value_lines(schema: &Value) -> Vec<String> {
         .map(|vals| {
             vals.iter()
                 .map(|v| {
-                    format!(
-                        "- `{}`",
-                        v.as_str().map_or_else(|| v.to_string(), str::to_string)
-                    )
+                    let s = v.as_str().map_or_else(|| v.to_string(), str::to_string);
+                    let planned = crate::planned::planned_enum_value(schema_name, &s)
+                        .map(|since| format!(" *(planned · {since})*"))
+                        .unwrap_or_default();
+                    format!("- `{s}`{planned}")
                 })
                 .collect()
         })
@@ -286,7 +297,7 @@ impl SchemaDocs {
     pub fn request_fields(&self, name: &str) -> Vec<String> {
         self.request_defs
             .get(name)
-            .map(|s| field_lines(s, false))
+            .map(|s| field_lines(Some(name), s, false))
             .unwrap_or_default()
     }
 
@@ -298,7 +309,7 @@ impl SchemaDocs {
             .unwrap_or(name);
         self.response_defs
             .get(inner)
-            .map(|s| field_lines(s, true))
+            .map(|s| field_lines(Some(inner), s, true))
             .unwrap_or_default()
     }
 
@@ -309,7 +320,7 @@ impl SchemaDocs {
         };
         let mut generator = settings(Contract::Deserialize, true).into_generator();
         let schema = f(&mut generator).to_value();
-        let mut lines = field_lines(&schema, false);
+        let mut lines = field_lines(Some(name), &schema, false);
         for line in &mut lines {
             *line = line
                 .replace("string or null", "string")
@@ -339,11 +350,15 @@ impl SchemaDocs {
             }
             d + "."
         };
+        let (status, since) = match crate::planned::planned_schema(name) {
+            Some(target) => ("planned", target),
+            None => (LIVE.as_str(), "api v1"),
+        };
         let mut body = format!(
-            "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\n",
+            "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: {status}\nsince: {}\nsource: generated\n---\n\n",
             serde_json::to_string(name).unwrap_or_default(),
             serde_json::to_string(&page_desc).unwrap_or_default(),
-            LIVE.as_str(),
+            serde_json::to_string(since).unwrap_or_default(),
         );
         body.push_str(&format!(
             "`{name}` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.{}\n\n",
@@ -353,16 +368,18 @@ impl SchemaDocs {
                 format!(" {description}")
             }
         ));
-        body.push_str(&format!("**Status:** {} · **Since:** api v1\n\n", LIVE.as_str()));
-        let values = value_lines(&schema);
+        body.push_str(&format!("**Status:** {status} · **Since:** {since}\n\n"));
+        let values = value_lines(name, &schema);
         if !values.is_empty() {
             body.push_str("## Values\n\nSent as a JSON string, one of:\n\n");
             body.push_str(&values.join("\n"));
             body.push_str("\n\n");
         }
         let (req_fields, resp_fields) = (
-            req.map(|s| field_lines(s, false)).unwrap_or_default(),
-            resp.map(|s| field_lines(s, true)).unwrap_or_default(),
+            req.map(|s| field_lines(Some(name), s, false))
+                .unwrap_or_default(),
+            resp.map(|s| field_lines(Some(name), s, true))
+                .unwrap_or_default(),
         );
         match (req_fields.is_empty(), resp_fields.is_empty()) {
             (false, true) => {
@@ -429,7 +446,7 @@ impl SchemaDocs {
         );
         for name in &names {
             let page = self.render_page(name);
-            let desc = self
+            let mut desc = self
                 .request_defs
                 .get(name)
                 .or_else(|| self.response_defs.get(name))
@@ -437,6 +454,12 @@ impl SchemaDocs {
                 .and_then(Value::as_str)
                 .map(index_summary)
                 .unwrap_or_default();
+            if let Some(target) = crate::planned::planned_schema(name) {
+                if !desc.is_empty() {
+                    desc.push(' ');
+                }
+                desc.push_str(&format!("*(planned · {target})*"));
+            }
             index.push_str(&format!("| {} | {desc} |\n", schema_link(name)));
             nav.push(
                 json!({"label": name, "path": format!("/api/schemas/{}/", schema_slug(name))}),

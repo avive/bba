@@ -35,11 +35,17 @@ pub fn errors() -> Value {
     let codes: Vec<Value> = ErrorCode::ALL
         .iter()
         .map(|c| {
+            let (status, since) = match crate::planned::planned_error(*c) {
+                Some(target) => ("planned", target),
+                None => (crate::catalog::LIVE.as_str(), "api v1"),
+            };
             json!({
                 "code": c.wire_name(),
                 "http_status": c.http_status(),
                 "retryable": c.default_retryable(),
                 "cli_exit_code": c.cli_exit_code(),
+                "status": status,
+                "since": since,
                 "doc_url": format!("%DOCS_ORIGIN%/errors/{}/", c.doc_slug()),
             })
         })

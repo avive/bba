@@ -636,6 +636,11 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
 
 fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
     let retryable = if c.default_retryable() { "yes" } else { "no" };
+    let planned_since = crate::planned::planned_error(c);
+    let (status, since) = match planned_since {
+        Some(target) => ("planned", target),
+        None => (LIVE.as_str(), "api v1"),
+    };
     let mut body = front_matter(&[
         ("title", c.wire_name().into()),
         (
@@ -648,14 +653,13 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
             )),
         ),
         ("kind", "error".into()),
-        ("status", LIVE.as_str().into()),
-        ("since", yaml_str("api v1")),
+        ("status", status.into()),
+        ("since", yaml_str(since)),
     ]);
     body.push_str(&format!(
-        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {} · **Since:** api v1\n\n",
+        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {status} · **Since:** {since}\n\n",
         c.http_status(),
         c.cli_exit_code(),
-        LIVE.as_str()
     ));
     if let Some(meaning) = overlay.and_then(|o| o.meaning.as_deref()) {
         body.push_str(&format!("## What it means\n\n{meaning}\n\n"));
@@ -683,7 +687,15 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         ErrorCode::LocalPolicyBlocked => body.push_str(
             "Emitted locally by the `hgy` CLI before sending a request (never returned by server HTTP routes).\n",
         ),
-        _ if routes.is_empty() => body.push_str("No route lists this code directly.\n"),
+        _ if routes.is_empty() => {
+            if let Some(target) = planned_since {
+                body.push_str(&format!(
+                    "Planned for `{target}` (not yet returned by live server routes).\n"
+                ));
+            } else {
+                body.push_str("No route lists this code directly.\n");
+            }
+        }
         _ => {}
     }
     for r in routes {

@@ -1,6 +1,14 @@
-//! Planned endpoints: routes `docs/api-spec.md` tags `[Planned M3]` that the server does not
-//! serve yet. They render only on `/api/planned/` and never appear in `openapi.json`, the route
-//! catalog, the router contract test or the endpoint pages.
+//! Planned endpoints and unreleased protocol surfaces:
+//! - Planned REST routes (`PLANNED`): routes `docs/api-spec.md` tags `[Planned]` that the server
+//!   does not serve yet. They render only on `/api/planned/` and never appear in `openapi.json`,
+//!   the route catalog, the router contract test or the endpoint pages.
+//! - Planned protocol surfaces (`PLANNED_ERRORS`, `PLANNED_SCHEMAS`, `PLANNED_SCHEMA_FIELDS`,
+//!   `PLANNED_ENUM_VALUES`): error codes, schemas, additive fields, or enum values already
+//!   committed in `bba-proto` ahead of their target server release so generated Markdown pages,
+//!   `errors.json`, and `openapi.json` render them as `status: planned` with their target release
+//!   instead of claiming they are already live on the current server.
+
+use bba_proto::ErrorCode;
 
 use crate::render::Page;
 
@@ -13,6 +21,77 @@ pub struct PlannedRow {
 }
 
 pub const PLANNED: &[PlannedRow] = &[];
+
+/// Error codes present in `bba-proto` ahead of the server release that emits them.
+pub const PLANNED_ERRORS: &[(ErrorCode, &str)] =
+    &[(ErrorCode::AccountDeletionPending, "server v0.1.5")];
+
+/// Wire schemas present in `bba-proto` ahead of the server release that populates them.
+pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[("TerminalReceiptReason", "server v0.1.5")];
+
+/// Additive fields on existing wire schemas that remain unset until their target server release.
+pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[
+    ("DmViewDto", "receipt_only", "server v0.1.5"),
+    ("DmViewDto", "terminal_receipt_reason", "server v0.1.5"),
+    ("DmViewDto", "receipt_sha384_hex", "server v0.1.5"),
+    ("ChannelAccessPassDto", "receipt_only", "server v0.1.5"),
+    (
+        "ChannelAccessPassDto",
+        "terminal_receipt_reason",
+        "server v0.1.5",
+    ),
+    ("ChannelAccessPassDto", "receipt_sha384_hex", "server v0.1.5"),
+];
+
+/// Individual enum values added to an existing wire enum ahead of their target server release.
+pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] =
+    &[("ErrorCode", "ACCOUNT_DELETION_PENDING", "server v0.1.5")];
+
+/// Target release label when `code` is not yet emitted by the live server.
+#[must_use]
+pub fn planned_error(code: ErrorCode) -> Option<&'static str> {
+    PLANNED_ERRORS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, since)| *since)
+}
+
+/// Target release label when `schema` is not yet populated by the live server.
+#[must_use]
+pub fn planned_schema(schema: &str) -> Option<&'static str> {
+    PLANNED_SCHEMAS
+        .iter()
+        .find(|(s, _)| *s == schema)
+        .map(|(_, since)| *since)
+}
+
+/// Target release label when `(schema, field)` is not yet populated by the live server.
+#[must_use]
+pub fn planned_schema_field(schema: &str, field: &str) -> Option<&'static str> {
+    PLANNED_SCHEMA_FIELDS
+        .iter()
+        .find(|(s, f, _)| *s == schema && *f == field)
+        .map(|(_, _, since)| *since)
+}
+
+/// Target release label when `(schema, value)` is an unreleased enum value.
+#[must_use]
+pub fn planned_enum_value(schema: &str, value: &str) -> Option<&'static str> {
+    PLANNED_ENUM_VALUES
+        .iter()
+        .find(|(s, v, _)| *s == schema && *v == value)
+        .map(|(_, _, since)| *since)
+}
+
+/// All unreleased enum `(value, since)` pairs registered for `schema`.
+#[must_use]
+pub fn planned_enum_values_for(schema: &str) -> Vec<(&'static str, &'static str)> {
+    PLANNED_ENUM_VALUES
+        .iter()
+        .filter(|(s, _, _)| *s == schema)
+        .map(|(_, v, since)| (*v, *since))
+        .collect()
+}
 
 /// The `/api/planned/` page.
 pub fn render_page() -> Page {
