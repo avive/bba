@@ -409,7 +409,8 @@ async fn run_replay_dlq(
     .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
     let mut attempted = 0usize;
     let mut expired_before_dispatch = 0usize;
-    let mut withheld_before_dispatch = 0usize;
+    let mut withheld_before_dispatch_server = 0usize;
+    let mut withheld_before_dispatch_legacy = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
 
@@ -421,7 +422,11 @@ async fn run_replay_dlq(
             continue;
         }
         if crate::hooks_state::is_withheld_dlq_entry_for_clock_step(&entry, check_now, check_srv) {
-            withheld_before_dispatch += 1;
+            if entry.server_retain_until_ms.is_some() {
+                withheld_before_dispatch_server += 1;
+            } else {
+                withheld_before_dispatch_legacy += 1;
+            }
             continue;
         }
         attempted += 1;
@@ -475,9 +480,13 @@ async fn run_replay_dlq(
 
     let succeeded = succeeded_ids.len();
     let failed = failed_updates.len();
-    let skipped_clock_withheld = claim
-        .skipped_clock_withheld
-        .saturating_add(withheld_before_dispatch);
+    let withheld_server = claim
+        .skipped_clock_withheld_server_cutoff
+        .saturating_add(withheld_before_dispatch_server);
+    let withheld_legacy = claim
+        .skipped_clock_withheld_legacy_no_server_cutoff
+        .saturating_add(withheld_before_dispatch_legacy);
+    let skipped_clock_withheld = withheld_server.saturating_add(withheld_legacy);
     let pruned_expired_callback_failures = claim
         .pruned_expired_callback_failures
         .saturating_add(expired_before_dispatch);
@@ -488,10 +497,16 @@ async fn run_replay_dlq(
             watch_cfg.dead_letter_path.display()
         );
     }
-    if skipped_clock_withheld > 0 {
+    if withheld_server > 0 {
         eprintln!(
             "hgy watch --replay-dlq: withheld {} timed disappearing callback record(s): expiry could not be verified (offline or pre_send refused); they will be dropped at their deadline unless replayed online",
-            skipped_clock_withheld
+            withheld_server
+        );
+    }
+    if withheld_legacy > 0 {
+        eprintln!(
+            "hgy watch --replay-dlq: withheld {} legacy timed disappearing callback record(s) with no server deadline: expiry cannot be verified after a local clock step-back; they will remain withheld until dropped at their local deadline",
+            withheld_legacy
         );
     }
     println!(

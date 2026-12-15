@@ -779,6 +779,12 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         "offline --replay-dlq failed: {}",
         String::from_utf8_lossy(&replay_offline.stderr)
     );
+    let off_stderr = String::from_utf8_lossy(&replay_offline.stderr);
+    assert!(
+        off_stderr.contains("withheld 1 timed disappearing callback record(s): expiry could not be verified (offline or pre_send refused)")
+            && off_stderr.contains("withheld 1 legacy timed disappearing callback record(s) with no server deadline: expiry cannot be verified"),
+        "mixed offline replay must emit both per-branch stderr warnings accurately: {off_stderr}"
+    );
     let off_json: Value = serde_json::from_slice(&replay_offline.stdout)?;
     assert_eq!(off_json["replayed"].as_u64(), Some(1), "{off_json}");
     assert_eq!(off_json["succeeded"].as_u64(), Some(1), "{off_json}");
@@ -1294,8 +1300,9 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         assert!(
             denied_stderr.contains("expiry could not be verified")
                 && denied_stderr.contains("replayed online")
+                && !denied_stderr.contains("no server deadline")
                 && !denied_stderr.contains("predates"),
-            "withheld stderr warning should report unverifiable expiry rather than blaming local clock: {denied_stderr}"
+            "withheld stderr warning for server-deadline row should report unverifiable expiry rather than legacy/local-clock text: {denied_stderr}"
         );
         let denied_json: Value = serde_json::from_slice(&replay_denied.stdout)?;
         assert_eq!(denied_json["replayed"].as_u64(), Some(1), "{denied_json}");
@@ -1309,6 +1316,84 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             delivered_f.contains("PRE_SEND_DENIED_UNTIMED_STILL_REPLAYS")
                 && !delivered_f.contains("PRE_SEND_DENIED_TIMED_MUST_WITHHOLD"),
             "denying [pre_send] must withhold timed row while replaying untimed row: {delivered_f}"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Case G: Legacy no-server-deadline withheld row emits ONLY the legacy
+    // stderr branch (never blaming offline/pre_send or advising online replay,
+    // and never sending a HEAD /v1 probe).
+    // -------------------------------------------------------------------------
+    {
+        let probes_before = head_probe_count.load(Ordering::SeqCst);
+        let now_g = now_unix_ms();
+        let row_g_legacy = WatchDlqEntry {
+            entry_id: "dlq_legacy_only_step_back".to_string(),
+            entry_kind: WatchDlqEntryKind::CallbackFailure,
+            server_url: base_url.clone(),
+            agent_id: bob_id.clone(),
+            device_id: bob_dev_id.clone(),
+            event_id: format_typed_id(IdKind::Event, 95_801),
+            route: "default".to_string(),
+            lane: "dm".to_string(),
+            prompt_injection_warnings: Vec::new(),
+            fenced_body: "LEGACY_ONLY_NO_SERVER_DEADLINE_MUST_WITHHOLD".to_string(),
+            filter_reason: None,
+            retain_until_ms: Some(now_g + 12 * 60_000),
+            server_retain_until_ms: None,
+            clock_step_withheld: false,
+            error: "prior fail".to_string(),
+            failed_at_ms: now_g + 10 * 60_000,
+        };
+        write_mode(
+            &dlq_path,
+            format!("{}\n", serde_json::to_string(&row_g_legacy)?).as_bytes(),
+            0o600,
+        )?;
+        let _ = fs::remove_file(&cb_log);
+        let replay_legacy = Command::new(hgy_bin())
+            .env("HGY_PASSPHRASE", pass)
+            .env("HOME", &dir)
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls_path.to_str().unwrap_or_default(),
+                "--hooks-config",
+                hooks_path.to_str().unwrap_or_default(),
+                "watch",
+                "--replay-dlq",
+            ])
+            .output()
+            .await?;
+        assert_eq!(
+            replay_legacy.status.code(),
+            Some(0),
+            "legacy-only --replay-dlq failed: {}",
+            String::from_utf8_lossy(&replay_legacy.stderr)
+        );
+        assert_eq!(
+            head_probe_count.load(Ordering::SeqCst),
+            probes_before,
+            "legacy row without server_retain_until_ms must not trigger a HEAD /v1 probe"
+        );
+        let legacy_json: Value = serde_json::from_slice(&replay_legacy.stdout)?;
+        assert_eq!(
+            legacy_json["skipped_clock_withheld"].as_u64(),
+            Some(1),
+            "{legacy_json}"
+        );
+        assert_eq!(legacy_json["replayed"].as_u64(), Some(0), "{legacy_json}");
+        let legacy_stderr = String::from_utf8_lossy(&replay_legacy.stderr);
+        assert!(
+            legacy_stderr.contains("no server deadline")
+                && legacy_stderr.contains("expiry cannot be verified")
+                && legacy_stderr.contains("dropped at their local deadline")
+                && !legacy_stderr.contains("offline or pre_send refused")
+                && !legacy_stderr.contains("replayed online"),
+            "legacy-only withheld stderr must report only the legacy no-server-deadline branch: {legacy_stderr}"
         );
     }
 

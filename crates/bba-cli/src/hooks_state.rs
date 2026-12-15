@@ -1357,6 +1357,8 @@ pub struct WatchDlqReplayClaim {
     pub skipped_unbound: usize,
     pub skipped_recovery_only: usize,
     pub skipped_clock_withheld: usize,
+    pub skipped_clock_withheld_server_cutoff: usize,
+    pub skipped_clock_withheld_legacy_no_server_cutoff: usize,
     pub pruned_expired_recovery_only: usize,
     pub pruned_expired_callback_failures: usize,
 }
@@ -1407,6 +1409,8 @@ pub fn claim_watch_dlq_batch_at_server_time(
         let mut skipped_unbound = 0usize;
         let mut skipped_recovery_only = 0usize;
         let mut skipped_clock_withheld = 0usize;
+        let mut skipped_clock_withheld_server_cutoff = 0usize;
+        let mut skipped_clock_withheld_legacy_no_server_cutoff = 0usize;
         let mut pruned_expired_recovery_only = scrubbed_legacy;
         let mut pruned_expired_callback_failures = 0usize;
         let mut needs_rewrite = scrubbed_legacy > 0;
@@ -1454,6 +1458,11 @@ pub fn claim_watch_dlq_batch_at_server_time(
                         entry.clock_step_withheld = true;
                         needs_rewrite = true;
                     }
+                    if entry.server_retain_until_ms.is_some() {
+                        skipped_clock_withheld_server_cutoff += 1;
+                    } else {
+                        skipped_clock_withheld_legacy_no_server_cutoff += 1;
+                    }
                     skipped_clock_withheld += 1;
                 } else {
                     if entry.clock_step_withheld {
@@ -1476,6 +1485,8 @@ pub fn claim_watch_dlq_batch_at_server_time(
             skipped_unbound,
             skipped_recovery_only,
             skipped_clock_withheld,
+            skipped_clock_withheld_server_cutoff,
+            skipped_clock_withheld_legacy_no_server_cutoff,
             pruned_expired_recovery_only,
             pruned_expired_callback_failures,
         })
