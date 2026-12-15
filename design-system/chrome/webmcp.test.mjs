@@ -930,6 +930,115 @@ test("search_docs rejects non-empty cli.json commands with no usable path withou
   assert.equal(cliFetchCount, 5);
 });
 
+test("search_docs rejects cli.json command with non-empty unusable flags before mutation while accepting flagless commands", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const responses = [
+    JSON.stringify({
+      commands: [{ path: ["watch"], flags: [{}] }],
+      global_flags: [{ name: "--leaked-from-bad-cmd-flags" }],
+    }),
+    JSON.stringify({
+      commands: [{ path: ["watch"], flags: [{ name: "   " }] }],
+    }),
+    JSON.stringify({
+      commands: [{ path: ["watch"], flags: "not-an-array" }],
+    }),
+    REAL_CLI_JSON,
+  ];
+  let cliFetchCount = 0;
+
+  const fetchImpl = async (url) => {
+    if (url === "/docs/cli/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return [
+            "# CLI",
+            `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.`,
+            `- [hgy docs](${origin}/docs/cli/docs.md): Mentions replay-dlq in prose.`,
+          ].join("\n");
+        },
+      };
+    }
+    if (url === "/docs/cli.json") {
+      const body = responses[Math.min(cliFetchCount, responses.length - 1)];
+      cliFetchCount++;
+      return { ok: true, status: 200, async text() { return body; } };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // 1: Non-empty `flags: [{}]` rejects BEFORE mutating byMarkdownUrl (global flag not leaked).
+  const leaked = await searchDocs.execute({ query: "--leaked-from-bad-cmd-flags", section: "cli" });
+  assert.equal(leaked.structuredContent.results.length, 0);
+  assert.equal(cliFetchCount, 1);
+
+  // 2-3: Whitespace-only flag name and non-array `flags` also reject without caching.
+  for (let attempt = 2; attempt <= 3; attempt++) {
+    const partial = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+    assert.equal(partial.structuredContent.results[0].title, "hgy docs");
+    assert.equal(cliFetchCount, attempt);
+  }
+
+  // 4: Valid REAL_CLI_JSON recovers and caches complete corpus.
+  const recovered = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(recovered.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 4);
+
+  const cached = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(cached.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 4);
+
+  // 5: Legitimate flagless command (`flags: []`) is accepted and cached as complete.
+  let flaglessFetches = 0;
+  const flaglessTools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => flaglessTools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      if (url === "/docs/cli/llms.txt") {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return `- [hgy version](${origin}/docs/cli/version.md): Print version.\n`;
+          },
+        };
+      }
+      if (url === "/docs/cli.json") {
+        flaglessFetches++;
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              commands: [{ path: ["version"], summary: "Print version", flags: [] }],
+              global_flags: [],
+            });
+          },
+        };
+      }
+      return { ok: false, status: 404, async text() { return ""; } };
+    },
+  });
+  const flaglessSearch = flaglessTools.get("search_docs");
+  const r1 = await flaglessSearch.execute({ query: "version", section: "cli" });
+  assert.equal(r1.structuredContent.results[0].title, "hgy version");
+  assert.equal(flaglessFetches, 1);
+  const r2 = await flaglessSearch.execute({ query: "version", section: "cli" });
+  assert.equal(r2.structuredContent.results[0].title, "hgy version");
+  assert.equal(flaglessFetches, 1);
+});
+
 test("search_docs honors already-aborted caller signal even on a warm corpus cache with zero fetches", async () => {
   const origin = "http://127.0.0.1:18480";
   let fetchCount = 0;

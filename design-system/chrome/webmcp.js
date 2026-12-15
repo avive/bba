@@ -706,6 +706,10 @@
       return names;
     };
 
+    if (parsed.global_flags !== undefined && !Array.isArray(parsed.global_flags)) {
+      return false;
+    }
+
     const usableCommands = [];
     for (const cmd of parsed.commands) {
       if (!isPlainObject(cmd) || !Array.isArray(cmd.path) || cmd.path.length === 0) continue;
@@ -715,7 +719,15 @@
       if (!resolved || resolved.origin !== origin || PRIVATE_PATH_RE.test(resolved.pathname)) {
         continue;
       }
-      usableCommands.push({ cmd, segs, resolved });
+      if (cmd.flags !== undefined && !Array.isArray(cmd.flags)) {
+        return false;
+      }
+      const hasRawFlags = Array.isArray(cmd.flags) && cmd.flags.length > 0;
+      const flagNames = extractFlagNames(cmd.flags);
+      if (hasRawFlags && flagNames.length === 0) {
+        return false;
+      }
+      usableCommands.push({ cmd, segs, resolved, flagNames });
     }
 
     const cliOverviewResolved = resolveSameOriginUrl(`${docsBase}/cli.md`);
@@ -766,12 +778,12 @@
       addFlagsForResolved(cliOverviewResolved, "hgy CLI overview", "", usableGlobalFlags);
     }
 
-    for (const { cmd, segs, resolved } of usableCommands) {
+    for (const { cmd, segs, resolved, flagNames } of usableCommands) {
       addFlagsForResolved(
         resolved,
         `hgy ${segs.join(" ")}`,
         cmd.summary || "",
-        extractFlagNames(cmd.flags),
+        flagNames,
       );
     }
     return true;
