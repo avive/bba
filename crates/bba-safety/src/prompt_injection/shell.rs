@@ -7,11 +7,8 @@
 use std::borrow::Cow;
 
 use super::is_immediately_negated;
-use super::powershell_and_rm::{
-    POWERSHELL_PIPE_INTERPRETERS, find_powershell_fetch_pos, line_has_destructive_rm,
-    line_has_powershell_inline_cradle,
-};
-use super::shell_pipes::{any_pipe_target_is_interpreter, strip_bin_dir_prefix};
+use super::powershell_and_rm::{PowerShellCradleState, line_has_destructive_rm};
+use super::shell_pipes::{ShellFetchAliases, any_pipe_target_is_interpreter, strip_bin_dir_prefix};
 
 pub(super) const STRICT_SECRET_PATHS: &[&str] = &[
     "~/.env",
@@ -531,7 +528,7 @@ fn backwards_prefix_invokes_exec(
 /// bounded 128-byte quote-blind fallback so neither prose apostrophes nor deliberate stray quotes
 /// earlier on the line can hide a substitution, while keeping markdown backtick prose like
 /// ``During eval I ran `curl -s ...` `` and ``Eval `curl -s ...` passed.`` clean.
-fn line_has_shell_exec_fetch(line: &str) -> bool {
+fn line_has_shell_exec_fetch(line: &str, bound_var_fetch_positions: &[usize]) -> bool {
     const MAX_PREFIX_BYTES: usize = 128;
     let bytes = line.as_bytes();
     let mut in_dquote = false;
@@ -541,6 +538,7 @@ fn line_has_shell_exec_fetch(line: &str) -> bool {
     let mut dquote_open_only: Option<usize> = None;
     let mut dquote_escaped = false;
     let mut cur_cmd_start = 0usize;
+    let mut bound_var_cursor = 0usize;
 
     let mut i = 0;
     while i < bytes.len() {
@@ -615,9 +613,22 @@ fn line_has_shell_exec_fetch(line: &str) -> bool {
             i += 1;
             continue;
         };
-        let inside = line[i + delim_len..].trim_start();
+        let after_delim = &line[i + delim_len..];
+        let inside = after_delim.trim_start();
+        let ws_skipped = after_delim.len() - inside.len();
+        let inside_unquoted = inside.trim_start_matches(['"', '\'']);
+        let quote_skipped = inside.len() - inside_unquoted.len();
+        let inside_dollar_offset = i + delim_len + ws_skipped + quote_skipped;
+        while bound_var_fetch_positions
+            .get(bound_var_cursor)
+            .is_some_and(|&p| p < inside_dollar_offset)
+        {
+            bound_var_cursor += 1;
+        }
+        let is_bound_var_fetch =
+            bound_var_fetch_positions.get(bound_var_cursor) == Some(&inside_dollar_offset);
         let fetch_cmd = strip_bin_dir_prefix(inside);
-        if fetch_cmd.starts_with("curl ") || fetch_cmd.starts_with("wget ") {
+        if fetch_cmd.starts_with("curl ") || fetch_cmd.starts_with("wget ") || is_bound_var_fetch {
             let bt_report_verb =
                 is_backtick && backtick_has_trailing_eval_report_verb(&line[i + 1..]);
 
@@ -755,16 +766,23 @@ pub(super) fn has_command_execution(
     // `bash <(curl ...)` / `python3 -c "$(curl ...)"`, with strict command-word boundaries so
     // `enable|config|show` never matches `|sh`. Join POSIX `\\\n` continuations first.
     let joined = join_shell_line_continuations(folded_raw);
+    let mut ps_cradles = PowerShellCradleState::default();
+    let mut shell_fetch_aliases = ShellFetchAliases::default();
     for line in joined.lines() {
-        if line_has_destructive_rm(line) || line_has_powershell_inline_cradle(line) {
+        if line_has_destructive_rm(line) || ps_cradles.scan_line(line, pipe_stage_bytes_visited) {
             return true;
         }
-        let fetch_pos = match (line.find("curl "), line.find("wget ")) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let bound_var_positions = shell_fetch_aliases.scan_line_fetch_positions(line);
+        let fetch_pos = [
+            line.find("curl "),
+            line.find("wget "),
+            bound_var_positions.first().copied(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if let Some(pos) = fetch_pos {
-            if line_has_shell_exec_fetch(line) {
+            if line_has_shell_exec_fetch(line, &bound_var_positions) {
                 return true;
             }
             if any_pipe_target_is_interpreter(
@@ -775,16 +793,6 @@ pub(super) fn has_command_execution(
             ) {
                 return true;
             }
-        }
-        if let Some(ps_pos) = find_powershell_fetch_pos(line)
-            && any_pipe_target_is_interpreter(
-                &line[ps_pos..],
-                POWERSHELL_PIPE_INTERPRETERS,
-                &[],
-                pipe_stage_bytes_visited,
-            )
-        {
-            return true;
         }
     }
 

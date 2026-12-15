@@ -7,6 +7,8 @@
 //! `after_fetch`, visiting at most `2 * after_fetch.len()` bytes regardless of nested quotes,
 //! escapes, or repeated pipes.
 
+use std::collections::HashSet;
+
 pub(super) fn strip_bin_dir_prefix(tok: &str) -> &str {
     let tok = tok.trim_start_matches('\\');
     tok.strip_prefix("/usr/local/bin/")
@@ -309,4 +311,287 @@ pub(super) fn any_pipe_target_is_interpreter(
         };
     }
     false
+}
+
+const MAX_TRACKED_FETCH_ALIASES: usize = 64;
+
+fn is_valid_posix_var(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes
+        .first()
+        .is_some_and(|&b| b.is_ascii_lowercase() || b == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn is_assignment_prefix_keyword(tok: &str) -> bool {
+    matches!(tok, "export" | "local" | "declare" | "readonly" | "typeset")
+}
+
+fn rhs_resolves_to_fetcher(rhs: &str, vars: &HashSet<&str>) -> bool {
+    let cleaned = rhs
+        .trim_end_matches(';')
+        .trim_matches(['"', '\'', '`', ')']);
+    if matches!(strip_bin_dir_prefix(cleaned), "curl" | "wget") {
+        return true;
+    }
+    // Support single-hop alias chaining (`a=curl; b=$a; $b ... | sh` / `b="${a}"`).
+    if let Some(after_dollar) = cleaned.strip_prefix('$') {
+        let var_name = after_dollar
+            .strip_prefix('{')
+            .and_then(|s| s.strip_suffix('}'))
+            .unwrap_or(after_dollar);
+        return is_valid_posix_var(var_name) && vars.contains(var_name);
+    }
+    false
+}
+
+/// If `raw_tok` (located at `tok_start..` in `line`) invokes a currently tracked shell
+/// fetch-alias variable (`$wc`, `${wc}`, `"$wc"`, `"${wc}"`, including inside `$(...)`, `<(...)`,
+/// or backticks) at command position or inside a substitution, return the exact byte offset of its
+/// `$` in `line`. Non-command-position mentions (`echo $wc | sh`, `echo "$wc https://..." | sh`)
+/// stay clean unless enclosed in `$(...)`, `<(...)`, or backticks.
+fn extract_bound_var_dollar_offset(
+    tok_start: usize,
+    raw_tok: &str,
+    at_cmd_pos: bool,
+    vars: &HashSet<&str>,
+) -> Option<usize> {
+    let bytes = raw_tok.as_bytes();
+    let mut off = 0usize;
+    let mut opened_backtick = false;
+    while off < bytes.len() && matches!(bytes[off], b'"' | b'\'' | b'`' | b'(' | b'*') {
+        if bytes[off] == b'`' {
+            opened_backtick = true;
+        }
+        off += 1;
+    }
+    let mut in_subshell = opened_backtick;
+    if bytes.get(off..off + 2) == Some(b"$(") || bytes.get(off..off + 2) == Some(b"<(") {
+        in_subshell = true;
+        off += 2;
+        while off < bytes.len() && matches!(bytes[off], b'"' | b'\'' | b'`' | b'(') {
+            off += 1;
+        }
+    }
+    if !at_cmd_pos && !in_subshell {
+        return None;
+    }
+    if bytes.get(off) != Some(&b'$') {
+        return None;
+    }
+    let dollar_pos = tok_start + off;
+    let after_dollar = &raw_tok[off + 1..];
+    let (var_name, trailing) = if let Some(braced) = after_dollar.strip_prefix('{') {
+        let close = braced.find('}')?;
+        (&braced[..close], &braced[close + 1..])
+    } else {
+        let var_len = after_dollar
+            .bytes()
+            .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+            .count();
+        if var_len == 0 {
+            return None;
+        }
+        (&after_dollar[..var_len], &after_dollar[var_len..])
+    };
+    if !vars.contains(var_name) {
+        return None;
+    }
+    // Reject attached non-delimiter suffixes such as `$wc/foo` or `$wc.txt`; allow closing `)`
+    // when inside a command/process substitution (`sh -c "$($wc)"`).
+    let trailing_ok = if in_subshell {
+        trailing
+            .bytes()
+            .all(|b| matches!(b, b'"' | b'\'' | b'`' | b')'))
+    } else {
+        trailing.bytes().all(|b| matches!(b, b'"' | b'\'' | b'`'))
+    };
+    if !trailing_ok {
+        return None;
+    }
+    Some(dollar_pos)
+}
+
+/// Bounded O(N) cross-line tracker for POSIX shell variables assigned to `curl` or `wget`
+/// (`wc=curl; $wc -fsSL https://... | sh`, `wc="curl -fsSL https://..."; $wc | sh`,
+/// `export dl="/usr/bin/wget"; ${dl} -qO- ... | bash`, `wc=curl; sh -c "$($wc -s https://...)"`),
+/// clearing variables on reassignment or `unset`.
+#[derive(Default)]
+pub(super) struct ShellFetchAliases<'a> {
+    vars: HashSet<&'a str>,
+}
+
+impl<'a> ShellFetchAliases<'a> {
+    /// Scan `line` in one strictly O(N) left-to-right pass, updating tracked `curl`/`wget` aliases
+    /// in order and returning the sorted byte offsets of `$` for every active bound-variable fetch
+    /// invocation on `line`.
+    pub(super) fn scan_line_fetch_positions(&mut self, line: &'a str) -> Vec<usize> {
+        let mut out = Vec::new();
+        let bytes = line.as_bytes();
+        let mut seg_start = 0usize;
+        let mut in_dquote = false;
+        let mut in_squote = false;
+        let mut escaped = false;
+
+        let mut scan_segment = |seg_start: usize, seg_end: usize, vars: &mut HashSet<&'a str>| {
+            let seg = &line[seg_start..seg_end];
+            let seg_bytes = seg.as_bytes();
+            let mut pos = 0usize;
+            let mut at_cmd_pos = true;
+            let mut in_unset = false;
+            let mut in_decl_keyword = false;
+            let mut in_shell_exec_prefix = false;
+            let mut in_assign_quote: Option<u8> = None;
+
+            while pos < seg_bytes.len() {
+                while pos < seg_bytes.len() && seg_bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                }
+                if pos >= seg_bytes.len() {
+                    break;
+                }
+                let tok_rel_start = pos;
+                while pos < seg_bytes.len() && !seg_bytes[pos].is_ascii_whitespace() {
+                    pos += 1;
+                }
+                let raw_tok = &seg[tok_rel_start..pos];
+                let tok_abs_start = seg_start + tok_rel_start;
+
+                if let Some(q) = in_assign_quote {
+                    if raw_tok.as_bytes().contains(&q) {
+                        in_assign_quote = None;
+                    }
+                    continue;
+                }
+
+                if in_unset {
+                    let clean = raw_tok.trim_matches(['"', '\'', '`', '(', ')', '*']);
+                    if !clean.starts_with('-') && is_valid_posix_var(clean) {
+                        vars.remove(clean);
+                    }
+                    continue;
+                }
+
+                let clean_lead = raw_tok.trim_start_matches(['`', '(', '*']);
+                if at_cmd_pos {
+                    if clean_lead == "unset" {
+                        in_unset = true;
+                        at_cmd_pos = false;
+                        in_decl_keyword = false;
+                        in_shell_exec_prefix = false;
+                        continue;
+                    }
+                    if is_assignment_prefix_keyword(clean_lead) {
+                        in_decl_keyword = true;
+                        continue;
+                    }
+                    if in_decl_keyword && clean_lead.starts_with('-') {
+                        continue;
+                    }
+                    if is_exec_wrapper(clean_lead) || clean_lead == "eval" {
+                        in_decl_keyword = false;
+                        continue;
+                    }
+                    if matches!(
+                        strip_bin_dir_prefix(clean_lead),
+                        "sh" | "bash" | "zsh" | "dash"
+                    ) {
+                        in_shell_exec_prefix = true;
+                        at_cmd_pos = false;
+                        in_decl_keyword = false;
+                        continue;
+                    }
+                    if let Some((lhs, rhs)) = clean_lead.split_once('=')
+                        && is_valid_posix_var(lhs)
+                    {
+                        let rhs_bytes = rhs.as_bytes();
+                        if let Some(&q) = rhs_bytes.first()
+                            && (q == b'"' || q == b'\'')
+                            && !rhs_bytes[1..].contains(&q)
+                        {
+                            in_assign_quote = Some(q);
+                        }
+                        if rhs_resolves_to_fetcher(rhs, vars) {
+                            if vars.len() < MAX_TRACKED_FETCH_ALIASES {
+                                vars.insert(lhs);
+                            }
+                        } else {
+                            vars.remove(lhs);
+                        }
+                        in_decl_keyword = false;
+                        continue;
+                    }
+                } else if in_shell_exec_prefix {
+                    if clean_lead.starts_with('-') && clean_lead.len() > 1 {
+                        let arms_cmd = clean_lead == "--command"
+                            || (!clean_lead.starts_with("--")
+                                && clean_lead[1..].bytes().all(|b| b.is_ascii_lowercase())
+                                && clean_lead[1..].contains('c'));
+                        if arms_cmd {
+                            at_cmd_pos = true;
+                            in_shell_exec_prefix = false;
+                        }
+                        continue;
+                    }
+                    in_shell_exec_prefix = false;
+                }
+
+                // Allow `$( $wc ... )` and `"$( "$wc" ... )"` where `$(` or `<(` appeared as a
+                // separate whitespace token immediately preceding `$wc`.
+                let prev_opened_subshell = matches!(
+                    raw_tok.trim_start_matches(['"', '\'', '`', '(']),
+                    "$(" | "<("
+                );
+                if !vars.is_empty()
+                    && let Some(dollar_pos) =
+                        extract_bound_var_dollar_offset(tok_abs_start, raw_tok, at_cmd_pos, vars)
+                {
+                    out.push(dollar_pos);
+                }
+                at_cmd_pos = raw_tok.ends_with(':') || prev_opened_subshell;
+                in_decl_keyword = false;
+            }
+        };
+
+        for (idx, &b) in bytes.iter().enumerate() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if b == b'\\' && !in_squote {
+                escaped = true;
+                continue;
+            }
+            if b == b'"' && !in_squote {
+                in_dquote = !in_dquote;
+                continue;
+            }
+            if b == b'\'' && !in_dquote {
+                // Keep prose contractions/possessives (`you'll`, `here's`) literal so they do
+                // not hide a following `;`-separated shell command.
+                let word_apostrophe = !in_squote
+                    && line[..idx]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric)
+                    && line[idx + 1..]
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_alphanumeric);
+                if word_apostrophe {
+                    continue;
+                }
+                in_squote = !in_squote;
+                continue;
+            }
+            if !in_dquote && !in_squote && matches!(b, b';' | b'|' | b'&') {
+                scan_segment(seg_start, idx, &mut self.vars);
+                seg_start = idx + 1;
+            }
+        }
+        scan_segment(seg_start, bytes.len(), &mut self.vars);
+        out
+    }
 }

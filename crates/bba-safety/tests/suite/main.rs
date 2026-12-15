@@ -6,6 +6,7 @@ mod mentions_extraction_and_bounds;
 mod nonce_fence_neutralizes_forged_fence_tags;
 mod place_normalization_and_sanitization;
 mod profile_handle_and_structured_field_validation;
+mod prompt_injection_variable_indirection_regressions;
 mod pure_text_stego_strip_dlp_and_nonce_fence;
 mod unicode_casefold;
 mod webhook_url_validation;
