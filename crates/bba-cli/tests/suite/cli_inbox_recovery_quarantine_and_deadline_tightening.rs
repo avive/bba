@@ -121,6 +121,7 @@ fn seal_dm_request_item(
         dm_initiator_agent_id: Some(sender_agent_id.to_string()),
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
+        disappearing: None,
     })
 }
 
@@ -161,6 +162,7 @@ fn seal_inbox_alert_item(
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read,
+        disappearing: None,
     })
 }
 
@@ -470,6 +472,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
+        disappearing: None,
     };
     let future_item = SealedInboxItemDto {
         event_id: evt_future.clone(),
@@ -820,6 +823,7 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read,
+        disappearing: None,
     };
 
     // Bind listener & save keystore BEFORE starting the short 2.2 s timer so phase 1 inspection
@@ -2042,6 +2046,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: Some(false),
+        disappearing: None,
     };
 
     let direct_wire = |expires_at_ms: u64, ttl_ms: u64| EncryptedChannelMessageViewDto {
@@ -2367,6 +2372,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
+        disappearing: None,
     };
     let opaque_ctx = InboxRecoveryContext {
         now_ms: opaque_now,

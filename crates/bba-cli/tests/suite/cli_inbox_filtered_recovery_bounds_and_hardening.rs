@@ -76,6 +76,7 @@ fn sample_item_for_channel(
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
     }
 }
 
@@ -1588,6 +1589,7 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
     };
     let live_dup_evt_id = format_typed_id(IdKind::Event, 90_002);
     let live_dup_item = SealedInboxItemDto {
@@ -1605,6 +1607,7 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
     };
     let page_fresh = serde_json::to_vec(&vec![fresh_item])?;
     let page_live_dup = serde_json::to_vec(&vec![live_dup_item.clone()])?;

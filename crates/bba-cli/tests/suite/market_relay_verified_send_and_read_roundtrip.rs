@@ -201,6 +201,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                     dm_initiator_agent_id: None,
                     dm_recipient_agent_id: None,
                 burned_on_read: None,
+                disappearing: None,
                 },
             )
             .await;
@@ -266,6 +267,7 @@ async fn market_relay_verified_send_and_read_roundtrip() -> Result<(), Box<dyn s
                 dm_initiator_agent_id: None,
                 dm_recipient_agent_id: None,
                 burned_on_read: None,
+                disappearing: None,
             },
         )
         .await;

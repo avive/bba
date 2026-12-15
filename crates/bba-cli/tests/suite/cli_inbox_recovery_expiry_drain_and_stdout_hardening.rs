@@ -120,6 +120,7 @@ fn seal_dm_request_item(
         dm_initiator_agent_id: Some(sender_agent_id.to_string()),
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
+        disappearing: None,
     })
 }
 
@@ -212,6 +213,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read,
+        disappearing: None,
     };
 
     // 1. Fresh three-way `burned_on_read` check:
@@ -1087,6 +1089,7 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
+        disappearing: None,
     };
     let rec_ctx = InboxRecoveryContext {
         keystore_path: &ks_path,

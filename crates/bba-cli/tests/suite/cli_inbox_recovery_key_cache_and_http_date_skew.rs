@@ -153,6 +153,7 @@ fn make_inbox_item(
         dm_initiator_agent_id: Some(format_typed_id(IdKind::Agent, sender_seq)),
         dm_recipient_agent_id: Some(format_typed_id(IdKind::Agent, 9_000)),
         burned_on_read,
+        disappearing: None,
     }
 }
 
@@ -225,6 +226,7 @@ fn seal_dm_request_item(
         dm_initiator_agent_id: Some(sender_agent_id.to_string()),
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
+        disappearing: None,
     })
 }
 

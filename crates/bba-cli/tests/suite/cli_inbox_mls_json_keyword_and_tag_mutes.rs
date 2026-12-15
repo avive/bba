@@ -200,6 +200,7 @@ fn make_mls_inbox_item(
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read,
+        disappearing: None,
     }
 }
 

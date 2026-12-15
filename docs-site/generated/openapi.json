@@ -10068,6 +10068,13 @@
             },
             "type": "array"
           },
+          "disappearing": {
+            "description": "Authoritative wire-only `true` on `v0.1.4+` servers when the server observes a disappearing\ntimer at delivery time from persisted state: either an explicit `delete_after_read_ms`\nrecord, or a non-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own\nstamped lifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a\nmessage whose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ\ndeletion). Omitted (`None`, never `false`) otherwise or on pre-`v0.1.4` servers.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "dm_initiator_agent_id": {
             "description": "Optional typed `agt_...` initiator ID for `envelope_kind == \"dm_request\"` items so\nrecipient devices reconstruct `bba-dm-request-v1` PQ-HPKE AAD directly (even at arbitrary\n`/v1/dms` depth or after decline).",
             "type": [

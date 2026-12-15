@@ -380,6 +380,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
     };
 
     let dm_items = vec![
@@ -401,6 +402,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
         },
         // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
         make_non_mls_opaque(
@@ -432,6 +434,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
         },
     ];
     let social_items = vec![make_non_mls_opaque(
@@ -468,6 +471,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
         },
         SealedInboxItemDto {
             event_id: evt_market_relay_unverified.clone(),
@@ -484,6 +488,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
         },
         SealedInboxItemDto {
             event_id: evt_rfq_quote_verified.clone(),
@@ -500,6 +505,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
         burned_on_read: None,
+        disappearing: None,
         },
     ];
     let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
