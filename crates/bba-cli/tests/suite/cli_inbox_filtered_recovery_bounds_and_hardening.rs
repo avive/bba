@@ -1137,6 +1137,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         fenced_body: "<bba-untrusted-data>callback failed item</bba-untrusted-data>".to_string(),
         filter_reason: None,
         retain_until_ms: None,
+        server_retain_until_ms: None,
         error: "callback exited 1".to_string(),
         failed_at_ms: base_now,
     };
@@ -1154,6 +1155,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
             .to_string(),
         filter_reason: Some("muted_dm".to_string()),
         retain_until_ms: Some(base_now + one_min_ms),
+        server_retain_until_ms: None,
         error: "suppressed disappearing item recovery save failed: ENOSPC".to_string(),
         failed_at_ms: base_now,
     };
@@ -1184,6 +1186,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
             fenced_body: "cb body".to_string(),
             filter_reason: None,
             retain_until_ms: None,
+            server_retain_until_ms: None,
             error: "callback failed".to_string(),
             failed_at_ms: base_now,
         })
@@ -1201,6 +1204,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
             fenced_body: "opaque".to_string(),
             filter_reason: Some("muted_dm".to_string()),
             retain_until_ms: Some(base_now + one_min_ms),
+            server_retain_until_ms: None,
             error: "recovery save failed".to_string(),
             failed_at_ms: base_now,
         })
@@ -1218,6 +1222,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
             fenced_body: "opaque-exp".to_string(),
             filter_reason: Some("muted_dm".to_string()),
             retain_until_ms: Some(base_now + 10_000),
+            server_retain_until_ms: None,
             error: "recovery save failed".to_string(),
             failed_at_ms: base_now,
         })
@@ -1325,6 +1330,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
                 fenced_body: "CALLBACK_SHOULD_RECEIVE_ONLY_THIS".to_string(),
                 filter_reason: None,
                 retain_until_ms: None,
+                server_retain_until_ms: None,
                 error: "prior callback failure".to_string(),
                 failed_at_ms: now_real_ms,
             })
@@ -1342,6 +1348,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
                 fenced_body: "MUST_NEVER_DISPATCH_LIVE_MUTED".to_string(),
                 filter_reason: Some("muted_dm".to_string()),
                 retain_until_ms: Some(now_real_ms + 300_000),
+                server_retain_until_ms: None,
                 error: "recovery save failed".to_string(),
                 failed_at_ms: now_real_ms,
             })
@@ -1359,6 +1366,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
                 fenced_body: "MUST_NEVER_DISPATCH_EXPIRED_MUTED".to_string(),
                 filter_reason: Some("muted_dm".to_string()),
                 retain_until_ms: Some(now_real_ms.saturating_sub(1_000)),
+                server_retain_until_ms: None,
                 error: "recovery save failed".to_string(),
                 failed_at_ms: now_real_ms.saturating_sub(60_000),
             })
@@ -1808,6 +1816,7 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
             fenced_body: "EXPIRED_IDLE_WATCH_REC".to_string(),
             filter_reason: Some("muted_dm".to_string()),
             retain_until_ms: Some(now_ms.saturating_sub(1_000)),
+            server_retain_until_ms: None,
             error: "recovery save failed".to_string(),
             failed_at_ms: now_ms.saturating_sub(60_000),
         };

@@ -709,8 +709,8 @@ pub(crate) async fn cmd_dm_schedule(
             encoded
         };
 
-        let post_res: Result<(ScheduledDmViewDto, _), CliError> = client
-            .authed_post_raw_json_bytes_with_headers_and_response(
+        let post_res: Result<(ScheduledDmViewDto, _, _), CliError> = client
+            .authed_post_raw_json_bytes_with_headers_response_and_clock(
                 &path,
                 &req_bytes,
                 &header_refs,
@@ -720,10 +720,8 @@ pub(crate) async fn cmd_dm_schedule(
             )
             .await;
         match post_res {
-            Ok((resp, resp_headers)) => {
+            Ok((resp, _resp_headers, resp_server_clock)) => {
                 let now = now_unix_ms();
-                let resp_server_clock =
-                    crate::client::ServerClockAnchor::from_headers(&resp_headers);
                 if let Some(ref idem_key) = idempotency_key {
                     let receipt_bytes = serde_json::to_vec(&resp).map_err(|e| {
                         CliError::local(

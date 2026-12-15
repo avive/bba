@@ -387,6 +387,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
             fenced_body: "cb".to_string(),
             filter_reason: None,
             retain_until_ms: None,
+            server_retain_until_ms: None,
             error: "callback exit 1".to_string(),
             failed_at_ms: base_now,
         };
@@ -408,6 +409,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         fenced_body: "{}".to_string(),
         filter_reason: Some("muted_dm".to_string()),
         retain_until_ms: Some(now_unix_ms().saturating_add(INBOX_RECOVERY_TTL_MS)),
+        server_retain_until_ms: None,
         error: "suppressed disappearing item recovery save failed: disk full".to_string(),
         failed_at_ms: now_unix_ms(),
     };

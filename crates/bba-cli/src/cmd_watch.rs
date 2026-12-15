@@ -6,7 +6,7 @@ use crate::hooks_config::{AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonC
 use crate::hooks_runtime::load_hooks_config_for_opts;
 use crate::hooks_runtime::{
     WatchDlqAppendOutcome, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry,
-    claim_watch_dlq_batch, commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id,
+    dispatch_watch_route, generate_dlq_entry_id,
     normalize_origin_key, now_unix_ms,
 };
 use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
@@ -67,13 +67,14 @@ fn dlq_entry_for_item(
     server_now_ms: Option<u64>,
 ) -> WatchDlqEntry {
     let failed_at_ms = now_unix_ms();
-    let retain_until_ms = crate::hooks_state::callback_failure_retain_until_ms_at_server_time(
-        dec.created_at_ms,
-        dec.expires_at_ms,
-        dec.burned_on_read,
-        failed_at_ms,
-        server_now_ms,
-    );
+    let (retain_until_ms, server_retain_until_ms) =
+        crate::hooks_state::callback_failure_retain_deadlines_at_server_time(
+            dec.created_at_ms,
+            dec.expires_at_ms,
+            dec.burned_on_read,
+            failed_at_ms,
+            server_now_ms,
+        );
     WatchDlqEntry {
         entry_id: generate_dlq_entry_id(),
         entry_kind: crate::hooks_state::WatchDlqEntryKind::CallbackFailure,
@@ -87,6 +88,7 @@ fn dlq_entry_for_item(
         fenced_body: dec.fenced_body.clone(),
         filter_reason: None,
         retain_until_ms,
+        server_retain_until_ms,
         error: err,
         failed_at_ms,
     }
@@ -115,6 +117,8 @@ fn dlq_entry_for_suppressed_recovery_fallback(
         item: item.clone(),
     };
     let retain_until_ms = crate::inbox_recovery::inbox_entry_retain_until_ms(&rec_view);
+    let server_retain_until_ms =
+        crate::inbox_recovery::inbox_entry_server_retain_until_ms(&rec_view);
     let wire_json = serde_json::to_string(item).unwrap_or_default();
     let fenced_wire = crate::frame_untrusted_field(
         &format!("watch-recovery:{}:{}", item.lane, item.event_id),
@@ -134,6 +138,7 @@ fn dlq_entry_for_suppressed_recovery_fallback(
         fenced_body: fenced_wire,
         filter_reason: Some(reason.to_string()),
         retain_until_ms: Some(retain_until_ms),
+        server_retain_until_ms,
         error: err,
         failed_at_ms: save_now_ms,
     }
@@ -353,6 +358,7 @@ async fn append_watch_dlq_with_retry(
 
 async fn run_replay_dlq(
     watch_cfg: &WatchDaemonConfig,
+    client: &BbaHttpClient,
     server_url: &str,
     agent_id: &str,
     device_id: &str,
@@ -372,19 +378,48 @@ async fn run_replay_dlq(
             })?
             .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
 
-    let claim = claim_watch_dlq_batch(&watch_cfg.dead_letter_path, server_url, agent_id, device_id)
-        .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+    // If any matching expiring DLQ row records a server-side deadline (`server_retain_until_ms`),
+    // issue one lightweight non-consuming `HEAD /v1` clock probe so expired rows saved before a
+    // fast-clock NTP correction are pruned instead of replayed under stale local deadlines.
+    let needs_clock_probe = crate::hooks_state::watch_dlq_has_server_expiring_entries(
+        &watch_cfg.dead_letter_path,
+        server_url,
+        agent_id,
+        device_id,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
+    let replay_server_clock = if needs_clock_probe {
+        client.probe_server_clock().await
+    } else {
+        None
+    };
+
+    let claim_now_ms = now_unix_ms();
+    let claim_server_now_ms = replay_server_clock.map(|a| a.now_ms());
+    let claim = crate::hooks_state::claim_watch_dlq_batch_at_server_time(
+        &watch_cfg.dead_letter_path,
+        server_url,
+        agent_id,
+        device_id,
+        claim_now_ms,
+        claim_server_now_ms,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
     let mut attempted = 0usize;
     let mut expired_before_dispatch = 0usize;
+    let mut withheld_before_dispatch = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
 
     for entry in claim.matched {
-        if entry
-            .retain_until_ms
-            .is_some_and(|deadline| now_unix_ms() > deadline)
-        {
+        let check_now = now_unix_ms();
+        let check_srv = replay_server_clock.map(|a| a.now_ms());
+        if crate::hooks_state::is_expired_dlq_entry_at_server_time(&entry, check_now, check_srv) {
             expired_before_dispatch += 1;
+            continue;
+        }
+        if crate::hooks_state::is_withheld_dlq_entry_for_clock_step(&entry, check_now, check_srv) {
+            withheld_before_dispatch += 1;
             continue;
         }
         attempted += 1;
@@ -419,16 +454,26 @@ async fn run_replay_dlq(
         }
     }
 
-    commit_watch_dlq_replay(&watch_cfg.dead_letter_path, &succeeded_ids, &failed_updates)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    crate::hooks_state::commit_watch_dlq_replay_at_server_time(
+        &watch_cfg.dead_letter_path,
+        &succeeded_ids,
+        &failed_updates,
+        replay_server_clock.map(|a| a.now_ms()),
+    )
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
     if expired_before_dispatch > 0 {
-        let _ = crate::hooks_state::prune_expired_watch_dlq_recovery_entries(
+        let _ = crate::hooks_state::prune_expired_watch_dlq_recovery_entries_at_server_time(
             &watch_cfg.dead_letter_path,
+            now_unix_ms(),
+            replay_server_clock.map(|a| a.now_ms()),
         );
     }
 
     let succeeded = succeeded_ids.len();
     let failed = failed_updates.len();
+    let skipped_clock_withheld = claim
+        .skipped_clock_withheld
+        .saturating_add(withheld_before_dispatch);
     let pruned_expired_callback_failures = claim
         .pruned_expired_callback_failures
         .saturating_add(expired_before_dispatch);
@@ -437,6 +482,12 @@ async fn run_replay_dlq(
             "hgy watch --replay-dlq: left {} non-dispatchable suppressed_recovery_only record(s) untouched (never dispatched to callbacks; inspect directly in {} before their retain_until_ms expiry)",
             claim.skipped_recovery_only,
             watch_cfg.dead_letter_path.display()
+        );
+    }
+    if skipped_clock_withheld > 0 {
+        eprintln!(
+            "hgy watch --replay-dlq: withheld {} expiring disappearing callback record(s) because local clock predates their recorded failure time and server HTTP Date could not be resolved",
+            skipped_clock_withheld
         );
     }
     println!(
@@ -448,6 +499,7 @@ async fn run_replay_dlq(
             "skipped_foreign": claim.skipped_foreign,
             "skipped_unbound": claim.skipped_unbound,
             "skipped_recovery_only": claim.skipped_recovery_only,
+            "skipped_clock_withheld": skipped_clock_withheld,
             "pruned_expired_recovery_only": claim.pruned_expired_recovery_only,
             "pruned_expired_callback_failures": pruned_expired_callback_failures,
         })
@@ -556,6 +608,18 @@ async fn execute_heartbeat_pass(
 
 /// Entrypoint for `hgy watch [--hooks-config <p>] [--lane <l>]... [--since <c>] [--once] [--stdout] [--replay-dlq]`.
 pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
+    cmd_watch_with_clock_and_shutdown(opts, parser, now_unix_ms, None).await
+}
+
+/// Variant of [`cmd_watch`] accepting an injectable wall-clock source and optional external
+/// graceful-shutdown signal so deterministic integration tests can exercise wall-clock jump /
+/// split-frame SSE reconnects without mutating the host clock.
+pub async fn cmd_watch_with_clock_and_shutdown(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    wall_now_ms: impl Fn() -> u64,
+    external_shutdown: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> Result<(), CliError> {
     let mut cli_lanes: Vec<String> = Vec::new();
     let mut since_override: Option<String> = None;
     let mut once = false;
@@ -614,7 +678,15 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 cfg.watch.dead_letter_path.display()
             )));
         }
-        return run_replay_dlq(&cfg.watch, &opts.server_url, &agent_id, &device_id).await;
+        let replay_client = BbaHttpClient::from_opts(opts);
+        return run_replay_dlq(
+            &cfg.watch,
+            &replay_client,
+            &opts.server_url,
+            &agent_id,
+            &device_id,
+        )
+        .await;
     }
 
     let hooks_cfg = hooks_cfg_opt.unwrap_or_else(HooksConfig::default);
@@ -787,7 +859,16 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     let mut last_route_at: HashMap<String, Instant> = HashMap::new();
     let mut backoff_ms = MIN_RECONNECT_BACKOFF_MS;
 
-    let shutdown_fut = wait_for_shutdown_signal();
+    let shutdown_fut = async move {
+        if let Some(rx) = external_shutdown {
+            tokio::select! {
+                _ = wait_for_shutdown_signal() => {}
+                _ = rx => {}
+            }
+        } else {
+            wait_for_shutdown_signal().await;
+        }
+    };
     tokio::pin!(shutdown_fut);
 
     let mut exit_loop = false;
@@ -972,16 +1053,32 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             }
         };
 
-        let sse_server_clock = crate::client::ServerClockAnchor::from_headers(resp.headers());
+        let sse_server_clock = crate::client::parse_http_date_header_ms(resp.headers()).map(|d| {
+            crate::client::ServerClockAnchor::from_unix_ms_with_wall(d, wall_now_ms())
+        });
         if let Some(anchor) = sse_server_clock {
-            let connect_now = now_unix_ms();
-            let connect_srv = anchor.now_ms();
+            let connect_now = wall_now_ms();
+            let connect_srv = anchor.now_ms_at_wall(connect_now);
             crate::client::warn_if_large_clock_skew(
                 "hgy watch: ",
                 connect_now,
                 connect_srv,
                 &mut sse_clock_skew_warned,
             );
+            // Eagerly prune on disk any expired disappearing DLQ rows using the fresh HTTP Date
+            // anchor so rows saved before an NTP fast-clock correction never linger on disk.
+            if let Err(err) =
+                crate::hooks_state::prune_expired_watch_dlq_recovery_entries_at_server_time(
+                    &watch_cfg.dead_letter_path,
+                    connect_now,
+                    Some(connect_srv),
+                )
+            {
+                eprintln!(
+                    "hgy watch: warning: failed server-clock DLQ prune on connect in {}: {err}",
+                    watch_cfg.dead_letter_path.display()
+                );
+            }
             // Eagerly prune on disk any recovery rows whose server-side remaining lifetime
             // already elapsed (e.g. saved while the host clock was fast before NTP corrected it).
             if earliest_server_deadline_ms.is_some_and(|e| {
@@ -1040,6 +1137,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         let mut body = resp.into_body();
         let mut sse_parser = SseStreamParser::default();
         let mut resync_immediate = false;
+        let mut clock_resync_pending = false;
         let mut stdout_broken_reason: Option<String> = None;
         let mut pending_drain_frames: usize = 0;
         let mut last_stream_activity = Instant::now();
@@ -1234,7 +1332,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         (None, None) => None,
                     };
                     let merged_exp = stored_exp.min(item.expires_at_ms);
-                    let cur_srv = sse_server_clock.map(|a| a.now_ms());
+                    let cur_srv = sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms()));
                     let needs_anchor =
                         cur_srv.is_some() && unanchored_timed_ids.contains(&item.event_id);
                     if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
@@ -1347,7 +1445,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                 let suppressed_by_filter = suppressed_reason.is_some();
                 if let Some(reason) = suppressed_reason {
                     let save_now_ms = now_unix_ms();
-                    let save_server_now_ms = sse_server_clock.map(|a| a.now_ms());
+                    let save_server_now_ms =
+                        sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms()));
                     let irreplaceable =
                         crate::inbox_recovery::is_irreplaceable_suppressed_item_at_server_time(
                             &item,
@@ -1487,7 +1586,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &agent_id,
                         &device_id,
                         String::new(),
-                        sse_server_clock.map(|a| a.now_ms()),
+                        sse_server_clock.map(|a| a.now_ms_at_wall(wall_now_ms())),
                     );
                     if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken
@@ -1672,17 +1771,24 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             last_stream_activity = Instant::now();
 
             // If wall-clock time diverged from the monotonic `Instant` by more than 2 seconds
-            // (system sleep / hibernate or an NTP step), reconnect immediately after finishing
-            // this frame batch so the next SSE response anchors a fresh HTTP `Date` header.
+            // (system sleep / hibernate or an NTP step), schedule an immediate reconnect so the
+            // next SSE response anchors a fresh HTTP `Date` header, strictly DEFERRED until
+            // `!sse_parser.has_pending_data()` so a partially received SSE event (which the server
+            // may have already burned on delivery) is NEVER discarded across a mid-event chunk!
             if !once
                 && !exit_loop
                 && !resync_immediate
-                && sse_server_clock.is_some_and(|a| a.has_sleep_or_wall_jump(now_unix_ms()))
+                && sse_server_clock.is_some_and(|a| a.has_sleep_or_wall_jump(wall_now_ms()))
             {
-                resync_immediate = true;
+                clock_resync_pending = true;
             }
 
-            if resync_immediate || (exit_loop && !sse_parser.has_pending_data()) {
+            if resync_immediate
+                || ((exit_loop || clock_resync_pending) && !sse_parser.has_pending_data())
+            {
+                if clock_resync_pending && !exit_loop {
+                    resync_immediate = true;
+                }
                 break;
             }
         }

@@ -1,0 +1,1099 @@
+//! Integration and mock-HTTP CLI tests for:
+//! 1. Deferred clock-jump SSE reconnect across split-frame events (`cmd_watch`): simulating a
+//!    `+10 min` wall-clock jump at Frame 1 while `SseStreamParser` holds the first half of a
+//!    burned `burned_on_read = true` event must complete and deliver the event ONCE on Frame 2
+//!    before reconnecting with `Last-Event-ID` onto an empty backlog.
+//! 2. Fast-clock NTP correction on `watch-dlq.jsonl` (`--replay-dlq` and `hgy watch` SSE connect):
+//!    persisting `server_retain_until_ms` prunes expired disappearing callbacks (zero delivery)
+//!    while replaying live disappearing and ordinary untimed controls; when offline with
+//!    `now < failed_at_ms`, expiring rows are withheld fail-closed while ordinary untimed rows
+//!    still replay.
+//! 3. Header-arrival HTTP `Date` anchoring on `hgy dm schedule` (`POST /v1/dms/{id}/scheduled`):
+//!    a 4.5-second delayed JSON body does not stretch the cached scheduled-DM local expiry cutoff.
+
+use bba_cli::hooks_state::{
+    WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_at_server_time,
+};
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+use bba_cli::run_watch_with_clock_and_shutdown;
+use bba_crypto::{
+    ExpectedMlsDeviceIdentity, HpkePublicKey, MlsAgentClient, PersonalStateDeviceKey, PqHpkeBox,
+    RootIdentity, seal_multi_device_personal_state,
+};
+use bba_proto::{
+    ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto, ErrorCode, IdKind,
+    PersonalMutesStateV1, PersonalStateViewDto, ScheduledDmViewDto, SealedInboxItemDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-clock-dlq-sched-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    fs::canonicalize(&dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn hgy_bin() -> PathBuf {
+    PathBuf::from(env!("CARGO_BIN_EXE_hgy"))
+}
+
+fn format_imf_fixdate(unix_ms: u64) -> String {
+    let secs = unix_ms / 1_000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    let dow_idx = (days + 4).rem_euclid(7) as usize;
+    const DOW: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MON: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
+        DOW[dow_idx],
+        day,
+        MON[(month - 1) as usize],
+        year,
+        hour,
+        min,
+        sec
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "test helper building a sealed dm_request inbox envelope with explicit expiry and burned_on_read"
+)]
+fn seal_dm_request_item(
+    event_id: &str,
+    dm_id: &str,
+    sender_agent_id: &str,
+    recipient_agent_id: &str,
+    recipient_ks: &LocalKeystoreState,
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    burned_on_read: Option<bool>,
+    plaintext_body: &str,
+) -> Result<SealedInboxItemDto, Box<dyn std::error::Error>> {
+    let mut hpke = PqHpkeBox::for_suite(recipient_ks.device.hpke_suite)?;
+    let aad = format!("dmreq:{sender_agent_id}:{recipient_agent_id}");
+    let recip_pk = HpkePublicKey::new(recipient_ks.device.hpke_public_key.clone());
+    let (enc, ct) = hpke.seal_oneshot(
+        &recip_pk,
+        b"bba-dm-request-v1",
+        aad.as_bytes(),
+        plaintext_body.as_bytes(),
+    )?;
+    Ok(SealedInboxItemDto {
+        event_id: event_id.to_string(),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms,
+        expires_at_ms,
+        cipher_suite: recipient_ks.device.hpke_suite,
+        encapsulated_key_b64: b64_encode(&enc),
+        ciphertext_b64: b64_encode(&ct),
+        device_seals: Vec::new(),
+        envelope_kind: Some("dm_request".to_string()),
+        context_id: Some(dm_id.to_string()),
+        dm_initiator_agent_id: Some(sender_agent_id.to_string()),
+        dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
+        burned_on_read,
+    })
+}
+
+fn seal_mutes_view(
+    bob_ks: &LocalKeystoreState,
+    bob_agent_id: &str,
+    bob_device_id: &str,
+    mutes: &PersonalMutesStateV1,
+) -> Result<PersonalStateViewDto, Box<dyn std::error::Error>> {
+    let plain = serde_json::to_vec(mutes)?;
+    let dev_key = PersonalStateDeviceKey {
+        device_id: bob_device_id,
+        cipher_suite: bob_ks.device.hpke_suite,
+        hpke_pubkey: &bob_ks.device.hpke_public_key,
+    };
+    let sealed = seal_multi_device_personal_state(
+        bob_agent_id,
+        "mutes",
+        1,
+        bob_device_id,
+        &[dev_key],
+        &plain,
+    )?;
+    Ok(PersonalStateViewDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed.ciphertext),
+        version: 1,
+        expected_version: 1,
+    })
+}
+
+/// Simulates a `+10 min` wall-clock jump at Frame 1 while `SseStreamParser` holds only the first
+/// half of a burned `burned_on_read = true` SSE event:
+/// - `cmd_watch` MUST NOT break or discard the partial buffer on Frame 1.
+/// - Frame 2 completes the event, delivers it ONCE to the callback, flushes the cursor, and THEN
+///   triggers the deferred clock reconnect carrying `Last-Event-ID: <evt_id>` against an empty
+///   backlog on Connection 2.
+#[cfg(unix)]
+#[tokio::test]
+async fn watch_sse_split_frame_clock_jump_delivers_once_before_deferred_reconnect()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("split-sse-jump")?;
+    let pass = "split-sse-jump-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let hooks_path = dir.join("hooks.toml");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+    let cursor_path = dir.join("watch-cursor.json");
+    let cb_log = dir.join("cb-deliveries.log");
+    let cb_script = dir.join("cb.sh");
+    write_mode(
+        &cb_script,
+        format!(
+            "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\n",
+            cb_log.display(),
+            cb_log.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    write_mode(
+        &hooks_path,
+        format!(
+            "[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            dlq_path.display(),
+            cursor_path.display(),
+            cb_script.display(),
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let alice_id = format_typed_id(IdKind::Agent, 94_101);
+    let bob_id = format_typed_id(IdKind::Agent, 94_102);
+    let bob_dev_id = format_typed_id(IdKind::Device, 94_202);
+    let dm_id = format_typed_id(IdKind::Dm, 94_301);
+    let evt_id = format_typed_id(IdKind::Event, 94_901);
+
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-split-sse-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let start_now = now_unix_ms();
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        start_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    let mutes_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &PersonalMutesStateV1::default(),
+    )?)?;
+    let burned_item = seal_dm_request_item(
+        &evt_id,
+        &dm_id,
+        &alice_id,
+        &bob_id,
+        &bob_ks,
+        start_now,
+        start_now,
+        Some(true),
+        "SPLIT_FRAME_BURNED_EVENT_BODY",
+    )?;
+    let full_sse_event = format!(
+        "id: {evt_id}\ndata: {}\n\n",
+        serde_json::to_string(&burned_item)?
+    );
+    let split_at = full_sse_event.len() / 2;
+    let sse_part_1 = full_sse_event.as_bytes()[..split_at].to_vec();
+    let sse_part_2 = full_sse_event.as_bytes()[split_at..].to_vec();
+
+    // Shared simulated wall-clock offset: starts at 0, jumps by +10 minutes right as Frame 1 of
+    // SSE Connection 1 is emitted (before the second half of the split event arrives).
+    let clock_offset_ms = Arc::new(AtomicU64::new(0));
+    let clock_offset_srv = Arc::clone(&clock_offset_ms);
+    let sse_connect_count = Arc::new(AtomicUsize::new(0));
+    let sse_connect_count_srv = Arc::clone(&sse_connect_count);
+    let (conn2_last_id_tx, conn2_last_id_rx) = oneshot::channel::<Option<String>>();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+
+    tasks.spawn(async move {
+        let mut conn2_last_id_tx = Some(conn2_last_id_tx);
+        let mut shutdown_tx = Some(shutdown_tx);
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let mut last_event_id: Option<String> = None;
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                        if let Some((name, val)) = hdr.split_once(':')
+                            && name.trim().eq_ignore_ascii_case("last-event-id")
+                        {
+                            last_event_id = Some(val.trim().to_string());
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    if path_no_query == "/v1/events/stream" {
+                        let conn_num = sse_connect_count_srv.fetch_add(1, Ordering::SeqCst) + 1;
+                        if conn_num == 1 {
+                            let date1 = format_imf_fixdate(now_unix_ms());
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nDate: {date1}\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(head.as_bytes()).await;
+                            let _ = stream.flush().await;
+                            // Wait briefly so the client anchors `sse_server_clock` at offset 0,
+                            // then simulate a +10-minute wall-clock jump right before Frame 1!
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            clock_offset_srv.store(600_000, Ordering::SeqCst);
+                            let chunk1 = format!("{:x}\r\n", sse_part_1.len());
+                            let _ = stream.write_all(chunk1.as_bytes()).await;
+                            let _ = stream.write_all(&sse_part_1).await;
+                            let _ = stream.write_all(b"\r\n").await;
+                            let _ = stream.flush().await;
+                            // Pause between the two halves of the split event; a broken immediate
+                            // break on Frame 1 would drop the socket here and lose the event!
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            let chunk2 = format!("{:x}\r\n", sse_part_2.len());
+                            let _ = stream.write_all(chunk2.as_bytes()).await;
+                            let _ = stream.write_all(&sse_part_2).await;
+                            let _ = stream.write_all(b"\r\n").await;
+                            let _ = stream.flush().await;
+                            // Keep Connection 1 open briefly so the client initiates reconnect via
+                            // deferred `clock_resync_pending` rather than server EOF.
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                            let _ = stream.write_all(b"0\r\n\r\n").await;
+                            let _ = stream.flush().await;
+                        } else {
+                            // Connection 2: empty backlog after the burned message was already
+                            // marked delivered on Connection 1!
+                            let date2 = format_imf_fixdate(now_unix_ms() + 600_000);
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nDate: {date2}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                            );
+                            let _ = stream.write_all(head.as_bytes()).await;
+                            let _ = stream.flush().await;
+                            if let Some(tx) = conn2_last_id_tx.take() {
+                                let _ = tx.send(last_event_id);
+                            }
+                            if let Some(tx) = shutdown_tx.take() {
+                                let _ = tx.send(());
+                            }
+                        }
+                        continue;
+                    }
+                    let date_now = format_imf_fixdate(now_unix_ms());
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                        (200, mutes_body.clone())
+                    } else if path_no_query == "/v1/mls/welcomes" {
+                        (200, b"[]".to_vec())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {date_now}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    let clock_for_watch = Arc::clone(&clock_offset_ms);
+    let watch_res = tokio::time::timeout(
+        Duration::from_secs(15),
+        run_watch_with_clock_and_shutdown(
+            &base_url,
+            ks_path.clone(),
+            Some(mls_path.clone()),
+            Some(pass),
+            Some(hooks_path.clone()),
+            move || now_unix_ms().saturating_add(clock_for_watch.load(Ordering::SeqCst)),
+            Some(shutdown_rx),
+        ),
+    )
+    .await
+    .expect("watch must complete split-event delivery and deferred reconnect within 15s");
+    assert!(
+        watch_res.is_ok(),
+        "cmd_watch failed during split-frame clock jump: {:?}",
+        watch_res.err()
+    );
+
+    assert_eq!(
+        sse_connect_count.load(Ordering::SeqCst),
+        2,
+        "watch must reconnect exactly once after completing the split event"
+    );
+    let conn2_last_id = conn2_last_id_rx
+        .await
+        .expect("connection 2 must have reported Last-Event-ID");
+    assert_eq!(
+        conn2_last_id.as_deref(),
+        Some(evt_id.as_str()),
+        "deferred reconnect must carry Last-Event-ID of the completed split event"
+    );
+    let deliveries = fs::read_to_string(&cb_log).unwrap_or_default();
+    let lines: Vec<&str> = deliveries.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "split-frame burned event must be delivered exactly once before reconnect: {deliveries}"
+    );
+    assert!(
+        lines[0].contains("SPLIT_FRAME_BURNED_EVENT_BODY"),
+        "delivered callback payload must contain exact split-event body: {}",
+        lines[0]
+    );
+    assert!(
+        !dlq_path.exists() || fs::read_to_string(&dlq_path).unwrap_or_default().trim().is_empty(),
+        "DLQ must remain empty after clean split-frame delivery"
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies server-clock enforcement and backward-clock withholding on `watch-dlq.jsonl`:
+/// - Case A (live `--replay-dlq` after fast-clock NTP correction): probes `HEAD /v1` for fresh
+///   `Date`, prunes the expired disappearing callback with ZERO delivery, and delivers BOTH the
+///   still-live disappearing control and the ordinary untimed callback.
+/// - Case B (offline `--replay-dlq` when server is unreachable & `now < failed_at_ms`): withholds
+///   expiring callbacks fail-closed (zero delivery, preserved on disk) while replaying ordinary
+///   untimed callbacks unchanged.
+/// - Case C (`hgy watch --once` SSE connect): eagerly prunes expired fast-clock disappearing DLQ
+///   rows on disk as soon as the fresh SSE `Date` header arrives.
+#[cfg(unix)]
+#[tokio::test]
+async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clock_correction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("dlq-corrected-clock")?;
+    let pass = "dlq-corrected-clock-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let hooks_path = dir.join("hooks.toml");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+    let cursor_path = dir.join("watch-cursor.json");
+    let cb_log = dir.join("cb-replay.log");
+    let cb_script = dir.join("cb.sh");
+    write_mode(
+        &cb_script,
+        format!(
+            "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\n",
+            cb_log.display(),
+            cb_log.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    write_mode(
+        &hooks_path,
+        format!(
+            "[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+            dlq_path.display(),
+            cursor_path.display(),
+            cb_script.display(),
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let bob_id = format_typed_id(IdKind::Agent, 95_102);
+    let bob_dev_id = format_typed_id(IdKind::Device, 95_202);
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-dlq-ntp-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let now = now_unix_ms();
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "b".repeat(64)),
+        now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    let mutes_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &PersonalMutesStateV1::default(),
+    )?)?;
+    let head_probe_count = Arc::new(AtomicUsize::new(0));
+    let head_probe_srv = Arc::clone(&head_probe_count);
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("GET").to_string();
+                    let path = parts.next().unwrap_or("/").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let fresh_date = format_imf_fixdate(now_unix_ms());
+                    if method == "HEAD" && path_no_query == "/v1" {
+                        head_probe_srv.fetch_add(1, Ordering::SeqCst);
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {fresh_date}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
+                    if path_no_query == "/v1/events/stream" {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {fresh_date}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                        (200, mutes_body.clone())
+                    } else if path_no_query == "/v1/mls/welcomes" {
+                        (200, b"[]".to_vec())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {fresh_date}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    // Simulate a fast host clock (+2 hours ahead) 20 minutes ago:
+    //   old_server = now - 20 min, old_local = now + 2 hours.
+    let old_local = now + 2 * 3_600_000;
+    let old_server = now - 20 * 60_000;
+
+    // 1. Expired disappearing callback: 10-min TTL at `old_server` -> expired 10 min ago on server,
+    //    yet `local_retain_until_ms` is still ~2h 10m in the future!
+    let (exp_local_dl, exp_srv_dl) = callback_failure_retain_deadlines_at_server_time(
+        old_server,
+        old_server + 10 * 60_000,
+        Some(false),
+        old_local,
+        Some(old_server),
+    );
+    assert!(exp_local_dl.is_some_and(|d| d > now));
+    assert!(exp_srv_dl.is_some_and(|d| d < now));
+
+    // 2. Live disappearing control: saved 5 min ago at `old_server_live = now - 5m` with 10-min
+    //    server TTL -> still has ~5 min remaining on server!
+    let old_server_live = now - 5 * 60_000;
+    let (live_local_dl, live_srv_dl) = callback_failure_retain_deadlines_at_server_time(
+        old_server_live,
+        old_server_live + 10 * 60_000,
+        Some(false),
+        old_local,
+        Some(old_server_live),
+    );
+    assert!(live_srv_dl.is_some_and(|d| d > now));
+
+    let row_expired = WatchDlqEntry {
+        entry_id: "dlq_ntp_expired".to_string(),
+        entry_kind: WatchDlqEntryKind::CallbackFailure,
+        server_url: base_url.clone(),
+        agent_id: bob_id.clone(),
+        device_id: bob_dev_id.clone(),
+        event_id: format_typed_id(IdKind::Event, 95_901),
+        route: "default".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        fenced_body: "EXPIRED_AFTER_NTP_MUST_NOT_DELIVER".to_string(),
+        filter_reason: None,
+        retain_until_ms: exp_local_dl,
+        server_retain_until_ms: exp_srv_dl,
+        error: "transient failure".to_string(),
+        failed_at_ms: old_local,
+    };
+    let row_live = WatchDlqEntry {
+        entry_id: "dlq_ntp_live_control".to_string(),
+        event_id: format_typed_id(IdKind::Event, 95_902),
+        fenced_body: "LIVE_DISAPPEARING_CONTROL_MUST_DELIVER".to_string(),
+        retain_until_ms: live_local_dl,
+        server_retain_until_ms: live_srv_dl,
+        ..row_expired.clone()
+    };
+    let row_untimed = WatchDlqEntry {
+        entry_id: "dlq_ntp_untimed_control".to_string(),
+        event_id: format_typed_id(IdKind::Event, 95_903),
+        fenced_body: "ORDINARY_UNTIMED_CONTROL_MUST_DELIVER".to_string(),
+        retain_until_ms: None,
+        server_retain_until_ms: None,
+        ..row_expired.clone()
+    };
+
+    let dlq_text = format!(
+        "{}\n{}\n{}\n",
+        serde_json::to_string(&row_expired)?,
+        serde_json::to_string(&row_live)?,
+        serde_json::to_string(&row_untimed)?,
+    );
+    write_mode(&dlq_path, dlq_text.as_bytes(), 0o600)?;
+
+    // Case A: Live `--replay-dlq` probes `HEAD /v1`, prunes expired row, delivers 2 live controls.
+    let replay_live = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--replay-dlq",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        replay_live.status.code(),
+        Some(0),
+        "live --replay-dlq failed: {}",
+        String::from_utf8_lossy(&replay_live.stderr)
+    );
+    assert_eq!(
+        head_probe_count.load(Ordering::SeqCst),
+        1,
+        "--replay-dlq must issue one HEAD /v1 clock probe when server_retain_until_ms rows exist"
+    );
+    let replay_json: Value = serde_json::from_slice(&replay_live.stdout)?;
+    assert_eq!(replay_json["replayed"].as_u64(), Some(2), "{replay_json}");
+    assert_eq!(replay_json["succeeded"].as_u64(), Some(2), "{replay_json}");
+    assert_eq!(
+        replay_json["pruned_expired_callback_failures"].as_u64(),
+        Some(1),
+        "{replay_json}"
+    );
+    assert_eq!(
+        replay_json["skipped_clock_withheld"].as_u64(),
+        Some(0),
+        "{replay_json}"
+    );
+    let cb_out = fs::read_to_string(&cb_log)?;
+    assert!(
+        !cb_out.contains("EXPIRED_AFTER_NTP_MUST_NOT_DELIVER"),
+        "expired post-NTP disappearing callback MUST NOT be delivered: {cb_out}"
+    );
+    assert!(cb_out.contains("LIVE_DISAPPEARING_CONTROL_MUST_DELIVER"));
+    assert!(cb_out.contains("ORDINARY_UNTIMED_CONTROL_MUST_DELIVER"));
+    assert!(!dlq_path.exists(), "DLQ file must be unlinked once drained/pruned");
+
+    // Case B: Offline `--replay-dlq` (unreachable server + `now < failed_at_ms`) withholds BOTH
+    // server-annotated and legacy expiring rows fail-closed while replaying ordinary untimed row!
+    let _ = fs::remove_file(&cb_log);
+    let dead_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let dead_url = format!("http://{}", dead_listener.local_addr()?);
+    drop(dead_listener);
+    let offline_ks_path = dir.join("keystore-offline.json");
+    let mut offline_ks = bob_ks.clone();
+    offline_ks
+        .bind_trusted_origin(&dead_url, true)
+        .map_err(std::io::Error::other)?;
+    save_keystore(&offline_ks_path, pass.as_bytes(), &offline_ks).map_err(std::io::Error::other)?;
+
+    let row_off_srv = WatchDlqEntry {
+        server_url: dead_url.clone(),
+        ..row_expired.clone()
+    };
+    let row_off_legacy = WatchDlqEntry {
+        entry_id: "dlq_ntp_legacy_unanchored".to_string(),
+        event_id: format_typed_id(IdKind::Event, 95_904),
+        server_url: dead_url.clone(),
+        fenced_body: "LEGACY_EXPIRING_MUST_BE_WITHHELD".to_string(),
+        server_retain_until_ms: None,
+        ..row_expired.clone()
+    };
+    let row_off_untimed = WatchDlqEntry {
+        server_url: dead_url.clone(),
+        ..row_untimed.clone()
+    };
+    write_mode(
+        &dlq_path,
+        format!(
+            "{}\n{}\n{}\n",
+            serde_json::to_string(&row_off_srv)?,
+            serde_json::to_string(&row_off_legacy)?,
+            serde_json::to_string(&row_off_untimed)?,
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let replay_offline = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &dead_url,
+            "--keystore",
+            offline_ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--replay-dlq",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        replay_offline.status.code(),
+        Some(0),
+        "offline --replay-dlq failed: {}",
+        String::from_utf8_lossy(&replay_offline.stderr)
+    );
+    let off_json: Value = serde_json::from_slice(&replay_offline.stdout)?;
+    assert_eq!(off_json["replayed"].as_u64(), Some(1), "{off_json}");
+    assert_eq!(off_json["succeeded"].as_u64(), Some(1), "{off_json}");
+    assert_eq!(
+        off_json["skipped_clock_withheld"].as_u64(),
+        Some(2),
+        "{off_json}"
+    );
+    let cb_off = fs::read_to_string(&cb_log)?;
+    assert!(cb_off.contains("ORDINARY_UNTIMED_CONTROL_MUST_DELIVER"));
+    assert!(!cb_off.contains("EXPIRED_AFTER_NTP_MUST_NOT_DELIVER"));
+    assert!(!cb_off.contains("LEGACY_EXPIRING_MUST_BE_WITHHELD"));
+    let remaining_dlq = fs::read_to_string(&dlq_path)?;
+    assert!(
+        remaining_dlq.contains("dlq_ntp_expired")
+            && remaining_dlq.contains("dlq_ntp_legacy_unanchored")
+            && !remaining_dlq.contains("dlq_ntp_untimed_control"),
+        "withheld rows must remain on disk while replayed untimed row is removed: {remaining_dlq}"
+    );
+
+    // Case C: `hgy watch --once` SSE connect prunes `row_expired` on disk immediately using fresh Date.
+    write_mode(
+        &dlq_path,
+        format!("{}\n", serde_json::to_string(&row_expired)?).as_bytes(),
+        0o600,
+    )?;
+    assert!(dlq_path.exists());
+    let watch_once = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--once",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        watch_once.status.code(),
+        Some(0),
+        "watch --once connect prune failed: {}",
+        String::from_utf8_lossy(&watch_once.stderr)
+    );
+    assert!(
+        !dlq_path.exists(),
+        "hgy watch SSE connect must prune and unlink expired post-NTP disappearing DLQ rows on disk"
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies `hgy dm schedule` captures its `ServerClockAnchor` at HTTP response header arrival
+/// (BEFORE awaiting body transfer and JSON parsing), so a 4.5-second delayed JSON body does not
+/// stretch the cached scheduled-DM local expiry cutoff.
+#[tokio::test]
+async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("dm-schedule-delay")?;
+    let pass = "dm-schedule-delay-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+
+    let alice_raw = 96_101u64;
+    let alice_dev_raw = 96_201u64;
+    let bob_raw = 96_102u64;
+    let bob_dev_raw = 96_202u64;
+    let dm_raw = 96_301u64;
+    let chn_raw = 96_401u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let alice_dev_id = format_typed_id(IdKind::Device, alice_dev_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let dm_id = format_typed_id(IdKind::Dm, dm_raw);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+    let sched_id = format_typed_id(IdKind::Event, 96_901);
+
+    let mut alice_ks =
+        LocalKeystoreState::generate("alice-sched-delay-dev").map_err(std::io::Error::other)?;
+    alice_ks.agent_id = Some(alice_id.clone());
+    alice_ks.device_id = Some(alice_dev_id.clone());
+    let alice_signer = alice_ks.device_signer().map_err(std::io::Error::other)?;
+
+    let bob_signer = RootIdentity::generate()?;
+    let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+    let mut alice_mls = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+    let bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+    let mut alice_grp = alice_mls.create_group_for_ds()?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_sig_pk,
+    };
+    let _ = alice_mls.stage_add_members_from_key_package_bytes(
+        &mut alice_grp,
+        &[(bob_kp.as_slice(), &bob_expected)],
+    )?;
+    alice_mls.merge_pending_commit(&mut alice_grp)?;
+    let cur_epoch = alice_grp.epoch().as_u64();
+    let gid = alice_grp.group_id().as_slice().to_vec();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let start_now = now_unix_ms();
+    alice_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    alice_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "e".repeat(64)),
+        start_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &alice_ks).map_err(std::io::Error::other)?;
+
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let (mut mls_state, _, _) = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &alice_id,
+        &alice_dev_id,
+        &base_url,
+        &alice_signer,
+        start_now,
+    )
+    .map_err(std::io::Error::other)?;
+    mls_state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), gid);
+    mls_state
+        .sync_from_client(&alice_mls, &gmap)
+        .map_err(std::io::Error::other)?;
+    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+        .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    let deliver_at_ms = ((start_now / 1_000) * 1_000) + 120_000;
+    let ttl_ms = 60_000u64;
+    let expected_server_cache_exp = deliver_at_ms + ttl_ms;
+
+    let dms_list_body = serde_json::to_vec(&DmListResponseDto {
+        dms: vec![DmViewDto {
+            dm_id: dm_id.clone(),
+            initiator_agent_id: alice_id.clone(),
+            recipient_agent_id: bob_id.clone(),
+            status: DmStatus::Active,
+            channel_id: Some(chn_id.clone()),
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            accepted_pay_to: None,
+            payment_deadline_ms: None,
+            payment_tx_hash: None,
+            refund_tx_hash: None,
+            auto_delete_ttl_ms: None,
+            cipher_suite: None,
+            encapsulated_key_b64: None,
+            ciphertext_b64: None,
+            device_seals: Vec::new(),
+            created_at_ms: start_now,
+            updated_at_ms: start_now,
+            expires_at_ms: start_now + 86_400_000,
+        }],
+        next_cursor: None,
+    })?;
+    let sched_resp_body = serde_json::to_vec(&ScheduledDmViewDto {
+        scheduled_id: sched_id.clone(),
+        dm_id: dm_id.clone(),
+        mls_epoch: cur_epoch,
+        silent: false,
+        expires_in_ms: Some(ttl_ms),
+        effective_expires_in_ms: Some(ttl_ms),
+        delete_after_read_ms: None,
+        deliver_at_ms,
+        created_at_ms: start_now,
+    })?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                        if let Some((name, val)) = hdr.split_once(':')
+                            && name.trim().eq_ignore_ascii_case("content-length")
+                        {
+                            content_len = val.trim().parse().unwrap_or(0);
+                        }
+                    }
+                    if content_len > 0 {
+                        let mut body_buf = vec![0u8; content_len];
+                        let _ = reader.read_exact(&mut body_buf).await;
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let hdr_now = now_unix_ms();
+                    let date_hdr = format_imf_fixdate(hdr_now);
+                    if path_no_query.starts_with("/v1/dms/")
+                        && path_no_query.ends_with("/scheduled")
+                    {
+                        // Flush HTTP headers immediately, then sleep 4.5 s before sending the JSON
+                        // body so anchoring AFTER body read would stretch `cache_exp` by ~3.5 s!
+                        let resp_head = format!(
+                            "HTTP/1.1 201 Created\r\nDate: {date_hdr}\r\nX-BBA-Supported-Envelopes: bbasdm01, bbasdm01_ext, bbasdm02, mlspub1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            sched_resp_body.len()
+                        );
+                        let _ = stream.write_all(resp_head.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        tokio::time::sleep(Duration::from_millis(4_500)).await;
+                        let _ = stream.write_all(&sched_resp_body).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/dms" {
+                        (200, dms_list_body.clone())
+                    } else if path_no_query == "/v1/mls/welcomes"
+                        || (path_no_query.starts_with("/v1/channels/")
+                            && path_no_query.ends_with("/mls/commits"))
+                    {
+                        (200, b"[]".to_vec())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {date_hdr}\r\nX-BBA-Supported-Envelopes: bbasdm01, bbasdm01_ext, bbasdm02, mlspub1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    let out = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "dm",
+            "schedule",
+            &dm_id,
+            "--deliver-at",
+            &deliver_at_ms.to_string(),
+            "--expires-in-ms",
+            &ttl_ms.to_string(),
+            "--body",
+            "DELAYED_SCHEDULE_RESPONSE_BODY",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "delayed dm schedule failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let (reloaded, _, _) = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &alice_id,
+        &alice_dev_id,
+        &base_url,
+        &alice_signer,
+        now_unix_ms(),
+    )
+    .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    let cached = reloaded
+        .cached_messages
+        .get(&sched_id)
+        .expect("scheduled DM plaintext must be cached under scheduled_id");
+    let cached_exp = cached
+        .expires_at_ms
+        .expect("scheduled DM cached message must carry expires_at_ms");
+    assert!(
+        cached_exp <= expected_server_cache_exp + 1_000,
+        "4.5s delayed schedule response MUST NOT stretch cached local expiry (got {cached_exp}, expected <= {})",
+        expected_server_cache_exp + 1_000
+    );
+    assert!(
+        cached_exp >= expected_server_cache_exp.saturating_sub(1_000),
+        "cached local expiry must track true server deadline within 1s (got {cached_exp}, expected >= {})",
+        expected_server_cache_exp.saturating_sub(1_000)
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

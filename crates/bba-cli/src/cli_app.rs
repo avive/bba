@@ -140,6 +140,49 @@ impl GlobalOpts {
     }
 }
 
+/// Execute `hgy watch` with an injectable wall-clock source and optional external graceful
+/// shutdown channel, keeping `GlobalOpts` construction internal while allowing deterministic
+/// clock-jump / split-frame SSE tests under default features without mutating the host clock.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "explicit configuration parameters mirror GlobalOpts without exposing internal CLI types"
+)]
+pub async fn run_watch_with_clock_and_shutdown(
+    server_url: &str,
+    keystore_path: PathBuf,
+    mls_state_path: Option<PathBuf>,
+    passphrase: Option<&str>,
+    hooks_config: Option<PathBuf>,
+    wall_now_ms: impl Fn() -> u64,
+    external_shutdown: Option<tokio::sync::oneshot::Receiver<()>>,
+) -> Result<(), String> {
+    let mut opts = GlobalOpts {
+        server_url: server_url.to_string(),
+        keystore_path,
+        mls_state_path,
+        cli_passphrase_file: None,
+        cli_passphrase_fd: None,
+        env_passphrase_file_path: None,
+        env_passphrase: passphrase.map(|p| Zeroizing::new(p.to_string())),
+        use_keychain: false,
+        non_interactive: true,
+        resolved_passphrase: std::sync::OnceLock::new(),
+        cached_hooks_config: std::sync::OnceLock::new(),
+        pre_screened_unauthed_origin: std::sync::Arc::new(std::sync::OnceLock::new()),
+        no_owner_floor_warning: std::sync::OnceLock::new(),
+        no_owner_floor_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+        hooks_config,
+        #[cfg(feature = "test-doubles")]
+        floor_paths: FloorPaths::production(),
+        json_output: false,
+        unsafe_raw: false,
+    };
+    let mut parser = lexopt::Parser::from_iter(["watch"]);
+    cmd_watch::cmd_watch_with_clock_and_shutdown(&mut opts, &mut parser, wall_now_ms, external_shutdown)
+        .await
+        .map_err(|e| format!("{:?}: {}", e.body.code, e.body.message))
+}
+
 /// Production CLI entry point reading process arguments and environment variables and enforcing
 /// [`FloorPaths::production()`] (never injectable via process environment).
 pub async fn run_from_env() -> ExitCode {

@@ -455,6 +455,7 @@ async fn watch_sse_rate_limit_overflow_expired_delivers_once_on_stdout_without_d
         fenced_body: "EXPIRED_ROW".to_string(),
         filter_reason: None,
         retain_until_ms: Some(now_unix_ms().saturating_sub(1_000)),
+        server_retain_until_ms: None,
         error: "rate limit".to_string(),
         failed_at_ms: now_unix_ms(),
     };

@@ -884,6 +884,8 @@ pub struct WatchDlqEntry {
     pub filter_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retain_until_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_retain_until_ms: Option<u64>,
     pub error: String,
     pub failed_at_ms: u64,
 }
@@ -972,8 +974,35 @@ pub fn callback_failure_retain_until_ms_at_server_time(
     failed_at_ms: u64,
     server_now_ms: Option<u64>,
 ) -> Option<u64> {
+    callback_failure_retain_deadlines_at_server_time(
+        created_at_ms,
+        expires_at_ms,
+        burned_on_read,
+        failed_at_ms,
+        server_now_ms,
+    )
+    .0
+}
+
+/// Compute BOTH `(local_retain_until_ms, server_retain_until_ms)` for a `CallbackFailure` watch
+/// DLQ entry so later replays and startup/connect prunes can also enforce the server-side cutoff
+/// after a fast host clock is corrected backward via NTP.
+///
+/// Ordinary non-disappearing (`24h+` / untimed) rows return `(None, None)` unchanged.
+#[must_use]
+pub fn callback_failure_retain_deadlines_at_server_time(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    burned_on_read: Option<bool>,
+    failed_at_ms: u64,
+    server_now_ms: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
     const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
     let max_window = failed_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
+    let server_max = server_now_ms.map(|s| {
+        s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
+            .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+    });
     let tier_now_ms = server_now_ms
         .map(|s| s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS))
         .unwrap_or(failed_at_ms);
@@ -986,15 +1015,15 @@ pub fn callback_failure_retain_until_ms_at_server_time(
         None => expires_at_ms,
     };
     match burned_on_read {
-        Some(true) => Some(max_window),
+        Some(true) => (Some(max_window), server_max),
         None if expires_at_ms > 0
             && expires_at_ms <= tier_now_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
         {
-            Some(max_window)
+            (Some(max_window), server_max)
         }
         Some(false) | None => {
             if expires_at_ms == 0 {
-                return None;
+                return (None, None);
             }
             let expires_within_recovery_window = expires_at_ms
                 <= tier_now_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
@@ -1002,28 +1031,75 @@ pub fn callback_failure_retain_until_ms_at_server_time(
                 && expires_at_ms.saturating_sub(created_at_ms)
                     < bba_proto::InboxRetentionTier::Hours24.retention_ms();
             if expires_within_recovery_window || short_disappearing_ttl {
-                Some(max_window.min(translated_exp))
+                let local_dl = max_window.min(translated_exp);
+                let server_dl = server_max.map_or(expires_at_ms, |m| m.min(expires_at_ms));
+                (Some(local_dl), Some(server_dl))
             } else {
-                None
+                (None, None)
             }
         }
     }
 }
 
-fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
-    match entry.entry_kind {
-        WatchDlqEntryKind::SuppressedRecoveryOnly => {
-            let deadline = entry.retain_until_ms.unwrap_or_else(|| {
+/// Effective local wall-clock retention deadline for a DLQ entry, taking the **earlier** of its
+/// local `retain_until_ms` and its translated `server_retain_until_ms` whenever a fresh HTTP
+/// `Date` `current_server_now_ms` is present. Returns `None` for ordinary untimed callback rows.
+#[must_use]
+pub fn dlq_entry_effective_retain_until_ms(
+    entry: &WatchDlqEntry,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> Option<u64> {
+    let local_deadline = match entry.entry_kind {
+        WatchDlqEntryKind::SuppressedRecoveryOnly => Some(entry.retain_until_ms.unwrap_or_else(
+            || {
                 entry
                     .failed_at_ms
                     .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
-            });
-            now_ms > deadline
-        }
-        WatchDlqEntryKind::CallbackFailure => entry
-            .retain_until_ms
-            .is_some_and(|deadline| now_ms > deadline),
+            },
+        )),
+        WatchDlqEntryKind::CallbackFailure => entry.retain_until_ms,
+    }?;
+    if let (Some(cur_srv), Some(srv_dl)) = (current_server_now_ms, entry.server_retain_until_ms) {
+        let translated =
+            crate::inbox_recovery::translate_server_deadline_to_local(srv_dl, cur_srv, now_ms);
+        Some(local_deadline.min(translated))
+    } else {
+        Some(local_deadline)
     }
+}
+
+/// Return `true` when `entry` is past its local or server-clock retention deadline.
+#[must_use]
+pub fn is_expired_dlq_entry_at_server_time(
+    entry: &WatchDlqEntry,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> bool {
+    dlq_entry_effective_retain_until_ms(entry, now_ms, current_server_now_ms)
+        .is_some_and(|deadline| now_ms > deadline)
+}
+
+/// Fail-closed backward-clock guard for expiring disappearing `CallbackFailure` DLQ rows:
+/// if local wall-clock time stepped backward below `entry.failed_at_ms` (e.g. a fast host clock
+/// corrected via NTP) AND no fresh `(current_server_now_ms, entry.server_retain_until_ms)` pair is
+/// available to resolve server-side expiry, withhold replay until expiry can be resolved rather
+/// than dispatching a potentially expired disappearing message under its stale fast-clock deadline.
+/// Ordinary untimed rows (`retain_until_ms == None`) are NEVER withheld.
+#[must_use]
+pub fn is_withheld_dlq_entry_for_clock_step(
+    entry: &WatchDlqEntry,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> bool {
+    entry.entry_kind == WatchDlqEntryKind::CallbackFailure
+        && entry.retain_until_ms.is_some()
+        && now_ms < entry.failed_at_ms
+        && (current_server_now_ms.is_none() || entry.server_retain_until_ms.is_none())
+}
+
+fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
+    is_expired_dlq_entry_at_server_time(entry, now_ms, None)
 }
 
 fn read_watch_dlq_unlocked(path: &Path) -> Result<(Vec<WatchDlqEntry>, usize), String> {
@@ -1121,6 +1197,18 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
     path: &Path,
     now_ms: u64,
 ) -> Result<usize, String> {
+    prune_expired_watch_dlq_recovery_entries_at_server_time(path, now_ms, None)
+}
+
+/// Server-clock-aware variant of [`prune_expired_watch_dlq_recovery_entries_at`] that also
+/// enforces each expiring row's `server_retain_until_ms` against a fresh HTTP `Date`
+/// `current_server_now_ms` so correcting a fast host clock via NTP prunes expired DLQ rows
+/// immediately on disk.
+pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
+    path: &Path,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> Result<usize, String> {
     if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
     {
         return Ok(0);
@@ -1130,7 +1218,7 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
         let before = all_raw.len();
         let kept: Vec<WatchDlqEntry> = all_raw
             .into_iter()
-            .filter(|e| !is_expired_dlq_entry(e, now_ms))
+            .filter(|e| !is_expired_dlq_entry_at_server_time(e, now_ms, current_server_now_ms))
             .collect();
         let pruned_expired = before.saturating_sub(kept.len());
         let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
@@ -1138,6 +1226,32 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
             write_watch_dlq_bounded_unlocked(path, kept, &[])?;
         }
         Ok(total_removed)
+    })
+}
+
+/// Inspect `path` under the DLQ lock to check whether any expiring row carries a persisted
+/// `server_retain_until_ms` cutoff (for this `(server_url, agent_id, device_id)` or any recovery
+/// row), so `hgy watch --replay-dlq` issues a lightweight `HEAD /v1` clock probe only when a
+/// server-side cutoff exists to resolve.
+pub fn watch_dlq_has_server_expiring_entries(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<bool, String> {
+    if matches!(fs::symlink_metadata(path), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(false);
+    }
+    let norm_origin = normalize_origin_key(server_url);
+    with_private_file_lock(path, || {
+        let (all_raw, _) = read_watch_dlq_unlocked(path)?;
+        Ok(all_raw.iter().any(|e| {
+            e.server_retain_until_ms.is_some()
+                && normalize_origin_key(&e.server_url) == norm_origin
+                && e.agent_id == agent_id
+                && e.device_id == device_id
+        }))
     })
 }
 
@@ -1212,6 +1326,7 @@ pub struct WatchDlqReplayClaim {
     pub skipped_foreign: usize,
     pub skipped_unbound: usize,
     pub skipped_recovery_only: usize,
+    pub skipped_clock_withheld: usize,
     pub pruned_expired_recovery_only: usize,
     pub pruned_expired_callback_failures: usize,
 }
@@ -1227,7 +1342,7 @@ pub fn claim_watch_dlq_batch(
     agent_id: &str,
     device_id: &str,
 ) -> Result<WatchDlqReplayClaim, String> {
-    claim_watch_dlq_batch_at(path, server_url, agent_id, device_id, dlq_now_unix_ms())
+    claim_watch_dlq_batch_at_server_time(path, server_url, agent_id, device_id, dlq_now_unix_ms(), None)
 }
 
 /// Deterministic-clock variant of [`claim_watch_dlq_batch`] for unit and replay testing.
@@ -1238,6 +1353,21 @@ pub fn claim_watch_dlq_batch_at(
     device_id: &str,
     now_ms: u64,
 ) -> Result<WatchDlqReplayClaim, String> {
+    claim_watch_dlq_batch_at_server_time(path, server_url, agent_id, device_id, now_ms, None)
+}
+
+/// Server-clock-aware variant of [`claim_watch_dlq_batch_at`]: evaluates both local and
+/// server-clock retention cutoffs (pruning expired rows on disk) and withholds expiring
+/// disappearing callback rows whose local clock predates `failed_at_ms` whenever server expiry
+/// cannot be resolved, while leaving ordinary untimed rows unaffected.
+pub fn claim_watch_dlq_batch_at_server_time(
+    path: &Path,
+    server_url: &str,
+    agent_id: &str,
+    device_id: &str,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> Result<WatchDlqReplayClaim, String> {
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
         let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
@@ -1246,11 +1376,12 @@ pub fn claim_watch_dlq_batch_at(
         let mut skipped_foreign = 0usize;
         let mut skipped_unbound = 0usize;
         let mut skipped_recovery_only = 0usize;
+        let mut skipped_clock_withheld = 0usize;
         let mut pruned_expired_recovery_only = scrubbed_legacy;
         let mut pruned_expired_callback_failures = 0usize;
         let mut needs_rewrite = scrubbed_legacy > 0;
         for mut entry in all_raw {
-            if is_expired_dlq_entry(&entry, now_ms) {
+            if is_expired_dlq_entry_at_server_time(&entry, now_ms, current_server_now_ms) {
                 match entry.entry_kind {
                     WatchDlqEntryKind::SuppressedRecoveryOnly => {
                         pruned_expired_recovery_only += 1;
@@ -1280,6 +1411,9 @@ pub fn claim_watch_dlq_batch_at(
                 }
                 if entry.entry_kind == WatchDlqEntryKind::SuppressedRecoveryOnly {
                     skipped_recovery_only += 1;
+                } else if is_withheld_dlq_entry_for_clock_step(&entry, now_ms, current_server_now_ms)
+                {
+                    skipped_clock_withheld += 1;
                 } else {
                     matched.push(entry.clone());
                 }
@@ -1296,6 +1430,7 @@ pub fn claim_watch_dlq_batch_at(
             skipped_foreign,
             skipped_unbound,
             skipped_recovery_only,
+            skipped_clock_withheld,
             pruned_expired_recovery_only,
             pruned_expired_callback_failures,
         })
@@ -1311,6 +1446,16 @@ pub fn commit_watch_dlq_replay(
     succeeded_ids: &HashSet<String>,
     failed_updates: &HashMap<String, (String, u64)>,
 ) -> Result<(), String> {
+    commit_watch_dlq_replay_at_server_time(path, succeeded_ids, failed_updates, None)
+}
+
+/// Server-clock-aware variant of [`commit_watch_dlq_replay`].
+pub fn commit_watch_dlq_replay_at_server_time(
+    path: &Path,
+    succeeded_ids: &HashSet<String>,
+    failed_updates: &HashMap<String, (String, u64)>,
+    current_server_now_ms: Option<u64>,
+) -> Result<(), String> {
     if succeeded_ids.is_empty() && failed_updates.is_empty() {
         return Ok(());
     }
@@ -1325,8 +1470,17 @@ pub fn commit_watch_dlq_replay(
             if let Some((err, ts)) = failed_updates.get(&entry.entry_id) {
                 entry.error = err.clone();
                 entry.failed_at_ms = *ts;
+                if let Some(effective) =
+                    dlq_entry_effective_retain_until_ms(&entry, now_ms, current_server_now_ms)
+                {
+                    entry.retain_until_ms = Some(
+                        entry
+                            .retain_until_ms
+                            .map_or(effective, |cur| cur.min(effective)),
+                    );
+                }
             }
-            if is_expired_dlq_entry(&entry, now_ms) {
+            if is_expired_dlq_entry_at_server_time(&entry, now_ms, current_server_now_ms) {
                 continue;
             }
             merged.push(entry);

@@ -66,7 +66,7 @@ mod mls_sync_commits;
 mod watch;
 mod watch_stream;
 
-pub use cli_app::run_from_env;
+pub use cli_app::{run_from_env, run_watch_with_clock_and_shutdown};
 #[cfg(feature = "test-doubles")]
 pub use cli_app::run_with_args_and_floor_paths;
 #[cfg(feature = "test-doubles")]

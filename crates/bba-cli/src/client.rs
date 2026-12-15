@@ -1248,15 +1248,40 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<(T, HeaderMap), CliError> {
+        self.authed_post_raw_json_bytes_with_headers_response_and_clock(
+            path_and_query,
+            raw_json,
+            extra_headers,
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
+        .map(|(parsed, headers, _)| (parsed, headers))
+    }
+
+    /// Variant of [`Self::authed_post_raw_json_bytes_with_headers_and_response`] that also returns
+    /// the [`ServerClockAnchor`] captured at HTTP response header arrival (before awaiting body
+    /// transfer and JSON parsing), preserving bit-for-bit request bytes across session refresh.
+    pub async fn authed_post_raw_json_bytes_with_headers_response_and_clock<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        raw_json: &[u8],
+        extra_headers: &[(&str, &str)],
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap, Option<ServerClockAnchor>), CliError> {
         let token = self.ensure_session(ks, ks_path, passphrase).await?;
         match self
-            .request_raw_json_with_headers_response_and_cap::<T>(
+            .request_raw_json_internal::<T>(
                 Method::POST,
                 path_and_query,
                 Some(raw_json),
                 Some(&token),
                 extra_headers,
                 MAX_RESPONSE_BYTES,
+                false,
             )
             .await
         {
@@ -1265,18 +1290,44 @@ impl BbaHttpClient {
                 let fresh = self
                     .authenticate_device_session(ks, ks_path, passphrase)
                     .await?;
-                self.request_raw_json_with_headers_response_and_cap::<T>(
+                self.request_raw_json_internal::<T>(
                     Method::POST,
                     path_and_query,
                     Some(raw_json),
                     Some(&fresh),
                     extra_headers,
                     MAX_RESPONSE_BYTES,
+                    false,
                 )
                 .await
             }
             other => other,
         }
+    }
+
+    /// Issue one lightweight, non-consuming `HEAD /v1` probe to anchor a fresh HTTP `Date`
+    /// [`ServerClockAnchor`] (for example when `hgy watch --replay-dlq` resolves expiring
+    /// disappearing callback rows after a host clock correction). Returns `None` on transport
+    /// failure, transport-policy refusal, redirect, or absent/malformed `Date` header so callers
+    /// can fail closed without touching any consuming endpoint.
+    pub async fn probe_server_clock(&self) -> Option<ServerClockAnchor> {
+        let canonical_origin = self.validate_transport_policy().ok()?;
+        let client = self.client.as_ref().ok()?;
+        let url = format!("{canonical_origin}/v1");
+        let req = Request::builder()
+            .method(Method::HEAD)
+            .uri(&url)
+            .body(Full::new(Bytes::new()))
+            .ok()?;
+        let probe_timeout = self.timeout.min(Duration::from_secs(3));
+        let resp = tokio::time::timeout(probe_timeout, client.request(req))
+            .await
+            .ok()?
+            .ok()?;
+        if resp.status().is_redirection() {
+            return None;
+        }
+        ServerClockAnchor::from_headers(resp.headers())
     }
 
     async fn authed_request_json<B: Serialize, T: DeserializeOwned>(
