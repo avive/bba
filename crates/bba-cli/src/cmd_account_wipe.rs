@@ -30,7 +30,7 @@ use crate::keychain::{
     keychain_account_for_keystore,
 };
 use crate::keystore::{
-    LocalKeystoreState, load_keystore, normalize_server_origin, wipe_keystore_if_owned,
+    LocalKeystoreState, load_keystore, wipe_keystore_if_owned,
 };
 use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_state_if_owned};
 use crate::watch_stream::wipe_watch_cursor_if_owned;
@@ -136,18 +136,9 @@ fn verify_keystore_origin_for_wipe(
     ks: &LocalKeystoreState,
     canonical_origin: &str,
 ) -> Result<(), CliError> {
-    if let Some(bound) = ks.effective_trusted_origin()
-        && normalize_server_origin(bound) != normalize_server_origin(canonical_origin)
-    {
-        return Err(CliError::local(
-            ErrorCode::Forbidden,
-            format!(
-                "refusing --wipe-local: keystore is bound to `{}` rather than `--server` origin `{canonical_origin}`",
-                normalize_server_origin(bound)
-            ),
-        ));
-    }
-    Ok(())
+    ks.ensure_trusted_origin(canonical_origin).map_err(|msg| {
+        CliError::local(ErrorCode::Forbidden, format!("refusing --wipe-local: {msg}"))
+    })
 }
 
 async fn fetch_and_verify_deletion_receipt(

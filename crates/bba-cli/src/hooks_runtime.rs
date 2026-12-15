@@ -1260,6 +1260,16 @@ pub fn resolve_authoritative_payment_details(
     })
 }
 
+/// Default JSON-pointer priority order for extracting a confirmed transaction hash from an `x402`
+/// settlement JSON body when no `PAYMENT-RESPONSE` header is present.
+const DEFAULT_CONFIRMED_TX_POINTERS: &[&str] = &[
+    "/tx_hash",
+    "/payment_tx_hash",
+    "/refund_tx_hash",
+    "/receipt_tx_hash",
+    "/settlement_tx_hash",
+];
+
 /// Extract confirmed settlement transfer identifier from a `PAYMENT-RESPONSE` header or
 /// response JSON body (appending `:log_idx` when a batched transfer log index is reported),
 /// falling back to a deterministic SHA-384 digest of `proof`.
@@ -1267,6 +1277,24 @@ pub fn extract_confirmed_tx_hash(
     payment_response_header: Option<&str>,
     response_json: &Value,
     proof: &str,
+) -> String {
+    extract_confirmed_tx_hash_with_priority(
+        payment_response_header,
+        response_json,
+        proof,
+        DEFAULT_CONFIRMED_TX_POINTERS,
+    )
+}
+
+/// Extract confirmed settlement transfer identifier like [`extract_confirmed_tx_hash`], using a
+/// command-specific JSON-pointer priority list when `PAYMENT-RESPONSE` is absent (for example,
+/// `hgy dm refund` prefers `/refund_tx_hash` over `/payment_tx_hash` when a `DmViewDto` carries
+/// both hashes).
+pub fn extract_confirmed_tx_hash_with_priority(
+    payment_response_header: Option<&str>,
+    response_json: &Value,
+    proof: &str,
+    body_tx_pointers: &[&str],
 ) -> String {
     let format_with_log_idx = |tx: &str, container: &Value| -> String {
         for idx_ptr in [
@@ -1293,13 +1321,7 @@ pub fn extract_confirmed_tx_hash(
             }
         }
     }
-    for ptr in [
-        "/tx_hash",
-        "/payment_tx_hash",
-        "/refund_tx_hash",
-        "/receipt_tx_hash",
-        "/settlement_tx_hash",
-    ] {
+    for ptr in body_tx_pointers {
         if let Some(s) = response_json.pointer(ptr).and_then(Value::as_str)
             && !s.trim().is_empty()
         {
@@ -1471,15 +1493,20 @@ pub async fn check_pre_pay_guardrail(
 
     // Re-check monthly budget and persist a durable pending reservation under the interprocess
     // file lock strictly AFTER the hook approves and BEFORE signing or transmitting the payment.
+    // Recompute the UTC month bucket from the fresh reservation timestamp so a hook spanning UTC
+    // midnight still classifies a brand-new reservation accurately while prior-month settled or
+    // pending authorizations reconcile across all month buckets under lock.
+    let reserve_now_ms = now_unix_ms();
+    let reserve_month_key = utc_year_month_from_secs(reserve_now_ms / 1_000);
     let receipt = reserve_monthly_spend_locked(
         &pp.spend_ledger_path,
-        &month_key,
+        &reserve_month_key,
         auth_key,
         amount_cents,
         pp.max_monthly_usdc_cents,
         command,
         target,
-        now_unix_ms(),
+        reserve_now_ms,
     )?;
     Ok(Some(receipt))
 }

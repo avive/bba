@@ -1405,13 +1405,9 @@ pub fn wipe_keystore_if_owned(
     let Ok(ks) = load_keystore_unlocked(path, passphrase) else {
         return Ok(LocalFileWipeOutcome::SkippedForeign);
     };
-    let expected_norm = normalize_server_origin(expected_origin);
-    let origin_matches = ks
-        .effective_trusted_origin()
-        .is_none_or(|orig| normalize_server_origin(orig) == expected_norm);
     if ks.agent_id.as_deref() != Some(expected_agent_id)
         || ks.device_id.as_deref() != Some(expected_device_id)
-        || !origin_matches
+        || ks.ensure_trusted_origin(expected_origin).is_err()
     {
         return Ok(LocalFileWipeOutcome::SkippedForeign);
     }

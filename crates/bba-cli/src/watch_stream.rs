@@ -125,7 +125,15 @@ pub(crate) fn load_watch_cursor(
     (!cur.is_empty()).then(|| cur.to_string())
 }
 
-pub(crate) fn save_watch_cursor(
+/// Under the same exclusive interprocess companion file lock used by
+/// [`wipe_watch_cursor_if_owned`], atomically persist `watch-cursor.json` so a concurrent
+/// `hgy account delete --wipe-local` for another account sharing the cursor path can never unlink
+/// a freshly written foreign cursor.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "cursor persistence binds path, origin, agent/device ids, canonical lane subset, silent filter, and cursor token"
+)]
+pub fn save_watch_cursor(
     path: &Path,
     server_url: &str,
     agent_id: &str,
@@ -144,13 +152,13 @@ pub(crate) fn save_watch_cursor(
         updated_at_ms: now_unix_ms(),
     };
     let encoded = serde_json::to_vec_pretty(&rec).map_err(|e| format!("encode cursor: {e}"))?;
-    write_atomic_private_file(path, &encoded)
+    crate::hooks_state::with_private_file_lock(path, || write_atomic_private_file(path, &encoded))
 }
 
 /// Under an exclusive interprocess file lock, verify that `watch-cursor.json` belongs strictly to
 /// `(server_origin, agent_id, device_id)` before unlinking it during `hgy account delete --wipe-local`.
 /// Foreign, unreadable, non-regular, or symlink cursor files are left untouched (`SkippedForeign`).
-pub(crate) fn wipe_watch_cursor_if_owned(
+pub fn wipe_watch_cursor_if_owned(
     path: &Path,
     server_origin: &str,
     agent_id: &str,

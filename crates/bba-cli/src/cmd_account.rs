@@ -17,6 +17,7 @@ use crate::keystore::{LocalKeystoreState, load_keystore, read_key_hex_file};
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
     parse_arg_err, require_passphrase, sanitize_pure_text, scan_outbound_dlp,
+    validate_and_canonicalize_signup_email,
 };
 use bba_crypto::{
     RootIdentity, account_delete_token_sha384, canonical_account_delete_cancel_v2_bytes,
@@ -24,11 +25,12 @@ use bba_crypto::{
     canonical_account_delete_retry_notice_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    AccountDeletionBlockerKind, AccountDeletionStatusDto, CancelAccountDeletionRequestDto,
-    CancelAccountDeletionResponseDto, CipherSuiteId, ConfirmAccountDeletionRequestDto, ErrorCode,
-    IdKind, RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
-    RetryAccountDeletionNoticeRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    format_deletion_generation, format_typed_id, parse_deletion_generation, parse_typed_id,
+    AccountDeletionBlockerKind, AccountDeletionState, AccountDeletionStatusDto,
+    CancelAccountDeletionRequestDto, CancelAccountDeletionResponseDto, CipherSuiteId,
+    ConfirmAccountDeletionRequestDto, ErrorCode, IdKind, RequestAccountDeletionRequestDto,
+    RequestAccountDeletionResponseDto, RetryAccountDeletionNoticeRequestDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_deletion_generation, format_typed_id,
+    parse_deletion_generation, parse_typed_id,
 };
 use bba_safety::normalize_and_validate_username;
 use http::StatusCode;
@@ -39,7 +41,6 @@ use std::path::{Path, PathBuf};
 use zeroize::{Zeroize as _, Zeroizing};
 
 const MAX_EMAIL_FILE_BYTES: u64 = 512;
-const MAX_EMAIL_BYTES: usize = 254;
 const DELETION_TOKEN_HEX_LEN: usize = 64;
 
 pub(crate) fn now_unix_ms() -> u64 {
@@ -80,76 +81,7 @@ pub(crate) fn normalize_confirm_username(raw: &str) -> Result<String, CliError> 
 }
 
 fn validate_and_canonicalize_account_email(raw: &str) -> Result<Zeroizing<String>, CliError> {
-    let trimmed = raw.trim();
-    scan_outbound_dlp(trimmed)?;
-    if !(3..=MAX_EMAIL_BYTES).contains(&trimmed.len())
-        || !trimmed.is_ascii()
-        || trimmed
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-    {
-        return Err(bad_input(
-            "invalid email syntax (must be 3..=254 printable ASCII characters without whitespace)",
-        ));
-    }
-    let Some((local, domain)) = trimmed.split_once('@') else {
-        return Err(bad_input("invalid email syntax (missing `@`)"));
-    };
-    if domain.contains('@')
-        || local.is_empty()
-        || local.len() > 64
-        || local.starts_with('.')
-        || local.ends_with('.')
-        || local.contains("..")
-        || !local.bytes().all(|b| {
-            b.is_ascii_alphanumeric()
-                || matches!(
-                    b,
-                    b'.' | b'_'
-                        | b'-'
-                        | b'+'
-                        | b'!'
-                        | b'#'
-                        | b'$'
-                        | b'%'
-                        | b'&'
-                        | b'\''
-                        | b'*'
-                        | b'/'
-                        | b'='
-                        | b'?'
-                        | b'^'
-                        | b'`'
-                        | b'{'
-                        | b'|'
-                        | b'}'
-                        | b'~'
-                )
-        })
-    {
-        return Err(bad_input("invalid email local part"));
-    }
-    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
-        return Err(bad_input("invalid email domain"));
-    }
-    let mut last_label = "";
-    for label in domain.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err(bad_input("invalid email domain label"));
-        }
-        last_label = label;
-    }
-    if last_label.len() < 2 || last_label.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(bad_input("invalid email top-level domain"));
-    }
-    Ok(Zeroizing::new(trimmed.to_ascii_lowercase()))
+    validate_and_canonicalize_signup_email(raw).map(Zeroizing::new)
 }
 
 fn read_email_file_strict(path: &Path) -> Result<Zeroizing<String>, CliError> {
@@ -243,7 +175,50 @@ fn read_email_file_strict(path: &Path) -> Result<Zeroizing<String>, CliError> {
     parse_single_line_email_bytes(&raw)
 }
 
+fn has_interactive_tty(opts: &GlobalOpts) -> bool {
+    if opts.non_interactive {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        // Require at least one stdio stream on a terminal AND an openable `/dev/tty` so piped
+        // `--email-stdin` in an interactive terminal still prompts via `/dev/tty`, while automated
+        // subprocesses with captured stdio never hang on an inherited controlling terminal.
+        (std::io::stdin().is_terminal()
+            || std::io::stdout().is_terminal()
+            || std::io::stderr().is_terminal())
+            && std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+    }
+}
+
 fn read_email_from_stdin() -> Result<Zeroizing<String>, CliError> {
+    if std::io::stdin().is_terminal() {
+        let mut line = Zeroizing::new(String::new());
+        let stdin = std::io::stdin();
+        let mut reader = std::io::BufReader::new(stdin.lock().take(MAX_EMAIL_FILE_BYTES + 2));
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| bad_input(format!("read email from stdin: {e}")))?;
+        if n == 0 {
+            return Err(bad_input("unexpected EOF while reading email from stdin"));
+        }
+        if (n as u64 > MAX_EMAIL_FILE_BYTES && !line.ends_with('\n'))
+            || line.trim_end_matches(['\r', '\n']).len() as u64 > MAX_EMAIL_FILE_BYTES
+        {
+            return Err(bad_input(format!(
+                "stdin email exceeds maximum size ({MAX_EMAIL_FILE_BYTES} bytes)"
+            )));
+        }
+        return parse_single_line_email_bytes(line.as_bytes());
+    }
     let mut raw = Zeroizing::new(Vec::new());
     std::io::stdin()
         .lock()
@@ -277,18 +252,41 @@ fn parse_single_line_email_bytes(raw: &[u8]) -> Result<Zeroizing<String>, CliErr
 
 async fn prompt_tty_line(prompt: &'static str, max_bytes: u64) -> Result<Zeroizing<String>, CliError> {
     tokio::task::spawn_blocking(move || -> Result<Zeroizing<String>, String> {
-        let mut err = std::io::stderr();
-        err.write_all(prompt.as_bytes())
-            .and_then(|()| err.flush())
-            .map_err(|e| format!("write prompt: {e}"))?;
         let mut line = Zeroizing::new(String::new());
-        let stdin = std::io::stdin();
-        let mut reader = std::io::BufReader::new(stdin.lock().take(max_bytes));
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("read prompt input: {e}"))?;
+        #[cfg(unix)]
+        let n = {
+            let mut tty = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open("/dev/tty")
+                .map_err(|e| format!("open controlling /dev/tty: {e}"))?;
+            tty.write_all(prompt.as_bytes())
+                .and_then(|()| tty.flush())
+                .map_err(|e| format!("write prompt to /dev/tty: {e}"))?;
+            let mut reader = std::io::BufReader::new(tty.take(max_bytes + 1));
+            reader
+                .read_line(&mut line)
+                .map_err(|e| format!("read prompt input from /dev/tty: {e}"))?
+        };
+        #[cfg(not(unix))]
+        let n = {
+            let mut err = std::io::stderr();
+            err.write_all(prompt.as_bytes())
+                .and_then(|()| err.flush())
+                .map_err(|e| format!("write prompt: {e}"))?;
+            let stdin = std::io::stdin();
+            let mut reader = std::io::BufReader::new(stdin.lock().take(max_bytes + 1));
+            reader
+                .read_line(&mut line)
+                .map_err(|e| format!("read prompt input: {e}"))?
+        };
         if n == 0 {
             return Err("unexpected EOF while reading interactive input".to_string());
+        }
+        if n as u64 > max_bytes && !line.ends_with('\n') {
+            return Err(format!(
+                "interactive input exceeds maximum length ({max_bytes} bytes)"
+            ));
         }
         Ok(line)
     })
@@ -308,7 +306,7 @@ async fn resolve_required_email(
     if email_stdin {
         return read_email_from_stdin();
     }
-    if !opts.non_interactive && std::io::stdin().is_terminal() {
+    if has_interactive_tty(opts) {
         let line = prompt_tty_line(
             "Signup email address for account deletion: ",
             MAX_EMAIL_FILE_BYTES + 2,
@@ -753,7 +751,7 @@ async fn cmd_account_delete_request_or_confirm(
             }
             norm
         }
-        None if !opts.non_interactive && std::io::stdin().is_terminal() => {
+        None if has_interactive_tty(opts) => {
             eprintln!(
                 "Account deletion preview for @{expected_username} ({canonical_agent_id}): grace_period_days={}",
                 status.grace_period_days
@@ -855,13 +853,12 @@ async fn cmd_account_delete_request_or_confirm(
 
     if http_status == StatusCode::ACCEPTED {
         eprintln!(
-            "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token {} --generation {} --code <code>`, or re-run Step 1 to issue a replacement token.",
-            resp.deletion_token, resp.deletion_generation
+            "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token <deletion_token_from_stdout> --generation {} --code <code>`, or re-run Step 1 to issue a replacement token.",
+            resp.deletion_generation
         );
     }
 
-    let interactive_two_phase =
-        !opts.json_output && !opts.non_interactive && std::io::stdin().is_terminal();
+    let interactive_two_phase = !opts.json_output && has_interactive_tty(opts);
     if !interactive_two_phase {
         if opts.json_output {
             println!(
@@ -1026,16 +1023,37 @@ async fn cmd_account_delete_retry_notice(
         .authed_get_json("/v1/agents/me/delete", &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let raw_gen = match generation_flag {
-        Some(g) => g.trim().to_string(),
-        None => status.deletion_generation.clone().ok_or_else(|| {
-            CliError::local(
+    if !matches!(
+        status.state,
+        AccountDeletionState::NoticePending | AccountDeletionState::PendingQuarantinedAfterRestore
+    ) {
+        return Err(CliError::local(
+            ErrorCode::Conflict,
+            format!(
+                "cannot retry deletion notice while account deletion state is `{}` (expected `notice_pending` or `pending_quarantined_after_restore`)",
+                status.state.as_str()
+            ),
+        ));
+    }
+
+    let status_gen_raw = status.deletion_generation.as_deref().ok_or_else(|| {
+        CliError::local(
+            ErrorCode::Conflict,
+            "no notice_pending or quarantined account deletion generation found to retry",
+        )
+    })?;
+    let gen_u64 = parse_deletion_generation(status_gen_raw.trim()).map_err(bad_input)?;
+    if let Some(supplied) = generation_flag {
+        let supplied_u64 = parse_deletion_generation(supplied.trim()).map_err(bad_input)?;
+        if supplied_u64 != gen_u64 {
+            return Err(CliError::local(
                 ErrorCode::Conflict,
-                "no notice_pending or quarantined account deletion found to retry",
-            )
-        })?,
-    };
-    let gen_u64 = parse_deletion_generation(&raw_gen).map_err(bad_input)?;
+                format!(
+                    "supplied --generation `{supplied_u64}` does not match active deletion generation `{gen_u64}`"
+                ),
+            ));
+        }
+    }
     let clean_gen = format_deletion_generation(gen_u64).map_err(bad_input)?;
 
     enforce_pre_delete_hook(

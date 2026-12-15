@@ -117,6 +117,22 @@ pub struct TerminalDirectPayReceiptContext {
     pub payment_response: Option<String>,
 }
 
+/// Structured confirmed-payment evidence preserved when an `x402` payment already settled on the
+/// server (`200 OK`) — including `receipt_only == true` terminal receipts — and a subsequent local
+/// `spend-ledger.json` persistence step failed. Clearly distinguishes the local ledger error,
+/// preserves `settled = true`, `receipt_only`, the confirmed transaction hash, terminal reason,
+/// raw/decoded `PAYMENT-RESPONSE` header, and full server response payload, and never suggests
+/// sending a fresh payment.
+#[derive(Debug, Clone)]
+pub struct ConfirmedPaymentLedgerErrorContext {
+    pub settled: bool,
+    pub receipt_only: bool,
+    pub terminal_receipt_reason: Option<bba_proto::TerminalReceiptReason>,
+    pub tx_hash: String,
+    pub payment_response: Option<String>,
+    pub receipt: serde_json::Value,
+}
+
 /// Rare auxiliary CLI error context boxed together on [`CliError`] to keep `size_of::<CliError>()`
 /// below clippy's `result_large_err` threshold.
 #[derive(Debug, Clone, Default)]
@@ -132,6 +148,10 @@ pub struct CliErrorExtra {
     pub notice_pending_deletion: Option<NoticePendingDeletionContext>,
     /// Structured confirmed terminal or target-mismatched direct-pay receipt context.
     pub terminal_direct_pay_receipt: Option<TerminalDirectPayReceiptContext>,
+    /// Structured confirmed-payment evidence preserved when local `spend-ledger.json` persistence
+    /// failed after the server already returned `200 OK` on a direct payment (`dm settle`,
+    /// `dm refund`, or `channel pay`).
+    pub confirmed_payment_ledger_error: Option<ConfirmedPaymentLedgerErrorContext>,
 }
 
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
@@ -234,6 +254,31 @@ impl CliError {
             .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
             .terminal_direct_pay_receipt = Some(ctx);
         self
+    }
+
+    pub fn confirmed_payment_ledger_error(&self) -> Option<&ConfirmedPaymentLedgerErrorContext> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.confirmed_payment_ledger_error.as_ref())
+    }
+
+    pub fn with_confirmed_payment_ledger_error(
+        mut self,
+        ctx: ConfirmedPaymentLedgerErrorContext,
+    ) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .confirmed_payment_ledger_error = Some(ctx);
+        self
+    }
+
+    /// `true` strictly when the server responded with HTTP `404` and a parsed structured BBA
+    /// [`ApiErrorBody`] whose `code == ErrorCode::NotFound` (rejecting non-JSON proxy/CDN 404
+    /// pages and mismatched status/body combinations such as HTTP `503` carrying `NOT_FOUND`).
+    pub fn is_confirmed_api_not_found(&self) -> bool {
+        self.parsed_from_api_error
+            && self.server_http_status == Some(404)
+            && self.body.code == ErrorCode::NotFound
     }
 
     /// Attach a confirmed `/access/pay` settlement receipt to a subsequent join/sync error,

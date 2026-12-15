@@ -517,10 +517,7 @@ async fn cmd_stream_join(
             }
             let view = match resolve_stream_view(opts, Some(&target)).await {
                 Ok(v) => v,
-                Err(err)
-                    if err.server_http_status == Some(404)
-                        || err.body.code == ErrorCode::NotFound =>
-                {
+                Err(err) if err.is_confirmed_api_not_found() => {
                     return Err(
                         crate::mls_sync_commits::build_stream_receipt_mismatch_or_gone_error(
                             ErrorCode::NotFound,

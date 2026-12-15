@@ -520,6 +520,41 @@ fn check_no_ambiguous_legacy_entries(
     Ok(())
 }
 
+fn find_settled_auth_across_months<'a>(
+    ledger: &'a SpendLedgerFile,
+    auth_key: &str,
+) -> Option<(&'a str, &'a str, Option<u64>)> {
+    if auth_key.is_empty() {
+        return None;
+    }
+    for (orig_month, settled_map) in &ledger.settled_auth_keys {
+        if let Some(entry_key) = settled_map.get(auth_key) {
+            let recorded_amount = ledger
+                .entries
+                .get(orig_month)
+                .and_then(|m| m.get(entry_key))
+                .copied();
+            return Some((orig_month.as_str(), entry_key.as_str(), recorded_amount));
+        }
+    }
+    None
+}
+
+fn find_pending_auth_across_months<'a>(
+    ledger: &'a SpendLedgerFile,
+    auth_key: &str,
+) -> Option<(&'a str, &'a PendingSpendReservation)> {
+    if auth_key.is_empty() {
+        return None;
+    }
+    for (pending_month, pend_map) in &ledger.pending {
+        if let Some(res) = pend_map.get(auth_key) {
+            return Some((pending_month.as_str(), res));
+        }
+    }
+    None
+}
+
 /// Snapshot returned from inspecting the monthly spend ledger under lock before calling any
 /// external `[pre_pay].command` hook.
 pub struct SpendLedgerPrecheck {
@@ -529,6 +564,10 @@ pub struct SpendLedgerPrecheck {
 
 /// Inspect the current monthly spend (confirmed + pending reservations) under the interprocess
 /// lock without holding the lock across external hook commands.
+///
+/// Reconciles `auth_key` across ALL UTC `YYYY-MM` buckets so a payment settled (or reserved as
+/// uncertain) shortly before a UTC month rollover is never charged a second time against the new
+/// month's `max_monthly_usdc_cents` cap.
 pub fn inspect_monthly_spend_locked(
     ledger_path: &Path,
     month_key: &str,
@@ -540,19 +579,15 @@ pub fn inspect_monthly_spend_locked(
     let res = with_private_file_lock(ledger_path, || {
         let ledger = load_spend_ledger_unlocked(ledger_path)?;
         check_no_ambiguous_legacy_entries(&ledger, month_key)?;
-        if let Some(entry_key) = ledger
-            .settled_auth_keys
-            .get(month_key)
-            .and_then(|m| m.get(auth_key))
+        if let Some((orig_month, _entry_key, recorded_amount)) =
+            find_settled_auth_across_months(&ledger, auth_key)
         {
-            let recorded_amount = ledger
-                .entries
-                .get(month_key)
-                .and_then(|m| m.get(entry_key))
-                .copied();
+            if orig_month != month_key {
+                check_no_ambiguous_legacy_entries(&ledger, orig_month)?;
+            }
             if recorded_amount != Some(amount_cents) {
                 return Err(format!(
-                    "payment authorization `{auth_key}` was previously settled for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
+                    "payment authorization `{auth_key}` was previously settled in {orig_month} for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
                 ));
             }
             let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
@@ -561,24 +596,34 @@ pub fn inspect_monthly_spend_locked(
                 already_settled: true,
             });
         }
-        if let Some(existing) = ledger.pending.get(month_key).and_then(|m| m.get(auth_key))
-            && existing.amount_cents != amount_cents
+        let budget_month = if let Some((pending_month, existing)) =
+            find_pending_auth_across_months(&ledger, auth_key)
         {
-            return Err(format!(
-                "payment authorization already has a pending reservation for {}c (attempted {}c)",
-                existing.amount_cents, amount_cents
-            ));
-        }
-        let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
+            if existing.amount_cents != amount_cents {
+                return Err(format!(
+                    "payment authorization already has a pending reservation in {pending_month} for {}c (attempted {}c)",
+                    existing.amount_cents, amount_cents
+                ));
+            }
+            if pending_month != month_key {
+                check_no_ambiguous_legacy_entries(&ledger, pending_month)?;
+            }
+            pending_month
+        } else {
+            month_key
+        };
+        let spent_in_budget_month =
+            effective_monthly_spent_cents(&ledger, budget_month, Some(auth_key));
         if let Some(cap) = max_monthly
-            && spent.saturating_add(amount_cents) > cap
+            && spent_in_budget_month.saturating_add(amount_cents) > cap
         {
             return Err(format!(
-                "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {month_key}"
+                "pre_pay blocked `{command}`: monthly spend ({spent_in_budget_month}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {budget_month}"
             ));
         }
+        let current_month_spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
         Ok(SpendLedgerPrecheck {
-            monthly_spent_cents: spent,
+            monthly_spent_cents: current_month_spent,
             already_settled: false,
         })
     });
@@ -587,6 +632,10 @@ pub fn inspect_monthly_spend_locked(
 
 /// Atomically re-verify the monthly spend cap and persist a durable pending reservation keyed by
 /// `auth_key` under the interprocess lock strictly BEFORE sending any payment request.
+///
+/// Reconciles `auth_key` across ALL UTC `YYYY-MM` buckets so an authorization already settled or
+/// pending in a prior month stays bound to its original month bucket instead of double-charging or
+/// duplicating across a UTC month rollover.
 #[allow(
     clippy::too_many_arguments,
     reason = "atomic budget reservation binds path, UTC month, authorization key, amount, cap, and audit metadata"
@@ -604,49 +653,51 @@ pub fn reserve_monthly_spend_locked(
     let res = with_private_file_lock(ledger_path, || {
         let mut ledger = load_spend_ledger_unlocked(ledger_path)?;
         check_no_ambiguous_legacy_entries(&ledger, month_key)?;
-        let already_settled = if let Some(entry_key) = ledger
-            .settled_auth_keys
-            .get(month_key)
-            .and_then(|m| m.get(auth_key))
+        let settled_orig_month = if let Some((orig_month, _entry_key, recorded_amount)) =
+            find_settled_auth_across_months(&ledger, auth_key)
         {
-            let recorded_amount = ledger
-                .entries
-                .get(month_key)
-                .and_then(|m| m.get(entry_key))
-                .copied();
+            if orig_month != month_key {
+                check_no_ambiguous_legacy_entries(&ledger, orig_month)?;
+            }
             if recorded_amount != Some(amount_cents) {
                 return Err(format!(
-                    "payment authorization `{auth_key}` was previously settled for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
+                    "payment authorization `{auth_key}` was previously settled in {orig_month} for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
                 ));
             }
-            true
+            Some(orig_month.to_string())
         } else {
-            false
+            None
         };
         let attempt_id = generate_dlq_entry_id();
-        if !already_settled {
-            let existing_amount = ledger
-                .pending
-                .get(month_key)
-                .and_then(|m| m.get(auth_key))
-                .map(|r| r.amount_cents);
-            if let Some(prev_amt) = existing_amount
-                && prev_amt != amount_cents
+        let effective_month = if let Some(orig_month) = settled_orig_month {
+            orig_month
+        } else {
+            let target_month = if let Some((pending_month, existing)) =
+                find_pending_auth_across_months(&ledger, auth_key)
             {
-                return Err(format!(
-                    "payment authorization already has a pending reservation for {prev_amt}c (attempted {amount_cents}c)"
-                ));
-            }
-            let spent = effective_monthly_spent_cents(&ledger, month_key, Some(auth_key));
+                if existing.amount_cents != amount_cents {
+                    return Err(format!(
+                        "payment authorization already has a pending reservation in {pending_month} for {}c (attempted {}c)",
+                        existing.amount_cents, amount_cents
+                    ));
+                }
+                if pending_month != month_key {
+                    check_no_ambiguous_legacy_entries(&ledger, pending_month)?;
+                }
+                pending_month.to_string()
+            } else {
+                month_key.to_string()
+            };
+            let spent = effective_monthly_spent_cents(&ledger, &target_month, Some(auth_key));
             if let Some(cap) = max_monthly
                 && spent.saturating_add(amount_cents) > cap
             {
                 return Err(format!(
-                    "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {month_key}"
+                    "pre_pay blocked `{command}`: monthly spend ({spent}c + {amount_cents}c) exceeds max_monthly_usdc_cents ({cap}c) for {target_month}"
                 ));
             }
             if amount_cents > 0 {
-                let month_pending = ledger.pending.entry(month_key.to_string()).or_default();
+                let month_pending = ledger.pending.entry(target_month.clone()).or_default();
                 if let Some(existing) = month_pending.get_mut(auth_key) {
                     // Legacy pending records or prior uncertain holds with no active attempts stay
                     // permanently latched as uncertain until promoted by `200 OK`.
@@ -671,10 +722,11 @@ pub fn reserve_monthly_spend_locked(
                 }
                 save_spend_ledger_unlocked(ledger_path, &ledger)?;
             }
-        }
+            target_month
+        };
         Ok(PrePayLedgerReceipt {
             ledger_path: ledger_path.to_path_buf(),
-            month_key: month_key.to_string(),
+            month_key: effective_month,
             auth_key: auth_key.to_string(),
             amount_cents,
             attempt_id,
@@ -697,8 +749,10 @@ pub struct PrePayLedgerReceipt {
 }
 
 impl PrePayLedgerReceipt {
-    /// Atomically move this authorization's pending reservation into the confirmed UTC `YYYY-MM`
-    /// bucket under the interprocess file lock.
+    /// Atomically move this authorization's pending reservation into its confirmed UTC `YYYY-MM`
+    /// bucket under the interprocess file lock, reconciling across ALL month buckets so
+    /// cross-month receipt recovery clears prior-month pending holds and preserves the original
+    /// confirmed month without ever recording a duplicate entry in a later month.
     ///
     /// Signed EIP-3009 authorizations are keyed by their canonical signed
     /// `(from, to, value_atomic, nonce)` `auth_key` so distinct authorizations batched inside ONE
@@ -710,28 +764,37 @@ impl PrePayLedgerReceipt {
         let tx_key = tx_hash.trim();
         with_private_file_lock(&self.ledger_path, || {
             let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
-            if let Some(pend_map) = ledger.pending.get_mut(&self.month_key) {
-                pend_map.remove(&self.auth_key);
-                if pend_map.is_empty() {
-                    ledger.pending.remove(&self.month_key);
+            let mut earliest_pending_month: Option<String> = None;
+            let mut empty_pending_months: Vec<String> = Vec::new();
+            for (pmonth, pend_map) in &mut ledger.pending {
+                if pend_map.remove(&self.auth_key).is_some() {
+                    if earliest_pending_month.is_none() {
+                        earliest_pending_month = Some(pmonth.clone());
+                    }
+                    if pend_map.is_empty() {
+                        empty_pending_months.push(pmonth.clone());
+                    }
                 }
             }
+            for empty_month in empty_pending_months {
+                ledger.pending.remove(&empty_month);
+            }
             if self.amount_cents > 0 {
-                let already_settled = ledger
-                    .settled_auth_keys
-                    .get(&self.month_key)
-                    .is_some_and(|m| m.contains_key(&self.auth_key));
-                if !already_settled {
+                let already_settled_anywhere =
+                    find_settled_auth_across_months(&ledger, &self.auth_key).is_some();
+                if !already_settled_anywhere {
+                    let target_month =
+                        earliest_pending_month.unwrap_or_else(|| self.month_key.clone());
                     let entry_key = if self.auth_key.starts_with("eip3009:") {
                         self.auth_key.clone()
                     } else if !tx_key.is_empty() {
                         let tx_used_by_other = ledger
                             .entries
-                            .get(&self.month_key)
+                            .get(&target_month)
                             .is_some_and(|m| m.contains_key(tx_key))
                             || ledger
                                 .settled_auth_keys
-                                .get(&self.month_key)
+                                .get(&target_month)
                                 .is_some_and(|m| m.values().any(|v| v == tx_key));
                         if tx_used_by_other && !self.auth_key.is_empty() {
                             format!("{tx_key}#{}", self.auth_key)
@@ -742,11 +805,11 @@ impl PrePayLedgerReceipt {
                         self.auth_key.clone()
                     };
                     if !entry_key.is_empty() {
-                        let month_map = ledger.entries.entry(self.month_key.clone()).or_default();
+                        let month_map = ledger.entries.entry(target_month.clone()).or_default();
                         month_map.entry(entry_key.clone()).or_insert(self.amount_cents);
                         ledger
                             .settled_auth_keys
-                            .entry(self.month_key.clone())
+                            .entry(target_month)
                             .or_default()
                             .insert(self.auth_key.clone(), entry_key);
                     }
@@ -793,29 +856,31 @@ impl PrePayLedgerReceipt {
         let _ = with_private_file_lock(&self.ledger_path, || {
             let mut ledger = load_spend_ledger_unlocked(&self.ledger_path)?;
             let mut mutated = false;
-            let mut remove_entry = false;
-            if let Some(pend_map) = ledger.pending.get_mut(&self.month_key)
-                && let Some(res) = pend_map.get_mut(&self.auth_key)
-            {
-                if res.active_attempts.remove(&self.attempt_id) {
-                    mutated = true;
+            let mut empty_months: Vec<String> = Vec::new();
+            for (pmonth, pend_map) in &mut ledger.pending {
+                let mut remove_entry = false;
+                if let Some(res) = pend_map.get_mut(&self.auth_key) {
+                    if res.active_attempts.remove(&self.attempt_id) {
+                        mutated = true;
+                    }
+                    if mark_uncertain && !res.uncertain_dispatched {
+                        res.uncertain_dispatched = true;
+                        mutated = true;
+                    }
+                    if res.active_attempts.is_empty() && !res.uncertain_dispatched {
+                        remove_entry = true;
+                        mutated = true;
+                    }
                 }
-                if mark_uncertain && !res.uncertain_dispatched {
-                    res.uncertain_dispatched = true;
-                    mutated = true;
-                }
-                if res.active_attempts.is_empty() && !res.uncertain_dispatched {
-                    remove_entry = true;
-                    mutated = true;
+                if remove_entry {
+                    pend_map.remove(&self.auth_key);
+                    if pend_map.is_empty() {
+                        empty_months.push(pmonth.clone());
+                    }
                 }
             }
-            if remove_entry
-                && let Some(pend_map) = ledger.pending.get_mut(&self.month_key)
-            {
-                pend_map.remove(&self.auth_key);
-                if pend_map.is_empty() {
-                    ledger.pending.remove(&self.month_key);
-                }
+            for empty_month in empty_months {
+                ledger.pending.remove(&empty_month);
             }
             if mutated {
                 save_spend_ledger_unlocked(&self.ledger_path, &ledger)?;

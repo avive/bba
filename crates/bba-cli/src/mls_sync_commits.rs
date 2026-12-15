@@ -259,11 +259,7 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
                 .map(str::to_string);
             Ok(Some((pass_resp, pr_hdr)))
         }
-        Err(err)
-            if err.server_http_status == Some(404) || err.body.code == ErrorCode::NotFound =>
-        {
-            Ok(None)
-        }
+        Err(err) if err.is_confirmed_api_not_found() => Ok(None),
         Err(err) => Err(err),
     }
 }
@@ -283,9 +279,18 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
     if let Some(ref receipt) = pre_pay_receipt
         && let Err(mut err) = receipt.record_confirmed_tx(&tx_hash)
     {
+        let cause = err.body.message.clone();
+        err.body.retryable = false;
+        err.delivery_uncertain = false;
+        err.body.hint = Some(
+            "local_spend_ledger_write_failed; payment already settled on-chain — do not send a fresh payment proof; reconcile local spend-ledger.json"
+                .to_string(),
+        );
         if pass_resp.receipt_only {
-            err.body.retryable = false;
-            err.delivery_uncertain = false;
+            err.body.message = format!(
+                "payment already settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                pass_resp.channel_id
+            );
             return Err(err.with_terminal_direct_pay_receipt(
                 TerminalDirectPayReceiptContext {
                     receipt_only: true,
@@ -298,6 +303,10 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
                 },
             ));
         }
+        err.body.message = format!(
+            "payment already settled on-chain (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+            pass_resp.channel_id
+        );
         if let Some(retry_cmd) = retry_without_proof {
             return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
                 pass_resp.channel_id.clone(),

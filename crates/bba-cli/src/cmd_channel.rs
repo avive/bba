@@ -1,6 +1,8 @@
 //! Channel creation, discovery directory cards, SysOp/co-admin governance, and join-request queues.
 
-use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::client::{
+    BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode,
+};
 use crate::cmd_channel_invites::{
     cmd_channel_accept_invite, cmd_channel_decline_invite, cmd_channel_invite, cmd_channel_invites,
 };
@@ -1184,11 +1186,6 @@ async fn cmd_channel_pay(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if let Some(ref receipt) = pre_pay_receipt {
-        let tx_hash =
-            crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
-        receipt.record_confirmed_tx(&tx_hash)?;
-    }
     if let Some(pr) = pr_hdr
         && let Some(obj) = out.as_object_mut()
     {
@@ -1198,6 +1195,40 @@ async fn cmd_channel_pay(
         {
             obj.insert("payment_response_decoded".into(), decoded);
         }
+    }
+    let confirmed_tx_hash =
+        crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
+    if let Some(ref receipt) = pre_pay_receipt
+        && let Err(mut ledger_err) = receipt.record_confirmed_tx(&confirmed_tx_hash)
+    {
+        let cause = ledger_err.body.message.clone();
+        ledger_err.body.retryable = false;
+        ledger_err.delivery_uncertain = false;
+        ledger_err.body.message = if resp.receipt_only {
+            format!(
+                "channel access payment settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.channel_id
+            )
+        } else {
+            format!(
+                "channel access payment settled on-chain (channel_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.channel_id
+            )
+        };
+        ledger_err.body.hint = Some(
+            "local_spend_ledger_write_failed; payment already settled on-chain — do not send a fresh payment proof; reconcile local spend-ledger.json"
+                .to_string(),
+        );
+        return Err(ledger_err.with_confirmed_payment_ledger_error(
+            ConfirmedPaymentLedgerErrorContext {
+                settled: true,
+                receipt_only: resp.receipt_only,
+                terminal_receipt_reason: resp.terminal_receipt_reason,
+                tx_hash: confirmed_tx_hash,
+                payment_response: pr_hdr.map(str::to_string),
+                receipt: out,
+            },
+        ));
     }
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());

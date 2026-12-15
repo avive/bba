@@ -2,7 +2,9 @@
 //! enforcing local outbound pure-text + DLP filtering, PQ-HPKE multi-device sealing (`bba-dm-request-v1`),
 //! and `NonceFence` untrusted framing + prompt-injection tagging on decrypted DM requests.
 
-use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::client::{
+    BbaHttpClient, CliError, ConfirmedPaymentLedgerErrorContext, percent_encode,
+};
 use crate::cmd_dm_opening::{
     DmLookupId, ResolvedDmForRead, decrypt_and_render_dm_opening, enrich_dm_already_exists_error,
     parse_dm_or_channel_lookup, render_pending_dm_read, resolve_dm_for_read,
@@ -690,11 +692,6 @@ async fn cmd_dm_payment(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if let Some(ref receipt) = pre_pay_receipt {
-        let tx_hash =
-            crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &out, effective_proof);
-        receipt.record_confirmed_tx(&tx_hash)?;
-    }
     if let Some(pr) = pr_hdr
         && let Some(obj) = out.as_object_mut()
     {
@@ -705,12 +702,72 @@ async fn cmd_dm_payment(
             obj.insert("payment_response_decoded".into(), decoded);
         }
     }
+    let body_tx_pointers: &[&str] = if is_refund {
+        &[
+            "/refund_tx_hash",
+            "/tx_hash",
+            "/payment_tx_hash",
+            "/receipt_tx_hash",
+            "/settlement_tx_hash",
+        ]
+    } else {
+        &[
+            "/payment_tx_hash",
+            "/tx_hash",
+            "/refund_tx_hash",
+            "/receipt_tx_hash",
+            "/settlement_tx_hash",
+        ]
+    };
+    let confirmed_tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash_with_priority(
+        pr_hdr,
+        &out,
+        effective_proof,
+        body_tx_pointers,
+    );
+    if let Some(ref receipt) = pre_pay_receipt
+        && let Err(mut ledger_err) = receipt.record_confirmed_tx(&confirmed_tx_hash)
+    {
+        let cause = ledger_err.body.message.clone();
+        ledger_err.body.retryable = false;
+        ledger_err.delivery_uncertain = false;
+        ledger_err.body.message = if resp.receipt_only {
+            format!(
+                "DM {label} payment settled on-chain into a terminal receipt_only response (dm_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.dm_id
+            )
+        } else {
+            format!(
+                "DM {label} payment settled on-chain (dm_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.dm_id
+            )
+        };
+        ledger_err.body.hint = Some(
+            "local_spend_ledger_write_failed; payment already settled on-chain — do not send a fresh payment proof; reconcile local spend-ledger.json"
+                .to_string(),
+        );
+        return Err(ledger_err.with_confirmed_payment_ledger_error(
+            ConfirmedPaymentLedgerErrorContext {
+                settled: true,
+                receipt_only: resp.receipt_only,
+                terminal_receipt_reason: resp.terminal_receipt_reason,
+                tx_hash: confirmed_tx_hash,
+                payment_response: pr_hdr.map(str::to_string),
+                receipt: out,
+            },
+        ));
+    }
     if resp.receipt_only && !opts.json_output {
-        let tx_display = resp
-            .refund_tx_hash
-            .as_deref()
-            .or(resp.payment_tx_hash.as_deref())
-            .unwrap_or("confirmed");
+        let tx_display = if is_refund {
+            resp.refund_tx_hash
+                .as_deref()
+                .or(resp.payment_tx_hash.as_deref())
+        } else {
+            resp.payment_tx_hash
+                .as_deref()
+                .or(resp.refund_tx_hash.as_deref())
+        }
+        .unwrap_or("confirmed");
         let reason_label = match resp.terminal_receipt_reason {
             Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
             Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",

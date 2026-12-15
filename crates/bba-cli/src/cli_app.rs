@@ -195,6 +195,7 @@ pub async fn run_from_env() -> ExitCode {
                 || err.settled_access_pass().is_some()
                 || err.notice_pending_deletion().is_some()
                 || err.terminal_direct_pay_receipt().is_some()
+                || err.confirmed_payment_ledger_error().is_some()
             {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
@@ -268,6 +269,33 @@ pub async fn run_from_env() -> ExitCode {
                             obj.insert("access_pass".into(), pass_val);
                         }
                         if let Some(ref pr) = term.payment_response {
+                            if let Ok(raw) = b64_decode(pr)
+                                && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                            {
+                                obj.insert("payment_response_decoded".into(), decoded);
+                            }
+                            obj.insert("payment_response".into(), Value::String(pr.clone()));
+                        }
+                        obj.insert(
+                            "delivery_uncertain".into(),
+                            Value::Bool(err.delivery_uncertain),
+                        );
+                    }
+                    if let Some(ledger_ctx) = err.confirmed_payment_ledger_error() {
+                        obj.insert("settled".into(), Value::Bool(ledger_ctx.settled));
+                        obj.insert("local_spend_ledger_error".into(), Value::Bool(true));
+                        obj.insert(
+                            "receipt_only".into(),
+                            Value::Bool(ledger_ctx.receipt_only),
+                        );
+                        if let Some(reason) = ledger_ctx.terminal_receipt_reason
+                            && let Ok(rv) = serde_json::to_value(reason)
+                        {
+                            obj.insert("terminal_receipt_reason".into(), rv);
+                        }
+                        obj.insert("tx_hash".into(), Value::String(ledger_ctx.tx_hash.clone()));
+                        obj.insert("receipt".into(), ledger_ctx.receipt.clone());
+                        if let Some(ref pr) = ledger_ctx.payment_response {
                             if let Ok(raw) = b64_decode(pr)
                                 && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
                             {
@@ -2056,7 +2084,10 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
     Ok(())
 }
 
-fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError> {
+/// Strictly validate and canonicalize an ASCII signup/account email address matching
+/// `bba-server`'s `mailer::validate_and_canonicalize_email` rules (rejecting plus addressing,
+/// apostrophes/quotes, header punctuation, control/whitespace bytes, and invalid DNS labels).
+pub(crate) fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError> {
     let trimmed = raw.trim();
     scan_outbound_dlp(trimmed)?;
     if trimmed.contains('+') {
@@ -2066,14 +2097,14 @@ fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError>
         || !trimmed.is_ascii()
         || trimmed
             .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+            .any(|b| b <= 0x20 || b >= 0x7F)
     {
         return Err(bad_input(
-            "invalid --email syntax (must be 3..=254 printable ASCII characters without whitespace)",
+            "invalid email syntax (must be 3..=254 printable ASCII characters without whitespace)",
         ));
     }
     let Some((local, domain)) = trimmed.split_once('@') else {
-        return Err(bad_input("invalid --email syntax (missing `@`)"));
+        return Err(bad_input("invalid email syntax (missing `@`)"));
     };
     if domain.contains('@')
         || local.is_empty()
@@ -2092,7 +2123,6 @@ fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError>
                         | b'$'
                         | b'%'
                         | b'&'
-                        | b'\''
                         | b'*'
                         | b'/'
                         | b'='
@@ -2106,10 +2136,10 @@ fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError>
                 )
         })
     {
-        return Err(bad_input("invalid --email local part"));
+        return Err(bad_input("invalid email local part"));
     }
-    if domain.is_empty() || domain.len() > 253 || !domain.contains('.') {
-        return Err(bad_input("invalid --email domain"));
+    if domain.len() < 3 || domain.len() > 253 || !domain.contains('.') {
+        return Err(bad_input("invalid email domain"));
     }
     let mut last_label = "";
     for label in domain.split('.') {
@@ -2121,12 +2151,12 @@ fn validate_and_canonicalize_signup_email(raw: &str) -> Result<String, CliError>
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         {
-            return Err(bad_input("invalid --email domain label"));
+            return Err(bad_input("invalid email domain label"));
         }
         last_label = label;
     }
     if last_label.len() < 2 || last_label.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(bad_input("invalid --email top-level domain"));
+        return Err(bad_input("invalid email top-level domain"));
     }
     Ok(trimmed.to_ascii_lowercase())
 }
