@@ -73,6 +73,9 @@ pub struct DecryptedInboxItem {
     pub event_id: String,
     pub lane: String,
     pub silent: bool,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+    pub burned_on_read: Option<bool>,
     pub route: &'static str,
     pub is_opaque: bool,
     pub sender_agent_id: Option<String>,
@@ -88,16 +91,20 @@ pub struct DecryptedInboxItem {
     pub sanitized_body: Option<String>,
     pub fenced_body: String,
     pub quarantined_by_hook: bool,
+    /// `true` when local PQ-HPKE decryption failed (`[decryption failed: ...]`) so recovered copies
+    /// are retained rather than drained after a transient local key/metadata lookup failure.
+    pub decryption_failed: bool,
 }
 
 /// Result of rendering an `mls_channel` inbox envelope for plain-text output.
 pub struct MlsPlainTextRender {
     pub text: String,
     pub mute_reason: Option<&'static str>,
-    /// `true` strictly when read-only decryption succeeded and rendered usable plaintext (so a
-    /// locally recovered copy may be drained once stdout write/flush succeeds); `false` on
-    /// prior-epoch, already-decrypted, suppressed, or undecryptable ciphertext fallbacks so the
-    /// encrypted recovery copy stays retained until usable decryption or expiry.
+    /// `true` strictly when read-only decryption succeeded and rendered usable, unquarantined
+    /// plaintext (so a locally recovered copy may be drained once stdout write/flush succeeds);
+    /// `false` on prior-epoch, already-decrypted, suppressed, quarantined/hook-failed,
+    /// unsupported-version notice, or undecryptable ciphertext fallbacks so the encrypted recovery
+    /// copy stays retained until usable display or expiry.
     pub decrypted_usable_plaintext: bool,
 }
 
@@ -168,6 +175,7 @@ impl InboxDecryptContext {
         let mut sender_device_id: Option<String> = None;
         let mut sender_verified: Option<bool> = None;
         let mut sender_key_lookup_error: Option<CliError> = None;
+        let mut decryption_failed = false;
         let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
             || suite == CipherSuiteId::MlsPqCnsa2Level5
             || enc.is_empty();
@@ -473,7 +481,10 @@ impl InboxDecryptContext {
                     let warnings = scan_local_prompt_injection(&clean_s);
                     (Some(clean_s), warnings)
                 }
-                Err(e) => (Some(format!("[decryption failed: {e}]")), Vec::new()),
+                Err(e) => {
+                    decryption_failed = true;
+                    (Some(format!("[decryption failed: {e}]")), Vec::new())
+                }
             }
         } else {
             (None, Vec::new())
@@ -500,7 +511,7 @@ impl InboxDecryptContext {
                 &pi_warnings,
             )
             .await?;
-            (outcome.fenced_body, outcome.quarantined)
+            (outcome.fenced_body, outcome.quarantined || outcome.hook_failed)
         } else {
             let opaque_json = serde_json::to_string(item).unwrap_or_else(|_| "{}".into());
             let fence = NonceFence::generate()?;
@@ -511,6 +522,9 @@ impl InboxDecryptContext {
             event_id: item.event_id.clone(),
             lane: item.lane.clone(),
             silent: item.silent,
+            created_at_ms: item.created_at_ms,
+            expires_at_ms: item.expires_at_ms,
+            burned_on_read: item.burned_on_read,
             route,
             is_opaque,
             sender_agent_id,
@@ -521,6 +535,7 @@ impl InboxDecryptContext {
             sanitized_body: decrypted_text,
             fenced_body,
             quarantined_by_hook,
+            decryption_failed,
         })
     }
 
@@ -860,7 +875,7 @@ impl InboxDecryptContext {
                         &ren.pi_warnings,
                     )
                     .await?;
-                    if pd.quarantined {
+                    if pd.quarantined || pd.hook_failed {
                         quarantined_fenced = Some(pd.fenced_body);
                     }
                 }
@@ -876,7 +891,10 @@ impl InboxDecryptContext {
                     return Ok(MlsPlainTextRender {
                         text: format!("{header}\n{q_body}"),
                         mute_reason: mls_mute_reason,
-                        decrypted_usable_plaintext: true,
+                        // Retain the encrypted recovery copy when `[post_decrypt]` quarantined or
+                        // failed (e.g., transient hook timeout) so fixing the hook and retrying
+                        // before expiry can still read the message.
+                        decrypted_usable_plaintext: false,
                     });
                 }
                 match ren.rendered {
@@ -911,7 +929,9 @@ impl InboxDecryptContext {
                         return Ok(MlsPlainTextRender {
                             text: format!("{header}\n{fenced_notice}"),
                             mute_reason: mls_mute_reason,
-                            decrypted_usable_plaintext: true,
+                            // Retain unsupported-version rows so upgrading `hgy` within the
+                            // retention window can still decode and read them.
+                            decrypted_usable_plaintext: false,
                         });
                     }
                     RenderedMlsPayload::Reaction {

@@ -3463,15 +3463,27 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         let mut seen_ids: std::collections::HashSet<String> =
             items.iter().map(|i| i.event_id.clone()).collect();
         let mut added_any = false;
+        let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
         let display_check_now = hooks_runtime::now_unix_ms();
         for entry in pf.recovered_for_lane {
             let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
             recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
             if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
-                let effective_deadline = if srv_burned == Some(true) {
+                let merged_burned = match (entry.item.burned_on_read, srv_burned) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
+                let merged_exp = entry.item.expires_at_ms.min(srv_exp);
+                if merged_burned != entry.item.burned_on_read
+                    || merged_exp < entry.item.expires_at_ms
+                {
+                    observed_tightenings.push((entry.item.event_id.clone(), srv_burned, srv_exp));
+                }
+                let effective_deadline = if merged_burned == Some(true) {
                     retain_until
                 } else {
-                    srv_exp
+                    merged_exp
                 };
                 recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
             } else if seen_ids.insert(entry.item.event_id.clone()) {
@@ -3482,6 +3494,29 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     items.push(entry.item);
                     added_any = true;
                 }
+            }
+        }
+        // Persist tightened server-observed `burned_on_read` flags and shorter `expires_at_ms`
+        // deadlines into existing recovery entries immediately (under lock, without refreshing
+        // `saved_at_ms` or resurrecting drained rows) so even opaque `--json` rows, mid-hook
+        // expiries, quarantined hooks, or broken stdout never leave a stale long deadline on disk.
+        if !observed_tightenings.is_empty() && !self_device_id.is_empty() {
+            let tighten_ctx = inbox_recovery::InboxRecoveryContext {
+                keystore_path: &opts.keystore_path,
+                passphrase: pass,
+                agent_id: &self_agent_id,
+                device_id: &self_device_id,
+                trusted_origin: &recovery_origin,
+                now_ms: display_check_now,
+            };
+            if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines(
+                &tighten_ctx,
+                &observed_tightenings,
+            ) {
+                eprintln!(
+                    "warning: failed to persist tightened recovery deadline(s): {}",
+                    err.body.message
+                );
             }
         }
         if added_any {
@@ -3614,7 +3649,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     } else {
                         None
                     };
-                    let can_drain = !(dec.is_opaque && is_mls_env);
+                    let can_drain = !(dec.is_opaque && is_mls_env)
+                        && !dec.quarantined_by_hook
+                        && !dec.decryption_failed;
                     return Ok((dec.fenced_body.clone(), mls_mute_reason, can_drain));
                 }
                 let is_mls_envelope = is_mls_item(item);
@@ -3652,13 +3689,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             )
                             .await,
                         None,
-                        true,
+                        !dec.quarantined_by_hook && !dec.decryption_failed,
                     ))
                 } else {
                     Ok((
                         InboxDecryptContext::format_decrypted_inbox_text(item, &dec),
                         None,
-                        true,
+                        !dec.quarantined_by_hook && !dec.decryption_failed,
                     ))
                 }
             };
@@ -3671,9 +3708,19 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     }
                     if can_drain {
                         recovered_displayed_ids.push((item_deadline, item.event_id.clone()));
+                    } else if dec.quarantined_by_hook {
+                        eprintln!(
+                            "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
+                            item.event_id
+                        );
+                    } else if dec.decryption_failed {
+                        eprintln!(
+                            "retained recovery copy for {} because local decryption failed",
+                            item.event_id
+                        );
                     } else if !opts.json_output && is_mls_item(item) {
                         eprintln!(
-                            "retained encrypted recovery copy for {} because this device could not decrypt it in plain text",
+                            "retained encrypted recovery copy for {} because this device could not display usable plain text",
                             item.event_id
                         );
                     }

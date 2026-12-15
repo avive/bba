@@ -286,8 +286,18 @@ impl WatchAckTracker {
                 self.done_jobs.insert(job_id);
             }
             Err(err) => {
+                let fail_now = now_unix_ms();
+                if entry
+                    .retain_until_ms
+                    .is_some_and(|deadline| fail_now > deadline)
+                {
+                    // Disappearing item already expired while the callback was in flight; never
+                    // persist expired plaintext into the DLQ.
+                    self.done_jobs.insert(job_id);
+                    return;
+                }
                 entry.error = err;
-                entry.failed_at_ms = now_unix_ms();
+                entry.failed_at_ms = fail_now;
                 if let Err(e) = append_watch_dlq_entry(dlq_path, &entry) {
                     eprintln!("hgy watch: failed writing DLQ: {e}");
                     // Preserve unacknowledged state so cursor never skips an unrecorded failure.
@@ -308,7 +318,19 @@ impl WatchAckTracker {
         let ts = now_unix_ms();
         let mut batch: Vec<(u64, WatchDlqEntry)> = self.in_flight.drain().collect();
         batch.sort_by_key(|(id, _)| *id);
-        let entries: Vec<WatchDlqEntry> = batch
+        let mut live_batch: Vec<(u64, WatchDlqEntry)> = Vec::with_capacity(batch.len());
+        for (id, entry) in batch {
+            if entry.retain_until_ms.is_some_and(|deadline| ts > deadline) {
+                // Skip persisting disappearing items whose deadline already passed before shutdown.
+                self.done_jobs.insert(id);
+            } else {
+                live_batch.push((id, entry));
+            }
+        }
+        if live_batch.is_empty() {
+            return;
+        }
+        let entries: Vec<WatchDlqEntry> = live_batch
             .iter()
             .map(|(_, e)| {
                 let mut copy = e.clone();
@@ -320,12 +342,12 @@ impl WatchAckTracker {
             .collect();
         if let Err(e) = append_watch_dlq_entries(dlq_path, &entries) {
             eprintln!("hgy watch: failed persisting interrupted callbacks to DLQ: {e}");
-            for (id, entry) in batch {
+            for (id, entry) in live_batch {
                 self.in_flight.insert(id, entry);
             }
             self.dlq_write_failed = true;
         } else {
-            for (id, _) in batch {
+            for (id, _) in live_batch {
                 self.done_jobs.insert(id);
             }
         }

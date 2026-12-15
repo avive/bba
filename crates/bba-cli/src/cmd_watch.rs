@@ -65,6 +65,13 @@ fn dlq_entry_for_item(
     device_id: &str,
     err: String,
 ) -> WatchDlqEntry {
+    let failed_at_ms = now_unix_ms();
+    let retain_until_ms = crate::hooks_state::callback_failure_retain_until_ms(
+        dec.created_at_ms,
+        dec.expires_at_ms,
+        dec.burned_on_read,
+        failed_at_ms,
+    );
     WatchDlqEntry {
         entry_id: generate_dlq_entry_id(),
         entry_kind: crate::hooks_state::WatchDlqEntryKind::CallbackFailure,
@@ -77,9 +84,9 @@ fn dlq_entry_for_item(
         prompt_injection_warnings: dec.pi_warnings.iter().map(|s| (*s).to_string()).collect(),
         fenced_body: dec.fenced_body.clone(),
         filter_reason: None,
-        retain_until_ms: None,
+        retain_until_ms,
         error: err,
-        failed_at_ms: now_unix_ms(),
+        failed_at_ms,
     }
 }
 
@@ -262,6 +269,12 @@ pub async fn run_inbox_hooks_for_items(
     while let Some(res) = join_set.join_next().await {
         if let Ok(Some(dlq_entry)) = res {
             failed += 1;
+            if dlq_entry
+                .retain_until_ms
+                .is_some_and(|deadline| now_unix_ms() > deadline)
+            {
+                continue;
+            }
             if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &dlq_entry) {
                 eprintln!("hgy inbox --run-hooks: failed writing DLQ: {e}");
             }
@@ -314,11 +327,20 @@ async fn run_replay_dlq(
 
     let claim = claim_watch_dlq_batch(&watch_cfg.dead_letter_path, server_url, agent_id, device_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidInput, e))?;
-    let total = claim.matched.len();
+    let mut attempted = 0usize;
+    let mut expired_before_dispatch = 0usize;
     let mut succeeded_ids: HashSet<String> = HashSet::new();
     let mut failed_updates: HashMap<String, (String, u64)> = HashMap::new();
 
     for entry in claim.matched {
+        if entry
+            .retain_until_ms
+            .is_some_and(|deadline| now_unix_ms() > deadline)
+        {
+            expired_before_dispatch += 1;
+            continue;
+        }
+        attempted += 1;
         let Some(route_cfg) = watch_cfg
             .routes
             .get(&entry.route)
@@ -352,9 +374,17 @@ async fn run_replay_dlq(
 
     commit_watch_dlq_replay(&watch_cfg.dead_letter_path, &succeeded_ids, &failed_updates)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    if expired_before_dispatch > 0 {
+        let _ = crate::hooks_state::prune_expired_watch_dlq_recovery_entries(
+            &watch_cfg.dead_letter_path,
+        );
+    }
 
     let succeeded = succeeded_ids.len();
     let failed = failed_updates.len();
+    let pruned_expired_callback_failures = claim
+        .pruned_expired_callback_failures
+        .saturating_add(expired_before_dispatch);
     if claim.skipped_recovery_only > 0 {
         eprintln!(
             "hgy watch --replay-dlq: left {} non-dispatchable suppressed_recovery_only record(s) untouched (never dispatched to callbacks; inspect directly in {} before their retain_until_ms expiry)",
@@ -365,19 +395,20 @@ async fn run_replay_dlq(
     println!(
         "{}",
         json!({
-            "replayed": total,
+            "replayed": attempted,
             "succeeded": succeeded,
             "failed": failed,
             "skipped_foreign": claim.skipped_foreign,
             "skipped_unbound": claim.skipped_unbound,
             "skipped_recovery_only": claim.skipped_recovery_only,
             "pruned_expired_recovery_only": claim.pruned_expired_recovery_only,
+            "pruned_expired_callback_failures": pruned_expired_callback_failures,
         })
     );
     if failed > 0 {
         return Err(CliError::local(
             ErrorCode::ServiceUnavailable,
-            format!("{failed} of {total} DLQ callbacks failed replay and remain in DLQ"),
+            format!("{failed} of {attempted} DLQ callbacks failed replay and remain in DLQ"),
         ));
     }
     Ok(())

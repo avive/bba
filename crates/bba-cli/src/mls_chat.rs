@@ -962,12 +962,70 @@ pub(crate) async fn run_mls_read(
         && !pf.recovered_for_channel.is_empty()
     {
         let mut merged_rec = false;
-        for rec in pf.recovered_for_channel {
-            if !wire_msgs.iter().any(|w| w.msg_id == rec.wire.msg_id) {
+        let mut observed_mls_tightenings: Vec<(String, u64, Option<u64>, Option<u64>)> = Vec::new();
+        for mut rec in pf.recovered_for_channel {
+            if let Some(srv) = wire_msgs.iter().find(|w| w.msg_id == rec.wire.msg_id) {
+                let merged_exp = match (rec.wire.expires_at_ms, srv.expires_at_ms) {
+                    (0, s) => s,
+                    (r, 0) => r,
+                    (r, s) => r.min(s),
+                };
+                let merged_exp_in = match (rec.wire.expires_in_ms, srv.expires_in_ms) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (None, Some(b)) => Some(b),
+                    (Some(a), None) => Some(a),
+                    (None, None) => None,
+                };
+                let merged_dar = match (rec.wire.delete_after_read_ms, srv.delete_after_read_ms) {
+                    (Some(0), _) | (_, Some(0)) => Some(0),
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (None, Some(b)) => Some(b),
+                    (Some(a), None) => Some(a),
+                    (None, None) => None,
+                };
+                if merged_exp != rec.wire.expires_at_ms
+                    || merged_exp_in != rec.wire.expires_in_ms
+                    || merged_dar != rec.wire.delete_after_read_ms
+                {
+                    rec.wire.expires_at_ms = merged_exp;
+                    rec.wire.expires_in_ms = merged_exp_in;
+                    rec.wire.delete_after_read_ms = merged_dar;
+                    observed_mls_tightenings.push((
+                        rec.wire.msg_id.clone(),
+                        merged_exp,
+                        merged_exp_in,
+                        merged_dar,
+                    ));
+                }
+            } else {
                 wire_msgs.push(rec.wire.clone());
                 merged_rec = true;
             }
             recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
+        }
+        // Persist any tightened server-observed expiry fields into existing recovery rows before
+        // hooks or stdout run (without refreshing `saved_at_ms` or resurrecting drained rows).
+        if !observed_mls_tightenings.is_empty()
+            && !mls_rec_agent_id.is_empty()
+            && !mls_rec_device_id.is_empty()
+        {
+            let tighten_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                keystore_path: &opts.keystore_path,
+                passphrase: pass,
+                agent_id: &mls_rec_agent_id,
+                device_id: &mls_rec_device_id,
+                trusted_origin: &mls_rec_origin,
+                now_ms: now.max(now_unix_ms()),
+            };
+            if let Err(err) = crate::inbox_recovery::tighten_existing_recovered_mls_deadlines(
+                &tighten_ctx,
+                &observed_mls_tightenings,
+            ) {
+                eprintln!(
+                    "warning: failed to persist tightened recovery deadline(s) for {channel_id}: {}",
+                    err.body.message
+                );
+            }
         }
         if merged_rec {
             wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
@@ -2033,6 +2091,7 @@ pub(crate) async fn run_mls_read(
             obj.insert("reactions".into(), json!(counts));
         }
 
+        let mut can_drain_recovered = false;
         match entry.rendered {
             Some(ren) => {
                 // Evaluate `[post_decrypt]` across ALL Stage-0-sanitized readable fields (`body`,
@@ -2062,7 +2121,7 @@ pub(crate) async fn run_mls_read(
                         &ren.pi_warnings,
                     )
                     .await?;
-                    quarantined = pd.quarantined;
+                    quarantined = pd.quarantined || pd.hook_failed;
                     if quarantined {
                         fenced_body_final = Some(pd.fenced_body);
                     }
@@ -2077,6 +2136,7 @@ pub(crate) async fn run_mls_read(
                         reply_to,
                         quote,
                     } => {
+                        can_drain_recovered = !quarantined;
                         obj.insert("schema".into(), json!("bba.mls.payload.v1"));
                         obj.insert(
                             "body".into(),
@@ -2118,6 +2178,7 @@ pub(crate) async fn run_mls_read(
                         }
                     }
                     RenderedMlsPayload::LegacyPlainText { fenced_body } => {
+                        can_drain_recovered = !quarantined;
                         obj.insert("schema".into(), json!("legacy_plain_text"));
                         obj.insert(
                             "body".into(),
@@ -2130,6 +2191,9 @@ pub(crate) async fn run_mls_read(
                     } => {
                         // Emit a fixed constant schema identifier outside the NonceFence so
                         // peer-chosen schema strings remain strictly fenced inside `body`.
+                        // Keep unsupported-version notices in recovery so upgrading `hgy` before
+                        // expiry can still decode and read them.
+                        can_drain_recovered = false;
                         obj.insert("schema".into(), json!("unsupported_version"));
                         obj.insert(
                             "body".into(),
@@ -2140,6 +2204,7 @@ pub(crate) async fn run_mls_read(
                 }
             }
             None => {
+                can_drain_recovered = false;
                 let status = entry.decrypt_error.unwrap_or("decryption_failed");
                 obj.insert("decrypt_status".into(), json!(status));
                 if let Some(ref lookup_err) = entry.key_lookup_error {
@@ -2187,7 +2252,14 @@ pub(crate) async fn run_mls_read(
             }
         }
         if rec_deadline.is_some() {
-            recovered_displayed_msg_ids.push((rec_deadline, entry.wire.msg_id.clone()));
+            if can_drain_recovered {
+                recovered_displayed_msg_ids.push((rec_deadline, entry.wire.msg_id.clone()));
+            } else {
+                eprintln!(
+                    "retained recovery copy for {} because usable plaintext could not be displayed",
+                    entry.wire.msg_id
+                );
+            }
         }
         output_items.push((rec_deadline, Value::Object(obj)));
     }

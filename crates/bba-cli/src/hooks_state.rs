@@ -934,16 +934,63 @@ impl WatchDlqEntry {
     }
 }
 
-fn is_expired_recovery_only_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
-    if entry.entry_kind != WatchDlqEntryKind::SuppressedRecoveryOnly {
-        return false;
+/// Compute the optional `retain_until_ms` deadline for a `CallbackFailure` watch DLQ entry using
+/// the same clamp policy as local encrypted inbox recovery:
+/// - Authoritative zero-delay burn-on-read (`burned_on_read == Some(true)`): `failed_at_ms + 15 min`.
+/// - Legacy pre-`v0.1.3` absent-flag fallback (`burned_on_read == None` and
+///   `expires_at_ms <= failed_at_ms + 5 s`): `failed_at_ms + 15 min`.
+/// - Timed disappearing items (expiring within `15 min` of failure, or total lifetime strictly
+///   shorter than the minimum 24-hour `InboxRetentionTier::Hours24`):
+///   `min(failed_at_ms + 15 min, expires_at_ms)`.
+/// - Non-disappearing items (`24h`/`7d`/`30d`/`90d` retention with `> 15 min` remaining, or unset
+///   `expires_at_ms == 0`): `None` (unchanged; retained across outages until replayed).
+#[must_use]
+pub fn callback_failure_retain_until_ms(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    burned_on_read: Option<bool>,
+    failed_at_ms: u64,
+) -> Option<u64> {
+    const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
+    let max_window = failed_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
+    match burned_on_read {
+        Some(true) => Some(max_window),
+        None if expires_at_ms > 0
+            && expires_at_ms <= failed_at_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
+        {
+            Some(max_window)
+        }
+        Some(false) | None => {
+            if expires_at_ms == 0 {
+                return None;
+            }
+            let expires_within_recovery_window = expires_at_ms <= max_window;
+            let short_disappearing_ttl = created_at_ms > 0
+                && expires_at_ms.saturating_sub(created_at_ms)
+                    < bba_proto::InboxRetentionTier::Hours24.retention_ms();
+            if expires_within_recovery_window || short_disappearing_ttl {
+                Some(max_window.min(expires_at_ms))
+            } else {
+                None
+            }
+        }
     }
-    let deadline = entry.retain_until_ms.unwrap_or_else(|| {
-        entry
-            .failed_at_ms
-            .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
-    });
-    now_ms > deadline
+}
+
+fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
+    match entry.entry_kind {
+        WatchDlqEntryKind::SuppressedRecoveryOnly => {
+            let deadline = entry.retain_until_ms.unwrap_or_else(|| {
+                entry
+                    .failed_at_ms
+                    .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
+            });
+            now_ms > deadline
+        }
+        WatchDlqEntryKind::CallbackFailure => entry
+            .retain_until_ms
+            .is_some_and(|deadline| now_ms > deadline),
+    }
 }
 
 fn read_watch_dlq_unlocked(path: &Path) -> Result<(Vec<WatchDlqEntry>, usize), String> {
@@ -1028,8 +1075,9 @@ fn write_watch_dlq_bounded_unlocked(
     }
 }
 
-/// Prune expired `SuppressedRecoveryOnly` records (and scrub any legacy untyped plaintext
-/// recovery-failure rows) under the interprocess DLQ file lock on ordinary `hgy watch` startup,
+/// Prune expired DLQ records — both `SuppressedRecoveryOnly` rows and disappearing-message
+/// `CallbackFailure` rows past `retain_until_ms` — and scrub any legacy untyped plaintext
+/// recovery-failure rows under the interprocess DLQ file lock on ordinary `hgy watch` startup,
 /// including idle watches that neither append nor replay.
 pub fn prune_expired_watch_dlq_recovery_entries(path: &Path) -> Result<usize, String> {
     prune_expired_watch_dlq_recovery_entries_at(path, dlq_now_unix_ms())
@@ -1049,7 +1097,7 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
         let before = all_raw.len();
         let kept: Vec<WatchDlqEntry> = all_raw
             .into_iter()
-            .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
+            .filter(|e| !is_expired_dlq_entry(e, now_ms))
             .collect();
         let pruned_expired = before.saturating_sub(kept.len());
         let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
@@ -1076,7 +1124,7 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
         let (existing_raw, _scrubbed) = read_watch_dlq_unlocked(path)?;
         let mut existing: Vec<WatchDlqEntry> = existing_raw
             .into_iter()
-            .filter(|e| !is_expired_recovery_only_dlq_entry(e, now_ms))
+            .filter(|e| !is_expired_dlq_entry(e, now_ms))
             .collect();
         let mut appended_ids = Vec::with_capacity(new_entries.len());
         for entry in new_entries {
@@ -1098,12 +1146,14 @@ pub struct WatchDlqReplayClaim {
     pub skipped_unbound: usize,
     pub skipped_recovery_only: usize,
     pub pruned_expired_recovery_only: usize,
+    pub pruned_expired_callback_failures: usize,
 }
 
 /// Snapshot and claim dispatchable callback-failure DLQ entries belonging strictly to
 /// `(server_url, agent_id, device_id)` under the interprocess lock, leaving foreign-account,
-/// legacy unbound, and non-dispatchable `SuppressedRecoveryOnly` records untouched (while eagerly
-/// pruning any expired `SuppressedRecoveryOnly` records past `retain_until_ms`).
+/// legacy unbound, and non-dispatchable `SuppressedRecoveryOnly` records untouched while eagerly
+/// pruning any expired `SuppressedRecoveryOnly` and expiring disappearing `CallbackFailure`
+/// records past `retain_until_ms`.
 pub fn claim_watch_dlq_batch(
     path: &Path,
     server_url: &str,
@@ -1130,10 +1180,18 @@ pub fn claim_watch_dlq_batch_at(
         let mut skipped_unbound = 0usize;
         let mut skipped_recovery_only = 0usize;
         let mut pruned_expired_recovery_only = scrubbed_legacy;
+        let mut pruned_expired_callback_failures = 0usize;
         let mut needs_rewrite = scrubbed_legacy > 0;
         for mut entry in all_raw {
-            if is_expired_recovery_only_dlq_entry(&entry, now_ms) {
-                pruned_expired_recovery_only += 1;
+            if is_expired_dlq_entry(&entry, now_ms) {
+                match entry.entry_kind {
+                    WatchDlqEntryKind::SuppressedRecoveryOnly => {
+                        pruned_expired_recovery_only += 1;
+                    }
+                    WatchDlqEntryKind::CallbackFailure => {
+                        pruned_expired_callback_failures += 1;
+                    }
+                }
                 needs_rewrite = true;
                 continue;
             }
@@ -1172,13 +1230,15 @@ pub fn claim_watch_dlq_batch_at(
             skipped_unbound,
             skipped_recovery_only,
             pruned_expired_recovery_only,
+            pruned_expired_callback_failures,
         })
     })
 }
 
 /// Merge replay outcomes back into the live DLQ file under the interprocess lock by stable
 /// `entry_id`, preserving any new failures appended concurrently by a live `hgy watch` daemon
-/// as well as all foreign/unbound records.
+/// as well as all foreign/unbound records, and pruning any disappearing rows whose `retain_until_ms`
+/// elapsed before or during replay without extending their deadline.
 pub fn commit_watch_dlq_replay(
     path: &Path,
     succeeded_ids: &HashSet<String>,
@@ -1188,6 +1248,7 @@ pub fn commit_watch_dlq_replay(
         return Ok(());
     }
     with_private_file_lock(path, || {
+        let now_ms = dlq_now_unix_ms();
         let (existing, _scrubbed) = read_watch_dlq_unlocked(path)?;
         let mut merged = Vec::with_capacity(existing.len());
         for mut entry in existing {
@@ -1197,6 +1258,9 @@ pub fn commit_watch_dlq_replay(
             if let Some((err, ts)) = failed_updates.get(&entry.entry_id) {
                 entry.error = err.clone();
                 entry.failed_at_ms = *ts;
+            }
+            if is_expired_dlq_entry(&entry, now_ms) {
+                continue;
             }
             merged.push(entry);
         }

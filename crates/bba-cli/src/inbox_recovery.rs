@@ -2121,6 +2121,208 @@ pub fn drain_recovered_mls_messages(
     Ok(drained)
 }
 
+/// Merge authoritative server-observed `burned_on_read` flags and tightened `expires_at_ms`
+/// deadlines into **already-retained** inbox recovery entries under the exclusive recovery lock.
+///
+/// Safety invariants:
+/// - Never inserts missing IDs and never resurrects rows drained by a concurrent reader.
+/// - Never refreshes `saved_at_ms` on existing entries.
+/// - Immediately prunes any entry whose tightened deadline is already in the past, unlinking the
+///   recovery file once empty.
+pub fn tighten_existing_recovered_inbox_deadlines(
+    ctx: &InboxRecoveryContext<'_>,
+    observed: &[(String, Option<bool>, u64)],
+) -> Result<usize, CliError> {
+    if observed.is_empty() {
+        return Ok(0);
+    }
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+    if matches!(
+        std::fs::symlink_metadata(&path),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Ok(0);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let lock = acquire_recovery_lock(&lock_path)?;
+    prune_orphan_recovery_temps(parent, &path, &lock);
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
+        return Ok(0);
+    };
+
+    let mut observed_by_id: HashMap<&str, (Option<bool>, u64)> =
+        HashMap::with_capacity(observed.len());
+    for (id, burned, exp) in observed {
+        observed_by_id
+            .entry(id.as_str())
+            .and_modify(|(cur_burned, cur_exp)| {
+                *cur_burned = match (*cur_burned, *burned) {
+                    (Some(true), _) | (_, Some(true)) => Some(true),
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (None, None) => None,
+                };
+                *cur_exp = (*cur_exp).min(*exp);
+            })
+            .or_insert((*burned, *exp));
+    }
+
+    let mut updated = 0usize;
+    for entry in &mut state.entries {
+        let Some(&(obs_burned, obs_exp)) = observed_by_id.get(entry.item.event_id.as_str()) else {
+            continue;
+        };
+        let merged_burned = match (entry.item.burned_on_read, obs_burned) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (None, None) => None,
+        };
+        let merged_exp = entry.item.expires_at_ms.min(obs_exp);
+        if merged_burned != entry.item.burned_on_read || merged_exp != entry.item.expires_at_ms {
+            entry.item.burned_on_read = merged_burned;
+            entry.item.expires_at_ms = merged_exp;
+            updated += 1;
+        }
+    }
+
+    let before_entries = state.entries.len();
+    let before_mls = state.mls_entries.len();
+    state
+        .entries
+        .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
+    state
+        .mls_entries
+        .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
+    let pruned_any = state.entries.len() != before_entries || state.mls_entries.len() != before_mls;
+
+    if updated == 0 && !pruned_any {
+        return Ok(0);
+    }
+    if state.entries.is_empty() && state.mls_entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        sync_parent_dir(parent);
+    } else {
+        save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    }
+    Ok(updated)
+}
+
+/// Merge tightened server-observed expiry fields (`expires_at_ms`, `expires_in_ms`,
+/// `delete_after_read_ms`) into **already-retained** direct-read MLS recovery entries under the
+/// exclusive recovery lock, without refreshing `saved_at_ms` or resurrecting drained rows.
+pub fn tighten_existing_recovered_mls_deadlines(
+    ctx: &InboxRecoveryContext<'_>,
+    observed: &[(String, u64, Option<u64>, Option<u64>)],
+) -> Result<usize, CliError> {
+    if observed.is_empty() {
+        return Ok(0);
+    }
+    let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
+    prune_expired_recovery_backups(&path, ctx.now_ms);
+    if matches!(
+        std::fs::symlink_metadata(&path),
+        Err(ref e) if e.kind() == std::io::ErrorKind::NotFound
+    ) {
+        return Ok(0);
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let lock = acquire_recovery_lock(&lock_path)?;
+    prune_orphan_recovery_temps(parent, &path, &lock);
+    let Some(mut state) = load_recovery_locked(&path, ctx, &lock, None)? else {
+        return Ok(0);
+    };
+
+    let mut observed_by_id: HashMap<&str, (u64, Option<u64>, Option<u64>)> =
+        HashMap::with_capacity(observed.len());
+    for (id, exp, exp_in, dar) in observed {
+        observed_by_id
+            .entry(id.as_str())
+            .and_modify(|(cur_exp, cur_exp_in, cur_dar)| {
+                *cur_exp = match (*cur_exp, *exp) {
+                    (0, b) => b,
+                    (a, 0) => a,
+                    (a, b) => a.min(b),
+                };
+                *cur_exp_in = match (*cur_exp_in, *exp_in) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (None, Some(b)) => Some(b),
+                    (Some(a), None) => Some(a),
+                    (None, None) => None,
+                };
+                *cur_dar = match (*cur_dar, *dar) {
+                    (Some(0), _) | (_, Some(0)) => Some(0),
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (None, Some(b)) => Some(b),
+                    (Some(a), None) => Some(a),
+                    (None, None) => None,
+                };
+            })
+            .or_insert((*exp, *exp_in, *dar));
+    }
+
+    let mut updated = 0usize;
+    for entry in &mut state.mls_entries {
+        let Some(&(obs_exp, obs_exp_in, obs_dar)) = observed_by_id.get(entry.wire.msg_id.as_str())
+        else {
+            continue;
+        };
+        let merged_exp = match (entry.wire.expires_at_ms, obs_exp) {
+            (0, b) => b,
+            (a, 0) => a,
+            (a, b) => a.min(b),
+        };
+        let merged_exp_in = match (entry.wire.expires_in_ms, obs_exp_in) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (None, Some(b)) => Some(b),
+            (Some(a), None) => Some(a),
+            (None, None) => None,
+        };
+        let merged_dar = match (entry.wire.delete_after_read_ms, obs_dar) {
+            (Some(0), _) | (_, Some(0)) => Some(0),
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (None, Some(b)) => Some(b),
+            (Some(a), None) => Some(a),
+            (None, None) => None,
+        };
+        if merged_exp != entry.wire.expires_at_ms
+            || merged_exp_in != entry.wire.expires_in_ms
+            || merged_dar != entry.wire.delete_after_read_ms
+        {
+            entry.wire.expires_at_ms = merged_exp;
+            entry.wire.expires_in_ms = merged_exp_in;
+            entry.wire.delete_after_read_ms = merged_dar;
+            updated += 1;
+        }
+    }
+
+    let before_entries = state.entries.len();
+    let before_mls = state.mls_entries.len();
+    state
+        .entries
+        .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
+    state
+        .mls_entries
+        .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
+    let pruned_any = state.entries.len() != before_entries || state.mls_entries.len() != before_mls;
+
+    if updated == 0 && !pruned_any {
+        return Ok(0);
+    }
+    if state.entries.is_empty() && state.mls_entries.is_empty() {
+        let _ = std::fs::remove_file(&path);
+        sync_parent_dir(parent);
+    } else {
+        save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    }
+    Ok(updated)
+}
+
 /// Convenience wrapper for loading non-expired suppressed inbox envelopes for `lane`
 /// (optionally strictly after `since_event_raw`).
 pub fn load_recovered_inbox_items_for_lane(

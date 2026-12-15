@@ -454,13 +454,17 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
     let mls_path = dir.join("mls-state.enc");
     let hooks_path = dir.join("hooks.toml");
     let delay_script = dir.join("slow_allow.sh");
-    write_mode(
-        &delay_script,
-        b"#!/bin/sh\nsleep 1.4\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
-        0o700,
-    )?;
+    let hook_log_path = dir.join("hook_seen.log");
+    // Record every received hook stdin JSON payload BEFORE sleeping so assertions prove the
+    // short-TTL items were still live when entering `[post_decrypt]` and expired mid-hook.
+    let script_body = format!(
+        "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\nsleep 2.6\nprintf '{{\"allow\":true,\"quarantine\":false}}\\n'\n",
+        hook_log_path.display(),
+        hook_log_path.display(),
+    );
+    write_mode(&delay_script, script_body.as_bytes(), 0o700)?;
     let hooks_toml = format!(
-        "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+        "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 6000\n",
         delay_script.display()
     );
     write_mode(&hooks_path, hooks_toml.as_bytes(), 0o600)?;
@@ -512,7 +516,45 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
     };
 
-    // Prepare mock HTTP server for BOTH `hgy inbox` (returning `evt_srv_dup`) and `hgy dm read`.
+    // Bind the mock listener and complete expensive Argon2id keystore + MLS state setup BEFORE
+    // starting the short-TTL expiry clock so the short items reliably reach `[post_decrypt]` alive
+    // and expire strictly mid-hook rather than during test setup.
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let setup_now = now_unix_ms();
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "a".repeat(64)),
+        setup_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    let mls_lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let (mut mls_state, _, _) = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &bob_id,
+        &bob_dev,
+        &base_url,
+        &bob_signer,
+        setup_now,
+    )
+    .map_err(std::io::Error::other)?;
+    mls_state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), joined_gid);
+    mls_state
+        .sync_from_client(&bob_mls, &gmap)
+        .map_err(std::io::Error::other)?;
+    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &mls_lock)
+        .map_err(std::io::Error::other)?;
+    drop(mls_lock);
+
+    // Start the short expiry clock only after keystore & MLS setup are on disk (2.2 s TTL vs
+    // 2.6 s hook sleep).
     let base_now = now_unix_ms();
     let evt_rec_only_id = format_typed_id(IdKind::Event, 81_001);
     let evt_srv_dup_id = format_typed_id(IdKind::Event, 81_002);
@@ -525,7 +567,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         &bob_id,
         &bob_ks,
         base_now,
-        base_now + 900,
+        base_now + 2_200,
         Some(false),
         "RECOVERED_ONLY_EXPIRED_DURING_HOOK",
     )?;
@@ -536,7 +578,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         &bob_id,
         &bob_ks,
         base_now,
-        base_now + 900,
+        base_now + 4_800,
         Some(false),
         "SERVER_DUP_EXPIRED_DURING_HOOK",
     )?;
@@ -600,41 +642,66 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         (200, b"[]".to_vec()),
     );
 
-    let (base_url, stop_tx, mut tasks) = start_mock_server(routes).await?;
-    bob_ks
-        .bind_trusted_origin(&base_url, true)
-        .map_err(std::io::Error::other)?;
-    bob_ks.set_session(
-        &base_url,
-        format!("bba_sess_{}", "a".repeat(64)),
-        base_now + 3_600_000,
-    );
-    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let (status, body) = routes
+                        .get(&path)
+                        .or_else(|| routes.get(path_no_query))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            let err = ApiErrorBody::new(ErrorCode::NotFound, "mock route not found");
+                            (404, serde_json::to_vec(&err).unwrap_or_default())
+                        });
+                    let reason = match status {
+                        200 => "OK",
+                        404 => "Not Found",
+                        _ => "Error",
+                    };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
 
-    let mls_lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
-        &mls_path,
-        pass.as_bytes(),
-        &bob_id,
-        &bob_dev,
-        &base_url,
-        &bob_signer,
-        base_now,
-    )
-    .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
-    let mut gmap = BTreeMap::new();
-    gmap.insert(chn_id.clone(), joined_gid);
-    mls_state
-        .sync_from_client(&bob_mls, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &mls_lock)
-        .map_err(std::io::Error::other)?;
-    drop(mls_lock);
-
-    // Save all 3 inbox items into Bob's recovery store, then inspect with the 1.4 s approving
-    // `[post_decrypt]` hook: both 900 ms items (recovered-only AND live server duplicate!) MUST be
-    // omitted immediately before output while the +60 s control item MUST appear!
+    // Save all 3 inbox items into Bob's recovery store, then inspect with the 2.6 s approving
+    // `[post_decrypt]` hook: both 2.2 s items (recovered-only AND live server duplicate!) MUST
+    // arrive alive at the hook and then be omitted immediately before output while the +60 s
+    // control item MUST appear!
     let rec_ctx = InboxRecoveryContext {
         keystore_path: &ks_path,
         passphrase: pass.as_bytes(),
@@ -678,6 +745,11 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         "delayed inbox inspect failed: {}",
         String::from_utf8_lossy(&inbox_delayed.stderr)
     );
+    let inbox_hook_log = fs::read_to_string(&hook_log_path)?;
+    assert!(
+        inbox_hook_log.contains(&evt_rec_only_id) && inbox_hook_log.contains(&evt_srv_dup_id),
+        "both short-TTL inbox items must enter [post_decrypt] alive before expiring mid-hook:\n{inbox_hook_log}"
+    );
     let inbox_stdout = String::from_utf8_lossy(&inbox_delayed.stdout);
     assert!(
         inbox_stdout.contains("CONTROL_STILL_LIVE_AFTER_HOOK"),
@@ -692,7 +764,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         "server-duplicate item expiring during post_decrypt hook MUST NOT print:\n{inbox_stdout}"
     );
 
-    // Subtest B: direct `hgy dm read --include-filtered` across the 1.4 s approving hook!
+    // Subtest B: direct `hgy dm read --include-filtered` across the 2.6 s approving hook!
     let dm_now = now_unix_ms();
     let msg_short_id = format_typed_id(IdKind::Event, 82_001);
     let msg_ctrl_id = format_typed_id(IdKind::Event, 82_002);
@@ -742,7 +814,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
     save_suppressed_mls_messages(
         &rec_ctx_dm,
         &[
-            make_rec_mls(&msg_short_id, dm_now + 900, 900, payload_short),
+            make_rec_mls(&msg_short_id, dm_now + 2_200, 2_200, payload_short),
             make_rec_mls(&msg_ctrl_id, dm_now + 60_000, 60_000, payload_ctrl.clone()),
         ],
     )?;
@@ -772,6 +844,11 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         Some(0),
         "delayed dm read failed: {}",
         String::from_utf8_lossy(&dm_delayed.stderr)
+    );
+    let dm_hook_log = fs::read_to_string(&hook_log_path)?;
+    assert!(
+        dm_hook_log.contains(&msg_short_id),
+        "short-TTL direct MLS DM must enter [post_decrypt] alive before expiring mid-hook:\n{dm_hook_log}"
     );
     let dm_stdout = String::from_utf8_lossy(&dm_delayed.stdout);
     assert!(
