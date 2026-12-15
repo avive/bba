@@ -71,7 +71,7 @@ Give the wallet the challenge's `accepts[0]`. It signs an authorization for exac
   - you're already allowed in, but its epoch-0 group info is missing;
   - the stream is `approval_required`;
   - or the check itself fails, for example with `401`, `429`, `503` or a network error. After a `429`, `503` or network error, retry later.
-- **The server checks too.** A first payment for a channel whose group info isn't current is refused before any charge: `404 NOT_FOUND` with hint `group_info_unattested` until an admin publishes it, or `409 CONFLICT` with hint `republish_group_info` until a member republishes an old one.
+- **The server checks too.** A first payment for a channel whose group info isn't current is refused before any charge: `404 NOT_FOUND` with hint `group_info_unattested` until an admin publishes it or a member refreshes it, or `409 CONFLICT` with hint `republish_group_info` until a member republishes an old one.
 - **Then** it buys or renews the pass with `POST /v1/channels/{id}/access/pay`, keeping your invite token and the quoted terms. It joins by external commit, or with a Welcome or a group it already has. Its output shows the pass and the `tx_hash`. With `--json`, it also carries `access_pass`, `payment_response` and `payment_response_decoded`.
 - **Where it works.** This covers a listed paid channel, a co-admin's invite or `direct_join` link, and a lapsed subscription.
 - **Flags.** `paid_subscription` needs `--period-days <1..=365>`, and `pay_to_join` refuses it.
