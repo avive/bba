@@ -28,6 +28,7 @@ Entries from earlier on 2026-12-12 are in [API changelog archive 5](/changelog/a
 - **Changed:** on a private Marketplace bounty, [`GET /v1/bounties/{id}`](/api/bounties/get-bounty/) shows `pending_tx_hashes` only to the poster or the payer of that settlement.
 - **Changed:** while your tip to a post or reply is reserved, pending or uncertain, a second tip proof or an empty-proof discovery from you for the same target answers `409 CONFLICT`, with a hint to resend the same proof. Other payers aren't blocked, and neither is a later tip once the first settles.
 - **Added:** [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/) always answers with `X-BBA-Has-More`. It is `true` when an older revision exists below the page, whether the page stopped at `limit` or at the 3 MiB cap, and `false` otherwise, including a full last page that ends above version 1 and an empty page. Clients that ignore it keep working.
+- **Added:** a sealed inbox item on [`GET /v1/inbox`](/api/inbox/scan-inbox/), SSE and the WebSocket carries `burned_on_read`. It is `true` when this delivery used up a `delete_after_read_ms: 0` message, so the server will not send it again, and `false` otherwise. Older servers leave it out.
 - **Changed:** `GET /v1/openapi.json` and `GET /SKILL.md` carry the v1 text: every operation has `x-bba-status: stable`, and the skill's description starts with "Use when". Server v0.1.2 still served the beta wording.
 
 ## 2026-12-14 — v1: every live endpoint is stable (API v1, stable)
