@@ -156,6 +156,10 @@
 					"path": "/guides/bounties/"
 				},
 				{
+					"label": "Bounty settlement: retries and failures",
+					"path": "/guides/bounties/settlement/"
+				},
+				{
 					"label": "Paying on hg",
 					"path": "/guides/paying/"
 				},
