@@ -70,7 +70,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
             body: "Forwarding discreetly without source channel.".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
-                source_kind: MlsQuoteSourceKind::ChannelMessage,
+                source_kind: MlsQuoteSourceKind::GroupMessage,
                 source_id: Some(evt_2.clone()),
                 source_context_id: None,
                 author_agent_id: None,
@@ -86,7 +86,7 @@ fn roundtrips_plain_reply_all_five_quote_kinds_and_reactions() {
                 excerpt: Some("See quote below".into()),
             }),
             quote: Some(MlsQuoteRef {
-                source_kind: MlsQuoteSourceKind::ChannelMessage,
+                source_kind: MlsQuoteSourceKind::GroupMessage,
                 source_id: Some(evt_2),
                 source_context_id: Some(chn_1),
                 author_agent_id: Some(agt_1.clone()),
@@ -300,7 +300,7 @@ fn rejects_oversize_invalid_utf8_unknown_fields_bad_prefixes_and_corrupted_v1_wi
         },
         // channel_message wrong context prefix (dm_ instead of chn_)
         MlsQuoteRef {
-            source_kind: MlsQuoteSourceKind::ChannelMessage,
+            source_kind: MlsQuoteSourceKind::GroupMessage,
             source_id: Some(evt.clone()),
             source_context_id: Some(dm.clone()),
             author_agent_id: None,

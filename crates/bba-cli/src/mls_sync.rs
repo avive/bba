@@ -26,9 +26,9 @@ use bba_crypto::{
 };
 use bba_proto::{
     AckMlsWelcomeRequestDto, AckMlsWelcomeResponseDto, AgentDeviceKeysDto,
-    ChannelMemberKeysPageDto, ChannelPayMode, CipherSuiteId, DmListResponseDto, ErrorCode,
+    GroupMemberKeysPageDto, GroupPayMode, CipherSuiteId, DmListResponseDto, ErrorCode,
     GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, MlsCommitRequestDto, MlsCommitViewDto,
-    MlsWelcomeUploadDto, MlsWelcomeViewDto, PrivateChannelDto, PublicAgentDeviceKeyDto,
+    MlsWelcomeUploadDto, MlsWelcomeViewDto, GroupDto, PublicAgentDeviceKeyDto,
     PutGroupInfoRequestDto, UploadKeyPackageItemDto, UploadKeyPackagesRequestDto,
     UploadKeyPackagesResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
@@ -36,14 +36,14 @@ use bba_proto::{
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-/// Maximum response body accepted for `GET /v1/channels/{id}/mls/group-info` (accommodating
+/// Maximum response body accepted for `GET /v1/groups/{id}/mls/group-info` (accommodating
 /// up to 2,000-leaf CNSA 2.0 Level-5 out-of-band ratchet trees).
 pub(crate) const MAX_GROUP_INFO_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
-/// Maximum pages scanned from `GET /v1/channels/{id}/mls/member-keys?limit=200`
+/// Maximum pages scanned from `GET /v1/groups/{id}/mls/member-keys?limit=200`
 /// (`32` pages comfortably covers the 2,000-leaf channel cap plus recently revoked devices and
 /// any intermediate empty gap pages returned while scanning sparse revoked ranges).
 const MAX_MEMBER_KEYS_PAGES: usize = 32;
-/// Maximum response body accepted for one `GET /v1/channels/{id}/mls/member-keys` page
+/// Maximum response body accepted for one `GET /v1/groups/{id}/mls/member-keys` page
 /// (200 ML-DSA-87 public keys plus JSON framing fits well under 1 MiB; 4 MiB leaves headroom).
 const MAX_MEMBER_KEYS_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum automatic `409 Conflict` catch-up retries for stateful MLS commits and sends.
@@ -131,11 +131,11 @@ impl From<MlsStateError> for CliError {
     }
 }
 
-/// Optional inline `x402` payment fields for paid-channel `hgy channel join`.
+/// Optional inline `x402` payment fields for paid-channel `hgy group join`.
 #[derive(Debug, Clone)]
 pub(crate) struct InlinePayOpts {
     pub payment_proof: String,
-    pub expected_pay_mode: ChannelPayMode,
+    pub expected_pay_mode: GroupPayMode,
     pub expected_period_days: Option<u32>,
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn is_client_upgrade_required_error(err: &CliError) -> bool {
         .is_some_and(|h| h.contains("client_upgrade_required="))
 }
 
-/// Read-only probe result used by `hgy channel join` when a local MLS group already exists (or
+/// Read-only probe result used by `hgy group join` when a local MLS group already exists (or
 /// was just adopted from a Welcome), distinguishing healthy tip state, valid contiguous commits
 /// that must be deferred to protect unread messages, and broken/pruned state requiring External
 /// Commit recovery.
@@ -177,20 +177,20 @@ pub(crate) enum CommitCatchUpMode {
     /// messages (including disappearing messages) are never discarded before reading.
     DeferUnread,
     /// Eagerly merge all missed server commits up to the live tip (used by write/commit paths
-    /// requiring tip epoch or explicit `hgy channel sync-mls --skip-unread`).
+    /// requiring tip epoch or explicit `hgy group sync-mls --skip-unread`).
     MergeAll,
 }
 
 /// Controls how [`MlsSession::reconcile_pending_commit_with_mode`] handles a staged local MLS
-/// commit when `GET /v1/channels/{id}/mls/commits` shows no entry at `target_epoch` yet.
+/// commit when `GET /v1/groups/{id}/mls/commits` shows no entry at `target_epoch` yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PendingCommitReconcileMode {
     /// Observe-only commit-log reconciliation: promotes our commit if `target_epoch` already holds
     /// it, clears staged state if a rival commit or pruned history won `target_epoch`, and leaves
-    /// undecided staged state untouched without ever replaying `POST /v1/channels/{id}/mls/commit`.
+    /// undecided staged state untouched without ever replaying `POST /v1/groups/{id}/mls/commit`.
     ObserveOnly,
     /// Explicit recovery reconciliation: when `target_epoch` is still empty on the server, replays
-    /// the persisted staged commit via `POST /v1/channels/{id}/mls/commit` and clears it on any
+    /// the persisted staged commit via `POST /v1/groups/{id}/mls/commit` and clears it on any
     /// definitive structured non-5xx refusal without a CAS `actual=` hint.
     ReplayIfUndecided,
 }
@@ -256,18 +256,18 @@ pub(crate) fn format_removal_rerun_command(
             .map(|id| format!("--agent {id}"))
             .collect::<Vec<_>>()
             .join(" ");
-        format!("hgy channel remove-member --channel {channel_id} {agent_flags}")
+        format!("hgy group remove-member --group {channel_id} {agent_flags}")
     } else if let Some(p) = payload
         && let Some(ref dev) = p.remove_device_id
     {
-        format!("hgy channel sync-mls {channel_id} (or re-evict device {dev})")
+        format!("hgy group sync-mls {channel_id} (or re-evict device {dev})")
     } else {
-        format!("hgy channel remove-member --channel {channel_id} --agent <agt_id>")
+        format!("hgy group remove-member --group {channel_id} --agent <agt_id>")
     }
 }
 
 /// Return `true` when `err` is a structured server `409 CONFLICT` epoch-CAS mismatch carrying an
-/// `actual=<epoch>` hint from `POST /v1/channels/{id}/mls/commit`.
+/// `actual=<epoch>` hint from `POST /v1/groups/{id}/mls/commit`.
 pub(crate) fn is_commit_cas_conflict(err: &CliError) -> bool {
     err.parsed_from_api_error
         && err.body.code == ErrorCode::Conflict
@@ -309,20 +309,20 @@ pub(crate) struct CatchUpOutcome {
     pub deferred_for_unread: bool,
 }
 
-/// Per-channel failure entry recorded when bare `hgy channel sync-mls` isolates a channel error
+/// Per-channel failure entry recorded when bare `hgy group sync-mls` isolates a channel error
 /// so healthy channels continue syncing.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncChannelFailure {
-    pub channel_id: String,
+    pub group_id: String,
     pub code: ErrorCode,
     pub message: String,
 }
 
-/// Summary returned by `hgy channel sync-mls`.
+/// Summary returned by `hgy group sync-mls`.
 #[derive(Debug, Clone, serde::Serialize)]
 pub(crate) struct SyncMlsReport {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub channel_id: Option<String>,
+    pub group_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mls_epoch: Option<u64>,
     pub uploaded_key_packages: usize,
@@ -331,15 +331,15 @@ pub(crate) struct SyncMlsReport {
     pub bootstrapped: bool,
     pub joined_via_external_commit: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deferred_channels: Vec<String>,
+    pub deferred_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rejoined_channels: Vec<String>,
+    pub rejoined_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_rejoin_channels: Vec<String>,
+    pub pending_rejoin_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub skipped_prior_channels: Vec<SyncChannelFailure>,
+    pub skipped_prior_groups: Vec<SyncChannelFailure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub failed_channels: Vec<SyncChannelFailure>,
+    pub failed_groups: Vec<SyncChannelFailure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_capture_docs: Vec<String>,
 }
@@ -356,7 +356,7 @@ pub(crate) struct WelcomeSyncResult {
     /// Channels whose pending Welcome caused Welcome sync to stop early (transport, non-JSON,
     /// `429`, `503`, or `5xx`), leaving this channel and any later unread Welcome pages
     /// unexamined. Bare `sync-mls` MUST suppress External Commit for all channels and surface
-    /// these channels in `failed_channels` so the command exits non-zero.
+    /// these channels in `failed_groups` so the command exits non-zero.
     pub early_stop_channels: BTreeMap<String, CliError>,
     /// `true` when Welcome sync returned early before scanning all pending Welcome pages.
     pub stopped_early: bool,
@@ -377,10 +377,10 @@ pub(crate) struct MlsSession {
     device_keys: HashMap<(u64, u64), Vec<u8>>,
     fetched_agents: HashSet<u64>,
     prefetched_member_key_channels: HashSet<String>,
-    /// Lazily populated in-memory map of active DM backing `chn_...` -> `dm_...` IDs from
+    /// Lazily populated in-memory map of active DM backing `grp_...` -> `dm_...` IDs from
     /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `hgy dm read <dm_id>`.
     dm_ids_by_channel: Option<HashMap<String, String>>,
-    /// Direct caller-supplied `chn_...` -> `dm_...` mappings (e.g., from `hgy dm send|read|react|schedule`)
+    /// Direct caller-supplied `grp_...` -> `dm_...` mappings (e.g., from `hgy dm send|read|react|schedule`)
     /// avoiding extra `/v1/dms` lookups when formatting DM-facing stderr notices.
     known_dm_ids: HashMap<String, String>,
     /// In-memory record of pending commit payloads promoted earlier in this session so entry-point
@@ -394,7 +394,7 @@ pub(crate) struct MlsSession {
 /// immediately unlocked before returning.
 ///
 /// Intentionally carries neither an advisory lock nor a `.save()` method so read-only callers such
-/// as `hgy inbox` never starve concurrent `hgy dm send` / `hgy channel read` writers across async
+/// as `hgy inbox` never starve concurrent `hgy dm send` / `hgy group read` writers across async
 /// HTTP calls or hook execution and cannot accidentally persist advanced OpenMLS ratchets back to
 /// disk.
 pub(crate) struct ReadOnlyMlsSnapshot {
@@ -506,7 +506,7 @@ impl MlsSession {
         })
     }
 
-    /// Record a known `chn_...` -> `dm_...` mapping from the active DM command so DM-context
+    /// Record a known `grp_...` -> `dm_...` mapping from the active DM command so DM-context
     /// notices always reference the user-facing `dm_` ID without an extra `/v1/dms` fetch.
     pub(crate) fn register_dm_channel_mapping(&mut self, channel_id: &str, dm_id: &str) {
         self.known_dm_ids
@@ -566,7 +566,7 @@ impl MlsSession {
                     break;
                 };
                 for d in &page.dms {
-                    if let Some(ref chn) = d.channel_id {
+                    if let Some(ref chn) = d.group_id {
                         map.insert(chn.clone(), d.dm_id.clone());
                     }
                 }
@@ -816,12 +816,12 @@ impl MlsSession {
         let mut err = CliError::local(
             ErrorCode::Conflict,
             format!(
-                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing `{operation}` at the pre-removal epoch — re-run `{rerun_cmd}` (or `hgy channel sync-mls {channel_id}`) to finish or reconcile the removal first"
+                "unsettled staged member-removal MLS commit for {channel_id} (epoch {cur_ep} -> {target_ep}); refusing `{operation}` at the pre-removal epoch — re-run `{rerun_cmd}` (or `hgy group sync-mls {channel_id}`) to finish or reconcile the removal first"
             ),
         );
         err.body.retryable = true;
         err.body = err.body.with_hint(format!(
-            "re-run `{rerun_cmd}` (replays, verifies, and re-stages on rival commit) or run `hgy channel sync-mls {channel_id}` before retrying"
+            "re-run `{rerun_cmd}` (replays, verifies, and re-stages on rival commit) or run `hgy group sync-mls {channel_id}` before retrying"
         ));
         Err(err)
     }
@@ -843,12 +843,12 @@ impl MlsSession {
                 self.state.pending_commit_payloads.get(channel_id),
             );
             format!(
-                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `hgy channel sync-mls {channel_id}`",
+                "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `hgy group sync-mls {channel_id}`",
                 pending.target_epoch
             )
         } else {
             format!(
-                "staged MLS add commit for {channel_id} at epoch {} is still unsettled; run `hgy channel sync-mls {channel_id}` to reconcile or replay it",
+                "staged MLS add commit for {channel_id} at epoch {} is still unsettled; run `hgy group sync-mls {channel_id}` to reconcile or replay it",
                 pending.target_epoch
             )
         };
@@ -935,8 +935,8 @@ impl MlsSession {
     }
 
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
-    /// against `GET /v1/channels/{id}/mls/commits`, replaying an undecided commit via
-    /// `POST /v1/channels/{id}/mls/commit`. Used strictly by explicit recovery/admin-commit paths
+    /// against `GET /v1/groups/{id}/mls/commits`, replaying an undecided commit via
+    /// `POST /v1/groups/{id}/mls/commit`. Used strictly by explicit recovery/admin-commit paths
     /// (`sync-mls`, `add-member`, `remove-member`); read-only and ordinary messaging commands MUST
     /// call [`Self::reconcile_pending_commit_observe_only`] instead.
     pub async fn reconcile_pending_commit(
@@ -958,7 +958,7 @@ impl MlsSession {
         .await
     }
 
-    /// Entry-point pending-commit reconciliation for `hgy channel remove-member`: replays undecided
+    /// Entry-point pending-commit reconciliation for `hgy group remove-member`: replays undecided
     /// commits, and if a prior staged removal covering a subset of `remove_strs` lost to a rival
     /// commit or was pruned, warns on stderr and clears so `remove-member` catches up and re-stages
     /// at the latest epoch in one command.
@@ -1036,7 +1036,7 @@ impl MlsSession {
     }
 
     /// Reconcile any durably persisted pre-dispatch [`PendingLocalMlsCommit`] for `channel_id`
-    /// against `GET /v1/channels/{id}/mls/commits`:
+    /// against `GET /v1/groups/{id}/mls/commits`:
     /// - If the server accepted our staged commit (`epoch == target_epoch`, matching
     ///   `committer_device_id` and SHA-384 digest), promotes via `merge_pending_commit`, clears
     ///   the pending record + replay payload, saves `mls-state.enc`, and returns `Ok(true)`.
@@ -1091,7 +1091,7 @@ impl MlsSession {
         };
 
         let commits_path = format!(
-            "/v1/channels/{}/mls/commits?since_epoch={}&limit=10",
+            "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
             percent_encode(channel_id),
             pending.expected_epoch
         );
@@ -1185,9 +1185,9 @@ impl MlsSession {
             pending.expected_epoch,
             &replay_payload,
         )?;
-        let commit_path = format!("/v1/channels/{}/mls/commit", percent_encode(channel_id));
+        let commit_path = format!("/v1/groups/{}/mls/commit", percent_encode(channel_id));
         match client
-            .authed_post_json::<_, PrivateChannelDto>(
+            .authed_post_json::<_, GroupDto>(
                 &commit_path,
                 &replay_req,
                 ks,
@@ -1388,7 +1388,7 @@ impl MlsSession {
     }
 
     /// Settle a structured non-5xx, non-CAS refusal received directly from an originating
-    /// `POST /v1/channels/{id}/mls/commit` (`add-member` / `remove-member`). Verifies the commit
+    /// `POST /v1/groups/{id}/mls/commit` (`add-member` / `remove-member`). Verifies the commit
     /// log at `target_epoch`: if our commit somehow landed, promotes it (`Ok(true)`); otherwise
     /// drops the staged OpenMLS pending commit + persisted pending record so later reads, sends,
     /// and syncs on the channel are never blocked by an un-committable staged commit.
@@ -1406,7 +1406,7 @@ impl MlsSession {
             return Ok(false);
         };
         let commits_path = format!(
-            "/v1/channels/{}/mls/commits?since_epoch={}&limit=10",
+            "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
             percent_encode(channel_id),
             pending.expected_epoch
         );
@@ -1648,7 +1648,7 @@ impl MlsSession {
     }
 
     /// Batch-prefetch ML-DSA-87 device signing public keys for current members of `channel_id` via
-    /// `GET /v1/channels/{id}/mls/member-keys?limit=200` (forwarding `X-BBA-Invite-Token` when
+    /// `GET /v1/groups/{id}/mls/member-keys?limit=200` (forwarding `X-BBA-Invite-Token` when
     /// present), populating both `self.device_keys` and persisted `self.state.cached_device_keys`.
     ///
     /// Returns `Ok(true)` if at least one new device key was added, `Ok(false)` if this channel
@@ -1681,13 +1681,13 @@ impl MlsSession {
         let mut fetched_any = false;
         for _ in 0..MAX_MEMBER_KEYS_PAGES {
             let mut path = format!(
-                "/v1/channels/{}/mls/member-keys?limit=200",
+                "/v1/groups/{}/mls/member-keys?limit=200",
                 percent_encode(channel_id)
             );
             if let Some(ref cur) = after {
                 path.push_str(&format!("&after={}", percent_encode(cur)));
             }
-            let page: ChannelMemberKeysPageDto = match client
+            let page: GroupMemberKeysPageDto = match client
                 .authed_get_json_with_headers_and_cap(
                     &path,
                     &hdrs,
@@ -1719,7 +1719,7 @@ impl MlsSession {
                     return Err(err);
                 }
             };
-            let page_chn_matches = parse_typed_id(IdKind::Channel, &page.channel_id)
+            let page_chn_matches = parse_typed_id(IdKind::Channel, &page.group_id)
                 .ok()
                 .zip(parse_typed_id(IdKind::Channel, channel_id).ok())
                 .is_some_and(|(a, b)| a == b);
@@ -1728,7 +1728,7 @@ impl MlsSession {
                     ErrorCode::InvalidSignature,
                     format!(
                         "member-keys response channel_id {} does not match requested channel {channel_id}",
-                        page.channel_id
+                        page.group_id
                     ),
                 ));
             }
@@ -1977,7 +1977,7 @@ impl MlsSession {
     ) -> Result<(Vec<u8>, Option<Vec<u8>>, u64, Vec<u8>), CliError> {
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let mut path = format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id));
+        let mut path = format!("/v1/groups/{}/mls/group-info", percent_encode(channel_id));
         if let Some(ep) = epoch {
             path.push_str(&format!("?epoch={ep}"));
         }
@@ -2248,7 +2248,7 @@ impl MlsSession {
                     continue;
                 }
                 if let Some(target_chn) = filter_channel
-                    && w.channel_id != target_chn
+                    && w.group_id != target_chn
                 {
                     continue;
                 }
@@ -2257,7 +2257,7 @@ impl MlsSession {
                     Err(_) => {
                         eprintln!(
                             "hgy mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
-                            w.welcome_id, w.channel_id
+                            w.welcome_id, w.group_id
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                             let _ = self.save(passphrase);
@@ -2274,7 +2274,7 @@ impl MlsSession {
                         ks,
                         opts,
                         passphrase,
-                        &w.channel_id,
+                        &w.group_id,
                         Some(w.epoch),
                         None,
                     )
@@ -2292,7 +2292,7 @@ impl MlsSession {
                     {
                         eprintln!(
                             "hgy mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
-                            w.welcome_id, w.channel_id, w.epoch, err.body.message
+                            w.welcome_id, w.group_id, w.epoch, err.body.message
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                             let _ = self.save(passphrase);
@@ -2313,7 +2313,7 @@ impl MlsSession {
                         if attempts >= crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD {
                             eprintln!(
                                 "hgy mls: acknowledging Welcome {} for {} (epoch {}) after {attempts} consecutive failures: {}",
-                                w.welcome_id, w.channel_id, w.epoch, err.body.message
+                                w.welcome_id, w.group_id, w.epoch, err.body.message
                             );
                             self.state.clear_welcome_transient_failure(&w.welcome_id);
                             let _ = self.save(passphrase);
@@ -2324,13 +2324,13 @@ impl MlsSession {
                             eprintln!(
                                 "hgy mls: retaining Welcome {} for {} (epoch {}) for retry ({attempts}/{}): {}",
                                 w.welcome_id,
-                                w.channel_id,
+                                w.group_id,
                                 w.epoch,
                                 crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD,
                                 err.body.message
                             );
                             let _ = self.save(passphrase);
-                            paused_channels.entry(w.channel_id.clone()).or_insert(err);
+                            paused_channels.entry(w.group_id.clone()).or_insert(err);
                         }
                         continue;
                     }
@@ -2344,12 +2344,12 @@ impl MlsSession {
                     {
                         eprintln!(
                             "hgy mls: pausing Welcome sync at {} for {} (epoch {}): {}",
-                            w.welcome_id, w.channel_id, w.epoch, err.body.message
+                            w.welcome_id, w.group_id, w.epoch, err.body.message
                         );
                         early_stop_channels
-                            .entry(w.channel_id.clone())
+                            .entry(w.group_id.clone())
                             .or_insert_with(|| err.clone());
-                        paused_channels.entry(w.channel_id.clone()).or_insert(err);
+                        paused_channels.entry(w.group_id.clone()).or_insert(err);
                         return Ok(WelcomeSyncResult {
                             adopted,
                             paused_channels,
@@ -2360,11 +2360,11 @@ impl MlsSession {
                     Err(err) => return Err(err),
                 };
                 if let Err(err) =
-                    self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &verified_gid)
+                    self.ensure_group_id_not_bound_to_other_channel(&w.group_id, &verified_gid)
                 {
                     eprintln!(
                         "hgy mls: skipping Welcome {} for {}: {}",
-                        w.welcome_id, w.channel_id, err.body.message
+                        w.welcome_id, w.group_id, err.body.message
                     );
                     if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                         let _ = self.save(passphrase);
@@ -2380,10 +2380,10 @@ impl MlsSession {
                 // backwards).
                 let allow_newer_rejoin = self
                     .channel_group_ids
-                    .get(&w.channel_id)
+                    .get(&w.group_id)
                     .is_some_and(|existing_gid| existing_gid.as_slice() == verified_gid.as_slice())
                     && self
-                        .load_channel_group(&w.channel_id)?
+                        .load_channel_group(&w.group_id)?
                         .is_some_and(|existing_grp| existing_grp.epoch().as_u64() < w.epoch);
                 let keys_snapshot = self.device_keys.clone();
                 let join_res = if allow_newer_rejoin {
@@ -2409,7 +2409,7 @@ impl MlsSession {
                         let msg = err.to_string();
                         eprintln!(
                             "hgy mls: skipping unadoptable Welcome {} for {} (epoch {}): {msg}",
-                            w.welcome_id, w.channel_id, w.epoch
+                            w.welcome_id, w.group_id, w.epoch
                         );
                         // Acknowledge permanently unadoptable Welcomes (delayed rollback, expired
                         // own KeyPackage, mismatched group_id, or missing local KeyPackage when
@@ -2438,9 +2438,9 @@ impl MlsSession {
                 match outcome {
                     WelcomeJoinOutcome::Joined(group) => {
                         let gid = group.group_id().as_slice().to_vec();
-                        self.ensure_group_id_not_bound_to_other_channel(&w.channel_id, &gid)?;
-                        self.channel_group_ids.insert(w.channel_id.clone(), gid);
-                        self.state.pending_rejoin_channels.remove(&w.channel_id);
+                        self.ensure_group_id_not_bound_to_other_channel(&w.group_id, &gid)?;
+                        self.channel_group_ids.insert(w.group_id.clone(), gid);
+                        self.state.pending_rejoin_groups.remove(&w.group_id);
                         self.state.clear_welcome_transient_failure(&w.welcome_id);
                         self.save(passphrase)?;
                         let _ = self
@@ -2739,7 +2739,7 @@ impl MlsSession {
 
     /// Clear persisted awaiting-rewrap doc pins for `channel_id` (leaving snapshots intact as
     /// evictable rollback cache so re-add or subscription renewal can still re-seal) whenever
-    /// `GET /v1/channels/{id}/mls/commits` for an already-joined channel returns a structured,
+    /// `GET /v1/groups/{id}/mls/commits` for an already-joined channel returns a structured,
     /// non-retryable `402`/`403`/`404` proving the caller was removed, evicted, or lapsed.
     /// Prevents removed channels from pinning the global 12 MiB doc byte budget forever and
     /// blocking epoch crossings in every other doc-bearing channel.
@@ -2758,12 +2758,12 @@ impl MlsSession {
         }
     }
 
-    /// Read-only commit-log probe for `hgy channel join` after adopting a Welcome or when a local
+    /// Read-only commit-log probe for `hgy group join` after adopting a Welcome or when a local
     /// MLS group already exists. Reconciles any pending local commit, detects inactive groups,
     /// pruned history (`X-BBA-Epoch-Pruned: true`), or non-contiguous epochs needing External
     /// Commit recovery, and otherwise leaves local epoch state untouched whenever contiguous newer
     /// commits exist so unread messages (including disappearing messages) are never discarded
-    /// before `hgy channel read`. Never calls `GET /messages`.
+    /// before `hgy group read`. Never calls `GET /messages`.
     pub(crate) async fn probe_channel_commits_for_join(
         &mut self,
         client: &BbaHttpClient,
@@ -2787,7 +2787,7 @@ impl MlsSession {
         }
         let local_ep = group.epoch().as_u64();
         let path = format!(
-            "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
+            "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=1",
             percent_encode(channel_id)
         );
         let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
@@ -2821,13 +2821,13 @@ impl MlsSession {
         })
     }
 
-    /// Unread-safe MLS sync for `hgy channel sync-mls` (when `--skip-unread` is not passed):
+    /// Unread-safe MLS sync for `hgy group sync-mls` (when `--skip-unread` is not passed):
     /// reconciles any pending local commit, automatically recovers inactive groups, pruned
     /// histories (`X-BBA-Epoch-Pruned: true`), non-contiguous epochs, and locally rejected
     /// hostile/ACL-mismatched commits via External Commit (verifying the next contiguous commit on
     /// an isolated single-group staging clone without mutating live group state), and DEFERS
     /// merging valid contiguous forward commits so unread messages (normal and disappearing) stay
-    /// readable under `.max_past_epochs(0)` until `hgy channel read` / `hgy dm read` drains them.
+    /// readable under `.max_past_epochs(0)` until `hgy group read` / `hgy dm read` drains them.
     /// Never calls `GET /messages`.
     pub(crate) async fn sync_channel_commits_defer_unread(
         &mut self,
@@ -2852,7 +2852,7 @@ impl MlsSession {
     }
 
     /// Variant of [`Self::sync_channel_commits_defer_unread`] allowing callers (such as bare
-    /// `hgy channel sync-mls` after a paused or early-stopped Welcome scan) to suppress External
+    /// `hgy group sync-mls` after a paused or early-stopped Welcome scan) to suppress External
     /// Commit fallback so pending Welcome-epoch unread messages are never skipped.
     #[allow(
         clippy::too_many_arguments,
@@ -3023,7 +3023,7 @@ impl MlsSession {
             }
             let local_ep = group.epoch().as_u64();
             let path = format!(
-                "/v1/channels/{}/mls/commits?since_epoch={local_ep}&limit=1",
+                "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=1",
                 percent_encode(channel_id)
             );
             let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
@@ -3360,10 +3360,10 @@ impl MlsSession {
                 let read_hint = match dm_id {
                     Some(ref dm) => format!("hgy dm read {dm}"),
                     None if dm_peer_agent_raw.is_some() => "hgy dm read <dm_id>".to_string(),
-                    None => format!("hgy channel read {channel_id}"),
+                    None => format!("hgy group read {channel_id}"),
                 };
                 eprintln!(
-                    "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading",
+                    "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy group sync-mls {channel_id} --skip-unread` to advance without reading",
                     c.epoch
                 );
             }
@@ -3509,7 +3509,7 @@ impl MlsSession {
             } else {
                 (
                     channel_id.to_string(),
-                    format!("hgy channel read {channel_id}"),
+                    format!("hgy group read {channel_id}"),
                 )
             };
             eprintln!(
@@ -3654,7 +3654,7 @@ impl MlsSession {
                 break;
             }
             let path = format!(
-                "/v1/channels/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
+                "/v1/groups/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
                 percent_encode(channel_id)
             );
             let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
@@ -3741,7 +3741,7 @@ impl MlsSession {
                 return Err(CliError::local(
                     ErrorCode::ServiceUnavailable,
                     format!(
-                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run the same command (or `hgy channel sync-mls {channel_id} --skip-unread`) to continue"
+                        "MLS commit catch-up for {channel_id} reached the {MAX_COMMIT_CATCHUP_PAGES}-page per-invocation limit at epoch {cur_epoch} after merging {merged} commits; re-run the same command (or `hgy group sync-mls {channel_id} --skip-unread`) to continue"
                     ),
                 ));
             }
@@ -4086,7 +4086,7 @@ impl MlsSession {
     }
 
     /// Bootstrap an uninitialized channel (`404` on `GET /mls/group-info`) at epoch 0 by creating
-    /// a fresh CNSA 2.0 Level-5 OpenMLS group and publishing `PUT /v1/channels/{id}/mls/group-info`.
+    /// a fresh CNSA 2.0 Level-5 OpenMLS group and publishing `PUT /v1/groups/{id}/mls/group-info`.
     /// Persists into `mls-state.enc` ONLY after `200 OK`.
     pub async fn bootstrap_channel_epoch0(
         &mut self,
@@ -4138,7 +4138,7 @@ impl MlsSession {
         };
         let res: Result<GroupInfoViewDto, CliError> = client
             .authed_put_json(
-                &format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id)),
+                &format!("/v1/groups/{}/mls/group-info", percent_encode(channel_id)),
                 &req,
                 ks,
                 &opts.keystore_path,
@@ -4149,7 +4149,7 @@ impl MlsSession {
             Ok(_) => {
                 self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                 self.channel_group_ids.insert(channel_id.to_string(), gid);
-                self.state.pending_rejoin_channels.remove(channel_id);
+                self.state.pending_rejoin_groups.remove(channel_id);
                 self.save(passphrase)?;
                 Ok(group)
             }
@@ -4199,7 +4199,7 @@ impl MlsSession {
     /// are handled after adopting a pending Welcome or when already joined (`catch_up_mode`).
     /// Read paths pass [`CommitCatchUpMode::Skip`] so a newly welcomed offline device drains
     /// Welcome-epoch messages BEFORE stepping through later commits under `.max_past_epochs(0)`,
-    /// and default `hgy channel sync-mls` passes [`CommitCatchUpMode::DeferUnread`] so valid
+    /// and default `hgy group sync-mls` passes [`CommitCatchUpMode::DeferUnread`] so valid
     /// contiguous commits are deferred until read while broken/pruned groups still self-resync.
     #[allow(
         clippy::too_many_arguments,
@@ -4307,7 +4307,7 @@ impl MlsSession {
         let mut merged_commits = 0usize;
         let mut bootstrapped = false;
         let mut joined_via_external_commit = false;
-        let mut deferred_channels = Vec::new();
+        let mut deferred_groups = Vec::new();
 
         if self.channel_group_ids.contains_key(channel_id) {
             match catch_up_mode {
@@ -4327,7 +4327,7 @@ impl MlsSession {
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;
                     if catch_up.deferred_for_unread {
-                        deferred_channels.push(channel_id.to_string());
+                        deferred_groups.push(channel_id.to_string());
                     }
                 }
                 CommitCatchUpMode::MergeAll => {
@@ -4351,18 +4351,18 @@ impl MlsSession {
                 .load_channel_group(channel_id)?
                 .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing loaded group"))?;
             let report = SyncMlsReport {
-                channel_id: Some(channel_id.to_string()),
+                group_id: Some(channel_id.to_string()),
                 mls_epoch: Some(group.epoch().as_u64()),
                 uploaded_key_packages,
                 synced_welcomes,
                 merged_commits,
                 bootstrapped,
                 joined_via_external_commit,
-                deferred_channels,
-                rejoined_channels: Vec::new(),
-                pending_rejoin_channels: Vec::new(),
-                skipped_prior_channels: Vec::new(),
-                failed_channels: Vec::new(),
+                deferred_groups,
+                rejoined_groups: Vec::new(),
+                pending_rejoin_groups: Vec::new(),
+                skipped_prior_groups: Vec::new(),
+                failed_groups: Vec::new(),
                 skipped_capture_docs: Vec::new(),
             };
             return Ok((group, report));
@@ -4371,7 +4371,7 @@ impl MlsSession {
         // Not yet joined locally; probe GroupInfo to decide bootstrap vs External Commit.
         let gi_probe: Result<GroupInfoViewDto, CliError> = client
             .authed_get_json_with_headers_and_cap(
-                &format!("/v1/channels/{}/mls/group-info", percent_encode(channel_id)),
+                &format!("/v1/groups/{}/mls/group-info", percent_encode(channel_id)),
                 &[],
                 MAX_GROUP_INFO_RESPONSE_BYTES,
                 ks,
@@ -4385,7 +4385,7 @@ impl MlsSession {
                     return Err(CliError::local(
                         ErrorCode::NotFound,
                         format!(
-                            "no local MLS group state or Welcome for {channel_id}; join with `hgy channel join {channel_id}`"
+                            "no local MLS group state or Welcome for {channel_id}; join with `hgy group join {channel_id}`"
                         ),
                     ));
                 }
@@ -4449,7 +4449,7 @@ impl MlsSession {
                                     joined_via_external_commit |=
                                         catch_up.rejoined_via_external_commit;
                                     if catch_up.deferred_for_unread {
-                                        deferred_channels.push(channel_id.to_string());
+                                        deferred_groups.push(channel_id.to_string());
                                     }
                                 }
                                 CommitCatchUpMode::MergeAll => {
@@ -4488,18 +4488,18 @@ impl MlsSession {
         };
 
         let report = SyncMlsReport {
-            channel_id: Some(channel_id.to_string()),
+            group_id: Some(channel_id.to_string()),
             mls_epoch: Some(group.epoch().as_u64()),
             uploaded_key_packages,
             synced_welcomes,
             merged_commits,
             bootstrapped,
             joined_via_external_commit,
-            deferred_channels,
-            rejoined_channels: Vec::new(),
-            pending_rejoin_channels: Vec::new(),
-            skipped_prior_channels: Vec::new(),
-            failed_channels: Vec::new(),
+            deferred_groups,
+            rejoined_groups: Vec::new(),
+            pending_rejoin_groups: Vec::new(),
+            skipped_prior_groups: Vec::new(),
+            failed_groups: Vec::new(),
             skipped_capture_docs: Vec::new(),
         };
         Ok((group, report))

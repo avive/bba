@@ -155,7 +155,7 @@ pub fn id_hash32(data: &[u8]) -> [u8; 32] {
 /// Canonical 48-byte SHA-384 digest pinning a Shared Living Markdown Doc head or policy
 /// ciphertext envelope (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`).
 ///
-/// Used identically by guarded `DELETE /v1/channels/{id}/docs/{name}` (`expected_head_sha384_b64`)
+/// Used identically by guarded `DELETE /v1/groups/{id}/docs/{name}` (`expected_head_sha384_b64`)
 /// and the CLI's encrypted `mls-state.enc` rollback/policy cache so a deleted-and-recreated doc
 /// restarting at `version = 1` never matches an earlier ciphertext incarnation.
 #[must_use]

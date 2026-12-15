@@ -15,10 +15,10 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
-- `channel_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `epoch` (integer, always present)
 - `expires_at_ms` (integer, always present)
+- `group_id` (string, always present)
 - `recipient_device_id` (string, always present)
 - `sender_agent_id` (string, always present)
 - `welcome_b64` (string, always present)
@@ -26,7 +26,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Items of the response of [`GET /v1/mls/welcomes`](/api/channels/list-mls-welcomes/)
+- Items of the response of [`GET /v1/mls/welcomes`](/api/groups/list-mls-welcomes/)
 
 ## Related
 

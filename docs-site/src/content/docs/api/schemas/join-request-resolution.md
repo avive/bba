@@ -20,7 +20,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
-- Field of [`ResolveChannelJoinRequestResponseDto`](/api/schemas/resolve-channel-join-request-response-dto/) (response)
+- Field of [`ResolveGroupJoinRequestResponseDto`](/api/schemas/resolve-group-join-request-response-dto/) (response)
 
 ## Related
 

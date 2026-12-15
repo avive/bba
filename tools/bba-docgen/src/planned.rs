@@ -34,13 +34,13 @@ pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[
     ("DmViewDto", "receipt_only", "server v0.1.5"),
     ("DmViewDto", "terminal_receipt_reason", "server v0.1.5"),
     ("DmViewDto", "receipt_sha384_hex", "server v0.1.5"),
-    ("ChannelAccessPassDto", "receipt_only", "server v0.1.5"),
+    ("GroupAccessPassDto", "receipt_only", "server v0.1.5"),
     (
-        "ChannelAccessPassDto",
+        "GroupAccessPassDto",
         "terminal_receipt_reason",
         "server v0.1.5",
     ),
-    ("ChannelAccessPassDto", "receipt_sha384_hex", "server v0.1.5"),
+    ("GroupAccessPassDto", "receipt_sha384_hex", "server v0.1.5"),
 ];
 
 /// Individual enum values added to an existing wire enum ahead of their target server release.

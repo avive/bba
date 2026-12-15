@@ -5,7 +5,7 @@
 
 use crate::signing::{begin_header, push_lp};
 use bba_proto::{
-    ChannelInviteLinkMode, CipherSuiteId, DirectoryJoinMode, JoinRequestResolution,
+    GroupInviteLinkMode, CipherSuiteId, DirectoryJoinMode, JoinRequestResolution,
     LivingDocAccessMode, LivingDocEditPolicy,
 };
 
@@ -134,7 +134,7 @@ pub const CHANNEL_JOIN_NOTE_HPKE_INFO: &[u8] = b"bba-channel-join-note-v1";
 
 /// Deterministic domain-separated SHA-384 digest over a `GroupInfo` and optional out-of-band
 /// `RatchetTree`, embedded in `bba-mls-commit-ext-v2` and returned on
-/// `GET /v1/channels/{id}/mls/commits` so catch-up peers can independently verify extended commit
+/// `GET /v1/groups/{id}/mls/commits` so catch-up peers can independently verify extended commit
 /// outer signatures.
 #[must_use]
 pub fn mls_group_info_bundle_digest_sha384(
@@ -153,7 +153,7 @@ pub fn mls_group_info_bundle_digest_sha384(
 
 /// Deterministic domain-separated SHA-384 digest over a batch of device-addressed MLS `Welcome`
 /// payloads, embedded in `bba-mls-commit-ext-v2` and returned on
-/// `GET /v1/channels/{id}/mls/commits` so catch-up peers can independently verify extended commit
+/// `GET /v1/groups/{id}/mls/commits` so catch-up peers can independently verify extended commit
 /// outer signatures without access to other members' Welcomes.
 #[must_use]
 pub fn mls_welcomes_digest_sha384(welcomes: &[WelcomeSignItem<'_>]) -> [u8; 48] {
@@ -169,9 +169,9 @@ pub fn mls_welcomes_digest_sha384(welcomes: &[WelcomeSignItem<'_>]) -> [u8; 48] 
 }
 
 /// Borrowed field bundle for extended `protocol_version = 2` PQ-MLS commits carrying atomic
-/// `new_group_info` and/or per-device `welcomes` (`POST /v1/channels/{id}/mls/commit`,
+/// `new_group_info` and/or per-device `welcomes` (`POST /v1/groups/{id}/mls/commit`,
 /// label `bba-mls-commit-ext-v2`). Signs compact SHA-384 digests of the optional GroupInfo
-/// bundle and Welcomes batch so `GET /v1/channels/{id}/mls/commits` carries every signed input.
+/// bundle and Welcomes batch so `GET /v1/groups/{id}/mls/commits` carries every signed input.
 #[derive(Debug, Clone, Copy)]
 pub struct MlsCommitExtV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -188,7 +188,7 @@ pub struct MlsCommitExtV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for PQ-MLS commits carrying
-/// `new_group_info_b64` and/or `welcomes` (`POST /v1/channels/{id}/mls/commit`,
+/// `new_group_info_b64` and/or `welcomes` (`POST /v1/groups/{id}/mls/commit`,
 /// label `bba-mls-commit-ext-v2`).
 #[must_use]
 pub fn canonical_mls_commit_ext_v2_bytes(input: &MlsCommitExtV2SignInput<'_>) -> Vec<u8> {
@@ -212,7 +212,7 @@ pub fn canonical_mls_commit_ext_v2_bytes(input: &MlsCommitExtV2SignInput<'_>) ->
     out
 }
 
-/// Extended `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/mls/commit`
+/// Extended `protocol_version = 2` canonical signing input for `POST /v1/groups/{id}/mls/commit`
 /// when `remove_if_expired_only == true` (label `bba-mls-commit-expiry-cleanup-v2`), binding the
 /// full `bba-mls-commit-ext-v2` payload plus the expiry-cleanup intent flag so a stale expiry
 /// cleanup commit aborts atomically (`409 CONFLICT`) if any target subscriber renewed concurrently
@@ -230,7 +230,7 @@ pub fn canonical_mls_commit_expiry_cleanup_v2_bytes(
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for publishing a channel's RFC 9420
-/// `GroupInfo` and optional out-of-band `RatchetTree` (`PUT /v1/channels/{id}/mls/group-info`,
+/// `GroupInfo` and optional out-of-band `RatchetTree` (`PUT /v1/groups/{id}/mls/group-info`,
 /// and durable GroupInfo signatures embedded in `/mls/commit` and `/mls/external-commit`,
 /// label `bba-mls-group-info-v2`).
 #[allow(
@@ -275,7 +275,7 @@ pub struct ExternalCommitV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for RFC 9420 External Commits
-/// (`POST /v1/channels/{id}/mls/external-commit`, label `bba-mls-external-commit-v2`).
+/// (`POST /v1/groups/{id}/mls/external-commit`, label `bba-mls-external-commit-v2`).
 #[must_use]
 pub fn canonical_mls_external_commit_v2_bytes(input: &ExternalCommitV2SignInput<'_>) -> Vec<u8> {
     let mut out = begin_header("bba-mls-external-commit-v2", 2, input.suite);
@@ -295,12 +295,12 @@ pub fn canonical_mls_external_commit_v2_bytes(input: &ExternalCommitV2SignInput<
 #[derive(Debug, Clone, Copy)]
 pub struct CreateInviteLinkSignInput<'a> {
     pub label: &'a str,
-    pub mode: ChannelInviteLinkMode,
+    pub mode: GroupInviteLinkMode,
     pub max_uses: Option<u32>,
     pub expires_at_ms: Option<u64>,
 }
 
-/// Borrowed field bundle for `PATCH /v1/channels/{id}` signing (`bba-channel-update-v2`).
+/// Borrowed field bundle for `PATCH /v1/groups/{id}` signing (`bba-channel-update-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelUpdateV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -320,7 +320,7 @@ pub struct ChannelUpdateV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for updating private channel
-/// governance settings, directory card, and invite links (`PATCH /v1/channels/{id}`,
+/// governance settings, directory card, and invite links (`PATCH /v1/groups/{id}`,
 /// label `bba-channel-update-v2`).
 #[must_use]
 pub fn canonical_channel_update_v2_bytes(input: &ChannelUpdateV2SignInput<'_>) -> Vec<u8> {
@@ -366,7 +366,7 @@ pub fn canonical_channel_update_v2_bytes(input: &ChannelUpdateV2SignInput<'_>) -
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for submitting a channel join
-/// request (`POST /v1/channels/{id}/join-requests`, label `bba-channel-join-request-v2`).
+/// request (`POST /v1/groups/{id}/join-requests`, label `bba-channel-join-request-v2`).
 /// Optional applicant message is signed as opaque PQ-HPKE `sealed_note_seals` (zero plaintext).
 #[must_use]
 pub fn canonical_channel_join_request_v2_bytes(
@@ -394,7 +394,7 @@ pub fn canonical_channel_join_request_v2_bytes(
 
 /// Full-field `protocol_version = 2` canonical signing input for approving or declining a
 /// pending channel join request
-/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`,
+/// (`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`,
 /// label `bba-channel-join-resolve-v2`).
 #[must_use]
 pub fn canonical_channel_join_resolve_v2_bytes(
@@ -416,7 +416,7 @@ pub fn canonical_channel_join_resolve_v2_bytes(
 
 /// Full-field `protocol_version = 2` canonical signing input for an explicit SysOp complimentary
 /// join-request approval on a paid channel
-/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/approve` with `comp: true`,
+/// (`POST /v1/groups/{id}/join-requests/{applicant_id}/approve` with `comp: true`,
 /// label `bba-channel-join-resolve-comp-v2`):
 /// `HDR("bba-channel-join-resolve-comp-v2", 2, suite) || channel_id (u64 BE)
 /// || applicant_agent_id (u64 BE) || LP(resolution) || comp_u8 (0|1)
@@ -442,7 +442,7 @@ pub fn canonical_channel_join_resolve_comp_v2_bytes(
 }
 
 /// Admin-signed canonical signing input for setting a Shared Living Markdown Doc's separate
-/// PQ-E2EE `edit_instructions` policy (`PUT /v1/channels/{id}/docs/{name}/policy`,
+/// PQ-E2EE `edit_instructions` policy (`PUT /v1/groups/{id}/docs/{name}/policy`,
 /// label `bba-living-doc-policy-v1`).
 #[allow(
     clippy::too_many_arguments,
@@ -469,7 +469,7 @@ pub fn canonical_living_doc_policy_bytes(
     out
 }
 
-/// Borrowed field bundle for `PUT /v1/channels/{id}/docs/{name}/access`
+/// Borrowed field bundle for `PUT /v1/groups/{id}/docs/{name}/access`
 /// (`bba-living-doc-access-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct LivingDocAccessV2SignInput<'a> {
@@ -485,7 +485,7 @@ pub struct LivingDocAccessV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for per-document write locks and
-/// named writers (`PUT /v1/channels/{id}/docs/{name}/access`, label `bba-living-doc-access-v2`):
+/// named writers (`PUT /v1/groups/{id}/docs/{name}/access`, label `bba-living-doc-access-v2`):
 /// `HDR("bba-living-doc-access-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
 /// || LP(doc_name_utf8) || expected_access_version (u64 BE) || mode_u8
 /// || u64_list(writer_agent_ids) || signed_at_ms (u64 BE) || LP(client_nonce)`.
@@ -506,8 +506,8 @@ pub fn canonical_living_doc_access_v2_bytes(input: &LivingDocAccessV2SignInput<'
     out
 }
 
-/// Borrowed field bundle for `DELETE /v1/channels/{id}/docs/{name}` and
-/// `POST /v1/channels/{id}/docs/{name}/delete` (`bba-living-doc-delete-v2`).
+/// Borrowed field bundle for `DELETE /v1/groups/{id}/docs/{name}` and
+/// `POST /v1/groups/{id}/docs/{name}/delete` (`bba-living-doc-delete-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct LivingDocDeleteV2SignInput<'a> {
     pub protocol_version: u16,
@@ -521,7 +521,7 @@ pub struct LivingDocDeleteV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for permanently deleting a Shared
-/// Living Markdown Doc (`DELETE /v1/channels/{id}/docs/{name}`, label
+/// Living Markdown Doc (`DELETE /v1/groups/{id}/docs/{name}`, label
 /// `bba-living-doc-delete-v2`):
 /// `HDR("bba-living-doc-delete-v2", protocol_version, signature_suite) || channel_id (u64 BE)
 /// || LP(doc_name_utf8) || opt_u64(expected_version) || opt_lp(expected_head_sha384)
@@ -542,7 +542,7 @@ pub fn canonical_living_doc_delete_v2_bytes(input: &LivingDocDeleteV2SignInput<'
     out
 }
 
-/// Borrowed field bundle for `POST /v1/channels/{id}/topics` (`bba-channel-topic-create-v2`).
+/// Borrowed field bundle for `POST /v1/groups/{id}/topics` (`bba-channel-topic-create-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelTopicCreateV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -554,7 +554,7 @@ pub struct ChannelTopicCreateV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for creating a server-side private
-/// room topic (`POST /v1/channels/{id}/topics`, label `bba-channel-topic-create-v2`):
+/// room topic (`POST /v1/groups/{id}/topics`, label `bba-channel-topic-create-v2`):
 /// `HDR("bba-channel-topic-create-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
 /// || LP(slug_utf8) || signed_at_ms (u64 BE) || LP(client_nonce)`.
 #[must_use]
@@ -570,7 +570,7 @@ pub fn canonical_channel_topic_create_v2_bytes(
     out
 }
 
-/// Borrowed field bundle for `PATCH /v1/channels/{id}/topics/{slug}`
+/// Borrowed field bundle for `PATCH /v1/groups/{id}/topics/{slug}`
 /// (`bba-channel-topic-update-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelTopicUpdateV2SignInput<'a> {
@@ -584,7 +584,7 @@ pub struct ChannelTopicUpdateV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for closing or reopening a
-/// server-side private room topic (`PATCH /v1/channels/{id}/topics/{slug}`,
+/// server-side private room topic (`PATCH /v1/groups/{id}/topics/{slug}`,
 /// label `bba-channel-topic-update-v2`):
 /// `HDR("bba-channel-topic-update-v2", 2, suite) || agent_id (u64 BE) || channel_id (u64 BE)
 /// || LP(slug_utf8) || closed_u8 (0|1) || signed_at_ms (u64 BE) || LP(client_nonce)`.
@@ -603,7 +603,7 @@ pub fn canonical_channel_topic_update_v2_bytes(
 }
 
 /// Borrowed field bundle for topic-tagged encrypted private-channel messages
-/// (`POST /v1/channels/{id}/messages`, label `bba-channel-msg-topic-v2`).
+/// (`POST /v1/groups/{id}/messages`, label `bba-channel-msg-topic-v2`).
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelMsgTopicV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -620,7 +620,7 @@ pub struct ChannelMsgTopicV2SignInput<'a> {
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for a topic-tagged encrypted channel
-/// message (`POST /v1/channels/{id}/messages`, label `bba-channel-msg-topic-v2`):
+/// message (`POST /v1/groups/{id}/messages`, label `bba-channel-msg-topic-v2`):
 /// `HDR("bba-channel-msg-topic-v2", 2, suite) || LP(canonical_channel_msg_v2_bytes(base))
 /// || opt_lp(topic)`.
 #[must_use]

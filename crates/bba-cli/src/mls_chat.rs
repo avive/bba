@@ -1,5 +1,5 @@
 //! Shared stateful PQ-MLS `send`, `read`, and `react` execution for both 1:1 DMs
-//! (`hgy dm send|read|react`) and Private Channels (`hgy channel send|read|react`).
+//! (`hgy dm send|read|react`) and Private Channels (`hgy group send|read|react`).
 //!
 //! Combines:
 //! - [`crate::mls_payload_codec`] (`bba.mls.payload.v1`, local outbound DLP exit 4, reply
@@ -27,9 +27,9 @@ use bba_crypto::{
     canonical_channel_msg_v2_bytes, canonical_dm_schedule_v2_bytes, is_scheduled_dm_exporter_wire,
 };
 use bba_proto::{
-    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1,
-    MlsQuoteSourceKind, MlsReactionEvent, ReactionKind, SendChannelMessageResponseDto,
-    SendDmMessageRequestDto, SendDmMessageResponseDto, SendEncryptedChannelMsgDto,
+    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1,
+    MlsQuoteSourceKind, MlsReactionEvent, ReactionKind, SendGroupMessageResponseDto,
+    SendDmMessageRequestDto, SendDmMessageResponseDto, SendEncryptedGroupMsgDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, fold_mls_reactions_with_known_targets,
     format_typed_id, parse_typed_id,
 };
@@ -80,7 +80,7 @@ impl MlsChatTarget {
     fn hook_command(&self, verb: &str) -> String {
         match self {
             Self::Dm { .. } => format!("dm {verb}"),
-            Self::Channel { .. } => format!("channel {verb}"),
+            Self::Channel { .. } => format!("group {verb}"),
         }
     }
 
@@ -96,7 +96,7 @@ impl MlsChatTarget {
     }
 }
 
-/// Options parsed for `hgy dm send` or `hgy channel send`.
+/// Options parsed for `hgy dm send` or `hgy group send`.
 #[derive(Debug, Clone)]
 pub(crate) struct MlsSendArgs {
     pub body: String,
@@ -115,7 +115,7 @@ pub(crate) struct MlsSendArgs {
     pub topic: Option<String>,
 }
 
-/// Options parsed for `hgy dm read` or `hgy channel read`.
+/// Options parsed for `hgy dm read` or `hgy group read`.
 #[derive(Debug, Clone)]
 pub(crate) struct MlsReadArgs {
     pub since: Option<String>,
@@ -135,12 +135,12 @@ pub(crate) struct MlsReadArgs {
 pub(crate) fn parse_quote_source_kind(raw: &str) -> Result<MlsQuoteSourceKind, CliError> {
     match raw {
         "dm_message" => Ok(MlsQuoteSourceKind::DmMessage),
-        "channel_message" => Ok(MlsQuoteSourceKind::ChannelMessage),
+        "group_message" => Ok(MlsQuoteSourceKind::GroupMessage),
         "public_post" => Ok(MlsQuoteSourceKind::PublicPost),
         "public_reply" => Ok(MlsQuoteSourceKind::PublicReply),
         "external_excerpt" => Ok(MlsQuoteSourceKind::ExternalExcerpt),
         other => Err(bad_input(format!(
-            "invalid --quote-kind `{other}` (use dm_message|channel_message|public_post|public_reply|external_excerpt)"
+            "invalid --quote-kind `{other}` (use dm_message|group_message|public_post|public_reply|external_excerpt)"
         ))),
     }
 }
@@ -380,7 +380,7 @@ async fn execute_mls_payload_send(
                     })
             }
             MlsChatTarget::Channel { channel_id } => {
-                let req = SendEncryptedChannelMsgDto {
+                let req = SendEncryptedGroupMsgDto {
                     protocol_version: WIRE_PROTOCOL_VERSION_V2,
                     signature_suite: CipherSuiteId::MlDsa87,
                     mls_epoch: cur_epoch,
@@ -396,8 +396,8 @@ async fn execute_mls_payload_send(
                     topic: topic.map(str::to_string),
                 };
                 client
-                    .authed_post_json_with_clock::<_, SendChannelMessageResponseDto>(
-                        &format!("/v1/channels/{}/messages", percent_encode(channel_id)),
+                    .authed_post_json_with_clock::<_, SendGroupMessageResponseDto>(
+                        &format!("/v1/groups/{}/messages", percent_encode(channel_id)),
                         &req,
                         &mut ks,
                         &opts.keystore_path,
@@ -510,7 +510,7 @@ async fn execute_mls_payload_send(
     ))
 }
 
-/// Execute `hgy dm send` or `hgy channel send`.
+/// Execute `hgy dm send` or `hgy group send`.
 pub(crate) async fn run_mls_send(
     opts: &GlobalOpts,
     target: &MlsChatTarget,
@@ -550,7 +550,7 @@ pub(crate) async fn run_mls_send(
     .await
 }
 
-/// Execute `hgy dm react` or `hgy channel react`.
+/// Execute `hgy dm react` or `hgy group react`.
 pub(crate) async fn run_mls_react(
     opts: &GlobalOpts,
     target: &MlsChatTarget,
@@ -575,7 +575,7 @@ pub(crate) async fn run_mls_react(
     .await
 }
 
-/// Execute `hgy dm read` or `hgy channel read`: syncs MLS state, decrypts unseen messages,
+/// Execute `hgy dm read` or `hgy group read`: syncs MLS state, decrypts unseen messages,
 /// persists updated ratchet state, renders `bba.mls.payload.v1` with `reply_to.excerpt`
 /// verification, folds reactions deterministically, enforces local discreet mutes & `[post_decrypt]`
 /// quarantine, and emits `NonceFence`-framed JSON or text.
@@ -626,7 +626,7 @@ pub(crate) async fn run_mls_read(
     // (`delete_after_read_ms = 0`) messages than local recovery state can retain.
     //
     // Filtered `--topic` reads reserve `TOPIC_READ_RESERVED_SLOTS` and `TOPIC_READ_RESERVED_BYTES`
-    // (`> 3 MiB` server page cap) strictly for unfiltered `hgy channel read` recovery so a topic
+    // (`> 3 MiB` server page cap) strictly for unfiltered `hgy group read` recovery so a topic
     // read can never block subsequent unfiltered recovery or force skipping unread sibling topics.
     let now_pre = now_unix_ms();
     let pending_usage_pre = session
@@ -725,7 +725,7 @@ pub(crate) async fn run_mls_read(
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
                 format!(
-                    "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); run unfiltered `hgy channel read {channel_id}` to drain existing pending messages before reading more topic pages"
+                    "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={avail_pending_slots}, available_bytes={avail_pending_bytes}); run unfiltered `hgy group read {channel_id}` to drain existing pending messages before reading more topic pages"
                 ),
             ));
         }
@@ -813,7 +813,7 @@ pub(crate) async fn run_mls_read(
         }
         MlsChatTarget::Channel { channel_id } => {
             format!(
-                "/v1/channels/{}/messages?limit={limit}",
+                "/v1/groups/{}/messages?limit={limit}",
                 percent_encode(channel_id)
             )
         }
@@ -867,7 +867,7 @@ pub(crate) async fn run_mls_read(
         }
     }
 
-    let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = if drain_local_pending_only {
+    let mut wire_msgs: Vec<EncryptedGroupMessageViewDto> = if drain_local_pending_only {
         Vec::new()
     } else {
         let (msgs, _resp_headers, resp_clock) = client
@@ -882,7 +882,7 @@ pub(crate) async fn run_mls_read(
             let warn_prefix = if target.is_dm() {
                 "hgy dm read: "
             } else {
-                "hgy channel read: "
+                "hgy group read: "
             };
             crate::client::warn_if_large_clock_skew(
                 warn_prefix,
@@ -1241,16 +1241,16 @@ pub(crate) async fn run_mls_read(
     // epoch advancement. Treat definitive `404 NotFound` from the key directory as permanent
     // (skipping without halting epoch advance or retaining undecrypted rows).
     //
-    // Defense-in-depth when `hgy channel read <chn_id>` is invoked directly on a DM backing
+    // Defense-in-depth when `hgy group read <chn_id>` is invoked directly on a DM backing
     // channel (`dm_id_raw.is_none()`): detect server-marked scheduled DM rows, refuse to advance
     // past their epoch, retain them in `pending_undecrypted` (protecting burn-on-read deliveries),
     // and direct the caller to `hgy dm read <dm_id>`.
-    let has_server_scheduled_dm_markers = |msg: &EncryptedChannelMessageViewDto| -> bool {
+    let has_server_scheduled_dm_markers = |msg: &EncryptedGroupMessageViewDto| -> bool {
         msg.signing_domain.as_deref() == Some("bba-dm-schedule-v2")
             && msg.scheduled_id.is_some()
             && msg.deliver_at_ms.is_some()
     };
-    let is_server_marked_scheduled_dm = |msg: &EncryptedChannelMessageViewDto| -> bool {
+    let is_server_marked_scheduled_dm = |msg: &EncryptedGroupMessageViewDto| -> bool {
         dm_id_raw.is_some() && has_server_scheduled_dm_markers(msg)
     };
     let mut unresolved_scheduled_dm_indices: BTreeSet<usize> = BTreeSet::new();
@@ -1609,7 +1609,7 @@ pub(crate) async fn run_mls_read(
     //   prove that other topics or untagged messages at `local_epoch_before_sync` have been
     //   drained. NEVER advance the shared channel MLS group epoch solely on filtered topic-page
     //   evidence; defer shared epoch advancement so unread messages in sibling topics remain
-    //   decryptable on an unfiltered `hgy channel read <chn_id>`!
+    //   decryptable on an unfiltered `hgy group read <chn_id>`!
     // - If an unfiltered page is non-empty and EVERY returned message belongs to
     //   `<= local_epoch_before_sync`, more unread messages at `local_epoch_before_sync` may still
     //   wait on subsequent pages (e.g. `--limit 1`, >50 messages, or server byte-capped pages).
@@ -1790,7 +1790,7 @@ pub(crate) async fn run_mls_read(
     let mut pagination_epoch_advance_deferred = false;
     let (read_cmd, target_arg) = match target {
         MlsChatTarget::Dm { dm_id, .. } => ("hgy dm read", dm_id),
-        MlsChatTarget::Channel { channel_id } => ("hgy channel read", channel_id),
+        MlsChatTarget::Channel { channel_id } => ("hgy group read", channel_id),
     };
     if !deferred_by_scheduled_dm
         && !matches!(base_sync_epoch_cap, Some(None))
@@ -1809,7 +1809,7 @@ pub(crate) async fn run_mls_read(
                 pagination_epoch_advance_deferred = true;
                 if let Some(ref last_id) = effective_next_since {
                     eprintln!(
-                        "hgy mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `hgy channel sync-mls {channel_id} --skip-unread`)"
+                        "hgy mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `hgy group sync-mls {channel_id} --skip-unread`)"
                     );
                 }
             }
@@ -1842,7 +1842,7 @@ pub(crate) async fn run_mls_read(
 
     struct DecryptedRow {
         idx: usize,
-        wire: EncryptedChannelMessageViewDto,
+        wire: EncryptedGroupMessageViewDto,
         plaintext: Option<Vec<u8>>,
         sender_device_id: Option<String>,
     }
@@ -1871,7 +1871,7 @@ pub(crate) async fn run_mls_read(
     // then timed `Some(ms > 0)`) ahead of refetchable ordinary rows (`None`) and `--topic`-deferred
     // forward-distance rows (lowest priority, capped to 8/channel + 15-min window) so a large
     // deferred page or forged far-generation burst can never evict an irreplaceable burned delivery.
-    let mut to_retain_priority: Vec<(u8, bool, &EncryptedChannelMessageViewDto)> = Vec::new();
+    let mut to_retain_priority: Vec<(u8, bool, &EncryptedGroupMessageViewDto)> = Vec::new();
     for row in &decrypted_rows {
         if row.plaintext.is_some() {
             if session
@@ -1993,7 +1993,7 @@ pub(crate) async fn run_mls_read(
 
     // Pass 1: decode payloads and populate body cache.
     struct DecodedEntry {
-        wire: EncryptedChannelMessageViewDto,
+        wire: EncryptedGroupMessageViewDto,
         sender_device_id: Option<String>,
         rendered: Option<crate::mls_payload_codec::RenderedMlsMessage>,
         raw_payload_for_recovery: Option<Vec<u8>>,
@@ -2126,7 +2126,7 @@ pub(crate) async fn run_mls_read(
         crate::inbox_recovery::SuppressedMlsFingerprintRecord,
     )> = Vec::new();
     let mut suppressed_filtered_count = 0usize;
-    let lane_label = if target.is_dm() { "dm" } else { "channel" };
+    let lane_label = if target.is_dm() { "dm" } else { "group" };
 
     for entry in entries {
         // Folded reactions are attached onto their target messages; keep standalone reaction
@@ -2541,7 +2541,7 @@ pub(crate) async fn run_mls_read(
     let mut stdout_ok = true;
     if opts.json_output {
         let mut out = json!({
-            "channel_id": channel_id,
+            "group_id": channel_id,
             "mls_epoch": group_epoch_after,
             "messages": output_items,
         });

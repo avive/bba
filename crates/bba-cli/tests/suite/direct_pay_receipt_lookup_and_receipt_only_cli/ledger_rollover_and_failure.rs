@@ -3,7 +3,7 @@ use bba_cli::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_l
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::resolve_authoritative_payment_details;
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayMode, DmStatus, DmViewDto, IdKind, TerminalReceiptReason,
+    GroupAccessPassDto, GroupPayMode, DmStatus, DmViewDto, IdKind, TerminalReceiptReason,
     b64_encode, format_typed_id,
 };
 use serde_json::{Value, json};
@@ -79,7 +79,7 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
                         initiator_agent_id: peer_id,
                         recipient_agent_id: agent_id,
                         status: DmStatus::Expired,
-                        channel_id: None,
+                        group_id: None,
                         paid_ask_cents: Some(250),
                         paid_ask_asset: Some("USDC-BASE".to_string()),
                         accepted_pay_to: None,
@@ -104,7 +104,7 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
                         initiator_agent_id: agent_id,
                         recipient_agent_id: peer_id,
                         status: DmStatus::Expired,
-                        channel_id: None,
+                        group_id: None,
                         paid_ask_cents: Some(300),
                         paid_ask_asset: Some("USDC-BASE".to_string()),
                         accepted_pay_to: None,
@@ -237,7 +237,7 @@ async fn headerless_dm_refund_and_settle_choose_command_specific_tx_hash_fallbac
 
 /// When `spend-ledger.json` persistence fails AFTER the server
 /// already returned HTTP `200 OK` (including `receipt_only == true`), `hgy dm settle`,
-/// `hgy dm refund`, and `hgy channel pay` must NOT abort as a bare retryable `INTERNAL_ERROR` with
+/// `hgy dm refund`, and `hgy group pay` must NOT abort as a bare retryable `INTERNAL_ERROR` with
 /// zero payment evidence — they must emit structured non-retryable JSON carrying `settled = true`,
 /// `local_spend_ledger_error = true`, `receipt_only = true`, the confirmed `tx_hash`,
 /// `terminal_receipt_reason`, `payment_response` + `payment_response_decoded`, and full `receipt`,
@@ -328,7 +328,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
                         initiator_agent_id: agent_id,
                         recipient_agent_id: peer_id,
                         status: DmStatus::Expired,
-                        channel_id: None,
+                        group_id: None,
                         paid_ask_cents: Some(300),
                         paid_ask_asset: Some("USDC-BASE".to_string()),
                         accepted_pay_to: None,
@@ -352,10 +352,10 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
                         serde_json::to_string(&dto).unwrap_or_default(),
                     )
                 } else {
-                    let dto = ChannelAccessPassDto {
-                        channel_id: chn_id,
+                    let dto = GroupAccessPassDto {
+                        group_id: chn_id,
                         agent_id,
-                        mode: ChannelPayMode::PayToJoin,
+                        mode: GroupPayMode::PayToJoin,
                         amount_cents: 500,
                         asset: "USDC-BASE".to_string(),
                         tx_hash: "0xcccc88889999aaaabbbbccccddddeeee".to_string(),
@@ -433,7 +433,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
     assert_eq!(err_ref["terminal_receipt_reason"], "counterparty_deleted");
     assert_eq!(err_ref["payment_response"], dm_pr);
 
-    // 3. `hgy channel pay` post-200 ledger write failure
+    // 3. `hgy group pay` post-200 ledger write failure
     let proof_chn = make_proof_json("0x63", "5000000");
     let out_chn = run_hgy(
         &dir,
@@ -442,7 +442,7 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "pay",
             &chn_id,
             "--proof",
@@ -462,14 +462,14 @@ async fn post_200_spend_ledger_write_failure_preserves_receipt_evidence_for_dm_a
     assert_eq!(err_chn["settled"], true);
     assert_eq!(err_chn["local_spend_ledger_error"], true);
     assert_eq!(err_chn["receipt_only"], true);
-    assert_eq!(err_chn["terminal_receipt_reason"], "channel_deleted");
+    assert_eq!(err_chn["terminal_receipt_reason"], "group_deleted");
     assert_eq!(err_chn["tx_hash"], "0xcccc88889999aaaabbbbccccddddeeee");
     assert_eq!(err_chn["payment_response"], chn_pr);
     assert_eq!(
         err_chn["payment_response_decoded"]["transaction"],
         "0xcccc88889999aaaabbbbccccddddeeee"
     );
-    assert_eq!(err_chn["receipt"]["channel_id"], chn_id);
+    assert_eq!(err_chn["receipt"]["group_id"], chn_id);
     assert_eq!(err_chn["receipt"]["receipt_only"], true);
     let chn_msg = err_chn["message"].as_str().unwrap_or_default();
     assert!(chn_msg.contains("spend-ledger.json"));
@@ -526,8 +526,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_a,
         500,
         Some(1_000),
-        "channel join",
-        "chn_test",
+        "group join",
+        "grp_test",
         1_798_761_599_000,
     )
     .map_err(|e| e.to_string())?;
@@ -541,8 +541,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_b,
         400,
         Some(1_000),
-        "channel join",
-        "chn_test",
+        "group join",
+        "grp_test",
         1_798_761_599_500,
     )
     .map_err(|e| e.to_string())?;
@@ -555,8 +555,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_jan,
         500,
         Some(500),
-        "channel join",
-        "chn_other",
+        "group join",
+        "grp_other",
         1_798_761_601_000,
     )
     .map_err(|e| e.to_string())?;
@@ -571,7 +571,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_a,
         500,
         Some(500),
-        "channel join",
+        "group join",
     )
     .map_err(|e| e.to_string())?;
     assert!(
@@ -584,8 +584,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_a,
         500,
         Some(500),
-        "channel join",
-        "chn_test",
+        "group join",
+        "grp_test",
         1_798_761_602_000,
     )
     .map_err(|e| e.to_string())?;
@@ -603,8 +603,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         "eip3009:http://127.0.0.1:9999:0x1111:0x2222:1000000:0xcc04",
         100,
         Some(900),
-        "channel join",
-        "chn_other",
+        "group join",
+        "grp_other",
         1_798_761_602_500,
     )
     .map_err(|e| e.to_string())?;
@@ -619,7 +619,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_b,
         400,
         Some(900),
-        "channel join",
+        "group join",
     )
     .map_err(|e| e.to_string())?;
     assert!(!pre_b_jan.already_settled);
@@ -629,8 +629,8 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         auth_b,
         400,
         Some(900),
-        "channel join",
-        "chn_test",
+        "group join",
+        "grp_test",
         1_798_761_603_000,
     )
     .map_err(|e| e.to_string())?;
@@ -711,7 +711,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         &det_settled.auth_key,
         500,
         Some(500),
-        "channel join",
+        "group join",
         &chn_a,
         1_899_000_000_000,
     )
@@ -727,7 +727,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         "eip3009:cur-month-other:0x1:0x2:5000000:0xff",
         500,
         Some(500),
-        "channel join",
+        "group join",
         &chn_a,
         now_secs * 1_000,
     )
@@ -748,10 +748,10 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
                 let Some((_method, _path, _body)) = read_full_http_request(&mut stream).await else {
                     return;
                 };
-                let dto = ChannelAccessPassDto {
-                    channel_id: chn_a,
+                let dto = GroupAccessPassDto {
+                    group_id: chn_a,
                     agent_id,
-                    mode: ChannelPayMode::PayToJoin,
+                    mode: GroupPayMode::PayToJoin,
                     amount_cents: 500,
                     asset: "USDC-BASE".to_string(),
                     tx_hash: "0xprev_settled_tx".to_string(),
@@ -771,7 +771,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         }
     });
 
-    // Run `hgy channel join` in current month (already 500c/500c full!) with previous month's
+    // Run `hgy group join` in current month (already 500c/500c full!) with previous month's
     // settled proof -> MUST pass `[pre_pay]`, hit `receipt-lookup`, exit `5` (`NOT_FOUND`
     // terminal receipt_only), and leave `prev_month` with 1 entry and `cur_month` untouched.
     let out = run_hgy(
@@ -781,7 +781,7 @@ async fn spend_ledger_reconciles_across_utc_month_rollover_without_double_chargi
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",

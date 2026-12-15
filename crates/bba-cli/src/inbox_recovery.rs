@@ -5,8 +5,8 @@
 //! - On a sole recipient device (or once every surviving device has read), the server marks and
 //!   purges zero-delay (`delete_after_read_ms = 0`) disappearing messages immediately on first
 //!   `GET /v1/inbox`, `GET /v1/stream/sse`, `GET /v1/dms/{id}/messages`, or
-//!   `GET /v1/channels/{id}/messages` delivery.
-//! - When `hgy inbox`, `hgy watch`, `hgy dm read`, or `hgy channel read` suppresses such an item
+//!   `GET /v1/groups/{id}/messages` delivery.
+//! - When `hgy inbox`, `hgy watch`, `hgy dm read`, or `hgy group read` suppresses such an item
 //!   locally via a mute rule (`muted_keyword`, `muted_account`, `muted_tag`, `muted_dm`,
 //!   `non_owner_top_level`) or `quality_filter`, stderr advises the caller to rerun with
 //!   `--include-filtered` or `--no-filter` within 15 minutes. Without local encrypted recovery,
@@ -51,7 +51,7 @@
 //!   `preflight_mls_recovery` validate file permissions (`0o600`), owner UID, non-symlink/regular
 //!   file status, `(dev, ino)` identity, AEAD decryption, schema version, and `(agent_id,
 //!   device_id, trusted_origin)` **before** any destructive server fetch (`GET /v1/inbox`,
-//!   `GET /v1/stream/sse`, `GET /v1/dms/{id}/messages`, `GET /v1/channels/{id}/messages`). On
+//!   `GET /v1/stream/sse`, `GET /v1/dms/{id}/messages`, `GET /v1/groups/{id}/messages`). On
 //!   default filtered fetches (`require_write_capacity == true`), preflight ALSO acquires the
 //!   writable `0o600` exclusive lock, creates/`fsync`s/unlinks a sibling `0o600` temp file in the
 //!   parent directory, and verifies lock and file ownership even when `.enc` does not exist yet
@@ -65,7 +65,7 @@
 //! - **Security at rest:** sealed with Argon2id (64 MiB, t=3, p=1) + AES-256-GCM under
 //!   domain-separated `aad = b"bba-inbox-filtered-recovery-v1"`. `hgy inbox` and `hgy watch` store
 //!   wire-only `SealedInboxItemDto` ciphertexts (zero plaintext); direct `hgy dm read` and
-//!   `hgy channel read` re-encrypt muted irreplaceable decrypted application payload bytes
+//!   `hgy group read` re-encrypt muted irreplaceable decrypted application payload bytes
 //!   (`mls_entries`, zeroized on `Drop`) inside the same `0o600` AEAD container because OpenMLS
 //!   receive-ratchet advancement prevents re-decrypting wire ciphertext under forward secrecy.
 //!   Unmuted `delete_after_read_ms = 0` messages on direct reads remain strictly uncached.
@@ -76,7 +76,7 @@ use bba_crypto::{
     seal_inbox_recovery_cached,
 };
 use bba_proto::{
-    EncryptedChannelMessageViewDto, ErrorCode, IdKind, InboxLane, SealedInboxItemDto,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, InboxLane, SealedInboxItemDto,
     format_typed_id, parse_typed_id,
 };
 use serde::{Deserialize, Serialize};
@@ -169,7 +169,7 @@ pub struct RecoveredSuppressedInboxItem {
 
 /// One locally retained muted irreplaceable DM/channel MLS message (`delete_after_read_ms == Some(0)`
 /// or expiring within `INBOX_RECOVERY_TTL_MS`) whose OpenMLS receive ratchet was already stepped
-/// by `hgy dm read` or `hgy channel read`. Always protected in Tier 1 with a 15-minute TTL.
+/// by `hgy dm read` or `hgy group read`. Always protected in Tier 1 with a 15-minute TTL.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RecoveredSuppressedMlsMessage {
     pub channel_id: String,
@@ -182,7 +182,7 @@ pub struct RecoveredSuppressedMlsMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_server_now_ms: Option<u64>,
     pub reason: String,
-    pub wire: EncryptedChannelMessageViewDto,
+    pub wire: EncryptedGroupMessageViewDto,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_device_id: Option<String>,
     #[serde(with = "bba_crypto::serde_b64_or_bytes")]
@@ -199,7 +199,7 @@ impl Drop for RecoveredSuppressedMlsMessage {
 /// channel-bound ciphertext fingerprint (`mls_ciphertext_fingerprint_hex(channel_id, ct)`).
 ///
 /// Ensures `hgy inbox --json` (and plain-text `hgy inbox`) keep suppressing a muted message after
-/// local OpenMLS receive-ratchet advancement (`hgy dm read` / `hgy channel read`) or epoch commits
+/// local OpenMLS receive-ratchet advancement (`hgy dm read` / `hgy group read`) or epoch commits
 /// (`max_past_epochs(0)`), while automatically re-showing the message once every matching mute
 /// rule expires or is removed. Stores zero message plaintext and zero mute rule text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,7 +245,7 @@ pub struct InboxRecoveryPreflight {
 }
 
 /// Result of preflighting encrypted local recovery **before** any consuming
-/// `GET /v1/dms/{id}/messages` or `GET /v1/channels/{id}/messages`.
+/// `GET /v1/dms/{id}/messages` or `GET /v1/groups/{id}/messages`.
 pub struct MlsRecoveryPreflight {
     /// Non-expired recovered muted irreplaceable MLS messages matching `channel_id` (and optional
     /// `since` / `topic`), populated only when `load_items` is `true`.
@@ -778,7 +778,7 @@ pub fn is_irreplaceable_suppressed_item(item: &SealedInboxItemDto, now_ms: u64) 
 /// side) whenever available and falling back to `local_now_ms` only when `server_now_ms` is `None`.
 #[must_use]
 pub fn is_irreplaceable_suppressed_mls_message_at_server_time(
-    wire: &EncryptedChannelMessageViewDto,
+    wire: &EncryptedGroupMessageViewDto,
     local_now_ms: u64,
     server_now_ms: Option<u64>,
 ) -> bool {
@@ -794,7 +794,7 @@ pub fn is_irreplaceable_suppressed_mls_message_at_server_time(
 /// local mute suppression (`delete_after_read_ms == Some(0)` or expiring within 15 minutes).
 #[must_use]
 pub fn is_irreplaceable_suppressed_mls_message(
-    wire: &EncryptedChannelMessageViewDto,
+    wire: &EncryptedGroupMessageViewDto,
     now_ms: u64,
 ) -> bool {
     is_irreplaceable_suppressed_mls_message_at_server_time(wire, now_ms, None)
@@ -2211,8 +2211,8 @@ pub fn preflight_inbox_recovery_cached(
     })
 }
 
-/// Validate and optionally load encrypted local recovery for `hgy dm read` / `hgy channel read`
-/// **before** any consuming `GET /v1/dms/{id}/messages` or `GET /v1/channels/{id}/messages`.
+/// Validate and optionally load encrypted local recovery for `hgy dm read` / `hgy group read`
+/// **before** any consuming `GET /v1/dms/{id}/messages` or `GET /v1/groups/{id}/messages`.
 pub fn preflight_mls_recovery(
     ctx: &InboxRecoveryContext<'_>,
     channel_id: &str,
@@ -2655,7 +2655,7 @@ pub fn save_suppressed_inbox_items(
 
 /// Persist newly suppressed irreplaceable DM/channel MLS messages (`delete_after_read_ms == Some(0)`
 /// or expiring within 15 minutes) into encrypted `inbox-filtered-recovery.enc` so a follow-up
-/// `hgy dm read --include-filtered` / `hgy channel read --include-filtered` (or `--no-filter`)
+/// `hgy dm read --include-filtered` / `hgy group read --include-filtered` (or `--no-filter`)
 /// recovers them even after server purge and OpenMLS receive-ratchet advance.
 pub fn save_suppressed_mls_messages(
     ctx: &InboxRecoveryContext<'_>,

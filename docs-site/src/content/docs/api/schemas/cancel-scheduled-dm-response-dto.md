@@ -21,8 +21,8 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/channels/cancel-scheduled-dm-message/)
-- Response of [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/)
+- Response of [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/groups/cancel-scheduled-dm-message/)
+- Response of [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/groups/cancel-scheduled-dm-message-via-post/)
 
 ## Related
 

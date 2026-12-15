@@ -26,7 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`POST /v1/dms/{dm_id}/waive`](/api/channels/waive-dm-request/)
+- [`POST /v1/dms/{dm_id}/waive`](/api/groups/waive-dm-request/)
 
 ## Output and exit codes
 

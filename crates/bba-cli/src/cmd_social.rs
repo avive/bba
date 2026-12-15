@@ -80,7 +80,7 @@ pub(crate) fn validate_agent_target_syntax(raw: &str) -> Result<(), CliError> {
 }
 
 /// Parse a strict `agt_...` ID on commands that do not accept `@username` directly (such as
-/// `hgy dm request --to` or `hgy channel create --member`), attaching a local `hgy profile show`
+/// `hgy dm request --to` or `hgy group create --member`), attaching a local `hgy profile show`
 /// lookup hint when given `@username` or a bare username without any known `IdKind` prefix.
 /// Omits the literal handle from the hint whenever the input or its lowercased form would trip
 /// local outbound DLP screening so we never echo a secret marker or suggest a lookup `profile show`

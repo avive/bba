@@ -131,7 +131,7 @@ async fn fetch_live_doc_revision(
     let mut before_version: Option<u64> = None;
     for _ in 0..MAX_HISTORY_PAGES {
         let mut path = format!(
-            "/v1/channels/{}/docs/{}/history?limit=51",
+            "/v1/groups/{}/docs/{}/history?limit=51",
             percent_encode(channel),
             percent_encode(clean_name)
         );
@@ -167,7 +167,7 @@ async fn fetch_live_doc_revision(
 /// snapshot (`mls_epoch` + `SHA-384(nonce || ciphertext)` match, supporting forward-secret
 /// cross-epoch rollback without retaining historical epoch keys) or by decrypting the same-epoch
 /// server revision directly, before re-sealing under the current epoch and submitting
-/// `POST /v1/channels/{chn}/docs/{doc}/rollback`.
+/// `POST /v1/groups/{chn}/docs/{doc}/rollback`.
 #[allow(
     clippy::too_many_arguments,
     reason = "executes forward-secret cross-epoch rollback using digest-verified local cache or same-epoch history"
@@ -197,7 +197,7 @@ pub(crate) async fn execute_doc_rollback(
             let cur: LivingDocViewDto = match client
                 .authed_get_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}",
+                        "/v1/groups/{}/docs/{}",
                         percent_encode(channel),
                         percent_encode(&clean_name)
                     ),
@@ -373,7 +373,7 @@ pub(crate) async fn execute_doc_rollback(
     let view: LivingDocViewDto = client
         .authed_post_json(
             &format!(
-                "/v1/channels/{}/docs/{}/rollback",
+                "/v1/groups/{}/docs/{}/rollback",
                 percent_encode(channel),
                 percent_encode(&clean_name)
             ),
@@ -408,12 +408,12 @@ pub(crate) async fn execute_doc_rollback(
     } else if let Some(target_ver) = view.is_rollback_to {
         println!(
             "Rolled back doc `{}` in {} to version {} (new_version={}, epoch={})",
-            view.doc_name, view.channel_id, target_ver, view.version, view.mls_epoch
+            view.doc_name, view.group_id, target_ver, view.version, view.mls_epoch
         );
     } else {
         println!(
             "Rolled back doc `{}` in {} (version={}, epoch={})",
-            view.doc_name, view.channel_id, view.version, view.mls_epoch
+            view.doc_name, view.group_id, view.version, view.mls_epoch
         );
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());

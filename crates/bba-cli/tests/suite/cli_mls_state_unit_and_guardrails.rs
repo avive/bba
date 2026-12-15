@@ -16,7 +16,7 @@ use bba_cli::mls_state::{
 };
 use bba_crypto::{RootIdentity, random_bytes, seal_keystore, seal_mls_state};
 use bba_proto::{
-    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_encode, format_typed_id,
+    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_encode, format_typed_id,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -583,7 +583,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             let chn_sat = format_typed_id(IdKind::Channel, 43_000 + c_idx);
             sat_state.record_unfiltered_read_watermark(&chn_sat, 2, 70_000 + c_idx * 100 + 30);
             for m_idx in 0..31u64 {
-                let dto = EncryptedChannelMessageViewDto {
+                let dto = EncryptedGroupMessageViewDto {
                     msg_id: format_typed_id(IdKind::Event, 70_000 + c_idx * 100 + m_idx),
                     mls_epoch: 2,
                     sender_agent_id: agent.clone(),
@@ -765,7 +765,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             .expect("sync upg group");
         let big_ct_b64 = "B".repeat(250 * 1024);
         for m_idx in 0..31u64 {
-            let dto = EncryptedChannelMessageViewDto {
+            let dto = EncryptedGroupMessageViewDto {
                 msg_id: format_typed_id(IdKind::Event, 75_000 + m_idx),
                 mls_epoch: 2,
                 sender_agent_id: agent.clone(),
@@ -1017,7 +1017,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     let state_path = dir.path().join("mls-state.enc");
     let lock = acquire_mls_state_lock(&state_path).expect("lock");
     let pending_evt = format_typed_id(IdKind::Event, 55_001);
-    let burned_dto = EncryptedChannelMessageViewDto {
+    let burned_dto = EncryptedGroupMessageViewDto {
         msg_id: pending_evt.clone(),
         mls_epoch: 2,
         sender_agent_id: agent.clone(),
@@ -1414,7 +1414,7 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
     //    irreplaceable allowance usage, and genuine burned-row protection + 15-min expiry.
     let chn_fd = format_typed_id(IdKind::Channel, 9104);
     let base_now = 1_000_000u64;
-    let genuine_burned = EncryptedChannelMessageViewDto {
+    let genuine_burned = EncryptedGroupMessageViewDto {
         msg_id: format_typed_id(IdKind::Event, 80_001),
         mls_epoch: 2,
         sender_agent_id: agent.clone(),
@@ -1440,7 +1440,7 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
 
     let big_forged_ct = "F".repeat(256 * 1024);
     for i in 0..12u64 {
-        let forged = EncryptedChannelMessageViewDto {
+        let forged = EncryptedGroupMessageViewDto {
             msg_id: format_typed_id(IdKind::Event, 81_000 + i),
             mls_epoch: 2,
             sender_agent_id: agent.clone(),
@@ -1502,7 +1502,7 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
         .find(|m| m.msg_id == newest_id)
         .expect("newest fd")
         .retain_until_ms;
-    let re_forged = EncryptedChannelMessageViewDto {
+    let re_forged = EncryptedGroupMessageViewDto {
         msg_id: newest_id.clone(),
         mls_epoch: 2,
         sender_agent_id: agent.clone(),

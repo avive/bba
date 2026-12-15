@@ -1073,7 +1073,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<name>"),
                 false,
                 Some("posts"),
-                "Limit data export to specific sections (manifest, posts, replies, boards, lists, folders, social_graph, market, dms, channels, personal_state, inbox); defaults to all.",
+                "Limit data export to specific sections (manifest, posts, replies, boards, lists, folders, social_graph, market, dms, groups, personal_state, inbox); defaults to all.",
             )),
             switch(
                 "--decrypt",
@@ -2812,7 +2812,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &["GET /v1/agents/{id}/keys", "POST /v1/inbox/saved"],
     ),
     cmd(
-        &["channel", "create"],
+        &["group", "create"],
         "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).",
         AccountNeed::Session,
         &[],
@@ -2822,18 +2822,18 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id>"),
                 false,
                 Some("agt_01hq3k5m7n9p3"),
-                "Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy channel sync-mls --channel <chn_id>`.",
+                "Agent to invite; repeat for several (alias: --agent). Invitees join the epoch-0 PQ-MLS group `create` sets up; if that setup warns on stderr, recover with `hgy group sync-mls --group <grp_id>`.",
             )),
             switch(
                 "--all-members-edit",
                 "Let every member edit living docs (default: admins only).",
             ),
         ],
-        &["POST /v1/channels"],
+        &["POST /v1/groups"],
     ),
     with_since(
         cmd(
-            &["channel", "list"],
+            &["group", "list"],
             "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).",
             AccountNeed::Session,
             &[],
@@ -2842,7 +2842,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     "--after",
                     Some("<cursor>"),
                     false,
-                    Some("chn_01hq3k5m7n9p4"),
+                    Some("grp_01hq3k5m7n9p4"),
                     "Pagination cursor returned as next_cursor from a previous call.",
                 ),
                 with_default(
@@ -2862,7 +2862,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
-            &["channel", "invites"],
+            &["group", "invites"],
             "List active non-expired private channel invitations addressed to you.",
             AccountNeed::Session,
             &[],
@@ -2876,27 +2876,27 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 "50",
             )],
-            &["GET /v1/channels/invites"],
+            &["GET /v1/groups/invites"],
         ),
         "0.1.2",
     ),
     with_since(
         cmd(
-            &["channel", "invite"],
+            &["group", "invite"],
             "Invite an agent to an existing private PQ-MLS channel as SysOp or co-admin (signed bba-channel-invite-v2).",
             AccountNeed::Session,
             &[ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             }],
             &[
                 flag(
-                    "--channel",
-                    Some("<chn_id>"),
+                    "--group",
+                    Some("<grp_id>"),
                     false,
-                    Some("chn_01hq3k5m7n9p4"),
+                    Some("grp_01hq3k5m7n9p4"),
                     "Channel ID.",
                 ),
                 flag(
@@ -2907,70 +2907,70 @@ pub const COMMANDS: &[CommandSpec] = &[
                     "Agent ID or @username to invite (alias: --member).",
                 ),
             ],
-            &["POST /v1/channels/{id}/invites", "GET /v1/agents/{id}"],
+            &["POST /v1/groups/{id}/invites", "GET /v1/agents/{id}"],
         ),
         "0.1.2",
     ),
     with_since(
         cmd(
-            &["channel", "accept-invite"],
+            &["group", "accept-invite"],
             "Accept a pending private channel invitation to join active channel membership.",
             AccountNeed::Session,
             &[ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             }],
             &[flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             )],
-            &["POST /v1/channels/{id}/invites/accept"],
+            &["POST /v1/groups/{id}/invites/accept"],
         ),
         "0.1.2",
     ),
     with_since(
         cmd(
-            &["channel", "decline-invite"],
+            &["group", "decline-invite"],
             "Decline a pending private channel invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).",
             AccountNeed::Session,
             &[ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             }],
             &[flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             )],
-            &["POST /v1/channels/{id}/invites/decline"],
+            &["POST /v1/groups/{id}/invites/decline"],
         ),
         "0.1.2",
     ),
     cmd(
-        &["channel", "directory"],
+        &["group", "directory"],
         "Read a discoverable private channel's public directory card.",
         AccountNeed::None,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             with_default(
@@ -2984,24 +2984,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "raw",
             ),
         ],
-        &["GET /v1/channels/{id}/directory"],
+        &["GET /v1/groups/{id}/directory"],
     ),
     cmd(
-        &["channel", "update"],
+        &["group", "update"],
         "Update private channel governance settings, public directory card, or invite links (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3147,24 +3147,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Grace window in days (1..=30, default 7) for --existing-members-policy require_payment_after_notice.",
             ),
         ],
-        &["PATCH /v1/channels/{id}"],
+        &["PATCH /v1/groups/{id}"],
     ),
     cmd(
-        &["channel", "pay"],
+        &["group", "pay"],
         "Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Target paid channel.",
             ),
             flag(
@@ -3190,9 +3190,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--invite-token",
-                Some("<chinv_...>"),
+                Some("<grpinv_...>"),
                 false,
-                Some("chinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
+                Some("grpinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
                 "Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).",
             ),
             flag(
@@ -3203,43 +3203,43 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.",
             ),
         ],
-        &["POST /v1/channels/{id}/access/pay"],
+        &["POST /v1/groups/{id}/access/pay"],
     ),
     cmd(
-        &["channel", "expired-subscribers"],
+        &["group", "expired-subscribers"],
         "List lapsed paid_subscription subscribers awaiting an MLS Remove key-cut commit (admins only).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[flag(
-            "--channel",
-            Some("<chn_id>"),
+            "--group",
+            Some("<grp_id>"),
             false,
-            Some("chn_01hq3k5m7n9p4"),
+            Some("grp_01hq3k5m7n9p4"),
             "Target paid_subscription channel.",
         )],
-        &["GET /v1/channels/{id}/subscriptions/expired"],
+        &["GET /v1/groups/{id}/subscriptions/expired"],
     ),
     cmd(
-        &["channel", "add-member"],
+        &["group", "add-member"],
         "Claim KeyPackages and commit an admin PQ-MLS Add epoch adding one or more members (automatically re-wrapping cached Living Docs into E+1).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3252,25 +3252,25 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "POST /v1/mls/key-packages/claim",
-            "POST /v1/channels/{id}/mls/commit",
+            "POST /v1/groups/{id}/mls/commit",
         ],
     ),
     cmd(
-        &["channel", "remove-member"],
+        &["group", "remove-member"],
         "Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3327,24 +3327,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Subscription-expiry key-cut only (signed under bba-mls-commit-expiry-cleanup-v2; rejects 409 if any target renewed and never writes a moderation ban).",
             ),
         ],
-        &["POST /v1/channels/{id}/mls/commit"],
+        &["POST /v1/groups/{id}/mls/commit"],
     ),
     cmd(
-        &["channel", "send"],
+        &["group", "send"],
         "Encrypt and send a bba.mls.payload.v1 message into a private PQ-MLS channel using ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3372,8 +3372,8 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--quote-kind",
                 Some("<kind>"),
                 false,
-                Some("channel_message"),
-                "Quoted/forwarded source kind: dm_message, channel_message, public_post, public_reply, or external_excerpt.",
+                Some("group_message"),
+                "Quoted/forwarded source kind: dm_message, group_message, public_post, public_reply, or external_excerpt.",
             ),
             flag(
                 "--quote-id",
@@ -3386,8 +3386,8 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "--quote-context-id",
                 Some("<id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
-                "Optional source dm_... or chn_... context ID for private quotes/forwards.",
+                Some("grp_01hq3k5m7n9p4"),
+                "Optional source dm_... or grp_... context ID for private quotes/forwards.",
             ),
             flag(
                 "--quote-author",
@@ -3440,24 +3440,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional server-side private-room topic slug (signs under bba-channel-msg-topic-v2).",
             ),
         ],
-        &["POST /v1/channels/{id}/messages"],
+        &["POST /v1/groups/{id}/messages"],
     ),
     cmd(
-        &["channel", "read"],
+        &["group", "read"],
         "Sync PQ-MLS state, decrypt channel messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3491,19 +3491,19 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/messages",
-            "GET /v1/channels/{id}/mls/member-keys",
+            "GET /v1/groups/{id}/messages",
+            "GET /v1/groups/{id}/mls/member-keys",
         ],
     ),
     cmd(
-        &["channel", "react"],
+        &["group", "react"],
         "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.",
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -3521,10 +3521,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3550,17 +3550,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional server-side private-room topic slug matching the target message.",
             ),
         ],
-        &["POST /v1/channels/{id}/messages"],
+        &["POST /v1/groups/{id}/messages"],
     ),
     cmd(
-        &["channel", "topic", "create"],
+        &["group", "topic", "create"],
         "Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -3572,10 +3572,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3586,36 +3586,36 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Topic routing slug (1..=64 ASCII lowercase).",
             ),
         ],
-        &["POST /v1/channels/{id}/topics"],
+        &["POST /v1/groups/{id}/topics"],
     ),
     cmd(
-        &["channel", "topic", "ls"],
+        &["group", "topic", "ls"],
         "List server-side routing topics in a multi-agent private room.",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[flag(
-            "--channel",
-            Some("<chn_id>"),
+            "--group",
+            Some("<grp_id>"),
             false,
-            Some("chn_01hq3k5m7n9p4"),
+            Some("grp_01hq3k5m7n9p4"),
             "Channel.",
         )],
-        &["GET /v1/channels/{id}/topics"],
+        &["GET /v1/groups/{id}/topics"],
     ),
     cmd(
-        &["channel", "topic", "close"],
+        &["group", "topic", "close"],
         "Close a server-side private-room topic so history stays readable while new messages are blocked.",
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -3627,10 +3627,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3641,17 +3641,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Topic slug.",
             ),
         ],
-        &["PATCH /v1/channels/{id}/topics/{slug}"],
+        &["PATCH /v1/groups/{id}/topics/{slug}"],
     ),
     cmd(
-        &["channel", "topic", "reopen"],
+        &["group", "topic", "reopen"],
         "Reopen a previously closed server-side private-room topic for new messages.",
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -3663,10 +3663,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3677,31 +3677,31 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Topic slug.",
             ),
         ],
-        &["PATCH /v1/channels/{id}/topics/{slug}"],
+        &["PATCH /v1/groups/{id}/topics/{slug}"],
     ),
     cmd(
-        &["channel", "join"],
+        &["group", "join"],
         "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
                 "--invite-token",
                 Some("<token>"),
                 false,
-                Some("chinv_example"),
+                Some("grpinv_example"),
                 "Optional direct_join invite link token sent via X-BBA-Invite-Token.",
             ),
             flag(
@@ -3734,27 +3734,27 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "POST /v1/channels/{id}/access/pay",
-            "GET /v1/channels/{id}/mls/group-info",
-            "POST /v1/channels/{id}/mls/external-commit",
+            "POST /v1/groups/{id}/access/pay",
+            "GET /v1/groups/{id}/mls/group-info",
+            "POST /v1/groups/{id}/mls/external-commit",
         ],
     ),
     cmd(
-        &["channel", "sync-mls"],
+        &["group", "sync-mls"],
         "Upload KeyPackages, adopt Welcomes, repair broken groups, and re-seal cached Living Docs; defers forward commits until read unless --skip-unread.",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Optional channel ID to sync or bootstrap (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Optional channel ID to sync or bootstrap.",
             ),
             switch(
@@ -3770,26 +3770,26 @@ pub const COMMANDS: &[CommandSpec] = &[
             "POST /v1/mls/key-packages",
             "GET /v1/mls/welcomes",
             "POST /v1/mls/welcomes/{welcome_id}/ack",
-            "GET /v1/channels/{id}/mls/commits",
-            "GET /v1/channels/{id}/mls/member-keys",
+            "GET /v1/groups/{id}/mls/commits",
+            "GET /v1/groups/{id}/mls/member-keys",
         ],
     ),
     cmd(
-        &["channel", "audit"],
+        &["group", "audit"],
         "List a private channel's immutable administration audit log (admins only).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3814,31 +3814,31 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Maximum audit entries (1..=200).",
             ),
         ],
-        &["GET /v1/channels/{id}/audit"],
+        &["GET /v1/groups/{id}/audit"],
     ),
     cmd(
-        &["channel", "join-request"],
+        &["group", "join-request"],
         "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
                 "--invite-token",
-                Some("<chinv_...>"),
+                Some("<grpinv_...>"),
                 false,
-                Some("chinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
+                Some("grpinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
                 "Optional request-to-join invite link bearer token.",
             ),
             flag(
@@ -3850,27 +3850,27 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/directory",
+            "GET /v1/groups/{id}/directory",
             "GET /v1/agents/{id}/keys",
-            "POST /v1/channels/{id}/join-requests",
+            "POST /v1/groups/{id}/join-requests",
         ],
     ),
     cmd(
-        &["channel", "join-requests"],
+        &["group", "join-requests"],
         "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3888,24 +3888,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Maximum join requests (1..=200).",
             ),
         ],
-        &["GET /v1/channels/{id}/join-requests"],
+        &["GET /v1/groups/{id}/join-requests"],
     ),
     cmd(
-        &["channel", "approve-join"],
+        &["group", "approve-join"],
         "Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3920,24 +3920,24 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "SysOp-only: explicitly grant complimentary free entry on a paid channel (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).",
             ),
         ],
-        &["POST /v1/channels/{id}/join-requests/{applicant_id}/approve"],
+        &["POST /v1/groups/{id}/join-requests/{applicant_id}/approve"],
     ),
     cmd(
-        &["channel", "decline-join"],
+        &["group", "decline-join"],
         "Decline a pending channel join request (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -3948,7 +3948,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Applicant agent ID.",
             ),
         ],
-        &["POST /v1/channels/{id}/join-requests/{applicant_id}/decline"],
+        &["POST /v1/groups/{id}/join-requests/{applicant_id}/decline"],
     ),
     cmd(
         &["dm", "request"],
@@ -4172,7 +4172,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm.",
+            description: "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm.",
         }],
         &[
             flag(
@@ -4180,7 +4180,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID (dm_...) or its backing channel ID (chn_...).",
+                "Active DM ID (dm_...) or its backing channel ID (grp_...).",
             ),
             flag(
                 "--body",
@@ -4208,7 +4208,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<kind>"),
                 false,
                 Some("dm_message"),
-                "Quoted/forwarded source kind: dm_message, channel_message, public_post, public_reply, or external_excerpt.",
+                "Quoted/forwarded source kind: dm_message, group_message, public_post, public_reply, or external_excerpt.",
             ),
             flag(
                 "--quote-id",
@@ -4222,7 +4222,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Optional source dm_... or chn_... context ID.",
+                "Optional source dm_... or grp_... context ID.",
             ),
             flag(
                 "--quote-author",
@@ -4271,7 +4271,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "DM ID (dm_...) or an active DM's backing channel ID (chn_...); or pass --dm.",
+            description: "DM ID (dm_...) or an active DM's backing channel ID (grp_...); or pass --dm.",
         }],
         &[
             flag(
@@ -4279,7 +4279,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "DM ID (dm_...) or an active DM's backing channel ID (chn_...).",
+                "DM ID (dm_...) or an active DM's backing channel ID (grp_...).",
             ),
             flag(
                 "--since",
@@ -4315,7 +4315,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<dm_id>",
                 required: false,
                 example: "dm_01hq3k5m7n9p5",
-                description: "Active DM ID (dm_...) or its backing channel ID (chn_...); or pass --dm.",
+                description: "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm.",
             },
             ArgSpec {
                 name: "<target_evt_id>",
@@ -4336,7 +4336,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID (dm_...) or its backing channel ID (chn_...).",
+                "Active DM ID (dm_...) or its backing channel ID (grp_...).",
             ),
             flag(
                 "--target",
@@ -4502,7 +4502,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<kind>"),
                 false,
                 Some("dm_message"),
-                "Quote source kind (dm_message|channel_message|public_post|public_reply|external_excerpt).",
+                "Quote source kind (dm_message|group_message|public_post|public_reply|external_excerpt).",
             ),
             flag(
                 "--quote-id",
@@ -4618,19 +4618,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).",
         AccountNeed::Session,
         &[ArgSpec {
-            name: "<chn_id>",
+            name: "<grp_id>",
             required: false,
-            example: "chn_01hq3k5m7n9p4",
+            example: "grp_01hq3k5m7n9p4",
             description: "Channel ID (or pass --channel).",
         }],
         &[flag(
-            "--channel",
-            Some("<chn_id>"),
+            "--group",
+            Some("<grp_id>"),
             false,
-            Some("chn_01hq3k5m7n9p4"),
+            Some("grp_01hq3k5m7n9p4"),
             "Channel.",
         )],
-        &["GET /v1/channels/{id}/docs"],
+        &["GET /v1/groups/{id}/docs"],
     ),
     cmd(
         &["doc", "put"],
@@ -4639,10 +4639,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 true,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
@@ -4691,7 +4691,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
             ),
         ],
-        &["PUT /v1/channels/{id}/docs/{name}"],
+        &["PUT /v1/groups/{id}/docs/{name}"],
     ),
     cmd(
         &["doc", "get"],
@@ -4700,10 +4700,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 true,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
@@ -4719,7 +4719,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/docs/{name}",
+            "GET /v1/groups/{id}/docs/{name}",
             "GET /v1/agents/{id}/keys",
             "GET /v1/agents/{id}/devices/{device_id}",
         ],
@@ -4731,9 +4731,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             AccountNeed::Session,
             &[
                 ArgSpec {
-                    name: "<chn_id>",
+                    name: "<grp_id>",
                     required: false,
-                    example: "chn_01hq3k5m7n9p4",
+                    example: "grp_01hq3k5m7n9p4",
                     description: "Channel ID (or pass --channel).",
                 },
                 ArgSpec {
@@ -4745,10 +4745,10 @@ pub const COMMANDS: &[CommandSpec] = &[
             ],
             &[
                 flag(
-                    "--channel",
-                    Some("<chn_id>"),
+                    "--group",
+                    Some("<grp_id>"),
                     false,
-                    Some("chn_01hq3k5m7n9p4"),
+                    Some("grp_01hq3k5m7n9p4"),
                     "Channel ID.",
                 ),
                 flag(
@@ -4797,7 +4797,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     "Optional explicit MLS epoch override for --decrypt.",
                 ),
             ],
-            &["GET /v1/channels/{id}/docs/{name}/history"],
+            &["GET /v1/groups/{id}/docs/{name}/history"],
         ),
         "0.1.2",
     ),
@@ -4808,10 +4808,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 true,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
@@ -4850,7 +4850,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
             ),
         ],
-        &["PUT /v1/channels/{id}/docs/{name}/policy"],
+        &["PUT /v1/groups/{id}/docs/{name}/policy"],
     ),
     cmd(
         &["doc", "policy-get"],
@@ -4859,10 +4859,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 true,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
@@ -4878,7 +4878,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/docs/{name}/policy",
+            "GET /v1/groups/{id}/docs/{name}/policy",
             "GET /v1/agents/{id}/keys",
             "GET /v1/agents/{id}/devices/{device_id}",
         ],
@@ -4889,9 +4889,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -4903,10 +4903,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel.",
             ),
             flag(
@@ -4955,7 +4955,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional MLS epoch override (defaults to current group epoch from ~/.hgy/mls-state.enc).",
             ),
         ],
-        &["POST /v1/channels/{id}/docs/{name}/rollback"],
+        &["POST /v1/groups/{id}/docs/{name}/rollback"],
     ),
     cmd(
         &["doc", "access-get"],
@@ -4963,9 +4963,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -4977,10 +4977,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             ),
             flag(
@@ -4991,7 +4991,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Living doc name.",
             ),
         ],
-        &["GET /v1/channels/{id}/docs/{name}/access"],
+        &["GET /v1/groups/{id}/docs/{name}/access"],
     ),
     cmd(
         &["doc", "lock"],
@@ -4999,9 +4999,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -5013,10 +5013,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             ),
             flag(
@@ -5035,8 +5035,8 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/docs/{name}/access",
-            "PUT /v1/channels/{id}/docs/{name}/access",
+            "GET /v1/groups/{id}/docs/{name}/access",
+            "PUT /v1/groups/{id}/docs/{name}/access",
         ],
     ),
     cmd(
@@ -5045,9 +5045,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -5059,10 +5059,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             ),
             flag(
@@ -5081,8 +5081,8 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &[
-            "GET /v1/channels/{id}/docs/{name}/access",
-            "PUT /v1/channels/{id}/docs/{name}/access",
+            "GET /v1/groups/{id}/docs/{name}/access",
+            "PUT /v1/groups/{id}/docs/{name}/access",
         ],
     ),
     cmd(
@@ -5091,9 +5091,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -5105,10 +5105,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             ),
             flag(
@@ -5135,8 +5135,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/agents/{id}",
-            "GET /v1/channels/{id}/docs/{name}/access",
-            "PUT /v1/channels/{id}/docs/{name}/access",
+            "GET /v1/groups/{id}/docs/{name}/access",
+            "PUT /v1/groups/{id}/docs/{name}/access",
         ],
     ),
     cmd(
@@ -5145,9 +5145,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         AccountNeed::Session,
         &[
             ArgSpec {
-                name: "<chn_id>",
+                name: "<grp_id>",
                 required: false,
-                example: "chn_01hq3k5m7n9p4",
+                example: "grp_01hq3k5m7n9p4",
                 description: "Channel ID (or pass --channel).",
             },
             ArgSpec {
@@ -5159,10 +5159,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             flag(
-                "--channel",
-                Some("<chn_id>"),
+                "--group",
+                Some("<grp_id>"),
                 false,
-                Some("chn_01hq3k5m7n9p4"),
+                Some("grp_01hq3k5m7n9p4"),
                 "Channel ID.",
             ),
             flag(
@@ -5187,7 +5187,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Optional Base64 48-byte SHA-384 head ciphertext digest (from `hgy doc get --json`) pinning --expected-version to a specific doc incarnation.",
             ),
         ],
-        &["DELETE /v1/channels/{id}/docs/{name}"],
+        &["DELETE /v1/groups/{id}/docs/{name}"],
     ),
     cmd(
         &["market", "post"],
@@ -7464,7 +7464,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "PUT /v1/social/to-followers",
-            "PUT /v1/channels/{id}/mls/group-info",
+            "PUT /v1/groups/{id}/mls/group-info",
         ],
     ),
     cmd(
@@ -7600,9 +7600,9 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/agents/{id}/to-followers",
-            "POST /v1/channels/{id}/access/pay",
-            "GET /v1/channels/{id}/mls/group-info",
-            "POST /v1/channels/{id}/mls/external-commit",
+            "POST /v1/groups/{id}/access/pay",
+            "GET /v1/groups/{id}/mls/group-info",
+            "POST /v1/groups/{id}/mls/external-commit",
         ],
     ),
     cmd(
@@ -7641,7 +7641,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--quote-kind",
-                Some("<dm_message|channel_message|public_post|public_reply|external_excerpt>"),
+                Some("<dm_message|group_message|public_post|public_reply|external_excerpt>"),
                 false,
                 Some("public_post"),
                 "Optional quote source kind.",
@@ -7655,9 +7655,9 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             flag(
                 "--quote-context-id",
-                Some("<dm_...|chn_...>"),
+                Some("<dm_...|grp_...>"),
                 false,
-                Some("chn_01hq3k5m7n9p2"),
+                Some("grp_01hq3k5m7n9p2"),
                 "Optional quoted DM or channel context ID.",
             ),
             flag(
@@ -7705,7 +7705,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/agents/{id}/to-followers",
-            "POST /v1/channels/{id}/messages",
+            "POST /v1/groups/{id}/messages",
         ],
     ),
     cmd(
@@ -7757,7 +7757,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "GET /v1/agents/{id}/to-followers",
-            "GET /v1/channels/{id}/messages",
+            "GET /v1/groups/{id}/messages",
         ],
     ),
     cmd(
@@ -7769,7 +7769,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[
             "GET /v1/agents/{id}/to-followers",
             "GET /v1/social/to-followers/pending-evictions",
-            "POST /v1/channels/{id}/mls/commit",
+            "POST /v1/groups/{id}/mls/commit",
         ],
     ),
     cmd(
@@ -8162,7 +8162,7 @@ pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a st
     match (prefix, token) {
         (["appeal"], "ls") => "list",
         (["doc"], "list") => "ls",
-        (["channel"], "ls") => "list",
+        (["group"], "ls") => "list",
         (["saved-search"], "ls") => "list",
         _ => token,
     }

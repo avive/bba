@@ -98,7 +98,7 @@ fn mls_keyword_rule_hash_hex(phrase: &str, case_sensitive: bool) -> String {
 
 /// Compute a zero-content, channel-bound 64-character lowercase hex fingerprint for one raw PQ-MLS
 /// application ciphertext, matching across `GET /v1/inbox`, `GET /v1/dms/{id}/messages`, and
-/// `GET /v1/channels/{id}/messages` even when each endpoint assigns distinct outer event IDs.
+/// `GET /v1/groups/{id}/messages` even when each endpoint assigns distinct outer event IDs.
 #[must_use]
 pub fn mls_ciphertext_fingerprint_hex(channel_id: &str, ciphertext_bytes: &[u8]) -> String {
     domain_hash_hex(
@@ -647,7 +647,7 @@ pub struct InboxFilterEngine {
     dm_channels_fetched_at: Option<Instant>,
     following_set: HashSet<String>,
     prior_contacts_set: HashSet<String>,
-    /// Cached backing `chn_...` -> `dm_...` map for active 1:1 DMs, pre-populated from verified
+    /// Cached backing `grp_...` -> `dm_...` map for active 1:1 DMs, pre-populated from verified
     /// `DmMuteEntry.channel_id` entries in encrypted `dm_prefs` and supplemented by server lookup
     /// only when unresolved muted DMs exist.
     dm_channel_to_dm_id: HashMap<String, String>,
@@ -698,7 +698,7 @@ impl InboxFilterEngine {
 
     fn seed_dm_channel_map_from_prefs(&mut self) {
         for (dm_id, entry) in &self.dm_prefs.muted_dms {
-            if let Some(ref chn_id) = entry.channel_id {
+            if let Some(ref chn_id) = entry.group_id {
                 self.dm_channel_to_dm_id
                     .insert(chn_id.clone(), dm_id.clone());
             }
@@ -919,7 +919,7 @@ impl InboxFilterEngine {
             .iter()
             .filter(|(dm_id, entry)| {
                 entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
-                    && entry.channel_id.is_none()
+                    && entry.group_id.is_none()
                     && !mapped_dms.contains(dm_id.as_str())
             })
             .map(|(dm_id, _)| dm_id.clone())
@@ -941,7 +941,7 @@ impl InboxFilterEngine {
         let mut unresolved = self.unresolved_active_muted_dm_ids(now_ms);
         let mut next_map: HashMap<String, String> = HashMap::new();
         for (dm_id, entry) in &self.dm_prefs.muted_dms {
-            if let Some(ref chn_id) = entry.channel_id {
+            if let Some(ref chn_id) = entry.group_id {
                 next_map.insert(chn_id.clone(), dm_id.clone());
             }
         }
@@ -965,7 +965,7 @@ impl InboxFilterEngine {
             {
                 Ok(Ok(page)) => {
                     for dm in page.dms {
-                        if let Some(chn_id) = dm.channel_id {
+                        if let Some(chn_id) = dm.group_id {
                             unresolved.remove(&dm.dm_id);
                             next_map.insert(chn_id, dm.dm_id);
                         }
@@ -1089,7 +1089,7 @@ impl InboxFilterEngine {
                             break;
                         }
                         seen_threads += 1;
-                        if let Some(chn_id) = dm.channel_id {
+                        if let Some(chn_id) = dm.group_id {
                             next_dm_channel_map.insert(chn_id, dm.dm_id);
                         }
                         let peer = if dm.initiator_agent_id == self.self_agent_id {
@@ -1340,7 +1340,7 @@ impl InboxFilterEngine {
                 (Some("dm_request"), Some(dm_id)) if self.is_dm_muted(dm_id, now_ms) => {
                     return FilterDecision::Suppress { reason: "muted_dm" };
                 }
-                (Some("mls_channel"), Some(chn_id)) => {
+                (Some("mls_group"), Some(chn_id)) => {
                     if let Some(dm_id) = self.dm_channel_to_dm_id.get(chn_id) {
                         if self.is_dm_muted(dm_id, now_ms) {
                             return FilterDecision::Suppress { reason: "muted_dm" };
@@ -1547,7 +1547,7 @@ impl InboxFilterEngine {
 
     /// Evaluate discreet client-side mutes (`muted_accounts`, `muted_tags`, `muted_keywords`)
     /// against an `mls_channel` item that `hgy inbox` decrypted read-only in memory, matching
-    /// `hgy channel read` / `hgy dm read` suppression semantics and returning both the
+    /// `hgy group read` / `hgy dm read` suppression semantics and returning both the
     /// highest-priority mute reason and zero-content hashes of all matching active rules.
     #[must_use]
     pub fn match_decrypted_mls_mute_with_rule(
@@ -1826,7 +1826,7 @@ fn extract_searchable_texts(raw_text: &str, parsed_json: Option<&Value>) -> Vec<
         "quoted_post_id",
         "listing_id",
         "dm_id",
-        "channel_id",
+        "group_id",
         "bounty_id",
         "rfq_id",
         "target_id",

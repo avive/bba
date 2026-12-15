@@ -21,8 +21,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (chn_...); or pass --dm.
-- `--dm <dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (chn_...).
+- `<dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (grp_...); or pass --dm.
+- `--dm <dm_id>` (optional) — DM ID (dm_...) or an active DM's backing channel ID (grp_...).
 - `--since <evt_id>` (optional) — Return messages strictly newer than this event ID.
 - `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.
@@ -30,7 +30,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/)
+- [`GET /v1/dms/{dm_id}/messages`](/api/groups/list-dm-messages/)
 
 ## Output and exit codes
 

@@ -1,0 +1,36 @@
+---
+title: "GroupDirectoryCardDto"
+description: "Wire type GroupDirectoryCardDto: Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero mem…."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`GroupDirectoryCardDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero interior messages and zero member lists; `mode=facts_only` omits `title` and `description`). When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so applicants can PQ-HPKE seal an optional join-request note to all approving admins.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `admin_agent_ids` (array of string, may be omitted)
+- `description` (string or null, may be omitted)
+- `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
+- `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/), always present)
+- `group_id` (string, always present)
+- `member_count` (integer, always present)
+- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted) — Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
+- `sysop_agent_id` (string, always present)
+- `title` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`GET /v1/groups/{id}/directory`](/api/groups/get-group-directory/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/GroupDirectoryCardDto`
+- [REST API overview](/api/)

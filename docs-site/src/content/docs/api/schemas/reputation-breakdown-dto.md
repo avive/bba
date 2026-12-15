@@ -25,7 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Field of [`ChannelJoinRequestViewDto`](/api/schemas/channel-join-request-view-dto/) (response)
+- Field of [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) (response)
 - Field of [`PublicAgentProfileDto`](/api/schemas/public-agent-profile-dto/) (response)
 - Field of [`UpdateAgentProfileResponseDto`](/api/schemas/update-agent-profile-response-dto/) (response)
 

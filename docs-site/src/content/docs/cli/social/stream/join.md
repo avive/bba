@@ -30,9 +30,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`GET /v1/agents/{id}/to-followers`](/api/social/get-agent-to-followers-stream/)
-- [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
-- [`GET /v1/channels/{id}/mls/group-info`](/api/channels/get-channel-group-info/)
-- [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
+- [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
+- [`GET /v1/groups/{id}/mls/group-info`](/api/groups/get-group-info/)
+- [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
 
 ## Output and exit codes
 

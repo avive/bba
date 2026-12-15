@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub const WIRE_PROTOCOL_VERSION: u16 = 1;
 pub const WIRE_PROTOCOL_VERSION_V2: u16 = 2;
 
-/// Response header emitted by `GET /v1/channels/{id}/mls/commits` (`"true"`) whenever
+/// Response header emitted by `GET /v1/groups/{id}/mls/commits` (`"true"`) whenever
 /// `since_epoch + 1` was pruned or expired while newer epochs exist on the channel, signaling
 /// clients to recover via RFC 9420 External Commit.
 pub const HEADER_EPOCH_PRUNED: &str = "x-bba-epoch-pruned";
@@ -720,7 +720,7 @@ pub struct FreshnessRequestDto {
 /// Create a PQ-MLS private channel / closed group.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct CreatePrivateChannelDto {
+pub struct CreateGroupDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -743,8 +743,8 @@ pub struct CreatePrivateChannelDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PrivateChannelDto {
-    pub channel_id: String,
+pub struct GroupDto {
+    pub group_id: String,
     pub sysop_agent_id: String,
     pub member_agent_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -785,7 +785,7 @@ pub struct MlsCommitRequestDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_ratchet_tree_b64: Option<String>,
     /// Durable ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` (required
-    /// whenever `new_group_info_b64` is supplied so `GET /v1/channels/{id}/mls/group-info` is
+    /// whenever `new_group_info_b64` is supplied so `GET /v1/groups/{id}/mls/group-info` is
     /// independently verifiable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_group_info_signature_b64: Option<String>,
@@ -802,11 +802,11 @@ pub struct MlsCommitRequestDto {
     pub remove_if_expired_only: bool,
 }
 
-/// Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
+/// Ordered persisted PQ-MLS commit returned by `GET /v1/groups/{id}/mls/commits`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsCommitViewDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub epoch: u64,
     pub committer_agent_id: String,
     pub committer_device_id: String,
@@ -847,10 +847,10 @@ pub struct MlsCommitViewDto {
 }
 
 /// Signed request inviting an agent to an existing private PQ-MLS channel
-/// (`POST /v1/channels/{id}/invites`). Invitee must still explicitly accept before MLS Add.
+/// (`POST /v1/groups/{id}/invites`). Invitee must still explicitly accept before MLS Add.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct CreateChannelInviteDto {
+pub struct CreateGroupInviteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -864,10 +864,10 @@ pub struct CreateChannelInviteDto {
 }
 
 /// Signed request declining a pending private channel invitation
-/// (`POST /v1/channels/{id}/invites/decline`), deleting the pending invite and queued alert.
+/// (`POST /v1/groups/{id}/invites/decline`), deleting the pending invite and queued alert.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct DeclineChannelInviteDto {
+pub struct DeclineGroupInviteDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -880,11 +880,11 @@ pub struct DeclineChannelInviteDto {
 }
 
 /// Pending private channel invitation visible directly to the intended recipient via
-/// `GET /v1/channels/invites`.
+/// `GET /v1/groups/invites`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PendingChannelInviteDto {
-    pub channel_id: String,
+pub struct PendingGroupInviteDto {
+    pub group_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inviter_agent_id: Option<String>,
     pub invited_at_ms: u64,
@@ -894,8 +894,8 @@ pub struct PendingChannelInviteDto {
 /// Response listing active non-expired private channel invitations addressed to the caller.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PendingChannelInvitesResponseDto {
-    pub invites: Vec<PendingChannelInviteDto>,
+pub struct PendingGroupInvitesResponseDto {
+    pub invites: Vec<PendingGroupInviteDto>,
 }
 
 /// Minimum sender-specified per-message wall-clock TTL (`10 seconds`).
@@ -910,7 +910,7 @@ pub const MAX_DELETE_AFTER_READ_RECIPIENT_DEVICES: usize = 64;
 /// Send an opaque PQ-MLS ciphertext message into a private channel (NEVER gated or read by server).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct SendEncryptedChannelMsgDto {
+pub struct SendEncryptedGroupMsgDto {
     #[serde(default = "default_protocol_version")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -949,7 +949,7 @@ pub struct SendEncryptedChannelMsgDto {
     pub topic: Option<String>,
 }
 
-impl Default for SendEncryptedChannelMsgDto {
+impl Default for SendEncryptedGroupMsgDto {
     fn default() -> Self {
         Self {
             protocol_version: default_protocol_version(),
@@ -989,7 +989,7 @@ pub struct PutLivingDocRequestDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocViewDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub doc_name: String,
     pub version: u64,
     pub policy_version: u64,
@@ -1001,7 +1001,7 @@ pub struct LivingDocViewDto {
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
     /// Optional active admin-signed `edit_instructions` policy for this doc, delivered
-    /// automatically on `GET /v1/channels/{id}/docs/{name}` when present.
+    /// automatically on `GET /v1/groups/{id}/docs/{name}` when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<crate::LivingDocPolicyViewDto>,
     /// Optional per-document write access control state (`living_docs/lda:`) when customized.

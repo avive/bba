@@ -20,7 +20,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`GET /v1/dms`](/api/channels/list-dms/)
+- Response of [`GET /v1/dms`](/api/groups/list-dms/)
 
 ## Related
 

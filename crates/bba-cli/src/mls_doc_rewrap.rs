@@ -136,7 +136,7 @@ impl HookPassBreaker {
         }
     }
 
-    /// Create an unbounded breaker used strictly by explicit `hgy channel sync-mls --skip-unread`
+    /// Create an unbounded breaker used strictly by explicit `hgy group sync-mls --skip-unread`
     /// when the caller explicitly consents to advancing past outgoing epochs even if live docs
     /// exceed the 12 MiB local doc cache cap (still recording every skipped doc name in
     /// `skipped_capture_docs` for JSON output).
@@ -226,10 +226,10 @@ impl HookPassBreaker {
     }
 }
 
-/// Return `true` strictly when `GET /v1/channels/{id}/docs` failed because an older server does
+/// Return `true` strictly when `GET /v1/groups/{id}/docs` failed because an older server does
 /// not implement the route (`405` or structured route-missing `404` carrying `"endpoint not found"`,
 /// `"no route for"`, `"route not found"`, or `"unexpected route"`), as distinct from a live
-/// server's uniform `404 "channel not found"` for an outsider or removed member.
+/// server's uniform `404 "group not found"` for an outsider or removed member.
 fn is_route_missing_docs_list_error(err: &CliError) -> bool {
     if !err.parsed_from_api_error {
         return false;
@@ -253,7 +253,7 @@ fn is_route_missing_docs_list_error(err: &CliError) -> bool {
 }
 
 /// Return `true` for non-retryable structured `4xx` authorization/entitlement/not-found errors
-/// (such as `402 PaymentRequired`, `403 Forbidden`, or `404 "channel not found"`) where doc
+/// (such as `402 PaymentRequired`, `403 Forbidden`, or `404 "group not found"`) where doc
 /// capture should be skipped cleanly without blocking commit catch-up or evicting local caches.
 fn is_non_retryable_structured_client_skip(err: &CliError) -> bool {
     err.parsed_from_api_error
@@ -270,7 +270,7 @@ fn is_non_retryable_structured_client_skip(err: &CliError) -> bool {
 
 /// Return `true` strictly when an error is a structured `404 NotFound` for a missing document or
 /// policy (matching positive living-doc/policy not-found messages rather than an anti-oracle
-/// `"channel not found"` response), so kicking a member never evicts their local cached snapshots.
+/// `"group not found"` response), so kicking a member never evicts their local cached snapshots.
 pub(crate) fn is_doc_or_policy_not_found(err: &CliError) -> bool {
     if !(err.parsed_from_api_error && err.server_http_status == Some(404)) {
         return false;
@@ -286,7 +286,7 @@ pub(crate) fn is_doc_or_policy_not_found(err: &CliError) -> bool {
         || msg.contains("no policy")
 }
 
-/// Per-commit-page cache of `GET /v1/channels/{id}/docs` scoped strictly to one channel's current
+/// Per-commit-page cache of `GET /v1/groups/{id}/docs` scoped strictly to one channel's current
 /// `GET /mls/commits` page (up to 100 commits).
 ///
 /// Because `GET /mls/commits` already returned commits `E+1..=E_max` before this lazy fetch runs,
@@ -319,7 +319,7 @@ enum LiveDocVerifyOutcome {
 }
 
 impl MlsSession {
-    /// Discover authoritative Living Doc names in `channel_id` via `GET /v1/channels/{id}/docs`,
+    /// Discover authoritative Living Doc names in `channel_id` via `GET /v1/groups/{id}/docs`,
     /// merging with locally cached names so newly created docs authored solely by another (or
     /// departing) member are never missed. Gracefully falls back to locally cached names when an
     /// older server returns structured `404`/`405`.
@@ -334,7 +334,7 @@ impl MlsSession {
         let cached = self.state.cached_doc_names_for_channel(channel_id);
         match client
             .authed_get_json::<Vec<LivingDocSummaryDto>>(
-                &format!("/v1/channels/{}/docs", percent_encode(channel_id)),
+                &format!("/v1/groups/{}/docs", percent_encode(channel_id)),
                 ks,
                 &opts.keystore_path,
                 passphrase,
@@ -353,7 +353,7 @@ impl MlsSession {
             }
             Err(err) if is_route_missing_docs_list_error(&err) => {
                 eprintln!(
-                    "hgy doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
+                    "hgy doc: warning: server does not expose GET /v1/groups/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -385,9 +385,9 @@ impl MlsSession {
     /// deleted-and-recreated docs at the same version, and legacy digestless caches) strictly
     /// BEFORE retiring outgoing epoch `group.epoch()`.
     ///
-    /// Discovers docs via `GET /v1/channels/{id}/docs` (falling back to local cached names ONLY on
+    /// Discovers docs via `GET /v1/groups/{id}/docs` (falling back to local cached names ONLY on
     /// route-missing `404`/`405` with a stderr warning, and skipping without evicting caches on
-    /// other non-retryable structured `4xx` such as `402`/`403`/`404 "channel not found"`),
+    /// other non-retryable structured `4xx` such as `402`/`403`/`404 "group not found"`),
     /// fetches each outgoing-epoch head/policy to compare exact SHA-384 envelope digests, pins all
     /// live channel documents against per-channel 64-doc and aggregate 12 MiB LRU eviction,
     /// verifies completeness and cache bounds before persisting `mls-state.enc`, propagates
@@ -418,7 +418,7 @@ impl MlsSession {
         if cache_slot.is_none() {
             let fetched = match client
                 .authed_get_json::<Vec<LivingDocSummaryDto>>(
-                    &format!("/v1/channels/{}/docs", percent_encode(channel_id)),
+                    &format!("/v1/groups/{}/docs", percent_encode(channel_id)),
                     ks,
                     &opts.keystore_path,
                     passphrase,
@@ -428,7 +428,7 @@ impl MlsSession {
                 Ok(summaries) => DocsListPageCache::Summaries(summaries),
                 Err(err) if is_route_missing_docs_list_error(&err) => {
                     eprintln!(
-                        "hgy doc: warning: server does not expose GET /v1/channels/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
+                        "hgy doc: warning: server does not expose GET /v1/groups/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
                         err.body.code.wire_name(),
                         err.body.message
                     );
@@ -576,7 +576,7 @@ impl MlsSession {
                 match client
                     .authed_get_json::<LivingDocPolicyViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}/policy",
+                            "/v1/groups/{}/docs/{}/policy",
                             percent_encode(channel_id),
                             percent_encode(&doc_name)
                         ),
@@ -770,7 +770,7 @@ impl MlsSession {
                 match client
                     .authed_get_json::<LivingDocViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}",
+                            "/v1/groups/{}/docs/{}",
                             percent_encode(channel_id),
                             percent_encode(&doc_name)
                         ),
@@ -1226,7 +1226,7 @@ impl MlsSession {
                     String::new()
                 } else {
                     format!(
-                        " (other channels holding awaiting-rewrap docs: {}; run `hgy channel read <chn_id>` then `hgy channel sync-mls <chn_id>` [or `hgy channel sync-mls <chn_id> --skip-unread` if deferred], or replace/delete blocked docs via `hgy doc put` / `hgy doc delete`)",
+                        " (other channels holding awaiting-rewrap docs: {}; run `hgy group read <grp_id>` then `hgy group sync-mls <grp_id>` [or `hgy group sync-mls <grp_id> --skip-unread` if deferred], or replace/delete blocked docs via `hgy doc put` / `hgy doc delete`)",
                         other_pending.join(", ")
                     )
                 };
@@ -1239,7 +1239,7 @@ impl MlsSession {
                 let mut err = CliError::local(
                     ErrorCode::PayloadTooLarge,
                     format!(
-                        "{cap_label} could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch, export/replace/delete them via `hgy doc get` / `hgy doc put` / `hgy doc delete --channel {channel_id} --name <doc>`, or pass `hgy channel sync-mls {channel_id} --skip-unread` to advance without caching them",
+                        "{cap_label} could not capture all outgoing epoch {cur_epoch} documents on {channel_id} (uncached: [{}]); refusing to retire epoch {cur_epoch}{pending_hint} — wait for another writer/admin to re-seal them at the new epoch, export/replace/delete them via `hgy doc get` / `hgy doc put` / `hgy doc delete --group {channel_id} --name <doc>`, or pass `hgy group sync-mls {channel_id} --skip-unread` to advance without caching them",
                         skipped_list.join(", ")
                     ),
                 );
@@ -1662,7 +1662,7 @@ impl MlsSession {
     /// PRE-COMMIT epoch `E` BEFORE advancing to `E+1`. Never substitutes stale cached text for a
     /// newer live revision.
     ///
-    /// When `best_effort_for_remove` is `true` (used during `hgy channel remove-member` /
+    /// When `best_effort_for_remove` is `true` (used during `hgy group remove-member` /
     /// `bba stream evict-pending`), a live or cached doc head or `edit_instructions` policy that
     /// fails content/signature/quarantine/DLP/hook policy screening (or returns structured
     /// `403`/`404`) is skipped with a stderr notice instead of aborting the removal commit, so a
@@ -1672,7 +1672,7 @@ impl MlsSession {
     /// during member removal, the entry is likewise skipped for EVERY author (preventing crafted
     /// payloads or laundered re-seals from blocking removal) while its verified plaintext and
     /// SHA-384 envelope digest stay cached in `mls-state.enc` without being published so a later
-    /// `hgy channel sync-mls` re-screens and re-seals it once the hook recovers.
+    /// `hgy group sync-mls` re-screens and re-seals it once the hook recovers.
     #[allow(
         clippy::too_many_arguments,
         reason = "authenticates and decrypts live Living Doc heads and policies under current epoch E prior to epoch advance"
@@ -1745,7 +1745,7 @@ impl MlsSession {
             match client
                 .authed_get_json::<LivingDocPolicyViewDto>(
                     &format!(
-                        "/v1/channels/{}/docs/{}/policy",
+                        "/v1/groups/{}/docs/{}/policy",
                         percent_encode(channel_id),
                         percent_encode(&doc_name)
                     ),
@@ -1817,7 +1817,7 @@ impl MlsSession {
                                 policy_skipped = true;
                                 let cache_note = if cached_ok {
                                     format!(
-                                        "verified plaintext was cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
+                                        "verified plaintext was cached locally for retry via `hgy group sync-mls --group {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
                                     )
                                 } else {
                                     "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
@@ -1834,7 +1834,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}`"
+                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --group {channel_id} --name {doc_name}`"
                                 ));
                                 return Err(err);
                             }
@@ -1881,7 +1881,7 @@ impl MlsSession {
                                             policy_skipped = true;
                                             let reason = pd_decision.skip_reason("post_decrypt");
                                             eprintln!(
-                                                "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`",
+                                                "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
                                                 pol.policy_version
                                             );
                                         }
@@ -1925,7 +1925,7 @@ impl MlsSession {
                                                     }
                                                     policy_skipped = true;
                                                     eprintln!(
-                                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}` or `hgy doc policy-put`",
+                                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}` or `hgy doc policy-put`",
                                                         pol.policy_version,
                                                         err.body.code.wire_name(),
                                                         err.body.message
@@ -1936,7 +1936,7 @@ impl MlsSession {
                                                         let _ = self.save(passphrase);
                                                     }
                                                     err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}` before retrying"
+                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --group {channel_id} --name {doc_name}` before retrying"
                                                     ));
                                                     return Err(err);
                                                 }
@@ -1994,7 +1994,7 @@ impl MlsSession {
             match client
                 .authed_get_json::<LivingDocViewDto>(
                     &format!(
-                        "/v1/channels/{}/docs/{}",
+                        "/v1/groups/{}/docs/{}",
                         percent_encode(channel_id),
                         percent_encode(&doc_name)
                     ),
@@ -2070,7 +2070,7 @@ impl MlsSession {
                                 doc_skipped = true;
                                 let cache_note = if cached_ok {
                                     format!(
-                                        "verified plaintext was cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
+                                        "verified plaintext was cached locally for retry via `hgy group sync-mls --group {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
                                     )
                                 } else {
                                     "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
@@ -2087,7 +2087,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` before retrying"
+                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --group {channel_id} --name {doc_name}` / `hgy doc delete --group {channel_id} --name {doc_name}` before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2135,7 +2135,7 @@ impl MlsSession {
                                             doc_skipped = true;
                                             let reason = pd_decision.skip_reason("post_decrypt");
                                             eprintln!(
-                                                "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`",
+                                                "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
                                                 doc.version
                                             );
                                         }
@@ -2177,7 +2177,7 @@ impl MlsSession {
                                                     }
                                                     doc_skipped = true;
                                                     eprintln!(
-                                                        "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy channel sync-mls --channel {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
+                                                        "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
                                                         doc.version,
                                                         err.body.code.wire_name(),
                                                         err.body.message
@@ -2188,7 +2188,7 @@ impl MlsSession {
                                                         let _ = self.save(passphrase);
                                                     }
                                                     err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` before retrying"
+                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --group {channel_id} --name {doc_name}` / `hgy doc delete --group {channel_id} --name {doc_name}` before retrying"
                                                     ));
                                                     return Err(err);
                                                 }
@@ -2255,7 +2255,7 @@ impl MlsSession {
                             .is_some_and(|p| p.policy_version == pol_ver);
                         let cache_note = if cached_pol {
                             format!(
-                                "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}`"
+                                "verified plaintext remains cached locally for retry via `hgy group sync-mls --group {channel_id}`"
                             )
                         } else {
                             "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
@@ -2298,7 +2298,7 @@ impl MlsSession {
                                     .is_some_and(|p| p.policy_version == pol_ver);
                                 let recovery = if err.hook_runtime_failure && cached_pol {
                                     format!(
-                                        "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
+                                        "verified plaintext remains cached locally for retry via `hgy group sync-mls --group {channel_id}` (or replace via `hgy doc policy-put` if the content itself breaks the hook)"
                                     )
                                 } else {
                                     "the policy can be re-published via `hgy doc policy-put`"
@@ -2315,7 +2315,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "replace the policy via `hgy doc policy-put --channel {channel_id} --name {doc_name}` or adjust [pre_send] / timeout_ms in hooks.toml before retrying"
+                                    "replace the policy via `hgy doc policy-put --group {channel_id} --name {doc_name}` or adjust [pre_send] / timeout_ms in hooks.toml before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2339,7 +2339,7 @@ impl MlsSession {
                             .is_some();
                         let cache_note = if cached_doc {
                             format!(
-                                "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}`"
+                                "verified plaintext remains cached locally for retry via `hgy group sync-mls --group {channel_id}`"
                             )
                         } else {
                             "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
@@ -2382,7 +2382,7 @@ impl MlsSession {
                                     .is_some();
                                 let recovery = if err.hook_runtime_failure && cached_doc {
                                     format!(
-                                        "verified plaintext remains cached locally for retry via `hgy channel sync-mls --channel {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
+                                        "verified plaintext remains cached locally for retry via `hgy group sync-mls --group {channel_id}` (or replace/delete via `hgy doc put` / `hgy doc delete` if the content itself breaks the hook)"
                                     )
                                 } else {
                                     "the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`".to_string()
@@ -2398,7 +2398,7 @@ impl MlsSession {
                                     let _ = self.save(passphrase);
                                 }
                                 err.body = err.body.with_hint(format!(
-                                    "replace or remove the doc via `hgy doc put --channel {channel_id} --name {doc_name}` / `hgy doc delete --channel {channel_id} --name {doc_name}` (or adjust [pre_send] / timeout_ms in hooks.toml) before retrying"
+                                    "replace or remove the doc via `hgy doc put --group {channel_id} --name {doc_name}` / `hgy doc delete --group {channel_id} --name {doc_name}` (or adjust [pre_send] / timeout_ms in hooks.toml) before retrying"
                                 ));
                                 return Err(err);
                             }
@@ -2526,7 +2526,7 @@ impl MlsSession {
                 match client
                     .authed_put_json::<_, LivingDocPolicyViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}/policy",
+                            "/v1/groups/{}/docs/{}/policy",
                             percent_encode(channel_id),
                             percent_encode(&item.doc_name)
                         ),
@@ -2623,7 +2623,7 @@ impl MlsSession {
                 match client
                     .authed_put_json::<_, LivingDocViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}",
+                            "/v1/groups/{}/docs/{}",
                             percent_encode(channel_id),
                             percent_encode(&item.doc_name)
                         ),
@@ -2704,7 +2704,7 @@ impl MlsSession {
     /// Retry any verified Living Doc head/policy re-wraps whose live server `(version, mls_epoch)`
     /// STILL matches a verified snapshot in `mls-state.enc` from an earlier epoch (`< cur_epoch`).
     /// Safe and idempotent: skips any doc whose live server version advanced concurrently.
-    /// When `ignore_settled` is `true` (explicit targeted `hgy channel sync-mls <chn>`), ignores
+    /// When `ignore_settled` is `true` (explicit targeted `hgy group sync-mls <chn>`), ignores
     /// prior per-epoch settlement marks so mid-epoch role/unmute changes are retried cleanly.
     pub(crate) async fn retry_pending_living_doc_rewraps(
         &mut self,
@@ -2775,7 +2775,7 @@ impl MlsSession {
                 match client
                     .authed_get_json::<LivingDocPolicyViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}/policy",
+                            "/v1/groups/{}/docs/{}/policy",
                             percent_encode(channel_id),
                             percent_encode(&doc_name)
                         ),
@@ -2869,7 +2869,7 @@ impl MlsSession {
                 match client
                     .authed_get_json::<LivingDocViewDto>(
                         &format!(
-                            "/v1/channels/{}/docs/{}",
+                            "/v1/groups/{}/docs/{}",
                             percent_encode(channel_id),
                             percent_encode(&doc_name)
                         ),
@@ -2995,7 +2995,7 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3017,7 +3017,7 @@ impl MlsSession {
                             channel_id, &doc_name, true, cur_epoch,
                         );
                         eprintln!(
-                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
+                            "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3047,7 +3047,7 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3068,7 +3068,7 @@ impl MlsSession {
                             channel_id, &doc_name, false, cur_epoch,
                         );
                         eprintln!(
-                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy channel sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
+                            "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
@@ -3200,7 +3200,7 @@ impl MlsSession {
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
             Err(err) => {
                 eprintln!(
-                    "hgy doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
+                    "hgy doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `hgy group sync-mls --group {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     err.body.code.wire_name(),
                     err.body.message
                 );

@@ -43,12 +43,12 @@ fn scaled_transfer_timeout(base: Duration, expected_bytes: usize) -> Duration {
 }
 
 /// Machine-readable settlement receipt attached to a [`CliError`] when
-/// `POST /v1/channels/{id}/access/pay` succeeded (granting or renewing a paid pass) and a
+/// `POST /v1/groups/{id}/access/pay` succeeded (granting or renewing a paid pass) and a
 /// subsequent MLS join/sync or local persistence step failed. Never carries raw `payment_proof`.
 #[derive(Debug, Clone)]
 pub struct SettledAccessPassContext {
     pub channel_id: String,
-    pub access_pass: bba_proto::ChannelAccessPassDto,
+    pub access_pass: bba_proto::GroupAccessPassDto,
     pub tx_hash: String,
     pub payment_response: Option<String>,
     pub retry_without_proof: String,
@@ -59,7 +59,7 @@ impl SettledAccessPassContext {
     /// optional `PAYMENT-RESPONSE` header (never reading or copying `payment_proof`).
     pub fn new(
         channel_id: impl Into<String>,
-        access_pass: bba_proto::ChannelAccessPassDto,
+        access_pass: bba_proto::GroupAccessPassDto,
         payment_response: Option<String>,
         retry_without_proof: impl Into<String>,
     ) -> Self {
@@ -99,7 +99,7 @@ pub struct NoticePendingDeletionContext {
     pub retry_hint: String,
 }
 
-/// Structured confirmed-settlement receipt context emitted by `hgy channel join --payment-proof`
+/// Structured confirmed-settlement receipt context emitted by `hgy group join --payment-proof`
 /// and `hgy social stream join --payment-proof` when `POST /v1/payments/direct/receipt-lookup` (or
 /// inline settlement) proves payment already settled on chain but the target channel/stream cannot
 /// be joined (deleted channel/owner or target-stream mismatch), preventing duplicate payment or
@@ -111,7 +111,7 @@ pub struct TerminalDirectPayReceiptContext {
     pub receipt_channel_id: Option<String>,
     pub receipt_target_mismatch: Option<bool>,
     pub tx_hash: String,
-    pub access_pass: bba_proto::ChannelAccessPassDto,
+    pub access_pass: bba_proto::GroupAccessPassDto,
     pub payment_response: Option<String>,
 }
 
@@ -138,7 +138,7 @@ pub struct CliErrorExtra {
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
     /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
     pub hooks_floor_warning: Option<String>,
-    /// Machine-readable settlement receipt preserved when `POST /v1/channels/{id}/access/pay`
+    /// Machine-readable settlement receipt preserved when `POST /v1/groups/{id}/access/pay`
     /// succeeded before a subsequent MLS join/sync step failed.
     pub settled_access_pass: Option<SettledAccessPassContext>,
     /// Structured notice-pending recovery context when `POST /v1/agents/me/delete/confirm`

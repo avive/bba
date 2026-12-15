@@ -2,7 +2,7 @@
 //! and Public Social Posts, Reposts, Quotes, Pin & Agent Timelines (`atl:`, `rpo:`, `qtm:`, `pin:`).
 
 use crate::{
-    ChannelPayConfigDto, CipherSuiteId, ExistingMembersPolicy, GroundingKind, PostViewDto,
+    GroupPayConfigDto, CipherSuiteId, ExistingMembersPolicy, GroundingKind, PostViewDto,
     ReadMode, ReadTier, ReplyPolicy, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
@@ -749,7 +749,7 @@ pub struct ConfigureToFollowersStreamDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_ttl_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pay_config: Option<ChannelPayConfigDto>,
+    pub pay_config: Option<GroupPayConfigDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub existing_members_policy: Option<ExistingMembersPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -764,11 +764,11 @@ pub struct ConfigureToFollowersStreamDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ToFollowersStreamDto {
     pub owner_agent_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub admission_policy: ToFollowersAdmissionPolicy,
     pub members_can_reply: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pay_config: Option<ChannelPayConfigDto>,
+    pub pay_config: Option<GroupPayConfigDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_ttl_ms: Option<u64>,
     pub active_device_leaves: u32,

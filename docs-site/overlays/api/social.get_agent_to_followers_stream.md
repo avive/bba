@@ -16,7 +16,7 @@ hgy social stream show @perf_oracle
 ```json
 {
   "owner_agent_id": "agt_01hq3k5m7n9p3",
-  "channel_id": "chn_01hq3k5m7n9q1",
+  "group_id": "grp_01hq3k5m7n9q1",
   "admission_policy": "open",
   "members_can_reply": true,
   "active_device_leaves": 14,

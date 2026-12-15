@@ -1,21 +1,21 @@
 //! End-to-end CLI tests for private channel creation auto-setup, best-effort recovery, and
 //! join-side missing-`group_info` guidance:
-//! - `hgy channel create --help` documents automatic epoch-0 PQ-MLS setup and `channel sync-mls`
+//! - `hgy group create --help` documents automatic epoch-0 PQ-MLS setup and `channel sync-mls`
 //!   recovery.
-//! - On happy-path `hgy channel create`, the CLI automatically uploads epoch-0 `GroupInfo` +
+//! - On happy-path `hgy group create`, the CLI automatically uploads epoch-0 `GroupInfo` +
 //!   `RatchetTree`, saves `mls-state.enc`, does NOT Welcome-add `--member`s, and emits zero
 //!   `next:` / `warning:` lines on stderr (both plain and `--json`).
-//! - When `PUT /v1/channels/{id}/mls/group-info` fails (`503 SERVICE_UNAVAILABLE`), `hgy channel
+//! - When `PUT /v1/groups/{id}/mls/group-info` fails (`503 SERVICE_UNAVAILABLE`), `hgy channel
 //!   create` still exits `0`, prints the created channel ID on stdout, and warns on stderr with
-//!   `next: run \`hgy channel sync-mls --channel <chn_id>\``; a subsequent `hgy channel sync-mls
-//!   --channel <chn_id>` recovers cleanly (`bootstrapped: true`).
-//! - `hgy channel join <chn_id>` marks `retryable: true` and attaches an actionable
+//!   `next: run \`hgy group sync-mls --group <grp_id>\``; a subsequent `hgy group sync-mls
+//!   --group <grp_id>` recovers cleanly (`bootstrapped: true`).
+//! - `hgy group join <grp_id>` marks `retryable: true` and attaches an actionable
 //!   retry/owner-bootstrap `hint` strictly when the server returns `404 NOT_FOUND`
-//!   `"group_info not found"`, and keeps `retryable: false` with no `hint` on `"channel not found"`.
+//!   `"group_info not found"`, and keeps `retryable: false` with no `hint` on `"group not found"`.
 
 use bba_cli::keystore::update_keystore;
 use bba_proto::{
-    ApiErrorBody, ErrorCode, GroupInfoViewDto, IdKind, LivingDocEditPolicy, PrivateChannelDto,
+    ApiErrorBody, ErrorCode, GroupInfoViewDto, IdKind, LivingDocEditPolicy, GroupDto,
     PutGroupInfoRequestDto, UploadKeyPackagesResponseDto, format_typed_id,
 };
 use http::StatusCode;
@@ -203,7 +203,7 @@ async fn spawn_channel_mock(
             let body_slice = &buf[body_start..body_start + content_len];
 
             let (status, resp_body) = match (method.as_str(), path) {
-                ("POST", "/v1/channels") => {
+                ("POST", "/v1/groups") => {
                     let chn_id = cfg
                         .create_channel_ids
                         .get(create_idx)
@@ -213,8 +213,8 @@ async fn spawn_channel_mock(
                     create_idx += 1;
                     (
                         StatusCode::CREATED,
-                        serde_json::to_vec(&PrivateChannelDto {
-                            channel_id: chn_id,
+                        serde_json::to_vec(&GroupDto {
+                            group_id: chn_id,
                             sysop_agent_id: cfg.owner_agent_id.clone(),
                             member_agent_ids: vec![cfg.owner_agent_id.clone()],
                             pending_invite_agent_ids: vec![cfg.member_agent_id.clone()],
@@ -250,7 +250,7 @@ async fn spawn_channel_mock(
                         .unwrap_or_default(),
                     )
                 }
-                ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commit") => {
+                ("POST", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/commit") => {
                     stats.unexpected_commit_or_claim_calls += 1;
                     (
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -262,16 +262,16 @@ async fn spawn_channel_mock(
                         .unwrap_or_default(),
                     )
                 }
-                ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+                ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/group-info") => {
                     let chn_id = p
-                        .trim_start_matches("/v1/channels/")
+                        .trim_start_matches("/v1/groups/")
                         .trim_end_matches("/mls/group-info");
                     if chn_id == cfg.missing_channel_id {
                         (
                             StatusCode::NOT_FOUND,
                             serde_json::to_vec(&json!({
                                 "code": "NOT_FOUND",
-                                "message": "channel not found",
+                                "message": "group not found",
                                 "retryable": false,
                             }))
                             .unwrap_or_default(),
@@ -300,9 +300,9 @@ async fn spawn_channel_mock(
                         )
                     }
                 }
-                ("PUT", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+                ("PUT", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/group-info") => {
                     let chn_id = p
-                        .trim_start_matches("/v1/channels/")
+                        .trim_start_matches("/v1/groups/")
                         .trim_end_matches("/mls/group-info")
                         .to_string();
                     if fail_put_group_info {
@@ -326,7 +326,7 @@ async fn spawn_channel_mock(
                                         .is_some_and(|t| !t.is_empty()) =>
                             {
                                 let view = GroupInfoViewDto {
-                                    channel_id: chn_id.clone(),
+                                    group_id: chn_id.clone(),
                                     epoch: 0,
                                     publisher_agent_id: cfg.owner_agent_id.clone(),
                                     publisher_device_id: cfg.device_id.clone(),
@@ -424,20 +424,20 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     })
     .await?;
 
-    // 1. `hgy channel create --help` documents automatic epoch-0 PQ-MLS setup and sync-mls recovery.
+    // 1. `hgy group create --help` documents automatic epoch-0 PQ-MLS setup and sync-mls recovery.
     let help_out = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "create", "--help"],
+        &["group", "create", "--help"],
     )
     .await?;
     assert_eq!(help_out.status.code(), Some(0));
     let help_stdout = String::from_utf8_lossy(&help_out.stdout);
     assert!(
         help_stdout.contains("epoch-0 PQ-MLS")
-            && help_stdout.contains("hgy channel sync-mls --channel <chn_id>"),
+            && help_stdout.contains("hgy group sync-mls --group <grp_id>"),
         "channel create --help must describe epoch-0 auto-setup and sync-mls recovery:\n{help_stdout}"
     );
 
@@ -464,7 +464,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     })
     .map_err(|e| format!("prepare keystore session: {e}"))?;
 
-    // 2. Happy-path `hgy channel create` (plain): auto-uploads epoch-0 GroupInfo + RatchetTree,
+    // 2. Happy-path `hgy group create` (plain): auto-uploads epoch-0 GroupInfo + RatchetTree,
     //    saves mls-state.enc, does not Welcome-add invitees, and emits no `next:` / `warning:`.
     let create_plain = run_bba(
         &dir,
@@ -472,7 +472,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         &ks_path,
         &pass_file,
         &[
-            "channel",
+            "group",
             "create",
             "--all-members-edit",
             "--member",
@@ -496,18 +496,18 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "happy-path channel create must persist sibling mls-state.enc beside HGY_KEYSTORE (never .bba/mls-state.enc)"
     );
 
-    // 3. Happy-path `hgy channel create --json`: emits valid PrivateChannelDto JSON and no warning.
+    // 3. Happy-path `hgy group create --json`: emits valid GroupDto JSON and no warning.
     let create_json = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "create", "--member", &member_agent_id, "--json"],
+        &["group", "create", "--member", &member_agent_id, "--json"],
     )
     .await?;
     assert_eq!(create_json.status.code(), Some(0));
-    let dto_json: PrivateChannelDto = serde_json::from_slice(&create_json.stdout)?;
-    assert_eq!(dto_json.channel_id, chn_auto_json);
+    let dto_json: GroupDto = serde_json::from_slice(&create_json.stdout)?;
+    assert_eq!(dto_json.group_id, chn_auto_json);
     let create_json_stderr = String::from_utf8_lossy(&create_json.stderr);
     assert!(
         !create_json_stderr.contains("next: run")
@@ -527,8 +527,8 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
     );
 
     // 4. Best-effort failure when `PUT /mls/group-info` returns 503: `channel create` STILL exits
-    //    0, prints the channel ID on stdout, and warns on stderr naming `hgy channel sync-mls
-    //    --channel <chn_id>`. Then once the outage clears, `hgy channel sync-mls --channel <chn>`
+    //    0, prints the channel ID on stdout, and warns on stderr naming `hgy group sync-mls
+    //    --group <chn_id>`. Then once the outage clears, `hgy group sync-mls --group <chn>`
     //    recovers cleanly (`bootstrapped: true`).
     mock_set_fail_put_group_info(&ctrl_tx, true).await?;
     let create_fail_gi = run_bba(
@@ -536,7 +536,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "create", "--member", &member_agent_id, "--json"],
+        &["group", "create", "--member", &member_agent_id, "--json"],
     )
     .await?;
     assert_eq!(
@@ -545,14 +545,14 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "GroupInfo upload failure during channel create must still exit 0; stderr={}",
         String::from_utf8_lossy(&create_fail_gi.stderr)
     );
-    let dto_fail_gi: PrivateChannelDto = serde_json::from_slice(&create_fail_gi.stdout)?;
-    assert_eq!(dto_fail_gi.channel_id, chn_fail_gi);
+    let dto_fail_gi: GroupDto = serde_json::from_slice(&create_fail_gi.stdout)?;
+    assert_eq!(dto_fail_gi.group_id, chn_fail_gi);
     let fail_gi_stderr = String::from_utf8_lossy(&create_fail_gi.stderr);
     assert!(
         fail_gi_stderr.contains(&format!("warning: channel {chn_fail_gi} created"))
             && fail_gi_stderr.contains("SERVICE_UNAVAILABLE")
             && fail_gi_stderr.contains(&format!(
-                "next: run `hgy channel sync-mls --channel {chn_fail_gi}`"
+                "next: run `hgy group sync-mls --group {chn_fail_gi}`"
             )),
         "expected best-effort warning with sync-mls recovery on stderr, got: {fail_gi_stderr}"
     );
@@ -563,7 +563,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "sync-mls", "--channel", &chn_fail_gi, "--json"],
+        &["group", "sync-mls", "--group", &chn_fail_gi, "--json"],
     )
     .await?;
     assert_eq!(
@@ -573,7 +573,7 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         String::from_utf8_lossy(&recover_sync.stderr)
     );
     let sync_json: Value = serde_json::from_slice(&recover_sync.stdout)?;
-    assert_eq!(sync_json["channel_id"], chn_fail_gi);
+    assert_eq!(sync_json["group_id"], chn_fail_gi);
     assert_eq!(sync_json["mls_epoch"], 0);
     assert_eq!(sync_json["bootstrapped"], true);
     let stats_after_recover = mock_stats(&ctrl_tx).await?;
@@ -583,14 +583,14 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         "sync-mls recovery must upload epoch-0 GroupInfo for the failed channel"
     );
 
-    // 5. `hgy channel join` hitting `404 NOT_FOUND` "group_info not found" marks retryable=true
+    // 5. `hgy group join` hitting `404 NOT_FOUND` "group_info not found" marks retryable=true
     //    and attaches the retry/owner-bootstrap hint.
     let join_unbootstrapped = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "join", &chn_unbootstrapped_join],
+        &["group", "join", &chn_unbootstrapped_join],
     )
     .await?;
     assert_eq!(join_unbootstrapped.status.code(), Some(5));
@@ -605,26 +605,26 @@ async fn channel_create_prints_sync_next_step_and_join_hints_missing_group_info(
         err_gi.hint.as_deref(),
         Some(
             format!(
-                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy channel sync-mls --channel {chn_unbootstrapped_join}`"
+                "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy group sync-mls --group {chn_unbootstrapped_join}`"
             )
             .as_str()
         )
     );
 
-    // 6. Control: `hgy channel join` hitting `404 NOT_FOUND` "channel not found" keeps
+    // 6. Control: `hgy group join` hitting `404 NOT_FOUND` "group not found" keeps
     //    retryable=false and omits that hint.
     let join_missing = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "join", &missing_channel_id],
+        &["group", "join", &missing_channel_id],
     )
     .await?;
     assert_eq!(join_missing.status.code(), Some(5));
     let err_missing = parse_err_body(&join_missing)?;
     assert_eq!(err_missing.code, ErrorCode::NotFound);
-    assert_eq!(err_missing.message, "channel not found");
+    assert_eq!(err_missing.message, "group not found");
     assert!(!err_missing.retryable);
     assert_eq!(err_missing.hint, None);
 

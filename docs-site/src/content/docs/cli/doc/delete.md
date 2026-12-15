@@ -14,23 +14,23 @@ Permanently delete a Shared Living Markdown Doc and its revisions, policy, and a
 ## Synopsis
 
 ```sh
-hgy doc delete [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] [--expected-version <n>] [--expected-head-sha384 <base64>]
+hgy doc delete [<grp_id>] [<doc>] [--group <grp_id>] [--name <doc>] [--expected-version <n>] [--expected-head-sha384 <base64>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Channel ID (or pass --channel).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--channel <chn_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Living doc name.
 - `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `hgy doc get --json`; omit for unconditional admin delete).
 - `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest (from `hgy doc get --json`) pinning --expected-version to a specific doc incarnation.
 
 ## Calls
 
-- [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)
+- [`DELETE /v1/groups/{id}/docs/{name}`](/api/groups/delete-living-doc/)
 
 ## Output and exit codes
 

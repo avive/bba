@@ -101,7 +101,7 @@ async fn dm_read_send_and_mute_resolve_dm_id_via_direct_before_plus_one_cursor()
         initiator_agent_id: peer_agent,
         recipient_agent_id: self_agent,
         status: DmStatus::PendingApproval,
-        channel_id: None,
+        group_id: None,
         paid_ask_cents: None,
         paid_ask_asset: None,
         accepted_pay_to: None,
@@ -412,7 +412,7 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
 
             let (status, body) = if method == "PUT" && path.contains("/docs/fresh.md") {
                 let view = LivingDocViewDto {
-                    channel_id: chn_clone.clone(),
+                    group_id: chn_clone.clone(),
                     doc_name: "fresh.md".to_string(),
                     version: 1,
                     policy_version: 0,
@@ -452,7 +452,7 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
             pass_file.to_str().expect("pass"),
             "doc",
             "put",
-            "--channel",
+            "--group",
             &chn_id,
             "--name",
             "fresh.md",

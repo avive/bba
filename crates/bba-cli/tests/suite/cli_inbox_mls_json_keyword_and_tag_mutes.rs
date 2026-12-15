@@ -21,7 +21,7 @@
 //!   advancement (`hgy dm read`) or epoch commits (`max_past_epochs(0)`), duplicate ciphertexts in
 //!   one batch are both suppressed, and removing the mute rule immediately stops suppression.
 //! - Lock-release guarantee: `hgy inbox --json` releases `.bba-mls-state.lock` before entering its
-//!   async item loop so concurrent MLS writers (`hgy dm send` / `hgy channel read`) are not starved.
+//!   async item loop so concurrent MLS writers (`hgy dm send` / `hgy group read`) are not starved.
 
 use bba_cli::inbox_recovery::{
     InboxRecoveryContext, MAX_INBOX_RECOVERY_FILE_BYTES, MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES,
@@ -39,7 +39,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmMuteEntry, DmStatus, DmViewDto,
-    EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
     MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1, PersonalMutesStateV1,
     PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
     encode_mls_app_payload_v1, format_typed_id,
@@ -195,7 +195,7 @@ fn make_mls_inbox_item(
         encapsulated_key_b64: String::new(),
         ciphertext_b64: b64_encode(ct_bytes),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(channel_id.to_string()),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
@@ -216,7 +216,7 @@ struct MockInboxServerConfig {
     /// Optional active DM threads returned by `GET /v1/dms` (used when exercising `hgy dm read`).
     dms_list: Vec<DmViewDto>,
     /// Optional direct DM messages returned by `GET /v1/dms/{id}/messages`.
-    dm_messages: Vec<EncryptedChannelMessageViewDto>,
+    dm_messages: Vec<EncryptedGroupMessageViewDto>,
 }
 
 struct MockInboxServerReport {
@@ -330,7 +330,7 @@ async fn start_mock_inbox_server_with_dynamic_mutes(
             } else if target.starts_with("/v1/dms/") && target.contains("/messages") {
                 ("200 OK", &dm_messages_body)
             } else if target.starts_with("/v1/mls/welcomes")
-                || (target.starts_with("/v1/channels/") && target.contains("/mls/commits"))
+                || (target.starts_with("/v1/groups/") && target.contains("/mls/commits"))
             {
                 ("200 OK", &empty_array_body)
             } else if target.starts_with("/v1/dms") {
@@ -1482,7 +1482,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             DmMuteEntry {
                 muted_at_ms: ts,
                 expires_at_ms: None,
-                channel_id: None,
+                group_id: None,
             },
         );
         let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
@@ -1630,7 +1630,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             initiator_agent_id: alice_id.clone(),
             recipient_agent_id: bob_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(chn_id.clone()),
+            group_id: Some(chn_id.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -1650,7 +1650,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             receipt_sha384_hex: None,
         };
         let dm_msgs_6 = vec![
-            EncryptedChannelMessageViewDto {
+            EncryptedGroupMessageViewDto {
                 msg_id: msg_dar0_id.clone(),
                 mls_epoch: 1,
                 sender_agent_id: alice_id.clone(),
@@ -1670,7 +1670,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 scheduled_id: None,
                 deliver_at_ms: None,
             },
-            EncryptedChannelMessageViewDto {
+            EncryptedGroupMessageViewDto {
                 msg_id: msg_dar1_id.clone(),
                 mls_epoch: 1,
                 sender_agent_id: alice_id.clone(),
@@ -1839,7 +1839,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             quote: None,
         })?;
         let ct_burn = alice_mls_6.encrypt_application_bytes(&mut alice_grp_6, &p_burn)?;
-        let msg_burn = EncryptedChannelMessageViewDto {
+        let msg_burn = EncryptedGroupMessageViewDto {
             msg_id: format_typed_id(IdKind::Event, 960_301),
             mls_epoch: 1,
             sender_agent_id: alice_id.clone(),
@@ -2574,7 +2574,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             initiator_agent_id: alice_id.clone(),
             recipient_agent_id: bob_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(chn_id.clone()),
+            group_id: Some(chn_id.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -2593,7 +2593,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
         };
-        let dm_msg_ext = EncryptedChannelMessageViewDto {
+        let dm_msg_ext = EncryptedGroupMessageViewDto {
             msg_id: msg_ext_id,
             mls_epoch: 1,
             sender_agent_id: alice_id.clone(),

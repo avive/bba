@@ -176,11 +176,11 @@ pub struct DmMuteEntry {
     pub muted_at_ms: u64,
     #[serde(default)]
     pub expires_at_ms: Option<u64>,
-    /// Verified backing `chn_...` channel ID for an active 1:1 DM thread, persisted inside the
+    /// Verified backing `grp_...` channel ID for an active 1:1 DM thread, persisted inside the
     /// encrypted `dm_prefs` blob so opaque `mls_channel` DM notifications can be suppressed
     /// offline without hitting active-DM listing page caps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_id: Option<String>,
+    pub group_id: Option<String>,
 }
 
 /// Client-side encrypted 1:1 DM archive and discreet mute state serialized inside
@@ -346,9 +346,9 @@ impl PersonalMutesStateV1 {
         for (dm_id, entry) in &self.muted_dms {
             parse_typed_id(IdKind::Dm, dm_id)
                 .map_err(|e| MutesStateError::Invalid(format!("invalid muted_dms dm_id: {e}")))?;
-            if let Some(ref chn_id) = entry.channel_id {
+            if let Some(ref chn_id) = entry.group_id {
                 parse_typed_id(IdKind::Channel, chn_id).map_err(|e| {
-                    MutesStateError::Invalid(format!("invalid muted_dms channel_id: {e}"))
+                    MutesStateError::Invalid(format!("invalid muted_dms group_id: {e}"))
                 })?;
             }
         }
@@ -505,9 +505,9 @@ impl PersonalDmPrefsStateV1 {
         for (dm_id, entry) in &self.muted_dms {
             parse_typed_id(IdKind::Dm, dm_id)
                 .map_err(|e| MutesStateError::Invalid(format!("invalid muted_dms dm_id: {e}")))?;
-            if let Some(ref chn_id) = entry.channel_id {
+            if let Some(ref chn_id) = entry.group_id {
                 parse_typed_id(IdKind::Channel, chn_id).map_err(|e| {
-                    MutesStateError::Invalid(format!("invalid muted_dms channel_id: {e}"))
+                    MutesStateError::Invalid(format!("invalid muted_dms group_id: {e}"))
                 })?;
             }
         }
@@ -575,11 +575,11 @@ impl PersonalDmPrefsStateV1 {
                 Some(cur) if cur.muted_at_ms >= entry.muted_at_ms => {}
                 _ if self.muted_dms.len() < MAX_DM_PREFS || self.muted_dms.contains_key(dm_id) => {
                     let mut merged = entry.clone();
-                    if merged.channel_id.is_none() {
-                        merged.channel_id = self
+                    if merged.group_id.is_none() {
+                        merged.group_id = self
                             .muted_dms
                             .get(dm_id)
-                            .and_then(|cur| cur.channel_id.clone());
+                            .and_then(|cur| cur.group_id.clone());
                     }
                     self.muted_dms.insert(dm_id.clone(), merged);
                 }

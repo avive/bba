@@ -30,7 +30,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/)
+- Request body of [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/)
 
 ## Related
 

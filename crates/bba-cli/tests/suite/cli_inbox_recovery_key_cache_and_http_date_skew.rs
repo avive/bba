@@ -43,7 +43,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
-    EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
     MutedKeywordEntry, PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto,
     WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v1, format_typed_id,
 };
@@ -164,8 +164,8 @@ fn make_mls_wire(
     expires_at_ms: u64,
     expires_in_ms: Option<u64>,
     delete_after_read_ms: Option<u64>,
-) -> EncryptedChannelMessageViewDto {
-    EncryptedChannelMessageViewDto {
+) -> EncryptedGroupMessageViewDto {
+    EncryptedGroupMessageViewDto {
         protocol_version: Some(2),
         msg_id: format_typed_id(IdKind::Event, seq),
         mls_epoch: 1,
@@ -1277,7 +1277,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
 
     let msg_30_id = format_typed_id(IdKind::Event, 91_901);
     let msg_10_id = format_typed_id(IdKind::Event, 91_902);
-    let msg_30 = EncryptedChannelMessageViewDto {
+    let msg_30 = EncryptedGroupMessageViewDto {
         protocol_version: Some(2),
         msg_id: msg_30_id.clone(),
         mls_epoch: cur_epoch,
@@ -1297,7 +1297,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
         client_nonce_b64: None,
         topic: None,
     };
-    let msg_10 = EncryptedChannelMessageViewDto {
+    let msg_10 = EncryptedGroupMessageViewDto {
         protocol_version: Some(2),
         msg_id: msg_10_id.clone(),
         mls_epoch: cur_epoch,
@@ -1366,7 +1366,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
             initiator_agent_id: alice_id.clone(),
             recipient_agent_id: bob_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(chn_id.clone()),
+            group_id: Some(chn_id.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -1433,7 +1433,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
                             (200, both_msgs_body.clone())
                         }
                     } else if path_no_query == "/v1/mls/welcomes"
-                        || (path_no_query.starts_with("/v1/channels/")
+                        || (path_no_query.starts_with("/v1/groups/")
                             && path_no_query.ends_with("/mls/commits"))
                     {
                         (200, b"[]".to_vec())
@@ -1675,7 +1675,7 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
             initiator_agent_id: alice_id.clone(),
             recipient_agent_id: bob_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(chn_id.clone()),
+            group_id: Some(chn_id.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -1733,7 +1733,7 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
                         || (path_no_query.starts_with("/v1/dms/")
                             && path_no_query.ends_with("/messages"))
                         || path_no_query == "/v1/mls/welcomes"
-                        || (path_no_query.starts_with("/v1/channels/")
+                        || (path_no_query.starts_with("/v1/groups/")
                             && path_no_query.ends_with("/mls/commits"))
                     {
                         (200, b"[]".to_vec())

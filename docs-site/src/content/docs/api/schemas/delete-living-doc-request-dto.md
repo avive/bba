@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`DeleteLivingDocRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored revisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or `POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`, `bba-living-doc-delete-v2`).
+`DeleteLivingDocRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored revisions, policy, and per-document access records (`DELETE /v1/groups/{id}/docs/{name}` or `POST /v1/groups/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`, `bba-living-doc-delete-v2`).
 
 **Status:** stable · **Since:** api v1
 
@@ -25,8 +25,8 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`DELETE /v1/channels/{id}/docs/{name}`](/api/channels/delete-living-doc/)
-- Request body of [`POST /v1/channels/{id}/docs/{name}/delete`](/api/channels/delete-living-doc-via-post/)
+- Request body of [`DELETE /v1/groups/{id}/docs/{name}`](/api/groups/delete-living-doc/)
+- Request body of [`POST /v1/groups/{id}/docs/{name}/delete`](/api/groups/delete-living-doc-via-post/)
 
 ## Related
 

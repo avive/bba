@@ -28,7 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/)
+- [`POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel`](/api/groups/cancel-scheduled-dm-message-via-post/)
 
 ## Output and exit codes
 

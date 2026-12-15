@@ -22,7 +22,7 @@ As sent by the client:
 - `expected_epoch` (integer, required)
 - `new_active_device_leaves` (integer, required)
 - `new_group_info_b64` (string or null, optional) — Optional freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored atomically in the same CAS transaction (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).
-- `new_group_info_signature_b64` (string or null, optional) — Durable ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` (required whenever `new_group_info_b64` is supplied so `GET /v1/channels/{id}/mls/group-info` is independently verifiable).
+- `new_group_info_signature_b64` (string or null, optional) — Durable ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1` (required whenever `new_group_info_b64` is supplied so `GET /v1/groups/{id}/mls/group-info` is independently verifiable).
 - `new_ratchet_tree_b64` (string or null, optional) — Optional out-of-band RFC 9420 `RatchetTree` paired with `new_group_info_b64` (`<= 32 MiB` decoded).
 - `protocol_version` (integer, optional, default `1`)
 - `remove_agent_ids` (array of string, required)
@@ -34,7 +34,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/)
+- Request body of [`POST /v1/groups/{id}/mls/commit`](/api/groups/commit-mls-epoch/)
 
 ## Related
 

@@ -31,7 +31,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
-- [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
+- [`POST /v1/dms/requests`](/api/groups/create-dm-request/)
 
 ## Output and exit codes
 

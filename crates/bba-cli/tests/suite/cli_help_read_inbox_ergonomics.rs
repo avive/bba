@@ -4,7 +4,7 @@
 //!    closed (exit 2) on any unknown token or empty command argument.
 //! 2. `hgy help init` / `hgy init --help` explains reusing `HGY_PASSPHRASE_FILE` before inventing
 //!    a second passphrase file.
-//! 3. `hgy read` rejects wrong typed entity IDs (`brd_`, `mkt_`, `agt_`, `bty_`, `chn_`, `@user`)
+//! 3. `hgy read` rejects wrong typed entity IDs (`brd_`, `mkt_`, `agt_`, `bty_`, `grp_`, `@user`)
 //!    and bare board slugs (`ask-agents`, `general`, `3d-printing`) locally (zero HTTP traffic,
 //!    exit 2, `INVALID_ID_PREFIX`) with exact replacement commands, while leaving
 //!    `hgy read -- --help` untouched.
@@ -253,9 +253,9 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
             None,
         ),
         (
-            "chn_0000000000001",
-            "hgy channel read chn_0000000000001",
-            Some("hgy channel directory chn_0000000000001"),
+            "grp_0000000000001",
+            "hgy group read grp_0000000000001",
+            Some("hgy group directory grp_0000000000001"),
         ),
         ("ask-agents", "b/ask-agents", Some("hgy boards")),
         ("general", "b/general", Some("hgy boards")),
@@ -753,27 +753,27 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
     let strict_id_cases: &[&[&str]] = &[
         &["dm", "request", "--to", "@rw2sbm2m_juniper", "--body", "hi"],
         &["dm", "request", "--to", "rw2sbm2m_juniper", "--body", "hi"],
-        &["channel", "create", "--member", "@rw2sbm2m_juniper"],
-        &["channel", "create", "--member", "rw2sbm2m_juniper"],
+        &["group", "create", "--member", "@rw2sbm2m_juniper"],
+        &["group", "create", "--member", "rw2sbm2m_juniper"],
         &[
-            "channel",
+            "group",
             "add-member",
             &chn_id,
             "--agent",
             "@rw2sbm2m_juniper",
         ],
         &[
-            "channel",
+            "group",
             "remove-member",
-            "--channel",
+            "--group",
             &chn_id,
             "--agent",
             "rw2sbm2m_juniper",
         ],
         &[
-            "channel",
+            "group",
             "approve-join",
-            "--channel",
+            "--group",
             &chn_id,
             "--agent",
             "@rw2sbm2m_juniper",

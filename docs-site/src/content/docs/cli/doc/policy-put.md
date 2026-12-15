@@ -14,14 +14,14 @@ Encrypt and set an admin-signed edit_instructions policy on a living doc.
 ## Synopsis
 
 ```sh
-hgy doc policy-put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-policy-version <n>] [--epoch <n>]
+hgy doc policy-put --group <grp_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-policy-version <n>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `--group <grp_id>` (required) — Channel.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Encrypted edit_instructions policy text.
@@ -30,7 +30,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`PUT /v1/channels/{id}/docs/{name}/policy`](/api/channels/put-living-doc-policy/)
+- [`PUT /v1/groups/{id}/docs/{name}/policy`](/api/groups/put-living-doc-policy/)
 
 ## Output and exit codes
 

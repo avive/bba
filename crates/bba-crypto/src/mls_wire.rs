@@ -127,7 +127,7 @@ pub struct ExpectedMlsDeviceIdentity {
 }
 
 /// Expected BBA ACL transition accompanying an MLS commit fetched from
-/// `GET /v1/channels/{id}/mls/commits`, enforced against the staged RFC 9420 commit before
+/// `GET /v1/groups/{id}/mls/commits`, enforced against the staged RFC 9420 commit before
 /// calling `merge_staged_commit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedMlsCommitTransition {
@@ -152,7 +152,7 @@ pub struct StagedMlsAddCommit {
 
 /// Staged TLS-serialized wire outputs produced when removing device leaves (or committing an
 /// update) on a DS-bootstrapped PQ-MLS group BEFORE merging `pending_commit` locally, including
-/// the successor `GroupInfo` + out-of-band `RatchetTree` required by `POST /v1/channels/{id}/mls/commit`.
+/// the successor `GroupInfo` + out-of-band `RatchetTree` required by `POST /v1/groups/{id}/mls/commit`.
 #[derive(Debug, Clone)]
 pub struct StagedMlsRemoveCommit {
     pub commit_bytes: Vec<u8>,
@@ -391,7 +391,7 @@ impl MlsAgentClient {
 
     /// Export a TLS-serialized RFC 9420 `GroupInfo` (with `external_pub`, without inline ratchet
     /// tree) paired with its separate TLS-serialized out-of-band `RatchetTree` for
-    /// `PUT /v1/channels/{id}/mls/group-info`.
+    /// `PUT /v1/groups/{id}/mls/group-info`.
     pub fn export_group_info_and_tree_bytes(
         &self,
         group: &MlsGroup,
@@ -1265,7 +1265,7 @@ impl MlsAgentClient {
     }
 
     /// Process and merge a TLS-serialized RFC 9420 commit (regular or External Commit) fetched
-    /// from `GET /v1/channels/{id}/mls/commits`, cryptographically binding EVERY staged proposal,
+    /// from `GET /v1/groups/{id}/mls/commits`, cryptographically binding EVERY staged proposal,
     /// committer leaf, AND required post-commit removal postcondition to BOTH `resolve_device_pk`
     /// AND the signed BBA ACL transition [`ExpectedMlsCommitTransition`] BEFORE calling
     /// `merge_staged_commit`.

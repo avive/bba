@@ -75,7 +75,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
     for help_args in [
         &["market", "sold", "--help"][..],
         &["post", "--help"][..],
-        &["channel", "create", "--help"][..],
+        &["group", "create", "--help"][..],
     ] {
         let help_out = Command::new(env!("CARGO_BIN_EXE_hgy"))
             .args(help_args)
@@ -145,9 +145,9 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
     );
     for expected_write in [
         "inbox retention set",
-        "channel create",
-        "channel approve-join",
-        "channel decline-join",
+        "group create",
+        "group approve-join",
+        "group decline-join",
         "market sold",
         "market filled",
         "market delete",
@@ -185,7 +185,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         "device list",
         "webhook get",
         "dm list",
-        "channel read",
+        "group read",
         "doc ls",
         "doc get",
     ] {

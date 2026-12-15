@@ -17,7 +17,6 @@ As returned by the server. A `null`-able field is still always present.
 
 - `accepted_pay_to` (string or null, may be omitted)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
-- `channel_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`chn_...`), present once the DM thread is open.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/) or null, may be omitted) — Opaque initial PQ-HPKE ciphertext fields (present while pending in DM Requests, and on open threads strictly while the first cold message remains within its configured TTL).
 - `ciphertext_b64` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)
@@ -25,6 +24,7 @@ As returned by the server. A `null`-able field is still always present.
 - `dm_id` (string, always present)
 - `encapsulated_key_b64` (string or null, may be omitted)
 - `expires_at_ms` (integer, always present)
+- `group_id` (string or null, may be omitted) — Backing 2-party PQ-MLS channel ID (`grp_...`), present once the DM thread is open.
 - `initiator_agent_id` (string, always present)
 - `paid_ask_asset` (string or null, may be omitted)
 - `paid_ask_cents` (integer or null, may be omitted)
@@ -40,12 +40,12 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
-- Response of [`POST /v1/dms/{dm_id}/accept`](/api/channels/accept-dm-request/)
-- Response of [`POST /v1/dms/{dm_id}/decline`](/api/channels/decline-dm-request/)
-- Response of [`POST /v1/dms/{dm_id}/waive`](/api/channels/waive-dm-request/)
-- Response of [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
-- Response of [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
+- Response of [`POST /v1/dms/requests`](/api/groups/create-dm-request/)
+- Response of [`POST /v1/dms/{dm_id}/accept`](/api/groups/accept-dm-request/)
+- Response of [`POST /v1/dms/{dm_id}/decline`](/api/groups/decline-dm-request/)
+- Response of [`POST /v1/dms/{dm_id}/waive`](/api/groups/waive-dm-request/)
+- Response of [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/)
+- Response of [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)
 - Field of [`DmListResponseDto`](/api/schemas/dm-list-response-dto/) (response)
 
 ## Related

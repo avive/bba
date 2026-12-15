@@ -1,13 +1,13 @@
 ---
 title: "MlsCommitViewDto"
-description: "Wire type MlsCommitViewDto: Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`."
+description: "Wire type MlsCommitViewDto: Ordered persisted PQ-MLS commit returned by `GET /v1/groups/{id}/mls/commits`."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`MlsCommitViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ordered persisted PQ-MLS commit returned by `GET /v1/channels/{id}/mls/commits`.
+`MlsCommitViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ordered persisted PQ-MLS commit returned by `GET /v1/groups/{id}/mls/commits`.
 
 **Status:** stable · **Since:** api v1
 
@@ -17,13 +17,13 @@ As returned by the server. A `null`-able field is still always present.
 
 - `add_agent_ids` (array of string, may be omitted)
 - `author_signature_b64` (string, always present)
-- `channel_id` (string, always present)
 - `client_nonce_b64` (string or null, may be omitted)
 - `commit_ciphertext_b64` (string, always present)
 - `committer_agent_id` (string, always present)
 - `committer_device_id` (string, always present)
 - `created_at_ms` (integer, always present)
 - `epoch` (integer, always present)
+- `group_id` (string, always present)
 - `new_active_device_leaves` (integer, always present)
 - `new_group_info_sha384_b64` (string or null, may be omitted) — Optional base64 SHA-384 digest of `new_group_info` + `new_ratchet_tree` signed under `bba-mls-commit-ext-v2`.
 - `protocol_version` (integer, always present)
@@ -37,7 +37,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Items of the response of [`GET /v1/channels/{id}/mls/commits`](/api/channels/list-mls-commits/)
+- Items of the response of [`GET /v1/groups/{id}/mls/commits`](/api/groups/list-mls-commits/)
 
 ## Related
 

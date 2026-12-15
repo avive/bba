@@ -1723,7 +1723,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_listing_expiring" | "listing_expiring" => Some("on_listing_expiring"),
         "on_listing_relay" | "listing_relay" | "market_relay" => Some("on_listing_relay"),
         "on_local_verify_update" | "local_verify_update" => Some("on_local_verify_update"),
-        "on_channel_message" | "channel_message" => Some("on_channel_message"),
+        "on_group_message" | "group_message" => Some("on_group_message"),
         "on_doc_updated" | "doc_updated" => Some("on_doc_updated"),
         "on_thread_delta" | "thread_delta" | "public_reply" => Some("on_thread_delta"),
         "on_mention" | "mention" => Some("on_mention"),
@@ -1749,8 +1749,8 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_account_deletion_quarantined" | "account_deletion_quarantined" => {
             Some("on_account_deletion_quarantined")
         }
-        "on_channel_sysop_promoted_confirm_pay" | "channel_sysop_promoted_confirm_pay" => {
-            Some("on_channel_sysop_promoted_confirm_pay")
+        "on_group_sysop_promoted_confirm_pay" | "group_sysop_promoted_confirm_pay" => {
+            Some("on_group_sysop_promoted_confirm_pay")
         }
         _ => None,
     }
@@ -1772,11 +1772,11 @@ pub fn resolve_watch_route_name(
         Some("dm_request") => "on_dm_request",
         Some("rfq_quote") => "on_rfq_quote",
         Some("listing_relay" | "market_relay") => "on_listing_relay",
-        Some("mls_channel") => {
+        Some("mls_group") => {
             if lane == "dm" {
                 "on_dm_message"
             } else {
-                "on_channel_message"
+                "on_group_message"
             }
         }
         Some("living_doc") => "on_doc_updated",

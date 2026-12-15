@@ -28,12 +28,12 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    AgentExportPageDto, ChannelAccessPassDto, ChannelAuditEntryDto, ChannelDirectoryCardDto,
-    ChannelInviteLinkMode, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
-    CreateInviteLinkSpecDto, CreatePrivateChannelDto, DirectoryJoinMode, ErrorCode,
-    ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportChannelMembershipDto, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayChannelAccessRequestDto,
-    PrivateChannelDto, UpdateChannelRequestDto, UpdateChannelResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    AgentExportPageDto, GroupAccessPassDto, GroupAuditEntryDto, GroupDirectoryCardDto,
+    GroupInviteLinkMode, GroupPayConfigDto, GroupPayMode, CipherSuiteId,
+    CreateInviteLinkSpecDto, CreateGroupDto, DirectoryJoinMode, ErrorCode,
+    ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportGroupMembershipDto, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PayGroupAccessRequestDto,
+    GroupDto, UpdateGroupRequestDto, UpdateGroupResponseDto, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
@@ -76,12 +76,12 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-/// Assign a channel ID supplied either positionally (`<chn_id>`) or via `--channel <chn_id>`,
+/// Assign a channel ID supplied either positionally (`<grp_id>`) or via `--group <grp_id>`,
 /// rejecting duplicate or combined invocations with exit 2 (`INVALID_INPUT`).
 pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<(), CliError> {
     if slot.is_some() {
         return Err(bad_input(
-            "channel ID specified more than once; pass either <chn_id> or --channel <chn_id>, not both",
+            "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
         ));
     }
     *slot = Some(val);
@@ -108,10 +108,10 @@ fn parse_doc_edit_policy(raw: &str) -> Result<LivingDocEditPolicy, CliError> {
     }
 }
 
-fn parse_invite_link_mode(raw: &str) -> Result<ChannelInviteLinkMode, CliError> {
+fn parse_invite_link_mode(raw: &str) -> Result<GroupInviteLinkMode, CliError> {
     match raw {
-        "direct_join" => Ok(ChannelInviteLinkMode::DirectJoin),
-        "request_to_join" => Ok(ChannelInviteLinkMode::RequestToJoin),
+        "direct_join" => Ok(GroupInviteLinkMode::DirectJoin),
+        "request_to_join" => Ok(GroupInviteLinkMode::RequestToJoin),
         other => Err(bad_input(format!(
             "invalid --create-invite-mode `{other}` (use direct_join|request_to_join)"
         ))),
@@ -133,7 +133,7 @@ fn sort_dedup_agent_ids(raw_ids: &[String]) -> Result<(Vec<u64>, Vec<String>), C
     Ok((parsed, formatted))
 }
 
-fn validate_facts_only_directory_card(card: &ChannelDirectoryCardDto) -> Result<(), CliError> {
+fn validate_facts_only_directory_card(card: &GroupDirectoryCardDto) -> Result<(), CliError> {
     let fail = || {
         CliError::local(
             ErrorCode::InternalError,
@@ -142,7 +142,7 @@ fn validate_facts_only_directory_card(card: &ChannelDirectoryCardDto) -> Result<
     };
     if card.title.is_some()
         || card.description.is_some()
-        || parse_typed_id(IdKind::Channel, &card.channel_id).is_err()
+        || parse_typed_id(IdKind::Channel, &card.group_id).is_err()
         || parse_typed_id(IdKind::Agent, &card.sysop_agent_id).is_err()
     {
         return Err(fail());
@@ -151,13 +151,13 @@ fn validate_facts_only_directory_card(card: &ChannelDirectoryCardDto) -> Result<
 }
 
 fn frame_directory_card(
-    mut card: ChannelDirectoryCardDto,
+    mut card: GroupDirectoryCardDto,
     unsafe_raw: bool,
-) -> Result<ChannelDirectoryCardDto, CliError> {
+) -> Result<GroupDirectoryCardDto, CliError> {
     if unsafe_raw {
         return Ok(card);
     }
-    let id = card.channel_id.clone();
+    let id = card.group_id.clone();
     if let Some(title) = card.title.as_deref() {
         card.title = Some(frame_untrusted_field(&format!("{id}:title"), title)?);
     }
@@ -168,15 +168,15 @@ fn frame_directory_card(
 }
 
 /// Wrap untrusted `public_directory_title` and `public_directory_description` fields on
-/// `PrivateChannelDto` inside fresh 128-bit `NonceFence` envelopes unless `--unsafe-raw` is set.
+/// `GroupDto` inside fresh 128-bit `NonceFence` envelopes unless `--unsafe-raw` is set.
 pub(crate) fn frame_private_channel_dto(
-    mut dto: PrivateChannelDto,
+    mut dto: GroupDto,
     unsafe_raw: bool,
-) -> Result<PrivateChannelDto, CliError> {
+) -> Result<GroupDto, CliError> {
     if unsafe_raw {
         return Ok(dto);
     }
-    let id = dto.channel_id.clone();
+    let id = dto.group_id.clone();
     if let Some(title) = dto.public_directory_title.as_deref() {
         dto.public_directory_title = Some(frame_untrusted_field(&format!("{id}:title"), title)?);
     }
@@ -274,11 +274,11 @@ fn screen_mls_artifact_bytes_dlp(bytes: &[u8]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn parse_channel_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
+fn parse_channel_pay_mode(raw: &str) -> Result<GroupPayMode, CliError> {
     match raw {
-        "free" => Ok(ChannelPayMode::Free),
-        "pay_to_join" => Ok(ChannelPayMode::PayToJoin),
-        "paid_subscription" => Ok(ChannelPayMode::PaidSubscription),
+        "free" => Ok(GroupPayMode::Free),
+        "pay_to_join" => Ok(GroupPayMode::PayToJoin),
+        "paid_subscription" => Ok(GroupPayMode::PaidSubscription),
         other => Err(bad_input(format!(
             "invalid --pay-mode `{other}` (use free|pay_to_join|paid_subscription)"
         ))),
@@ -301,7 +301,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy channel <create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -353,7 +353,7 @@ async fn cmd_channel_list(
         match arg {
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
-            other => return Err(crate::unexpected_arg_err("channel list", other)),
+            other => return Err(crate::unexpected_arg_err("group list", other)),
         }
     }
     let after = match after {
@@ -380,7 +380,7 @@ async fn cmd_channel_list(
     // Page `GET /v1/agents/me/export?section=channels` automatically across empty/partial hidden-row
     // pages (such as skipped 1:1 DM backing channels in `acm:`) up to `target_limit` items.
     const MAX_CHANNEL_LIST_FOLLOW_PAGES: usize = 16;
-    let mut channels: Vec<ExportChannelMembershipDto> = Vec::with_capacity(target_limit.min(32));
+    let mut channels: Vec<ExportGroupMembershipDto> = Vec::with_capacity(target_limit.min(32));
     let mut cursor = after;
     let mut next_cursor: Option<String> = None;
     for _ in 0..MAX_CHANNEL_LIST_FOLLOW_PAGES {
@@ -390,15 +390,15 @@ async fn cmd_channel_list(
         }
         let path = match cursor.as_deref() {
             Some(cur) => format!(
-                "/v1/agents/me/export?section=channels&limit={remaining}&after={}",
+                "/v1/agents/me/export?section=groups&limit={remaining}&after={}",
                 percent_encode(cur)
             ),
-            None => format!("/v1/agents/me/export?section=channels&limit={remaining}"),
+            None => format!("/v1/agents/me/export?section=groups&limit={remaining}"),
         };
         let page: AgentExportPageDto = client
             .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
             .await?;
-        let batch: Vec<ExportChannelMembershipDto> =
+        let batch: Vec<ExportGroupMembershipDto> =
             serde_json::from_value(page.data).map_err(|e| {
                 CliError::local(
                     ErrorCode::InternalError,
@@ -418,7 +418,7 @@ async fn cmd_channel_list(
     }
 
     if opts.json_output {
-        let mut out = json!({ "channels": channels });
+        let mut out = json!({ "groups": channels });
         if let Some(ref cur) = next_cursor
             && let Some(obj) = out.as_object_mut()
         {
@@ -429,12 +429,12 @@ async fn cmd_channel_list(
     }
 
     if channels.is_empty() && next_cursor.is_none() {
-        println!("(no private channels)");
+        println!("(no groups)");
         return Ok(());
     }
 
     for ch in &channels {
-        let ch_id = sanitize_single_line_warning(&ch.channel_id);
+        let ch_id = sanitize_single_line_warning(&ch.group_id);
         let role = sanitize_single_line_warning(&ch.role);
         if ch.is_to_followers {
             println!(
@@ -450,7 +450,7 @@ async fn cmd_channel_list(
     }
     if let Some(ref cur) = next_cursor {
         println!(
-            "More channels available: hgy channel list --after {}",
+            "More groups available: hgy group list --after {}",
             sanitize_single_line_warning(cur)
         );
     }
@@ -472,7 +472,7 @@ async fn cmd_channel_create(
         match arg {
             Long("member") | Long("agent") => members.push(next_str(parser)?),
             Long("all-members-edit") => all_members_edit = true,
-            other => return Err(crate::unexpected_arg_err("channel create", other)),
+            other => return Err(crate::unexpected_arg_err("group create", other)),
         }
     }
     // Validate invited `--member <agt_id>` syntax locally BEFORE touching keystore or network.
@@ -523,7 +523,7 @@ async fn cmd_channel_create(
         .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = CreatePrivateChannelDto {
+    let req = CreateGroupDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         member_agent_ids: members,
@@ -537,11 +537,11 @@ async fn cmd_channel_create(
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let resp: PrivateChannelDto = client
-        .authed_post_json("/v1/channels", &req, &mut ks, &opts.keystore_path, pass)
+    let resp: GroupDto = client
+        .authed_post_json("/v1/groups", &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    // Best-effort solo epoch-0 PQ-MLS bootstrap right after `POST /v1/channels` succeeds so
-    // invited members can immediately join via External Commit (`hgy channel join <chn_id>`)
+    // Best-effort solo epoch-0 PQ-MLS bootstrap right after `POST /v1/groups` succeeds so
+    // invited members can immediately join via External Commit (`hgy group join <chn_id>`)
     // without a separate owner `channel sync-mls` step. Never exit non-zero on bootstrap failure:
     // the channel already exists on the server, so hiding `channel_id` would encourage retries
     // that create duplicate channels.
@@ -553,7 +553,7 @@ async fn cmd_channel_create(
                 &mut ks,
                 opts,
                 pass,
-                &resp.channel_id,
+                &resp.group_id,
                 None,
                 true,
                 true,
@@ -572,7 +572,7 @@ async fn cmd_channel_create(
     } else {
         println!(
             "Created channel {} (epoch={}, members={}, pending_invites={})",
-            resp.channel_id,
+            resp.group_id,
             resp.mls_epoch,
             resp.member_agent_ids.len(),
             resp.pending_invite_agent_ids.len()
@@ -581,11 +581,11 @@ async fn cmd_channel_create(
     if let Err(err) = bootstrap_res {
         let reason = sanitize_single_line_warning(&err.body.message);
         eprintln!(
-            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy channel sync-mls --channel {}` before invited members run `hgy channel join {}`",
-            resp.channel_id,
+            "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy group sync-mls --group {}` before invited members run `hgy group join {}`",
+            resp.group_id,
             err.body.code.wire_name(),
-            resp.channel_id,
-            resp.channel_id
+            resp.group_id,
+            resp.group_id
         );
     }
     Ok(())
@@ -604,34 +604,34 @@ async fn cmd_channel_directory(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("mode") => mode = parse_read_mode(&next_str(parser)?)?,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel directory", other)),
+            other => return Err(crate::unexpected_arg_err("group directory", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel directory <chn_id> [--mode raw|facts_only] (or --channel <chn_id>)")
+        bad_input("usage: hgy group directory <grp_id> [--mode raw|facts_only] (or --group <grp_id>)")
     })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let mut path = format!("/v1/channels/{}/directory", percent_encode(&channel));
+    let mut path = format!("/v1/groups/{}/directory", percent_encode(&channel));
     if mode == "facts_only" {
         path.push_str("?mode=facts_only");
     }
     crate::hooks_runtime::enforce_accountless_read_pre_send(
         opts,
-        "channel directory",
+        "group directory",
         &path,
         json!({
-            "channel_id": channel,
+            "group_id": channel,
             "mode": mode,
         }),
     )
     .await?;
     let client = BbaHttpClient::from_opts(opts);
-    let card: ChannelDirectoryCardDto = client.get_json(&path, None).await?;
+    let card: GroupDirectoryCardDto = client.get_json(&path, None).await?;
     if mode == "facts_only" {
         validate_facts_only_directory_card(&card)?;
         if opts.json_output {
@@ -642,7 +642,7 @@ async fn cmd_channel_directory(
         } else {
             println!(
                 "{} | sysop={} | members={} | join_mode={} | doc_edit_policy={:?}",
-                card.channel_id,
+                card.group_id,
                 card.sysop_agent_id,
                 card.member_count,
                 card.directory_join_mode.as_str(),
@@ -676,11 +676,11 @@ async fn cmd_channel_update(
     let mut clear_directory = false;
     let mut join_mode: Option<DirectoryJoinMode> = None;
     let mut create_invite_label: Option<String> = None;
-    let mut create_invite_mode: Option<ChannelInviteLinkMode> = None;
+    let mut create_invite_mode: Option<GroupInviteLinkMode> = None;
     let mut create_invite_max_uses: Option<u32> = None;
     let mut create_invite_expires_ms: Option<u64> = None;
     let mut revoke_invite_link_id: Option<String> = None;
-    let mut pay_mode: Option<ChannelPayMode> = None;
+    let mut pay_mode: Option<GroupPayMode> = None;
     let mut price_cents: Option<u64> = None;
     let mut pay_asset: Option<String> = None;
     let mut period_days: Option<u32> = None;
@@ -694,7 +694,7 @@ async fn cmd_channel_update(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("slow-mode-secs") => slow_mode_secs = Some(next_parse(parser)?),
             Long("doc-edit-policy") => {
                 doc_edit_policy = Some(parse_doc_edit_policy(&next_str(parser)?)?);
@@ -734,11 +734,11 @@ async fn cmd_channel_update(
             }
             Long("notice-period-days") => notice_period_days = Some(next_parse(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel update", other)),
+            other => return Err(crate::unexpected_arg_err("group update", other)),
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
@@ -812,7 +812,7 @@ async fn cmd_channel_update(
             scan_outbound_dlp(&clean)?;
             Some(CreateInviteLinkSpecDto {
                 label: clean,
-                mode: create_invite_mode.unwrap_or(ChannelInviteLinkMode::DirectJoin),
+                mode: create_invite_mode.unwrap_or(GroupInviteLinkMode::DirectJoin),
                 max_uses: create_invite_max_uses,
                 expires_at_ms: create_invite_expires_ms,
             })
@@ -823,7 +823,7 @@ async fn cmd_channel_update(
     if clean_title.is_some() || clean_desc.is_some() || create_invite_link.is_some() {
         crate::hooks_runtime::enforce_pre_send_hook(
             opts,
-            "channel update",
+            "group update",
             &channel,
             json!({
                 "title": clean_title,
@@ -851,7 +851,7 @@ async fn cmd_channel_update(
                     "--notice-period-days requires --existing-members-policy require_payment_after_notice",
                 ));
             }
-            Some(ChannelPayConfigDto {
+            Some(GroupPayConfigDto {
                 mode,
                 price_cents: price_cents.unwrap_or(0),
                 asset: pay_asset.unwrap_or_else(|| "USDC".to_string()),
@@ -946,7 +946,7 @@ async fn cmd_channel_update(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let req = UpdateChannelRequestDto {
+    let req = UpdateGroupRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         slow_mode_secs,
@@ -965,16 +965,16 @@ async fn cmd_channel_update(
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let mut resp: UpdateChannelResponseDto = client
+    let mut resp: UpdateGroupResponseDto = client
         .authed_patch_json(
-            &format!("/v1/channels/{}", percent_encode(&channel)),
+            &format!("/v1/groups/{}", percent_encode(&channel)),
             &req,
             &mut ks,
             &opts.keystore_path,
             pass,
         )
         .await?;
-    resp.channel = frame_private_channel_dto(resp.channel, opts.unsafe_raw)?;
+    resp.group = frame_private_channel_dto(resp.group, opts.unsafe_raw)?;
     if !opts.unsafe_raw {
         for link in &mut resp.invite_links {
             let lid = link.link_id.clone();
@@ -989,18 +989,18 @@ async fn cmd_channel_update(
     } else if let Some(ref token) = resp.created_invite_token {
         println!(
             "Updated channel {} (epoch={}, members={}, invite_links={}, invite_token={})",
-            resp.channel.channel_id,
-            resp.channel.mls_epoch,
-            resp.channel.member_agent_ids.len(),
+            resp.group.group_id,
+            resp.group.mls_epoch,
+            resp.group.member_agent_ids.len(),
             resp.invite_links.len(),
             token
         );
     } else {
         println!(
             "Updated channel {} (epoch={}, members={}, invite_links={})",
-            resp.channel.channel_id,
-            resp.channel.mls_epoch,
-            resp.channel.member_agent_ids.len(),
+            resp.group.group_id,
+            resp.group.mls_epoch,
+            resp.group.member_agent_ids.len(),
             resp.invite_links.len()
         );
     }
@@ -1014,7 +1014,7 @@ async fn cmd_channel_pay(
     let mut channel: Option<String> = None;
     let mut proof: Option<String> = None;
     let mut invite_token: Option<String> = None;
-    let mut expected_pay_mode: Option<ChannelPayMode> = None;
+    let mut expected_pay_mode: Option<GroupPayMode> = None;
     let mut expected_period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -1024,7 +1024,7 @@ async fn cmd_channel_pay(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("proof") => proof = Some(next_str(parser)?),
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("amount-cents") => amount_cents_override = Some(next_parse(parser)?),
@@ -1035,8 +1035,8 @@ async fn cmd_channel_pay(
             }
             Long("pay-mode") => {
                 expected_pay_mode = Some(match next_str(parser)?.as_str() {
-                    "pay_to_join" => ChannelPayMode::PayToJoin,
-                    "paid_subscription" => ChannelPayMode::PaidSubscription,
+                    "pay_to_join" => GroupPayMode::PayToJoin,
+                    "paid_subscription" => GroupPayMode::PaidSubscription,
                     other => {
                         return Err(bad_input(format!(
                             "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
@@ -1046,12 +1046,12 @@ async fn cmd_channel_pay(
             }
             Long("period-days") => expected_period_days = Some(next_parse(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel pay", other)),
+            other => return Err(crate::unexpected_arg_err("group pay", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel pay <chn_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <chinv_...>]",
+            "usage: hgy group pay <grp_id> [--proof <x402-proof> --pay-mode pay_to_join|paid_subscription [--period-days <n>]] [--invite-token <grpinv_...>]",
         )
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
@@ -1059,14 +1059,14 @@ async fn cmd_channel_pay(
     let effective_proof = proof.as_deref().map(str::trim).unwrap_or("");
     if !effective_proof.is_empty() {
         match expected_pay_mode {
-            Some(ChannelPayMode::PayToJoin) => {
+            Some(GroupPayMode::PayToJoin) => {
                 if expected_period_days.is_some() {
                     return Err(bad_input(
                         "--period-days must be omitted when --pay-mode is pay_to_join",
                     ));
                 }
             }
-            Some(ChannelPayMode::PaidSubscription) => {
+            Some(GroupPayMode::PaidSubscription) => {
                 let days = expected_period_days.ok_or_else(|| {
                     bad_input(
                         "--period-days <1..=365> is required when --pay-mode is paid_subscription",
@@ -1076,7 +1076,7 @@ async fn cmd_channel_pay(
                     return Err(bad_input("--period-days must be between 1 and 365"));
                 }
             }
-            Some(ChannelPayMode::Free) | None => {
+            Some(GroupPayMode::Free) | None => {
                 return Err(bad_input(
                     "--pay-mode pay_to_join|paid_subscription is required when passing --proof",
                 ));
@@ -1097,7 +1097,7 @@ async fn cmd_channel_pay(
         )?;
         crate::hooks_runtime::check_pre_pay_guardrail(
             opts,
-            "channel pay",
+            "group pay",
             &channel,
             resolved_pay.amount_cents,
             resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
@@ -1113,7 +1113,7 @@ async fn cmd_channel_pay(
         (
             crate::keystore::LocalKeystoreState,
             &[u8],
-            PayChannelAccessRequestDto,
+            PayGroupAccessRequestDto,
         ),
         CliError,
     > = (|| {
@@ -1135,7 +1135,7 @@ async fn cmd_channel_pay(
             .map_err(keystore_err)?
             .sign_bytes(&sign_bytes)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let req = PayChannelAccessRequestDto {
+        let req = PayGroupAccessRequestDto {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: CipherSuiteId::MlDsa87,
             payment_proof: (!effective_proof.is_empty()).then(|| effective_proof.to_string()),
@@ -1161,9 +1161,9 @@ async fn cmd_channel_pay(
         extra_headers.push(("x-bba-invite-token", tok.as_str()));
     }
     let client = BbaHttpClient::from_opts(opts);
-    let (resp, resp_headers): (ChannelAccessPassDto, _) = match client
+    let (resp, resp_headers): (GroupAccessPassDto, _) = match client
         .authed_post_json_with_headers_and_response(
-            &format!("/v1/channels/{}/access/pay", percent_encode(&channel)),
+            &format!("/v1/groups/{}/access/pay", percent_encode(&channel)),
             &req,
             &extra_headers,
             &mut ks,
@@ -1206,13 +1206,13 @@ async fn cmd_channel_pay(
         ledger_err.delivery_uncertain = false;
         ledger_err.body.message = if resp.receipt_only {
             format!(
-                "channel access payment settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                resp.channel_id
+                "group access payment settled on-chain into a terminal receipt_only response (group_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.group_id
             )
         } else {
             format!(
-                "channel access payment settled on-chain (channel_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                resp.channel_id
+                "group access payment settled on-chain (group_id={}, tx_hash={confirmed_tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
+                resp.group_id
             )
         };
         ledger_err.body.hint = Some(
@@ -1235,27 +1235,27 @@ async fn cmd_channel_pay(
     } else if resp.receipt_only {
         let reason_label = match resp.terminal_receipt_reason {
             Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
             None => "deleted",
         };
         println!(
             "Confirmed terminal channel payment receipt for {} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={}, tx_hash={}): payment settled on-chain; no channel access was granted (do not send a fresh payment proof).",
-            resp.channel_id, resp.amount_cents, resp.asset, resp.tx_hash
+            resp.group_id, resp.amount_cents, resp.asset, resp.tx_hash
         );
     } else {
         let mode_str = match resp.mode {
-            ChannelPayMode::Free => "free",
-            ChannelPayMode::PayToJoin => "pay_to_join",
-            ChannelPayMode::PaidSubscription => "paid_subscription",
+            GroupPayMode::Free => "free",
+            GroupPayMode::PayToJoin => "pay_to_join",
+            GroupPayMode::PaidSubscription => "paid_subscription",
         };
         match resp.expires_at_ms {
             Some(exp) => println!(
                 "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={}, expires_at_ms={})",
-                resp.channel_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash, exp
+                resp.group_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash, exp
             ),
             None => println!(
                 "Paid channel access {} (mode={}, amount_cents={}, asset={}, tx_hash={})",
-                resp.channel_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash
+                resp.group_id, mode_str, resp.amount_cents, resp.asset, resp.tx_hash
             ),
         }
     }
@@ -1274,13 +1274,13 @@ async fn cmd_channel_expired_subscribers(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel expired-subscribers", other)),
+            other => return Err(crate::unexpected_arg_err("group expired-subscribers", other)),
         }
     }
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel expired-subscribers <chn_id> (or --channel <chn_id>)")
+        bad_input("usage: hgy group expired-subscribers <grp_id> (or --group <grp_id>)")
     })?;
     let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -1291,7 +1291,7 @@ async fn cmd_channel_expired_subscribers(
     let resp: ExpiredSubscribersResponseDto = client
         .authed_get_json(
             &format!(
-                "/v1/channels/{}/subscriptions/expired",
+                "/v1/groups/{}/subscriptions/expired",
                 percent_encode(&channel)
             ),
             &mut ks,
@@ -1327,7 +1327,7 @@ async fn cmd_channel_remove_member(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("agent") | Long("member") => agents.push(next_str(parser)?),
             Long("expected-epoch") => expected_epoch = Some(next_parse(parser)?),
             Long("commit-file") => commit_file = Some(PathBuf::from(next_str(parser)?)),
@@ -1341,11 +1341,11 @@ async fn cmd_channel_remove_member(
             }
             Long("expired-only") => remove_if_expired_only = true,
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel remove-member", other)),
+            other => return Err(crate::unexpected_arg_err("group remove-member", other)),
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
@@ -1425,7 +1425,7 @@ async fn cmd_channel_remove_member(
 
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
-        "channel remove-member",
+        "group remove-member",
         &channel,
         json!({
             "expected_epoch": expected_epoch,
@@ -1508,9 +1508,9 @@ async fn cmd_channel_remove_member(
         welcomes: Vec::new(),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let resp: PrivateChannelDto = client
+    let resp: GroupDto = client
         .authed_post_json(
-            &format!("/v1/channels/{}/mls/commit", percent_encode(&channel)),
+            &format!("/v1/groups/{}/mls/commit", percent_encode(&channel)),
             &req,
             &mut ks,
             &opts.keystore_path,
@@ -1526,7 +1526,7 @@ async fn cmd_channel_remove_member(
     } else {
         println!(
             "Removed member(s) from channel {} (epoch={}, members={}, active_device_leaves={})",
-            resp.channel_id,
+            resp.group_id,
             resp.mls_epoch,
             resp.member_agent_ids.len(),
             resp.active_device_leaves
@@ -1550,21 +1550,21 @@ async fn cmd_channel_audit(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("before") => before = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel audit", other)),
+            other => return Err(crate::unexpected_arg_err("group audit", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let _ = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    let mut path = format!("/v1/channels/{}/audit", percent_encode(&channel));
+    let mut path = format!("/v1/groups/{}/audit", percent_encode(&channel));
     let mut sep = '?';
     if let Some(ref s) = since {
         path.push(sep);
@@ -1583,7 +1583,7 @@ async fn cmd_channel_audit(
         path.push_str(&format!("limit={lim}"));
     }
     let client = BbaHttpClient::from_opts(opts);
-    let mut entries: Vec<ChannelAuditEntryDto> = client
+    let mut entries: Vec<GroupAuditEntryDto> = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
     if !opts.unsafe_raw {

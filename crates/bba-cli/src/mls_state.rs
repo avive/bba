@@ -21,7 +21,7 @@ use bba_crypto::{
     seal_mls_state, sha384,
 };
 use bba_proto::{
-    EncryptedChannelMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,7 +92,7 @@ pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 24 * 1024 * 1024;
 /// Bounded unfiltered recovery probe page size (`<= 8` messages) used strictly when an upgraded
 /// pre-watermark channel already saturated its per-channel `pending_undecrypted` capacity with no
-/// locally drainable rows so unfiltered `hgy channel read` can establish an authoritative server
+/// locally drainable rows so unfiltered `hgy group read` can establish an authoritative server
 /// cursor without guessing from filtered rows or deadlocking.
 pub const LEGACY_UNWATERMARKED_PROBE_LIMIT: usize = 8;
 /// Temporary per-channel and global byte headroom (`3 MiB = 8 * WORST_CASE_PENDING_MSG_JSON_BYTES`)
@@ -100,13 +100,13 @@ pub const LEGACY_UNWATERMARKED_PROBE_LIMIT: usize = 8;
 /// retry so transient `/mls/commits` or key-lookup errors during the probe can never evict any
 /// previously retained burn-on-read rows.
 pub const LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES: usize = 3 * 1024 * 1024;
-/// Conservative worst-case serialized JSON size of one `EncryptedChannelMessageViewDto` carrying
+/// Conservative worst-case serialized JSON size of one `EncryptedGroupMessageViewDto` carrying
 /// the maximum server ciphertext (256 KiB raw -> ~350 KiB Base64 + ML-DSA-87 signature + metadata).
 pub const WORST_CASE_PENDING_MSG_JSON_BYTES: usize = 384 * 1024;
 /// Safe upper bound on one server `GET /messages` JSON page (server caps at 3 MiB JSON; 256 KiB
 /// headroom covers per-entry JSON re-serialization overhead).
 pub const SERVER_MAX_MESSAGES_PAGE_BYTES: usize = 3 * 1024 * 1024 + 256 * 1024;
-/// Slots reserved strictly for unfiltered `hgy channel read` / `hgy dm read` recovery so
+/// Slots reserved strictly for unfiltered `hgy group read` / `hgy dm read` recovery so
 /// `--topic`-filtered reads (which defer shared epoch advancement) can never fill the channel's
 /// pending buffer and block subsequent unfiltered recovery.
 pub const TOPIC_READ_RESERVED_SLOTS: usize = 100;
@@ -126,7 +126,7 @@ pub const MAX_TRACKED_WELCOME_FAILURES: usize = 256;
 /// a Welcome as unadoptable so transient DS races retry while poisoned Welcomes stop looping.
 pub const WELCOME_TRANSIENT_ACK_THRESHOLD: u8 = 3;
 /// Maximum prior channel IDs preserved across an in-place rotating `hgy device recover` for
-/// automatic External Commit rejoin on the next `hgy channel sync-mls`.
+/// automatic External Commit rejoin on the next `hgy group sync-mls`.
 pub const MAX_PENDING_REJOIN_CHANNELS: usize = 512;
 /// Maximum per-channel unfiltered read watermarks persisted in `mls-state.enc`.
 pub const MAX_UNFILTERED_READ_WATERMARKS: usize = 256;
@@ -334,7 +334,7 @@ fn upgrade_legacy_doc_policies(
         .collect()
 }
 
-/// Persisted current-epoch OpenMLS group state keyed by canonical `chn_...` ID.
+/// Persisted current-epoch OpenMLS group state keyed by canonical `grp_...` ID.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PersistedMlsGroupState {
     pub group_id: Vec<u8>,
@@ -409,7 +409,7 @@ impl std::fmt::Debug for CachedMlsMessage {
 /// OpenMLS rejects merging one's own commit via `process_message` once its local pending commit
 /// state is cleared. Persisting this intent alongside OpenMLS's pending commit state and replay
 /// payload lets any subsequent retry or CLI invocation reconcile an ambiguous transport error or
-/// dropped HTTP response against `GET /v1/channels/{id}/mls/commits`:
+/// dropped HTTP response against `GET /v1/groups/{id}/mls/commits`:
 /// - If `target_epoch` holds our commit, promote (`merge_pending_commit`) and clear.
 /// - If `target_epoch` holds a rival commit, safely clear (`clear_pending_commit`) and catch up.
 /// - If `target_epoch` is still empty (in-flight original POST or lost pre-server request), keep
@@ -425,7 +425,7 @@ pub struct PendingLocalMlsCommit {
 
 /// Persisted replayable wire payload for a staged local MLS commit so reconciliation can safely
 /// re-submit the exact staged commit (re-signed with a fresh v2 timestamp and nonce) whenever
-/// `GET /v1/channels/{id}/mls/commits` has not yet observed a definitive outcome at `target_epoch`.
+/// `GET /v1/groups/{id}/mls/commits` has not yet observed a definitive outcome at `target_epoch`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingCommitReplayPayload {
     pub new_active_device_leaves: u32,
@@ -516,7 +516,7 @@ impl std::fmt::Debug for PersistedTopicReceiveState {
 }
 
 /// Bounded encrypted wire envelope retained locally in `mls-state.enc` when direct
-/// `hgy dm read` / `hgy channel read` fails transiently (e.g., sender-key `503` or `/mls/commits`
+/// `hgy dm read` / `hgy group read` fails transiently (e.g., sender-key `503` or `/mls/commits`
 /// outage), enabling a subsequent `read` to decrypt and verify the message even after the server
 /// has burned a `delete_after_read_ms = 0` copy. Stores ONLY opaque wire JSON (zero plaintext)
 /// and is pruned automatically once decrypted, superseded by a newer epoch, or expired.
@@ -534,7 +534,7 @@ pub struct PersistedPendingUndecryptedMessage {
 
 impl PersistedPendingUndecryptedMessage {
     fn effective_delete_after_read_ms(&self) -> Option<u64> {
-        serde_json::from_slice::<EncryptedChannelMessageViewDto>(&self.wire_dto_json)
+        serde_json::from_slice::<EncryptedGroupMessageViewDto>(&self.wire_dto_json)
             .ok()
             .and_then(|dto| dto.delete_after_read_ms)
     }
@@ -632,10 +632,10 @@ pub struct LocalMlsStateV1 {
     /// key` entries so multi-run External Commit joins and Welcome adoptions in large (>120-member)
     /// channels make durable progress across `/v1/agents/{id}/keys` rate-limit windows.
     pub cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    /// Canonical `chn_...` IDs carried forward across an in-place rotating `hgy device recover`
-    /// so bare `hgy channel sync-mls` automatically rejoins prior memberships via External Commit
+    /// Canonical `grp_...` IDs carried forward across an in-place rotating `hgy device recover`
+    /// so bare `hgy group sync-mls` automatically rejoins prior memberships via External Commit
     /// even when no new Welcomes exist.
-    pub pending_rejoin_channels: BTreeSet<String>,
+    pub pending_rejoin_groups: BTreeSet<String>,
     /// Bounded persisted cache mapping living-doc re-seal keys (`<doc_cache_key>` or
     /// `<doc_cache_key>#policy`) to the highest channel MLS epoch at which re-seal was already
     /// settled (either the live server record is already at `>= cur_epoch`, a newer edit replaced
@@ -688,7 +688,7 @@ struct LegacyLocalMlsStateV1WithForwardDistance {
     pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     welcome_transient_failures: BTreeMap<String, u8>,
     cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    pending_rejoin_channels: BTreeSet<String>,
+    pending_rejoin_groups: BTreeSet<String>,
     doc_rewrap_settled_epochs: BTreeMap<String, u64>,
     pending_doc_rewrap_keys: BTreeSet<String>,
     unfiltered_read_watermarks: BTreeMap<String, UnfilteredReadWatermark>,
@@ -719,7 +719,7 @@ impl From<LegacyLocalMlsStateV1WithForwardDistance> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: old.pending_rejoin_channels,
+            pending_rejoin_groups: old.pending_rejoin_groups,
             doc_rewrap_settled_epochs: old.doc_rewrap_settled_epochs,
             pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
             unfiltered_read_watermarks: old.unfiltered_read_watermarks,
@@ -755,7 +755,7 @@ struct LegacyLocalMlsStateV1WithUnfilteredWatermarks {
     pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     welcome_transient_failures: BTreeMap<String, u8>,
     cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    pending_rejoin_channels: BTreeSet<String>,
+    pending_rejoin_groups: BTreeSet<String>,
     doc_rewrap_settled_epochs: BTreeMap<String, u64>,
     pending_doc_rewrap_keys: BTreeSet<String>,
     unfiltered_read_watermarks: BTreeMap<String, UnfilteredReadWatermark>,
@@ -785,7 +785,7 @@ impl From<LegacyLocalMlsStateV1WithUnfilteredWatermarks> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: old.pending_rejoin_channels,
+            pending_rejoin_groups: old.pending_rejoin_groups,
             doc_rewrap_settled_epochs: old.doc_rewrap_settled_epochs,
             pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
             unfiltered_read_watermarks: old.unfiltered_read_watermarks,
@@ -821,7 +821,7 @@ struct LegacyLocalMlsStateV1WithPendingDocRewraps {
     pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     welcome_transient_failures: BTreeMap<String, u8>,
     cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    pending_rejoin_channels: BTreeSet<String>,
+    pending_rejoin_groups: BTreeSet<String>,
     doc_rewrap_settled_epochs: BTreeMap<String, u64>,
     pending_doc_rewrap_keys: BTreeSet<String>,
 }
@@ -850,7 +850,7 @@ impl From<LegacyLocalMlsStateV1WithPendingDocRewraps> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: old.pending_rejoin_channels,
+            pending_rejoin_groups: old.pending_rejoin_groups,
             doc_rewrap_settled_epochs: old.doc_rewrap_settled_epochs,
             pending_doc_rewrap_keys: old.pending_doc_rewrap_keys,
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -886,7 +886,7 @@ struct LegacyLocalMlsStateV1WithSettledEpochs {
     pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     welcome_transient_failures: BTreeMap<String, u8>,
     cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    pending_rejoin_channels: BTreeSet<String>,
+    pending_rejoin_groups: BTreeSet<String>,
     doc_rewrap_settled_epochs: BTreeMap<String, u64>,
 }
 
@@ -914,7 +914,7 @@ impl From<LegacyLocalMlsStateV1WithSettledEpochs> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: old.pending_rejoin_channels,
+            pending_rejoin_groups: old.pending_rejoin_groups,
             doc_rewrap_settled_epochs: old.doc_rewrap_settled_epochs,
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -924,7 +924,7 @@ impl From<LegacyLocalMlsStateV1WithSettledEpochs> for LocalMlsStateV1 {
     }
 }
 
-/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_rejoin_channels`
+/// Predecessor positional Postcard layout of `LocalMlsStateV1` with `pending_rejoin_groups`
 /// and without `doc_rewrap_settled_epochs`, retained so existing on-disk `mls-state.enc` files
 /// upgrade seamlessly.
 #[derive(Deserialize)]
@@ -950,7 +950,7 @@ struct LegacyLocalMlsStateV1WithPendingRejoins {
     pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
     welcome_transient_failures: BTreeMap<String, u8>,
     cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
-    pending_rejoin_channels: BTreeSet<String>,
+    pending_rejoin_groups: BTreeSet<String>,
 }
 
 impl From<LegacyLocalMlsStateV1WithPendingRejoins> for LocalMlsStateV1 {
@@ -977,7 +977,7 @@ impl From<LegacyLocalMlsStateV1WithPendingRejoins> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: old.pending_rejoin_channels,
+            pending_rejoin_groups: old.pending_rejoin_groups,
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -988,7 +988,7 @@ impl From<LegacyLocalMlsStateV1WithPendingRejoins> for LocalMlsStateV1 {
 }
 
 /// Predecessor positional Postcard layout of `LocalMlsStateV1` with `cached_device_keys`
-/// and without `pending_rejoin_channels`, retained so existing on-disk `mls-state.enc` files
+/// and without `pending_rejoin_groups`, retained so existing on-disk `mls-state.enc` files
 /// upgrade seamlessly.
 #[derive(Deserialize)]
 struct LegacyLocalMlsStateV1WithDeviceKeys {
@@ -1039,7 +1039,7 @@ impl From<LegacyLocalMlsStateV1WithDeviceKeys> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: old.cached_device_keys,
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1100,7 +1100,7 @@ impl From<LegacyLocalMlsStateV1WithWelcomeFailures> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: old.welcome_transient_failures,
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1160,7 +1160,7 @@ impl From<LegacyLocalMlsStateV1WithPendingUndecrypted> for LocalMlsStateV1 {
             pending_undecrypted_messages: old.pending_undecrypted_messages,
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1219,7 +1219,7 @@ impl From<LegacyLocalMlsStateV1WithTopicSnapshots> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1320,7 +1320,7 @@ impl From<LegacyLocalMlsStateV1WithScheduledRequests> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1377,7 +1377,7 @@ impl From<LegacyLocalMlsStateV1WithCommitPayloads> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1433,7 +1433,7 @@ impl From<LegacyLocalMlsStateV1> for LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1458,7 +1458,7 @@ impl Drop for LocalMlsStateV1 {
         self.topic_receive_snapshots.clear();
         self.pending_undecrypted_messages.clear();
         self.welcome_transient_failures.clear();
-        self.pending_rejoin_channels.clear();
+        self.pending_rejoin_groups.clear();
         self.doc_rewrap_settled_epochs.clear();
         self.pending_doc_rewrap_keys.clear();
         self.unfiltered_read_watermarks.clear();
@@ -1499,7 +1499,7 @@ impl std::fmt::Debug for LocalMlsStateV1 {
             )
             .field(
                 "pending_rejoin_channel_count",
-                &self.pending_rejoin_channels.len(),
+                &self.pending_rejoin_groups.len(),
             )
             .field(
                 "doc_rewrap_settled_epoch_count",
@@ -1794,7 +1794,7 @@ fn read_regular_mls_state_bytes(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>
     Ok(Some(buf))
 }
 
-/// Normalize a typed `chn_...` ID to canonical Crockford casing for local doc-cache keying so
+/// Normalize a typed `grp_...` ID to canonical Crockford casing for local doc-cache keying so
 /// alternate spellings of the same channel ID always share one cache entry and evict cleanly.
 fn canonical_channel_cache_id(channel_id: &str) -> String {
     if let Ok(raw) = parse_typed_id(IdKind::Channel, channel_id) {
@@ -1867,7 +1867,7 @@ impl LocalMlsStateV1 {
             pending_undecrypted_messages: BTreeMap::new(),
             welcome_transient_failures: BTreeMap::new(),
             cached_device_keys: BTreeMap::new(),
-            pending_rejoin_channels: BTreeSet::new(),
+            pending_rejoin_groups: BTreeSet::new(),
             doc_rewrap_settled_epochs: BTreeMap::new(),
             pending_doc_rewrap_keys: BTreeSet::new(),
             unfiltered_read_watermarks: BTreeMap::new(),
@@ -1972,7 +1972,7 @@ impl LocalMlsStateV1 {
         Ok(())
     }
 
-    /// Return the persisted OpenMLS `group_id` bytes for a canonical `chn_...` channel ID.
+    /// Return the persisted OpenMLS `group_id` bytes for a canonical `grp_...` channel ID.
     #[must_use]
     pub fn channel_group_id(&self, channel_id: &str) -> Option<&[u8]> {
         self.groups.get(channel_id).map(|g| g.group_id.as_slice())
@@ -2633,7 +2633,7 @@ impl LocalMlsStateV1 {
     /// Clear a prior per-epoch re-seal settlement mark for `(channel_id, doc_name)` once an
     /// explicit targeted retry (`ignore_settled = true`) passes both live GET and local screening,
     /// so a subsequent transient PUT failure (e.g. `429`, `5xx`, or proxy HTML `403`) remains
-    /// retryable by bare `hgy channel sync-mls`.
+    /// retryable by bare `hgy group sync-mls`.
     pub fn clear_doc_rewrap_settled(
         &mut self,
         channel_id: &str,
@@ -2956,7 +2956,7 @@ impl LocalMlsStateV1 {
     }
 
     /// Return distinct channel IDs currently holding awaiting-rewrap living docs or policies so
-    /// capacity errors direct the user to settle those channels via `hgy channel sync-mls`.
+    /// capacity errors direct the user to settle those channels via `hgy group sync-mls`.
     #[must_use]
     pub fn channels_with_pending_doc_rewraps(&self) -> Vec<String> {
         let mut chns = BTreeSet::new();
@@ -3949,9 +3949,9 @@ impl LocalMlsStateV1 {
         self.prune_stale_forward_distance_ids();
     }
 
-    /// Retain a transiently undecrypted encrypted wire DTO (`EncryptedChannelMessageViewDto`,
+    /// Retain a transiently undecrypted encrypted wire DTO (`EncryptedGroupMessageViewDto`,
     /// strictly ciphertext/metadata with zero plaintext) so a subsequent `hgy dm read` or
-    /// `hgy channel read` can decrypt it after a transient key-lookup or `/mls/commits` failure
+    /// `hgy group read` can decrypt it after a transient key-lookup or `/mls/commits` failure
     /// even if the server already burned a `delete_after_read_ms = 0` copy.
     ///
     /// Refetchable ordinary messages (`delete_after_read_ms == None`) NEVER evict irreplaceable
@@ -3959,7 +3959,7 @@ impl LocalMlsStateV1 {
     pub fn record_pending_undecrypted_message(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
     ) {
         self.record_pending_undecrypted_message_inner(channel_id, dto, now_ms, None, 0, 0, false);
@@ -3972,7 +3972,7 @@ impl LocalMlsStateV1 {
     pub fn record_pending_undecrypted_message_with_headroom(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
         extra_slots: usize,
         extra_bytes: usize,
@@ -3993,7 +3993,7 @@ impl LocalMlsStateV1 {
     pub fn record_pending_undecrypted_message_with_headroom_at_server_time(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
         server_now_ms: Option<u64>,
         extra_slots: usize,
@@ -4018,7 +4018,7 @@ impl LocalMlsStateV1 {
     pub fn record_pending_forward_distance_message_with_headroom(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
         extra_slots: usize,
         extra_bytes: usize,
@@ -4037,7 +4037,7 @@ impl LocalMlsStateV1 {
     pub fn record_pending_forward_distance_message_with_headroom_at_server_time(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
         server_now_ms: Option<u64>,
         extra_slots: usize,
@@ -4061,7 +4061,7 @@ impl LocalMlsStateV1 {
     fn record_pending_undecrypted_message_inner(
         &mut self,
         channel_id: &str,
-        dto: &EncryptedChannelMessageViewDto,
+        dto: &EncryptedGroupMessageViewDto,
         now_ms: u64,
         server_now_ms: Option<u64>,
         extra_slots: usize,
@@ -4211,7 +4211,7 @@ impl LocalMlsStateV1 {
         &self,
         channel_id: &str,
         now_ms: u64,
-    ) -> Vec<EncryptedChannelMessageViewDto> {
+    ) -> Vec<EncryptedGroupMessageViewDto> {
         self.pending_undecrypted_for_channel_at_server_time(channel_id, now_ms, None)
     }
 
@@ -4225,7 +4225,7 @@ impl LocalMlsStateV1 {
         channel_id: &str,
         now_ms: u64,
         server_now_ms: Option<u64>,
-    ) -> Vec<EncryptedChannelMessageViewDto> {
+    ) -> Vec<EncryptedGroupMessageViewDto> {
         let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
             return Vec::new();
         };
@@ -4233,7 +4233,7 @@ impl LocalMlsStateV1 {
         list.iter()
             .filter(|m| m.retain_until_ms > now_ms)
             .filter_map(|m| {
-                let dto: EncryptedChannelMessageViewDto =
+                let dto: EncryptedGroupMessageViewDto =
                     serde_json::from_slice(&m.wire_dto_json).ok()?;
                 if dto.delete_after_read_ms != Some(0)
                     && dto.expires_at_ms > 0
@@ -4254,7 +4254,7 @@ impl LocalMlsStateV1 {
         &self,
         channel_id: &str,
         now_ms: u64,
-    ) -> Vec<EncryptedChannelMessageViewDto> {
+    ) -> Vec<EncryptedGroupMessageViewDto> {
         let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
             return Vec::new();
         };
@@ -4327,7 +4327,7 @@ pub enum MlsStateRotationOutcome {
     NotPresent,
     /// Verified ownership `(agent_id, old_device_id, origin)`, moved the old file aside to
     /// `backup_path`, and initialized a fresh state for the replacement device preserving
-    /// `prior_channels` for automatic rejoin on `hgy channel sync-mls`.
+    /// `prior_channels` for automatic rejoin on `hgy group sync-mls`.
     Rotated {
         backup_path: PathBuf,
         prior_channels: Vec<String>,
@@ -4340,7 +4340,7 @@ pub enum MlsStateRotationOutcome {
 /// Under `.bba-mls-state.lock`, verify that `path` belongs strictly to
 /// `(expected_old_agent_id, expected_old_device_id, expected_origin)` before moving it aside to
 /// a timestamped `.pre-recover-*.bak` backup and writing a fresh `LocalMlsStateV1` bound to the
-/// replacement device carrying forward `pending_rejoin_channels` (and cached public device keys).
+/// replacement device carrying forward `pending_rejoin_groups` (and cached public device keys).
 ///
 /// Foreign or un-decryptable files are left completely untouched (`LeftUntouchedForeign`). Lock
 /// timeouts, I/O read failures, rename failures, or fresh-state write failures are returned as
@@ -4404,7 +4404,7 @@ pub fn rotate_mls_state_for_device_recovery(
 
     // Carry forward ONLY groups whose local OpenMLS state is still active (never auto-rejoining
     // inactive groups the previous device had been removed from) plus any already-queued
-    // `pending_rejoin_channels` from a prior chained rotation.
+    // `pending_rejoin_groups` from a prior chained rotation.
     let active_gids = bba_crypto::active_group_ids_in_snapshot(&old_state.to_client_snapshot());
     let mut prior_channels: BTreeSet<String> = BTreeSet::new();
     for (chn, grp) in &old_state.groups {
@@ -4416,7 +4416,7 @@ pub fn rotate_mls_state_for_device_recovery(
         }
         prior_channels.insert(canonical_channel_cache_id(chn));
     }
-    for chn in &old_state.pending_rejoin_channels {
+    for chn in &old_state.pending_rejoin_groups {
         if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
             break;
         }
@@ -4441,7 +4441,7 @@ pub fn rotate_mls_state_for_device_recovery(
         new_device_signer,
     )?;
     fresh.cached_device_keys = old_state.cached_device_keys.clone();
-    fresh.pending_rejoin_channels = prior_channels.clone();
+    fresh.pending_rejoin_groups = prior_channels.clone();
 
     // Stage the fresh replacement state on disk FIRST so a write/encryption/disk-full failure
     // leaves the previous `mls-state.enc` completely untouched and narrows any crash window to
@@ -4567,7 +4567,7 @@ pub fn load_or_init_mls_state(
     {
         return Err(MlsStateError::new(
             ErrorCode::InvalidInput,
-            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `hgy device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `hgy channel sync-mls <chn_id>` for each prior channel or `hgy channel sync-mls` to upload KeyPackages and process new Welcomes)",
+            "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `hgy device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `hgy group sync-mls <grp_id>` for each prior channel or `hgy group sync-mls` to upload KeyPackages and process new Welcomes)",
         ));
     }
     state.prune_cached_messages(now_ms);
@@ -4672,7 +4672,7 @@ pub fn save_mls_state_locked(
                     .map(String::as_str)
                     .collect();
                 drain_hints.push(format!(
-                    "drain {pending_rows} pending undecrypted message(s) via unfiltered `hgy channel read` / `hgy dm read` (channels: {})",
+                    "drain {pending_rows} pending undecrypted message(s) via unfiltered `hgy group read` / `hgy dm read` (channels: {})",
                     chns.join(", ")
                 ));
             }
@@ -4680,7 +4680,7 @@ pub fn save_mls_state_locked(
                 let chns = state.channels_with_pending_doc_rewraps();
                 let preview: Vec<&str> = chns.iter().take(4).map(String::as_str).collect();
                 drain_hints.push(format!(
-                    "settle {pending_docs} awaiting-rewrap doc(s) via `hgy channel sync-mls <chn_id>` (channels: {})",
+                    "settle {pending_docs} awaiting-rewrap doc(s) via `hgy group sync-mls <grp_id>` (channels: {})",
                     preview.join(", ")
                 ));
             }

@@ -19,9 +19,9 @@ use bba_crypto::{
     canonical_to_followers_config_q3_v2_bytes, canonical_to_followers_config_v2_bytes,
 };
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
+    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, CipherSuiteId,
     ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy, IdKind,
-    PayChannelAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
+    PayGroupAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
     ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
     parse_typed_id,
 };
@@ -193,8 +193,8 @@ async fn cmd_stream_configure(
         let asset_symbol = asset
             .or_else(|| existing_pay.map(|c| c.asset.clone()))
             .unwrap_or_else(|| "USDC".to_string());
-        Some(ChannelPayConfigDto {
-            mode: ChannelPayMode::PaidSubscription,
+        Some(GroupPayConfigDto {
+            mode: GroupPayMode::PaidSubscription,
             price_cents: cents,
             asset: asset_symbol,
             period_days: Some(days),
@@ -273,7 +273,7 @@ async fn cmd_stream_configure(
                 &mut ks,
                 opts,
                 pass,
-                &resp.channel_id,
+                &resp.group_id,
                 None,
                 true,
                 false,
@@ -338,7 +338,7 @@ async fn cmd_stream_show(
     Ok(())
 }
 
-/// Send a signed empty-proof `POST /v1/channels/{id}/access/pay` discovery request so a bare
+/// Send a signed empty-proof `POST /v1/groups/{id}/access/pay` discovery request so a bare
 /// `402 PAYMENT_REQUIRED` error (for example from `/mls/commits` on a lapsed subscription or from
 /// an older server's `/mls/group-info`) is enriched with the full `PAYMENT-REQUIRED` challenge and
 /// structured `hint`.
@@ -362,7 +362,7 @@ async fn discover_stream_pay_challenge(
         &client_nonce,
     );
     let sig = ks.device_signer().ok()?.sign_bytes(&sign_bytes).ok()?;
-    let req = PayChannelAccessRequestDto {
+    let req = PayGroupAccessRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         payment_proof: None,
@@ -373,8 +373,8 @@ async fn discover_stream_pay_challenge(
         signature_b64: b64_encode(&sig),
     };
     match client
-        .authed_post_json_with_headers_and_response::<_, ChannelAccessPassDto>(
-            &format!("/v1/channels/{}/access/pay", percent_encode(channel_id)),
+        .authed_post_json_with_headers_and_response::<_, GroupAccessPassDto>(
+            &format!("/v1/groups/{}/access/pay", percent_encode(channel_id)),
             &req,
             &[],
             ks,
@@ -523,7 +523,7 @@ async fn cmd_stream_join(
                             ErrorCode::NotFound,
                             format!(
                                 "payment already settled on-chain (tx_hash={tx_hash}, receipt_channel_id={}), but requested stream `{target}` no longer exists — do not send a fresh payment",
-                                pass_resp.channel_id
+                                pass_resp.group_id
                             ),
                             pass_resp,
                             pr_hdr,
@@ -534,18 +534,18 @@ async fn cmd_stream_join(
                 }
                 Err(err) => {
                     return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                        pass_resp.channel_id.clone(),
+                        pass_resp.group_id.clone(),
                         pass_resp,
                         pr_hdr,
                         retry_without_proof,
                     )));
                 }
             };
-            let view_chn_raw = parse_typed_id(IdKind::Channel, &view.channel_id).ok();
-            let pass_chn_raw = parse_typed_id(IdKind::Channel, &pass_resp.channel_id).ok();
+            let view_chn_raw = parse_typed_id(IdKind::Channel, &view.group_id).ok();
+            let pass_chn_raw = parse_typed_id(IdKind::Channel, &pass_resp.group_id).ok();
             let channels_match = match (view_chn_raw, pass_chn_raw) {
                 (Some(a), Some(b)) => a == b,
-                _ => view.channel_id == pass_resp.channel_id,
+                _ => view.group_id == pass_resp.group_id,
             };
             if !channels_match {
                 return Err(
@@ -553,7 +553,7 @@ async fn cmd_stream_join(
                         ErrorCode::InvalidInput,
                         format!(
                             "payment proof already settled for channel `{}` (tx_hash={tx_hash}), which does not match requested stream `{target}` (`{}`) — refusing MLS join and duplicate payment",
-                            pass_resp.channel_id, view.channel_id
+                            pass_resp.group_id, view.group_id
                         ),
                         pass_resp,
                         pr_hdr,
@@ -566,7 +566,7 @@ async fn cmd_stream_join(
                 Ok(s) => s,
                 Err(err) => {
                     return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                        view.channel_id.clone(),
+                        view.group_id.clone(),
                         pass_resp,
                         pr_hdr,
                         retry_without_proof,
@@ -580,16 +580,16 @@ async fn cmd_stream_join(
             // locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
             // without spending.
             let session = MlsSession::open(opts, &ks, pass)?;
-            let channel_raw = parse_typed_id(IdKind::Channel, &view.channel_id)
+            let channel_raw = parse_typed_id(IdKind::Channel, &view.group_id)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let expected_pay_mode = view
                 .pay_config
                 .as_ref()
                 .map(|cfg| cfg.mode)
-                .filter(|m| *m != ChannelPayMode::Free)
-                .unwrap_or(ChannelPayMode::PaidSubscription);
+                .filter(|m| *m != GroupPayMode::Free)
+                .unwrap_or(GroupPayMode::PaidSubscription);
             let expected_period_days = match expected_pay_mode {
-                ChannelPayMode::PaidSubscription => {
+                GroupPayMode::PaidSubscription => {
                     let days = period_days
                         .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days))
                         .ok_or_else(|| {
@@ -602,7 +602,7 @@ async fn cmd_stream_join(
                     }
                     Some(days)
                 }
-                ChannelPayMode::PayToJoin | ChannelPayMode::Free => {
+                GroupPayMode::PayToJoin | GroupPayMode::Free => {
                     if period_days.is_some() {
                         return Err(bad_input(
                             "--period-days is only valid for paid_subscription streams",
@@ -616,7 +616,7 @@ async fn cmd_stream_join(
                 &mut ks,
                 opts,
                 pass,
-                &view.channel_id,
+                &view.group_id,
                 None,
             )
             .await?;
@@ -630,7 +630,7 @@ async fn cmd_stream_join(
                 &mut ks,
                 opts,
                 pass,
-                &view.channel_id,
+                &view.group_id,
                 channel_raw,
                 None,
                 &pay_opts,
@@ -661,22 +661,22 @@ async fn cmd_stream_join(
     // echoing the raw `payment_proof`.
     let post_pay_res: Result<(bba_crypto::MlsGroup, &'static str, bool), CliError> = async {
         let adopted = session
-            .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.channel_id))
+            .sync_welcomes(&client, &mut ks, opts, pass, Some(&view.group_id))
             .await?;
         let mut pending_commits_deferred = false;
         let join_res: Result<(_, &'static str), CliError> = if adopted > 0
             || ((view.is_member || settled_pass.is_some())
-                && session.channel_group_ids.contains_key(&view.channel_id))
+                && session.channel_group_ids.contains_key(&view.group_id))
         {
             // Preserve unread Welcome-epoch or current-epoch stream broadcasts under
             // `.max_past_epochs(0)` by probing `/mls/commits?limit=1` read-only instead of eagerly
             // merging valid contiguous commits during `social stream join`.
             match session
-                .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &view.channel_id)
+                .probe_channel_commits_for_join(&client, &mut ks, opts, pass, &view.group_id)
                 .await
             {
                 Ok(JoinCommitProbeOutcome::UpToDate { .. }) => session
-                    .load_channel_group(&view.channel_id)
+                    .load_channel_group(&view.group_id)
                     .and_then(|opt| {
                         opt.ok_or_else(|| {
                             CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -689,11 +689,11 @@ async fn cmd_stream_join(
                 }) => {
                     pending_commits_deferred = true;
                     eprintln!(
-                        "hgy mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `hgy social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `hgy channel sync-mls {} --skip-unread` to advance without reading)",
-                        target, view.channel_id, view.channel_id
+                        "hgy mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `hgy social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `hgy group sync-mls {} --skip-unread` to advance without reading)",
+                        target, view.group_id, view.group_id
                     );
                     session
-                        .load_channel_group(&view.channel_id)
+                        .load_channel_group(&view.group_id)
                         .and_then(|opt| {
                             opt.ok_or_else(|| {
                                 CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -708,12 +708,12 @@ async fn cmd_stream_join(
                             &mut ks,
                             opts,
                             pass,
-                            &view.channel_id,
+                            &view.group_id,
                         )
                         .await?;
                     eprintln!(
                         "hgy mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
-                        target, view.channel_id
+                        target, view.group_id
                     );
                     session
                         .join_via_external_commit(
@@ -721,7 +721,7 @@ async fn cmd_stream_join(
                             &mut ks,
                             opts,
                             pass,
-                            &view.channel_id,
+                            &view.group_id,
                             None,
                             None,
                             None,
@@ -729,7 +729,7 @@ async fn cmd_stream_join(
                         .await
                         .map(|g| {
                             if session
-                                .apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks)
+                                .apply_staged_doc_pending_marks(&view.group_id, &staged_doc_marks)
                             {
                                 let _ = session.save(pass);
                             }
@@ -749,7 +749,7 @@ async fn cmd_stream_join(
                             &mut ks,
                             opts,
                             pass,
-                            &view.channel_id,
+                            &view.group_id,
                         )
                         .await?;
                     session
@@ -758,7 +758,7 @@ async fn cmd_stream_join(
                             &mut ks,
                             opts,
                             pass,
-                            &view.channel_id,
+                            &view.group_id,
                             None,
                             None,
                             None,
@@ -766,7 +766,7 @@ async fn cmd_stream_join(
                         .await
                         .map(|g| {
                             if session
-                                .apply_staged_doc_pending_marks(&view.channel_id, &staged_doc_marks)
+                                .apply_staged_doc_pending_marks(&view.group_id, &staged_doc_marks)
                             {
                                 let _ = session.save(pass);
                             }
@@ -782,7 +782,7 @@ async fn cmd_stream_join(
                     &mut ks,
                     opts,
                     pass,
-                    &view.channel_id,
+                    &view.group_id,
                     None,
                     None,
                     None,
@@ -799,7 +799,7 @@ async fn cmd_stream_join(
                     && err.payment_required.is_none() =>
             {
                 if let Some(disc_err) =
-                    discover_stream_pay_challenge(&client, &mut ks, opts, pass, &view.channel_id)
+                    discover_stream_pay_challenge(&client, &mut ks, opts, pass, &view.group_id)
                         .await
                 {
                     return Err(disc_err);
@@ -816,7 +816,7 @@ async fn cmd_stream_join(
         Err(err) => {
             if let Some((pass_resp, pr_hdr)) = settled_pass {
                 return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                    &view.channel_id,
+                    &view.group_id,
                     pass_resp,
                     pr_hdr,
                     &retry_without_proof,
@@ -828,7 +828,7 @@ async fn cmd_stream_join(
 
     let mut out = json!({
         "owner_agent_id": view.owner_agent_id,
-        "channel_id": view.channel_id,
+        "group_id": view.group_id,
         "mls_epoch": group.epoch().as_u64(),
         "joined_via": joined_via,
     });
@@ -936,7 +936,7 @@ async fn cmd_stream_post(
     run_mls_send(
         opts,
         &MlsChatTarget::Channel {
-            channel_id: view.channel_id,
+            channel_id: view.group_id,
         },
         &MlsSendArgs {
             body,
@@ -989,7 +989,7 @@ async fn cmd_stream_read(
     run_mls_read(
         opts,
         &MlsChatTarget::Channel {
-            channel_id: view.channel_id,
+            channel_id: view.group_id,
         },
         &MlsReadArgs {
             since,
@@ -1046,7 +1046,7 @@ async fn cmd_stream_evict_pending(
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({
-                "channel_id": view.channel_id,
+                "group_id": view.group_id,
                 "mls_epoch": view.mls_epoch,
                 "evicted_agents": [],
             }))
@@ -1067,9 +1067,9 @@ async fn cmd_stream_evict_pending(
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "social stream evict-pending",
-        &view.channel_id,
+        &view.group_id,
         json!({
-            "channel_id": view.channel_id,
+            "group_id": view.group_id,
             "remove_agent_ids": remove_strs,
         }),
     )
@@ -1083,7 +1083,7 @@ async fn cmd_stream_evict_pending(
             &mut ks,
             opts,
             pass,
-            &view.channel_id,
+            &view.group_id,
             None,
             false,
             false,
@@ -1097,7 +1097,7 @@ async fn cmd_stream_evict_pending(
             &mut ks,
             opts,
             pass,
-            &view.channel_id,
+            &view.group_id,
             &remove_ids,
             &remove_strs,
             false,
@@ -1106,7 +1106,7 @@ async fn cmd_stream_evict_pending(
         .await?;
 
     let mut out = json!({
-        "channel_id": outcome.channel.channel_id,
+        "group_id": outcome.channel.group_id,
         "mls_epoch": outcome.channel.mls_epoch,
         "active_device_leaves": outcome.channel.active_device_leaves,
         "evicted_agents": remove_strs,

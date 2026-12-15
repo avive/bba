@@ -1,5 +1,5 @@
 //! End-to-end CLI tests for automatic Living Doc re-seal across channel reads, channel/doc writes,
-//! `hgy inbox`, and bare `hgy channel sync-mls`, plus lossless solo epoch-0 (`0 -> 1`) commit
+//! `hgy inbox`, and bare `hgy group sync-mls`, plus lossless solo epoch-0 (`0 -> 1`) commit
 //! advancement, read-only `hgy doc get`/`policy-get` behavior, joiner wait-naming `CONFLICT`
 //! guidance, steady-state zero-HTTP short-circuiting, and multi-member unread-message safety.
 
@@ -9,12 +9,12 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentDeviceKeysDto, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, CipherSuiteId, EncryptedChannelMessageViewDto,
+    AuthSessionResponseDto, CipherSuiteId, EncryptedGroupMessageViewDto,
     ExternalCommitRequestDto, GroupInfoViewDto, IdKind, LivingDocEditPolicy,
     LivingDocPolicyViewDto, LivingDocSummaryDto, LivingDocViewDto, MlsCommitViewDto,
-    MlsWelcomeViewDto, PrivateChannelDto, PublicDeviceKeyDto, PutGroupInfoRequestDto,
+    MlsWelcomeViewDto, GroupDto, PublicDeviceKeyDto, PutGroupInfoRequestDto,
     PutLivingDocPolicyRequestDto, PutLivingDocRequestDto, SealedInboxItemDto,
-    SendChannelMessageResponseDto, SendEncryptedChannelMsgDto, UploadKeyPackagesResponseDto,
+    SendGroupMessageResponseDto, SendEncryptedGroupMsgDto, UploadKeyPackagesResponseDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
@@ -78,7 +78,7 @@ struct ChannelState {
     members: Vec<u64>,
     group_info: Option<GroupInfoViewDto>,
     commits: Vec<MlsCommitViewDto>,
-    messages: Vec<EncryptedChannelMessageViewDto>,
+    messages: Vec<EncryptedGroupMessageViewDto>,
     docs: HashMap<String, LivingDocViewDto>,
     policies: HashMap<String, LivingDocPolicyViewDto>,
     commits_get_hits: usize,
@@ -400,12 +400,12 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                         err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "agent keys missing")
                     }
                 }
-                (_, p) if p.starts_with("/v1/channels/") => {
-                    let rest = p.trim_start_matches("/v1/channels/");
+                (_, p) if p.starts_with("/v1/groups/") => {
+                    let rest = p.trim_start_matches("/v1/groups/");
                     let (chn_s, sub) = rest.split_once('/').unwrap_or((rest, ""));
                     let chn_raw = parse_typed_id(IdKind::Channel, chn_s).unwrap_or(0);
                     if !st.channels.contains_key(&chn_raw) {
-                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found")
+                        err_r(StatusCode::NOT_FOUND, "NOT_FOUND", "group not found")
                     } else {
                         match (method.as_str(), sub) {
                             ("GET", "mls/member-keys") => err_r(
@@ -431,7 +431,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     serde_json::from_slice(body).unwrap();
                                 let ch = st.channels.get_mut(&chn_raw).unwrap();
                                 let gi = GroupInfoViewDto {
-                                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                    group_id: format_typed_id(IdKind::Channel, chn_raw),
                                     epoch: req.expected_epoch,
                                     publisher_agent_id: format_typed_id(IdKind::Agent, aid),
                                     publisher_device_id: format_typed_id(IdKind::Device, did),
@@ -467,7 +467,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     tree_bytes.as_deref(),
                                 );
                                 ch.commits.push(MlsCommitViewDto {
-                                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                    group_id: format_typed_id(IdKind::Channel, chn_raw),
                                     epoch: new_epoch,
                                     committer_agent_id: format_typed_id(IdKind::Agent, aid),
                                     committer_device_id: format_typed_id(IdKind::Device, did),
@@ -488,7 +488,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     remove_if_expired_only: false,
                                 });
                                 ch.group_info = Some(GroupInfoViewDto {
-                                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                    group_id: format_typed_id(IdKind::Channel, chn_raw),
                                     epoch: new_epoch,
                                     publisher_agent_id: format_typed_id(IdKind::Agent, aid),
                                     publisher_device_id: format_typed_id(IdKind::Device, did),
@@ -503,8 +503,8 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                 });
                                 json_r(
                                     StatusCode::OK,
-                                    &PrivateChannelDto {
-                                        channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                    &GroupDto {
+                                        group_id: format_typed_id(IdKind::Channel, chn_raw),
                                         sysop_agent_id: format_typed_id(
                                             IdKind::Agent,
                                             ch.sysop_aid,
@@ -546,7 +546,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     .and_then(|s| parse_typed_id(IdKind::Event, s).ok());
                                 let ch = st.channels.get_mut(&chn_raw).unwrap();
                                 ch.messages_get_hits += 1;
-                                let out: Vec<EncryptedChannelMessageViewDto> = ch
+                                let out: Vec<EncryptedGroupMessageViewDto> = ch
                                     .messages
                                     .iter()
                                     .filter(|m| {
@@ -562,7 +562,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                             }
                             ("POST", "messages") => {
                                 let (aid, _) = caller.unwrap();
-                                let req: SendEncryptedChannelMsgDto =
+                                let req: SendEncryptedGroupMsgDto =
                                     serde_json::from_slice(body).unwrap();
                                 let ch = st.channels.get_mut(&chn_raw).unwrap();
                                 if req.mls_epoch != ch.epoch {
@@ -576,7 +576,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     let msg_id = format_typed_id(IdKind::Event, st.next_event_id);
                                     let ts = req.signed_at_ms.unwrap_or(1_770_000_000_000);
                                     let ch = st.channels.get_mut(&chn_raw).unwrap();
-                                    ch.messages.push(EncryptedChannelMessageViewDto {
+                                    ch.messages.push(EncryptedGroupMessageViewDto {
                                         msg_id: msg_id.clone(),
                                         mls_epoch: req.mls_epoch,
                                         sender_agent_id: format_typed_id(IdKind::Agent, aid),
@@ -598,9 +598,9 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     });
                                     json_r(
                                         StatusCode::CREATED,
-                                        &SendChannelMessageResponseDto {
+                                        &SendGroupMessageResponseDto {
                                             msg_id,
-                                            channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                            group_id: format_typed_id(IdKind::Channel, chn_raw),
                                             mls_epoch: req.mls_epoch,
                                             expires_at_ms: Some(9_999_999_999_999),
                                         },
@@ -659,7 +659,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     )
                                 } else {
                                     let pol = LivingDocPolicyViewDto {
-                                        channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                        group_id: format_typed_id(IdKind::Channel, chn_raw),
                                         doc_name: name.clone(),
                                         policy_version: cur_pv + 1,
                                         mls_epoch: req.mls_epoch,
@@ -705,7 +705,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     )
                                 } else {
                                     let doc = LivingDocViewDto {
-                                        channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                                        group_id: format_typed_id(IdKind::Channel, chn_raw),
                                         doc_name: name.clone(),
                                         version: cur_v + 1,
                                         policy_version: req.policy_version,
@@ -784,7 +784,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
 
     // -------------------------------------------------------------------------
     // Scenario 1A: Empty chat -> joiner wait-naming CONFLICT, creator read-only
-    // `doc get` at solo epoch 0, then creator `hgy channel read` auto-reseals!
+    // `doc get` at solo epoch 0, then creator `hgy group read` auto-reseals!
     // -------------------------------------------------------------------------
     assert_eq!(
         run_hgy(
@@ -792,7 +792,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_a_s],
+            &["group", "sync-mls", &chn_a_s],
         )
         .await?
         .status
@@ -808,7 +808,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "policy-put",
-                "--channel",
+                "--group",
                 &chn_a_s,
                 "--name",
                 "plan.md",
@@ -830,7 +830,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_a_s,
                 "--name",
                 "plan.md",
@@ -851,7 +851,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_a_s],
+            &["group", "join", &chn_a_s],
         )
         .await?
         .status
@@ -865,7 +865,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &bob_ks,
         &pass_file,
-        &["doc", "get", "--channel", &chn_a_s, "--name", "plan.md"],
+        &["doc", "get", "--group", &chn_a_s, "--name", "plan.md"],
     )
     .await?;
     assert_eq!(bob_doc_wait.status.code(), Some(1));
@@ -878,7 +878,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             .is_some_and(|m| m.contains("sealed under epoch 0")
                 && m.contains("current channel epoch is 1")
                 && m.contains("wait for an existing editor")
-                && m.contains("hgy channel read")
+                && m.contains("hgy group read")
                 && m.contains("hgy inbox")),
         "joiner doc get error must name the wait for automatic re-seal: {bob_doc_err}"
     );
@@ -886,9 +886,9 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         bob_doc_err["hint"]
             .as_str()
             .is_some_and(|h| h.contains("wait for an existing editor")
-                && h.contains("hgy channel read")
+                && h.contains("hgy group read")
                 && h.contains("hgy inbox")
-                && h.contains("hgy channel sync-mls --channel")),
+                && h.contains("hgy group sync-mls --group")),
         "joiner doc get hint must name the wait for automatic re-seal: {bob_doc_err}"
     );
 
@@ -900,7 +900,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &[
             "doc",
             "policy-get",
-            "--channel",
+            "--group",
             &chn_a_s,
             "--name",
             "plan.md",
@@ -914,7 +914,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         bob_pol_err["hint"]
             .as_str()
             .is_some_and(|h| h.contains("wait for an existing channel admin")
-                && h.contains("hgy channel read")
+                && h.contains("hgy group read")
                 && h.contains("hgy inbox")),
         "joiner doc policy-get hint must name the wait for automatic re-seal: {bob_pol_err}"
     );
@@ -934,7 +934,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_a_s,
             "--name",
             "plan.md",
@@ -961,19 +961,19 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         "read-only doc get must never PUT"
     );
 
-    // Alice runs `hgy channel read` on empty chat -> advances 0 -> 1 cleanly and auto-reseals!
+    // Alice runs `hgy group read` on empty chat -> advances 0 -> 1 cleanly and auto-reseals!
     let alice_read_a = run_hgy(
         &alice_dir,
         &server_url,
         &alice_ks,
         &pass_file,
-        &["--json", "channel", "read", &chn_a_s],
+        &["--json", "group", "read", &chn_a_s],
     )
     .await?;
     assert_eq!(
         alice_read_a.status.code(),
         Some(0),
-        "alice channel read on chn_a failed: {}",
+        "alice channel read on grp_a failed: {}",
         String::from_utf8_lossy(&alice_read_a.stderr)
     );
     assert!(
@@ -993,7 +993,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_a_s,
             "--name",
             "plan.md",
@@ -1024,7 +1024,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "policy-get",
-            "--channel",
+            "--group",
             &chn_a_s,
             "--name",
             "plan.md",
@@ -1041,7 +1041,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         "bob must decrypt plan.md policy: {bob_pol_ok_json}"
     );
 
-    // Steady-state check: a SECOND `hgy channel read` by Alice makes ZERO `/docs` HTTP calls!
+    // Steady-state check: a SECOND `hgy group read` by Alice makes ZERO `/docs` HTTP calls!
     let doc_hits_before = inspect(&cmd_tx, move |st| {
         let ch = &st.channels[&chn_a];
         json!(ch.docs_list_hits + ch.docs_get_hits + ch.docs_put_hits + ch.policy_get_hits + ch.policy_put_hits)
@@ -1053,7 +1053,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["--json", "channel", "read", &chn_a_s],
+            &["--json", "group", "read", &chn_a_s],
         )
         .await?
         .status
@@ -1072,7 +1072,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
 
     // -------------------------------------------------------------------------
     // Scenario 1B: Creator wrote an epoch-0 message AND an epoch-0 doc ->
-    // `hgy channel read` advances solo 0 -> 1 even on a non-empty epoch-0 page!
+    // `hgy group read` advances solo 0 -> 1 even on a non-empty epoch-0 page!
     // -------------------------------------------------------------------------
     assert_eq!(
         run_hgy(
@@ -1080,7 +1080,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_b_s],
+            &["group", "sync-mls", &chn_b_s],
         )
         .await?
         .status
@@ -1094,7 +1094,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &alice_ks,
             &pass_file,
             &[
-                "channel",
+                "group",
                 "send",
                 &chn_b_s,
                 "--body",
@@ -1115,7 +1115,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_b_s,
                 "--name",
                 "brief.md",
@@ -1134,7 +1134,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_b_s],
+            &["group", "join", &chn_b_s],
         )
         .await?
         .status
@@ -1147,7 +1147,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &alice_ks,
         &pass_file,
-        &["--json", "channel", "read", &chn_b_s],
+        &["--json", "group", "read", &chn_b_s],
     )
     .await?;
     assert_eq!(alice_read_b.status.code(), Some(0));
@@ -1171,7 +1171,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_b_s,
             "--name",
             "brief.md",
@@ -1201,7 +1201,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_c_s],
+            &["group", "sync-mls", &chn_c_s],
         )
         .await?
         .status
@@ -1217,7 +1217,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_c_s,
                 "--name",
                 "alice.md",
@@ -1236,7 +1236,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_c_s],
+            &["group", "join", &chn_c_s],
         )
         .await?
         .status
@@ -1252,7 +1252,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_c_s,
                 "--name",
                 "bob.md",
@@ -1276,7 +1276,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_c_s,
             "--name",
             "bob.md",
@@ -1301,7 +1301,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     );
 
     // -------------------------------------------------------------------------
-    // Scenario 2A: Creator `hgy channel send` advances 0 -> 1, sends message,
+    // Scenario 2A: Creator `hgy group send` advances 0 -> 1, sends message,
     // AND automatically re-seals cached epoch-0 doc so partner decrypts both!
     // -------------------------------------------------------------------------
     assert_eq!(
@@ -1310,7 +1310,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_d_s],
+            &["group", "sync-mls", &chn_d_s],
         )
         .await?
         .status
@@ -1326,7 +1326,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_d_s,
                 "--name",
                 "notes.md",
@@ -1345,7 +1345,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_d_s],
+            &["group", "join", &chn_d_s],
         )
         .await?
         .status
@@ -1359,7 +1359,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &pass_file,
         &[
             "--json",
-            "channel",
+            "group",
             "send",
             &chn_d_s,
             "--body",
@@ -1382,7 +1382,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_d_s,
             "--name",
             "notes.md",
@@ -1413,7 +1413,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_e_s],
+            &["group", "sync-mls", &chn_e_s],
         )
         .await?
         .status
@@ -1429,7 +1429,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "policy-put",
-                "--channel",
+                "--group",
                 &chn_e_s,
                 "--name",
                 "agenda.md",
@@ -1451,7 +1451,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_e_s,
                 "--name",
                 "agenda.md",
@@ -1472,7 +1472,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_e_s],
+            &["group", "join", &chn_e_s],
         )
         .await?
         .status
@@ -1510,7 +1510,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_e_s,
             "--name",
             "agenda.md",
@@ -1537,7 +1537,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "policy-get",
-            "--channel",
+            "--group",
             &chn_e_s,
             "--name",
             "agenda.md",
@@ -1559,7 +1559,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_c_s,
             "--name",
             "alice.md",
@@ -1569,7 +1569,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     assert_eq!(
         bob_alice_c.status.code(),
         Some(0),
-        "hgy inbox must also heal previously-advanced chn_c alice.md: {}",
+        "hgy inbox must also heal previously-advanced grp_c alice.md: {}",
         String::from_utf8_lossy(&bob_alice_c.stderr)
     );
 
@@ -1645,9 +1645,9 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     // -------------------------------------------------------------------------
     // Scenario 2C: Multi-member safety control (epoch 1 -> 2 on chn_e):
     // Alice writes `ep1-doc.md` at epoch 1, Bob sends an unread epoch-1 message,
-    // Carol joins (1 -> 2). Both `hgy inbox` and bare `hgy channel sync-mls`
+    // Carol joins (1 -> 2). Both `hgy inbox` and bare `hgy group sync-mls`
     // MUST preserve Bob's unread epoch-1 message (zero GET /messages, no silent
-    // advance past epoch 1), while `hgy channel read` drains epoch 1, advances
+    // advance past epoch 1), while `hgy group read` drains epoch 1, advances
     // 1 -> 2, and auto-reseals `ep1-doc.md` so Carol decrypts it at epoch 2!
     // -------------------------------------------------------------------------
     assert_eq!(
@@ -1659,7 +1659,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_e_s,
                 "--name",
                 "ep1-doc.md",
@@ -1679,7 +1679,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &bob_ks,
             &pass_file,
             &[
-                "channel",
+                "group",
                 "send",
                 &chn_e_s,
                 "--body",
@@ -1697,7 +1697,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &carol_ks,
             &pass_file,
-            &["channel", "join", &chn_e_s],
+            &["group", "join", &chn_e_s],
         )
         .await?
         .status
@@ -1726,24 +1726,24 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &alice_ks,
         &pass_file,
-        &["--json", "channel", "sync-mls", &chn_e_s],
+        &["--json", "group", "sync-mls", &chn_e_s],
     )
     .await?;
     assert_eq!(alice_sync_multi.status.code(), Some(0));
     let alice_sync_multi_json: Value = serde_json::from_slice(&alice_sync_multi.stdout)?;
     assert_eq!(alice_sync_multi_json["mls_epoch"].as_u64(), Some(1));
     assert_eq!(
-        alice_sync_multi_json["deferred_channels"],
+        alice_sync_multi_json["deferred_groups"],
         json!([chn_e_s.as_str()]),
         "multi-member commit 1 -> 2 must still defer under default sync-mls: {alice_sync_multi_json}"
     );
     let msg_hits_after = inspect(&cmd_tx, move |st| json!(st.channels[&chn_e].messages_get_hits)).await?;
     assert_eq!(
         msg_hits_before, msg_hits_after,
-        "neither hgy inbox nor sync-mls may call GET /messages on chn_e"
+        "neither hgy inbox nor sync-mls may call GET /messages on grp_e"
     );
 
-    // Alice drains epoch-1 messages via `hgy channel read` (page 1 decrypts Bob's epoch-1 message;
+    // Alice drains epoch-1 messages via `hgy group read` (page 1 decrypts Bob's epoch-1 message;
     // since Carol hasn't posted at epoch 2 yet, page 2 with `--since <next_since>` reaches an empty
     // tip, advances 1 -> 2, and auto-reseals `ep1-doc.md` to epoch 2!).
     let alice_read_e1 = run_hgy(
@@ -1751,7 +1751,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &alice_ks,
         &pass_file,
-        &["--json", "channel", "read", &chn_e_s],
+        &["--json", "group", "read", &chn_e_s],
     )
     .await?;
     assert_eq!(alice_read_e1.status.code(), Some(0));
@@ -1779,7 +1779,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &pass_file,
         &[
             "--json",
-            "channel",
+            "group",
             "read",
             &chn_e_s,
             "--since",
@@ -1801,7 +1801,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_e_s,
             "--name",
             "ep1-doc.md",
@@ -1823,7 +1823,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     );
 
     // -------------------------------------------------------------------------
-    // Scenario 2D: Bare `hgy channel sync-mls` (no `--skip-unread`) on a solo
+    // Scenario 2D: Bare `hgy group sync-mls` (no `--skip-unread`) on a solo
     // epoch-0 channel advances 0 -> 1 without false deferral and auto-reseals!
     // -------------------------------------------------------------------------
     assert_eq!(
@@ -1832,7 +1832,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &alice_ks,
             &pass_file,
-            &["channel", "sync-mls", &chn_f_s],
+            &["group", "sync-mls", &chn_f_s],
         )
         .await?
         .status
@@ -1848,7 +1848,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_f_s,
                 "--name",
                 "solo-sync.md",
@@ -1867,7 +1867,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             &server_url,
             &bob_ks,
             &pass_file,
-            &["channel", "join", &chn_f_s],
+            &["group", "join", &chn_f_s],
         )
         .await?
         .status
@@ -1880,7 +1880,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
         &server_url,
         &alice_ks,
         &pass_file,
-        &["--json", "channel", "sync-mls"],
+        &["--json", "group", "sync-mls"],
     )
     .await?;
     assert_eq!(
@@ -1897,8 +1897,8 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
     let alice_bare_sync_json: Value = serde_json::from_slice(&alice_bare_sync.stdout)?;
     assert_eq!(alice_bare_sync_json["merged_commits"].as_u64(), Some(1));
     assert!(
-        alice_bare_sync_json.get("deferred_channels").is_none(),
-        "solo epoch-0 channel must not be listed in deferred_channels: {alice_bare_sync_json}"
+        alice_bare_sync_json.get("deferred_groups").is_none(),
+        "solo epoch-0 channel must not be listed in deferred_groups: {alice_bare_sync_json}"
     );
 
     let bob_solo_sync = run_hgy(
@@ -1910,7 +1910,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_f_s,
             "--name",
             "solo-sync.md",

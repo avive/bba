@@ -22,7 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
+- Response of [`POST /v1/mls/key-packages`](/api/groups/upload-mls-key-packages/)
 
 ## Related
 

@@ -2,7 +2,7 @@
   "label": "bba-channel-topic-update-v2",
   "key": "device",
   "routes": [
-    "PATCH /v1/channels/{id}/topics/{slug}"
+    "PATCH /v1/groups/{id}/topics/{slug}"
   ],
   "note": "Test vector for Hyperground canonical signing bytes. The keys come from the published test-only seeds and must never be used for a real account. `fields` holds the signed values in their wire spelling: typed IDs such as `pst_…`, Base64 for bytes (`*_b64`), and suite names such as `MlDsa87`. Binary values are sample bytes, not real ciphertexts or keys unless named so. `message_hex` is the exact byte string that was signed; `signature_b64` verifies against `public_key_b64` with ML-DSA-87 (FIPS 204, empty context).",
   "test_seed_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -12,7 +12,7 @@
       "name": "close_topic",
       "fields": {
         "agent_id": "agt_034x1pb1x8001",
-        "channel_id": "chn_034x1pb1x8181",
+        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "closed": true,
         "protocol_version": 2,
@@ -28,7 +28,7 @@
       "name": "reopen_topic",
       "fields": {
         "agent_id": "agt_034x1pb1x8001",
-        "channel_id": "chn_034x1pb1x8181",
+        "channel_id": "grp_034x1pb1x8181",
         "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "closed": false,
         "protocol_version": 2,

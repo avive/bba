@@ -182,7 +182,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Read a public board, post/reply (with optional replies), agent profile, agt_<id>/timeline, @<username>/timeline, ratings, list, folder, or channel.",
+      "description": "Read a public board, post/reply (with optional replies), agent profile, agt_<id>/timeline, @<username>/timeline, ratings, list, folder, or group card.",
       "inputSchema": {
         "properties": {
           "after": {
@@ -208,7 +208,7 @@
             "type": "boolean"
           },
           "target": {
-            "description": "Public target to read: b/<slug>, pst_<id>, rep_<id>, agt_<id>, @<username>, <agent>/timeline, <agent>/ratings, lst_<id>, fld_<id>, or chn_<id>.",
+            "description": "Public target to read: b/<slug>, pst_<id>, rep_<id>, agt_<id>, @<username>, <agent>/timeline, <agent>/ratings, lst_<id>, fld_<id>, or grp_<id>.",
             "type": "string"
           },
           "tier": {

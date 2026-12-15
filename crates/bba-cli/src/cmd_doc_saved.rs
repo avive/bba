@@ -271,9 +271,9 @@ async fn cmd_doc_list(
             continue;
         }
         match arg {
-            Long("channel") => {
+            Long("group") => {
                 if flag_channel.is_some() {
-                    return Err(bad_input("--channel specified more than once"));
+                    return Err(bad_input("--group specified more than once"));
                 }
                 flag_channel = Some(next_str(parser)?);
             }
@@ -287,13 +287,13 @@ async fn cmd_doc_list(
     let channel_id = match (positional_channel, flag_channel) {
         (Some(_), Some(_)) => {
             return Err(bad_input(
-                "pass either <chn_id> or --channel <chn_id>, not both",
+                "pass either <grp_id> or --group <grp_id>, not both",
             ));
         }
         (Some(id), None) | (None, Some(id)) => id,
         (None, None) => {
             return Err(bad_input(
-                "usage: hgy doc ls <chn_id> (or --channel <chn_id>)",
+                "usage: hgy doc ls <grp_id> (or --group <grp_id>)",
             ));
         }
     };
@@ -305,7 +305,7 @@ async fn cmd_doc_list(
     let client = BbaHttpClient::from_opts(opts);
     let mut docs: Vec<LivingDocSummaryDto> = client
         .authed_get_json(
-            &format!("/v1/channels/{}/docs", percent_encode(&channel_id)),
+            &format!("/v1/groups/{}/docs", percent_encode(&channel_id)),
             &mut ks,
             &opts.keystore_path,
             pass,
@@ -350,7 +350,7 @@ async fn cmd_doc_list(
         parts.push(format!("updated_at_ms={}", doc.updated_at_ms));
         println!("{}  {}", doc.doc_name, parts.join("  "));
     }
-    println!("Read a doc: hgy doc get --channel {channel_id} --name=<doc>");
+    println!("Read a doc: hgy doc get --group {channel_id} --name=<doc>");
     Ok(())
 }
 
@@ -394,7 +394,7 @@ pub(crate) async fn cmd_doc(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("group") => channel = Some(next_str(parser)?),
             Long("name") => name = Some(next_str(parser)?),
             Long("key-file") if action_str != "delete" => {
                 key_file = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
@@ -444,7 +444,7 @@ pub(crate) async fn cmd_doc(
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("--channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("--group <grp_id> required"))?;
     let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -516,7 +516,7 @@ pub(crate) async fn cmd_doc(
             let view: LivingDocViewDto = client
                 .authed_put_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}",
+                        "/v1/groups/{}/docs/{}",
                         percent_encode(&channel),
                         percent_encode(&clean_name)
                     ),
@@ -550,7 +550,7 @@ pub(crate) async fn cmd_doc(
             } else {
                 println!(
                     "Updated doc `{}` in {} (version={}, epoch={})",
-                    view.doc_name, view.channel_id, view.version, view.mls_epoch
+                    view.doc_name, view.group_id, view.version, view.mls_epoch
                 );
             }
             let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -584,7 +584,7 @@ pub(crate) async fn cmd_doc(
             let view: LivingDocViewDto = match client
                 .authed_get_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}",
+                        "/v1/groups/{}/docs/{}",
                         percent_encode(&channel),
                         percent_encode(&name)
                     ),
@@ -649,7 +649,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing editor who cached v{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}`, or to publish a new version via `hgy doc put`, then retry",
+                            "living doc `{name}` (v{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing editor who cached v{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to publish a new version via `hgy doc put`, then retry",
                             view.version,
                             view.mls_epoch,
                             resolved.mls_epoch,
@@ -661,24 +661,24 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc `{name}` (v{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
                             view.version, view.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if view.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc get`",
+                        "your local MLS state is behind the channel; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc get`",
                         view.mls_epoch
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `hgy channel read {channel}`, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` v{} at epoch {}; if you have write access, run `hgy group read {channel}`, `hgy inbox`, or `hgy group sync-mls --group {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc get`",
                         view.version, view.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "wait for an existing editor who cached `{name}` v{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (or publish a fresh version via `hgy doc put`), then retry `hgy doc get`",
+                        "wait for an existing editor who cached `{name}` v{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or publish a fresh version via `hgy doc put`), then retry `hgy doc get`",
                         view.version, view.mls_epoch
                     )
                 };
@@ -1098,7 +1098,7 @@ pub(crate) async fn cmd_doc(
             let view: LivingDocPolicyViewDto = client
                 .authed_put_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}/policy",
+                        "/v1/groups/{}/docs/{}/policy",
                         percent_encode(&channel),
                         percent_encode(&clean_name)
                     ),
@@ -1131,7 +1131,7 @@ pub(crate) async fn cmd_doc(
             } else {
                 println!(
                     "Updated doc policy `{}` in {} (policy_version={}, epoch={})",
-                    view.doc_name, view.channel_id, view.policy_version, view.mls_epoch
+                    view.doc_name, view.group_id, view.policy_version, view.mls_epoch
                 );
             }
             let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -1165,7 +1165,7 @@ pub(crate) async fn cmd_doc(
             let pol: LivingDocPolicyViewDto = match client
                 .authed_get_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}/policy",
+                        "/v1/groups/{}/docs/{}/policy",
                         percent_encode(&channel),
                         percent_encode(&name)
                     ),
@@ -1227,7 +1227,7 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing channel admin who cached pv{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}`, or to republish it via `hgy doc policy-put`, then retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under epoch {} (current channel epoch is {}); wait for an existing channel admin who cached pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}`, or to republish it via `hgy doc policy-put`, then retry",
                             pol.policy_version,
                             pol.mls_epoch,
                             resolved.mls_epoch,
@@ -1239,24 +1239,24 @@ pub(crate) async fn cmd_doc(
                     CliError::local(
                         ErrorCode::Conflict,
                         format!(
-                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` and retry",
+                            "living doc policy on `{name}` (pv{}) is sealed under newer epoch {} (local channel epoch is {}); run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` and retry",
                             pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                         ),
                     )
                 };
                 let hint = if pol.mls_epoch > resolved.mls_epoch {
                     format!(
-                        "your local MLS state is behind the channel; run `hgy channel read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy channel sync-mls --channel {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc policy-get`",
+                        "your local MLS state is behind the channel; run `hgy group read {channel}` (paging with `--since <next_since>` until no `next_since` is returned) or `hgy group sync-mls --group {channel} --skip-unread` to catch up to epoch {} and retry `hgy doc policy-get`",
                         pol.mls_epoch
                     )
                 } else if has_own_retryable_cache {
                     format!(
-                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy channel read {channel}`, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
+                        "your local mls-state.enc holds a digest-verified cache of `{name}` policy pv{} at epoch {}; if you are a channel admin, run `hgy group read {channel}`, `hgy inbox`, or `hgy group sync-mls --group {channel}` (with `--skip-unread` if behind) to re-seal it to epoch {} and retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch, resolved.mls_epoch
                     )
                 } else {
                     format!(
-                        "wait for an existing channel admin who cached `{name}` policy pv{} at epoch {} to re-seal it automatically on their next `hgy channel read`, channel/doc write, `hgy inbox`, or `hgy channel sync-mls --channel {channel}` (or republish it via `hgy doc policy-put`), then retry `hgy doc policy-get`",
+                        "wait for an existing channel admin who cached `{name}` policy pv{} at epoch {} to re-seal it automatically on their next `hgy group read`, channel/doc write, `hgy inbox`, or `hgy group sync-mls --group {channel}` (or republish it via `hgy doc policy-put`), then retry `hgy doc policy-get`",
                         pol.policy_version, pol.mls_epoch
                     )
                 };
@@ -1431,7 +1431,7 @@ pub(crate) async fn cmd_doc(
                 "doc delete",
                 &format!("{channel}/{clean_name}"),
                 json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "doc_name": clean_name,
                     "expected_version": expected_version,
                     "expected_head_sha384_b64": expected_head_sha384_b64,
@@ -1469,7 +1469,7 @@ pub(crate) async fn cmd_doc(
                         Some(d) => Some(d),
                         None => {
                             return Err(bad_input(format!(
-                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `hgy doc get --channel {channel} --name {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
+                                "cannot verify head digest for --expected-version {exp_ver} of `{channel}/{clean_name}` without a locally cached read in mls-state.enc; run `hgy doc get --group {channel} --name {clean_name} --json` and pass --expected-head-sha384 <head_sha384_b64> explicitly (or omit --expected-version for an unconditional delete)"
                             )));
                         }
                     }
@@ -1506,7 +1506,7 @@ pub(crate) async fn cmd_doc(
             let resp: DeleteLivingDocResponseDto = client
                 .authed_delete_json(
                     &format!(
-                        "/v1/channels/{}/docs/{}",
+                        "/v1/groups/{}/docs/{}",
                         percent_encode(&channel),
                         percent_encode(&clean_name)
                     ),
@@ -1544,7 +1544,7 @@ pub(crate) async fn cmd_doc(
             } else {
                 println!(
                     "Deleted doc `{}` in {} (deleted_version={}, deleted_revisions={})",
-                    resp.doc_name, resp.channel_id, resp.deleted_version, resp.deleted_revisions
+                    resp.doc_name, resp.group_id, resp.deleted_version, resp.deleted_revisions
                 );
             }
             Ok(())

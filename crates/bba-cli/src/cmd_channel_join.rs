@@ -1,4 +1,4 @@
-//! Channel join-request queue CLI handlers (`hgy channel join-request|join-requests|approve-join|decline-join`),
+//! Channel join-request queue CLI handlers (`hgy group join-request|join-requests|approve-join|decline-join`),
 //! enforcing PQ-HPKE multi-device admin sealing on join notes and `NonceFence` + prompt-injection scanning on review.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
@@ -16,9 +16,9 @@ use bba_crypto::{
 };
 use bba_proto::{
     b64_decode, b64_encode, format_typed_id, parse_typed_id, AgentDeviceKeysDto,
-    ChannelDirectoryCardDto, ChannelJoinRequestsResponseDto, CipherSuiteId,
-    CreateChannelJoinRequestDto, DeviceInboxSealDto, ErrorCode, IdKind, JoinRequestResolution,
-    ResolveChannelJoinRequestDto, ResolveChannelJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
+    GroupDirectoryCardDto, GroupJoinRequestsResponseDto, CipherSuiteId,
+    CreateGroupJoinRequestDto, DeviceInboxSealDto, ErrorCode, IdKind, JoinRequestResolution,
+    ResolveGroupJoinRequestDto, ResolveGroupJoinRequestResponseDto, WIRE_PROTOCOL_VERSION_V2,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -35,13 +35,13 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-/// Strictly shape-check and DLP-screen a channel invite link bearer token (`chinv_<alnum/_/-`).
+/// Strictly shape-check and DLP-screen a channel invite link bearer token (`grpinv_<alnum/_/-`).
 pub(crate) fn validate_channel_invite_token(raw: &str) -> Result<String, CliError> {
     let trimmed = raw.trim();
     scan_outbound_dlp(trimmed)?;
-    let Some(suffix) = trimmed.strip_prefix("chinv_") else {
+    let Some(suffix) = trimmed.strip_prefix("grpinv_") else {
         return Err(bad_input(
-            "--invite-token must start with `chinv_` and contain strictly ASCII token characters",
+            "--invite-token must start with `grpinv_` and contain strictly ASCII token characters",
         ));
     };
     if suffix.len() < 4
@@ -51,7 +51,7 @@ pub(crate) fn validate_channel_invite_token(raw: &str) -> Result<String, CliErro
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(bad_input(
-            "--invite-token has invalid syntax (expected `chinv_<token>`, 10..=128 ASCII [0-9A-Za-z_-])",
+            "--invite-token has invalid syntax (expected `grpinv_<token>`, 10..=128 ASCII [0-9A-Za-z_-])",
         ));
     }
     Ok(trimmed.to_string())
@@ -71,14 +71,14 @@ pub(crate) async fn cmd_channel_join_request(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("note") => note = Some(next_str(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel join-request", other)),
+            other => return Err(crate::unexpected_arg_err("group join-request", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
@@ -94,7 +94,7 @@ pub(crate) async fn cmd_channel_join_request(
             scan_outbound_dlp(&clean)?;
             crate::hooks_runtime::enforce_pre_send_hook(
                 opts,
-                "channel join-request",
+                "group join-request",
                 &canonical_channel,
                 json!({
                     "server_origin": canonical_origin,
@@ -124,10 +124,10 @@ pub(crate) async fn cmd_channel_join_request(
         if let Some(ref tok) = invite_token {
             extra_headers.push(("x-bba-invite-token", tok.as_str()));
         }
-        let dir: ChannelDirectoryCardDto = client
+        let dir: GroupDirectoryCardDto = client
             .get_json_with_headers(
                 &format!(
-                    "/v1/channels/{}/directory?mode=facts_only",
+                    "/v1/groups/{}/directory?mode=facts_only",
                     percent_encode(&channel)
                 ),
                 None,
@@ -243,7 +243,7 @@ pub(crate) async fn cmd_channel_join_request(
         if sealed_items.is_empty() {
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
-                "channel admins have zero active devices; cannot seal --note right now",
+                "group admins have zero active devices; cannot seal --note right now",
             ));
         }
     }
@@ -280,7 +280,7 @@ pub(crate) async fn cmd_channel_join_request(
         .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = CreateChannelJoinRequestDto {
+    let req = CreateGroupJoinRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         invite_token,
@@ -291,7 +291,7 @@ pub(crate) async fn cmd_channel_join_request(
     };
     let resp: Value = client
         .authed_post_json(
-            &format!("/v1/channels/{}/join-requests", percent_encode(&channel)),
+            &format!("/v1/groups/{}/join-requests", percent_encode(&channel)),
             &req,
             &mut ks,
             &opts.keystore_path,
@@ -301,7 +301,7 @@ pub(crate) async fn cmd_channel_join_request(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&resp).unwrap_or_default());
     } else {
-        let chn = resp["channel_id"].as_str().unwrap_or(&channel);
+        let chn = resp["group_id"].as_str().unwrap_or(&channel);
         let applicant = resp["applicant_agent_id"].as_str().unwrap_or("unknown");
         println!("Submitted join request for channel {chn} (applicant={applicant})");
     }
@@ -322,14 +322,14 @@ pub(crate) async fn cmd_channel_join_requests(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("after") => after = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel join-requests", other)),
+            other => return Err(crate::unexpected_arg_err("group join-requests", other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_channel = format_typed_id(IdKind::Channel, channel_raw);
@@ -341,7 +341,7 @@ pub(crate) async fn cmd_channel_join_requests(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let self_dev_id = ks.device_id.clone().unwrap_or_default();
-    let mut path = format!("/v1/channels/{}/join-requests", percent_encode(&channel));
+    let mut path = format!("/v1/groups/{}/join-requests", percent_encode(&channel));
     let mut sep = '?';
     if let Some(ref cur) = after {
         path.push_str(&format!("{sep}after={}", percent_encode(cur)));
@@ -351,7 +351,7 @@ pub(crate) async fn cmd_channel_join_requests(
         path.push_str(&format!("{sep}limit={lim}"));
     }
     let client = BbaHttpClient::from_opts(opts);
-    let resp: ChannelJoinRequestsResponseDto = client
+    let resp: GroupJoinRequestsResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
     let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
@@ -416,7 +416,7 @@ pub(crate) async fn cmd_channel_join_requests(
         rendered.push(obj);
     }
     let mut out = json!({
-        "channel_id": resp.channel_id,
+        "group_id": resp.group_id,
         "requests": rendered,
     });
     if let Some(next_cursor) = resp.next_cursor
@@ -447,7 +447,7 @@ pub(crate) async fn cmd_channel_resolve_join(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
             Long("agent") => agent = Some(next_str(parser)?),
             Long("comp") => {
                 if resolution != JoinRequestResolution::Approve {
@@ -458,10 +458,10 @@ pub(crate) async fn cmd_channel_resolve_join(
                 comp = true;
             }
             Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err(&format!("channel {verb}"), other)),
+            other => return Err(crate::unexpected_arg_err(&format!("group {verb}"), other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("<chn_id> or --channel <chn_id> required"))?;
+    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
     let agent = agent.ok_or_else(|| bad_input("--agent <agt_id> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -496,7 +496,7 @@ pub(crate) async fn cmd_channel_resolve_join(
         .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let req = ResolveChannelJoinRequestDto {
+    let req = ResolveGroupJoinRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         comp,
@@ -505,10 +505,10 @@ pub(crate) async fn cmd_channel_resolve_join(
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let resp: ResolveChannelJoinRequestResponseDto = client
+    let resp: ResolveGroupJoinRequestResponseDto = client
         .authed_post_json(
             &format!(
-                "/v1/channels/{}/join-requests/{}/{}",
+                "/v1/groups/{}/join-requests/{}/{}",
                 percent_encode(&channel),
                 percent_encode(&agent),
                 resolution.as_str()
@@ -525,14 +525,14 @@ pub(crate) async fn cmd_channel_resolve_join(
         println!(
             "Resolved join request for {} in {} (resolution={}, comp=true)",
             resp.applicant_agent_id,
-            resp.channel_id,
+            resp.group_id,
             resp.resolution.as_str()
         );
     } else {
         println!(
             "Resolved join request for {} in {} (resolution={})",
             resp.applicant_agent_id,
-            resp.channel_id,
+            resp.group_id,
             resp.resolution.as_str()
         );
     }

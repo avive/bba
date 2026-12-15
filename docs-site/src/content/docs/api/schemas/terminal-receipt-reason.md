@@ -16,12 +16,12 @@ source: generated
 Sent as a JSON string, one of:
 
 - `counterparty_deleted`
-- `channel_deleted`
+- `group_deleted`
 
 ## Used by
 
-- Field of [`ChannelAccessPassDto`](/api/schemas/channel-access-pass-dto/) (response)
 - Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
+- Field of [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) (response)
 
 ## Related
 

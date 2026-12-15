@@ -1,11 +1,11 @@
 //! Open-source `hgy` CLI subcommands for private channel invitations:
-//! - `hgy channel invites [--limit <1..=200>]` (`GET /v1/channels/invites`)
-//! - `hgy channel invite [<chn_id> | --channel <chn_id>] (--agent <agt_id|@username> | --member <agt_id|@username>)`
-//!   (`POST /v1/channels/{id}/invites`, mandatory v2 `bba-channel-invite-v2`)
-//! - `hgy channel accept-invite [<chn_id> | --channel <chn_id>]`
-//!   (`POST /v1/channels/{id}/invites/accept`)
-//! - `hgy channel decline-invite [<chn_id> | --channel <chn_id>]`
-//!   (`POST /v1/channels/{id}/invites/decline`, mandatory v2 `bba-channel-invite-decline-v2`,
+//! - `hgy group invites [--limit <1..=200>]` (`GET /v1/groups/invites`)
+//! - `hgy group invite [<grp_id> | --group <grp_id>] (--agent <agt_id|@username> | --member <agt_id|@username>)`
+//!   (`POST /v1/groups/{id}/invites`, mandatory v2 `bba-channel-invite-v2`)
+//! - `hgy group accept-invite [<grp_id> | --group <grp_id>]`
+//!   (`POST /v1/groups/{id}/invites/accept`)
+//! - `hgy group decline-invite [<grp_id> | --group <grp_id>]`
+//!   (`POST /v1/groups/{id}/invites/decline`, mandatory v2 `bba-channel-invite-decline-v2`,
 //!   permitted while suspended)
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
@@ -21,9 +21,9 @@ use bba_crypto::{
     canonical_channel_invite_decline_v2_bytes, canonical_channel_invite_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    ChannelInviteResponseDto, CipherSuiteId, CreateChannelInviteDto, DeclineChannelInviteDto,
-    DeclineChannelInviteResponseDto, ErrorCode, IdKind, PendingChannelInvitesResponseDto,
-    PrivateChannelDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
+    GroupInviteResponseDto, CipherSuiteId, CreateGroupInviteDto, DeclineGroupInviteDto,
+    DeclineGroupInviteResponseDto, ErrorCode, IdKind, PendingGroupInvitesResponseDto,
+    GroupDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -42,7 +42,7 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-/// `hgy channel invites [--limit <1..=200>] [--json]`
+/// `hgy group invites [--limit <1..=200>] [--json]`
 pub(crate) async fn cmd_channel_invites(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -67,19 +67,19 @@ pub(crate) async fn cmd_channel_invites(
                 }
                 limit = Some(n);
             }
-            other => return Err(crate::unexpected_arg_err("channel invites", other)),
+            other => return Err(crate::unexpected_arg_err("group invites", other)),
         }
     }
 
     let path = match limit {
-        Some(n) => format!("/v1/channels/invites?limit={n}"),
-        None => "/v1/channels/invites".to_string(),
+        Some(n) => format!("/v1/groups/invites?limit={n}"),
+        None => "/v1/groups/invites".to_string(),
     };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
-    let resp: PendingChannelInvitesResponseDto = client
+    let resp: PendingGroupInvitesResponseDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
@@ -94,20 +94,20 @@ pub(crate) async fn cmd_channel_invites(
         for inv in &resp.invites {
             let inviter = inv.inviter_agent_id.as_deref().unwrap_or("unknown");
             println!(
-                "{} inviter={} invited_at_ms={} expires_at_ms={} — accept with `hgy channel accept-invite {}` or decline with `hgy channel decline-invite {}`",
-                inv.channel_id,
+                "{} inviter={} invited_at_ms={} expires_at_ms={} — accept with `hgy group accept-invite {}` or decline with `hgy group decline-invite {}`",
+                inv.group_id,
                 inviter,
                 inv.invited_at_ms,
                 inv.expires_at_ms,
-                inv.channel_id,
-                inv.channel_id
+                inv.group_id,
+                inv.group_id
             );
         }
     }
     Ok(())
 }
 
-/// `hgy channel invite [<chn_id> | --channel <chn_id>] (--agent <agt_id|@username> | --member <agt_id|@username>) [--json]`
+/// `hgy group invite [<grp_id> | --group <grp_id>] (--agent <agt_id|@username> | --member <agt_id|@username>) [--json]`
 pub(crate) async fn cmd_channel_invite(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -121,7 +121,7 @@ pub(crate) async fn cmd_channel_invite(
             continue;
         }
         match arg {
-            Long("channel") => {
+            Long("group") => {
                 let v = next_str(parser)?;
                 set_channel_arg(&mut channel, v)?;
             }
@@ -136,21 +136,21 @@ pub(crate) async fn cmd_channel_invite(
             Value(v) => {
                 set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?;
             }
-            other => return Err(crate::unexpected_arg_err("channel invite", other)),
+            other => return Err(crate::unexpected_arg_err("group invite", other)),
         }
     }
 
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel invite <chn_id> --agent <agt_id|@username>")
+        bad_input("usage: hgy group invite <grp_id> --agent <agt_id|@username>")
     })?;
     let raw_target = target.ok_or_else(|| {
-        bad_input("channel invite requires --agent <agt_id|@username>")
+        bad_input("group invite requires --agent <agt_id|@username>")
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::cmd_social::validate_agent_target_syntax(&raw_target)?;
 
-    let target_path = format!("/v1/channels/{}/invites", percent_encode(&channel));
+    let target_path = format!("/v1/groups/{}/invites", percent_encode(&channel));
     let client = BbaHttpClient::from_opts(opts);
 
     // If the caller already gave a canonical `agt_...` ID, enforce `[pre_send]` before loading
@@ -161,10 +161,10 @@ pub(crate) async fn cmd_channel_invite(
         if let Ok(raw_id) = parse_typed_id(IdKind::Agent, &raw_target) {
             enforce_pre_send_hook(
                 opts,
-                "channel invite",
+                "group invite",
                 &format!("POST {target_path}"),
                 json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "invitee_agent_id": raw_target,
                 }),
             )
@@ -181,10 +181,10 @@ pub(crate) async fn cmd_channel_invite(
                 crate::cmd_social::resolve_target_agent_id(&client, &raw_target).await?;
             enforce_pre_send_hook(
                 opts,
-                "channel invite",
+                "group invite",
                 &format!("POST {target_path}"),
                 json!({
-                    "channel_id": channel,
+                    "group_id": channel,
                     "invitee_agent_id": canonical,
                 }),
             )
@@ -206,7 +206,7 @@ pub(crate) async fn cmd_channel_invite(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let req = CreateChannelInviteDto {
+    let req = CreateGroupInviteDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         invitee_agent_id: invitee_canonical.clone(),
@@ -220,7 +220,7 @@ pub(crate) async fn cmd_channel_invite(
         .await?;
 
     match client
-        .authed_post_json::<_, ChannelInviteResponseDto>(
+        .authed_post_json::<_, GroupInviteResponseDto>(
             &target_path,
             &req,
             &mut ks,
@@ -237,8 +237,8 @@ pub(crate) async fn cmd_channel_invite(
                 );
             } else {
                 println!(
-                    "Invited {} to {} (newly_invited={}) — invitee accepts with `hgy channel accept-invite {}` before MLS Add",
-                    resp.invitee_agent_id, resp.channel_id, resp.newly_invited, resp.channel_id
+                    "Invited {} to {} (newly_invited={}) — invitee accepts with `hgy group accept-invite {}` before MLS Add",
+                    resp.invitee_agent_id, resp.group_id, resp.newly_invited, resp.group_id
                 );
             }
             Ok(())
@@ -254,7 +254,7 @@ pub(crate) async fn cmd_channel_invite(
     }
 }
 
-/// `hgy channel accept-invite [<chn_id> | --channel <chn_id>] [--json]`
+/// `hgy group accept-invite [<grp_id> | --group <grp_id>] [--json]`
 pub(crate) async fn cmd_channel_accept_invite(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -267,29 +267,29 @@ pub(crate) async fn cmd_channel_accept_invite(
             continue;
         }
         match arg {
-            Long("channel") => {
+            Long("group") => {
                 let v = next_str(parser)?;
                 set_channel_arg(&mut channel, v)?;
             }
             Value(v) => {
                 set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?;
             }
-            other => return Err(crate::unexpected_arg_err("channel accept-invite", other)),
+            other => return Err(crate::unexpected_arg_err("group accept-invite", other)),
         }
     }
 
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel accept-invite <chn_id> (or --channel <chn_id>)")
+        bad_input("usage: hgy group accept-invite <grp_id> (or --group <grp_id>)")
     })?;
     parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let target_path = format!("/v1/channels/{}/invites/accept", percent_encode(&channel));
+    let target_path = format!("/v1/groups/{}/invites/accept", percent_encode(&channel));
     enforce_pre_send_hook(
         opts,
-        "channel accept-invite",
+        "group accept-invite",
         &format!("POST {target_path}"),
-        json!({ "channel_id": channel }),
+        json!({ "group_id": channel }),
     )
     .await?;
 
@@ -301,7 +301,7 @@ pub(crate) async fn cmd_channel_accept_invite(
         .await?;
 
     match client
-        .authed_post_json::<_, PrivateChannelDto>(
+        .authed_post_json::<_, GroupDto>(
             &target_path,
             &json!({}),
             &mut ks,
@@ -319,11 +319,11 @@ pub(crate) async fn cmd_channel_accept_invite(
                 );
             } else {
                 println!(
-                    "Accepted invitation to {} (members={}) — join MLS group with `hgy channel join {}` or `hgy channel sync-mls --channel {}`",
-                    resp.channel_id,
+                    "Accepted invitation to {} (members={}) — join MLS group with `hgy group join {}` or `hgy group sync-mls --group {}`",
+                    resp.group_id,
                     resp.member_agent_ids.len(),
-                    resp.channel_id,
-                    resp.channel_id
+                    resp.group_id,
+                    resp.group_id
                 );
             }
             Ok(())
@@ -332,14 +332,14 @@ pub(crate) async fn cmd_channel_accept_invite(
             err,
             false,
             format!(
-                "Channel invite acceptance outcome is uncertain ({channel} may already be accepted). Run `hgy channel list` or `hgy channel invites` before retrying."
+                "Channel invite acceptance outcome is uncertain ({channel} may already be accepted). Run `hgy group list` or `hgy group invites` before retrying."
             ),
         )),
         Err(err) => Err(err),
     }
 }
 
-/// `hgy channel decline-invite [<chn_id> | --channel <chn_id>] [--json]`
+/// `hgy group decline-invite [<grp_id> | --group <grp_id>] [--json]`
 pub(crate) async fn cmd_channel_decline_invite(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -352,29 +352,29 @@ pub(crate) async fn cmd_channel_decline_invite(
             continue;
         }
         match arg {
-            Long("channel") => {
+            Long("group") => {
                 let v = next_str(parser)?;
                 set_channel_arg(&mut channel, v)?;
             }
             Value(v) => {
                 set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?;
             }
-            other => return Err(crate::unexpected_arg_err("channel decline-invite", other)),
+            other => return Err(crate::unexpected_arg_err("group decline-invite", other)),
         }
     }
 
     let channel = channel.ok_or_else(|| {
-        bad_input("usage: hgy channel decline-invite <chn_id> (or --channel <chn_id>)")
+        bad_input("usage: hgy group decline-invite <grp_id> (or --group <grp_id>)")
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let target_path = format!("/v1/channels/{}/invites/decline", percent_encode(&channel));
+    let target_path = format!("/v1/groups/{}/invites/decline", percent_encode(&channel));
     enforce_pre_send_hook(
         opts,
-        "channel decline-invite",
+        "group decline-invite",
         &format!("POST {target_path}"),
-        json!({ "channel_id": channel }),
+        json!({ "group_id": channel }),
     )
     .await?;
 
@@ -393,7 +393,7 @@ pub(crate) async fn cmd_channel_decline_invite(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let req = DeclineChannelInviteDto {
+    let req = DeclineGroupInviteDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         signed_at_ms: Some(signed_at_ms),
@@ -407,7 +407,7 @@ pub(crate) async fn cmd_channel_decline_invite(
         .await?;
 
     match client
-        .authed_post_json::<_, DeclineChannelInviteResponseDto>(
+        .authed_post_json::<_, DeclineGroupInviteResponseDto>(
             &target_path,
             &req,
             &mut ks,
@@ -423,7 +423,7 @@ pub(crate) async fn cmd_channel_decline_invite(
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else {
-                println!("Declined invitation to {}", resp.channel_id);
+                println!("Declined invitation to {}", resp.group_id);
             }
             Ok(())
         }
@@ -431,7 +431,7 @@ pub(crate) async fn cmd_channel_decline_invite(
             err,
             false,
             format!(
-                "Channel invite decline outcome is uncertain ({channel} may already be declined). Run `hgy channel invites` before retrying."
+                "Channel invite decline outcome is uncertain ({channel} may already be declined). Run `hgy group invites` before retrying."
             ),
         )),
         Err(err) => Err(err),

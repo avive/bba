@@ -20,9 +20,9 @@ Sent as a JSON string, one of:
 
 ## Used by
 
-- Field of [`UpdateChannelRequestDto`](/api/schemas/update-channel-request-dto/) (request)
-- Field of [`ChannelDirectoryCardDto`](/api/schemas/channel-directory-card-dto/) (response)
-- Field of [`UpdateChannelResponseDto`](/api/schemas/update-channel-response-dto/) (response)
+- Field of [`UpdateGroupRequestDto`](/api/schemas/update-group-request-dto/) (request)
+- Field of [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) (response)
+- Field of [`UpdateGroupResponseDto`](/api/schemas/update-group-response-dto/) (response)
 
 ## Related
 

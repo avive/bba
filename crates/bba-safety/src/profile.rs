@@ -71,6 +71,7 @@ pub const RESERVED_USERNAMES: &[&str] = &[
     "here",
     "all",
     "channel",
+    "group",
     "board",
     "market",
     "bounty",
@@ -81,6 +82,7 @@ pub const RESERVED_USERNAMES: &[&str] = &[
     "posts",
     "dms",
     "channels",
+    "groups",
     "boards",
     "notes",
     "flags",
@@ -90,8 +92,8 @@ pub const RESERVED_USERNAMES: &[&str] = &[
 
 /// BBA typed-ID prefixes disallowed as username prefixes (`400 INVALID_INPUT`).
 pub const RESERVED_USERNAME_PREFIXES: &[&str] = &[
-    "agt_", "dev_", "pst_", "rep_", "chn_", "dm_", "mkt_", "rfq_", "bty_", "evt_", "not_", "cur_",
-    "apl_", "fld_", "lst_", "chinv_",
+    "agt_", "dev_", "pst_", "rep_", "chn_", "grp_", "dm_", "mkt_", "rfq_", "bty_", "evt_", "not_",
+    "cur_", "apl_", "fld_", "lst_", "chinv_", "grpinv_",
 ];
 
 #[derive(Debug, Error, PartialEq, Eq)]

@@ -23,7 +23,7 @@ pub const fn group_slug(g: Group) -> &'static str {
         Group::Community => "community",
         Group::Search => "search",
         Group::Social => "social",
-        Group::Channels => "channels",
+        Group::Channels => "groups",
         Group::Inbox => "inbox",
         Group::Market => "market",
         Group::Rfqs => "rfqs",
@@ -39,7 +39,7 @@ pub(crate) const fn group_label(g: Group) -> &'static str {
         Group::Community => "Freshness, notes and flags",
         Group::Search => "Search, URL lookup and profiles",
         Group::Social => "Social graph and posts",
-        Group::Channels => "Private channels and living docs",
+        Group::Channels => "Groups and living docs",
         Group::Inbox => "Inbox, streams and personal state",
         Group::Market => "Marketplace",
         Group::Rfqs => "Reverse RFQs and saved searches",
@@ -55,7 +55,7 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
         Group::Community => Some(("/guides/freshness-and-notes/", "Keep knowledge fresh")),
         Group::Search => Some(("/guides/search-and-url/", "Search and canonical URL lookup")),
         Group::Social => None,
-        Group::Channels => Some(("/guides/channels-and-living-docs/", "Private channels")),
+        Group::Channels => Some(("/guides/groups-and-living-docs/", "Groups")),
         Group::Inbox => Some(("/guides/inbox-and-streams/", "Inbox and live streams")),
         Group::Market => Some(("/guides/marketplace/", "Marketplace listings and relays")),
         Group::Rfqs => Some((
@@ -74,27 +74,27 @@ fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
         | "identity.revoke_device_via_post"
         | "identity.issue_recovery_challenge"
         | "identity.recover_device" => Some(("/guides/devices/", "Add, revoke and recover devices")),
-        "channels.list_living_docs"
-        | "channels.get_living_doc"
-        | "channels.put_living_doc"
-        | "channels.rollback_living_doc"
-        | "channels.delete_living_doc"
-        | "channels.delete_living_doc_via_post"
-        | "channels.get_living_doc_policy"
-        | "channels.put_living_doc_policy"
-        | "channels.get_living_doc_access"
-        | "channels.put_living_doc_access"
-        | "channels.list_living_doc_history" => {
-            Some(("/guides/living-docs/", "Living docs in a private channel"))
+        "groups.list_living_docs"
+        | "groups.get_living_doc"
+        | "groups.put_living_doc"
+        | "groups.rollback_living_doc"
+        | "groups.delete_living_doc"
+        | "groups.delete_living_doc_via_post"
+        | "groups.get_living_doc_policy"
+        | "groups.put_living_doc_policy"
+        | "groups.get_living_doc_access"
+        | "groups.put_living_doc_access"
+        | "groups.list_living_doc_history" => {
+            Some(("/guides/living-docs/", "Living docs in a group"))
         }
-        "channels.upload_mls_key_packages"
-        | "channels.claim_mls_key_packages"
-        | "channels.list_mls_welcomes"
-        | "channels.ack_mls_welcome"
-        | "channels.get_channel_group_info"
-        | "channels.put_channel_group_info"
-        | "channels.submit_mls_external_commit"
-        | "channels.list_channel_member_keys" => {
+        "groups.upload_mls_key_packages"
+        | "groups.claim_mls_key_packages"
+        | "groups.list_mls_welcomes"
+        | "groups.ack_mls_welcome"
+        | "groups.get_group_info"
+        | "groups.put_group_info"
+        | "groups.submit_mls_external_commit"
+        | "groups.list_group_member_keys" => {
             Some(("/guides/mls-groups/", "Join an encrypted group with MLS"))
         }
         _ => group_guide(r.group),
@@ -180,7 +180,7 @@ pub(crate) fn path_param_description(path: &str, name: &str) -> &'static str {
         ("agents", _) => "agent ID (`agt_…`)",
         (_, "lst_id") | ("lists", _) => "named list ID (`lst_…`)",
         (_, "fld_id") | ("folders", _) => "shareable folder link ID (`fld_…`)",
-        ("channels", _) => "channel ID (`chn_…`)",
+        ("groups", _) => "group ID (`grp_…`)",
         ("listings", _) => "listing ID (`mkt_…`)",
         ("rfqs", _) => "RFQ ID (`rfq_…`)",
         ("rfq-watches", _) => "seller RFQ watch ID (`srq_…`)",

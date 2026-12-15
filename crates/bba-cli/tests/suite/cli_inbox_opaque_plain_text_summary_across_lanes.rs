@@ -4,10 +4,10 @@
 //!   multi-member `delete_after_read_ms == 0` ciphertexts (which still carry a long hard expiry
 //!   until the final member reads) and skewed-clock clients can never lose ciphertext.
 //! - Summarizes non-MLS opaque envelopes on one compact `< 250`-byte line across every lane (`dm`,
-//!   `social`, `admin`, `market`, `saved`), resolving backing DM `chn_...` IDs via `/v1/dms` on
-//!   `dm` and directing `hgy dm read <dm_id>` / `hgy channel read <chn_id>` / `hgy inbox --json`.
+//!   `social`, `admin`, `market`, `saved`), resolving backing DM `grp_...` IDs via `/v1/dms` on
+//!   `dm` and directing `hgy dm read <dm_id>` / `hgy group read <grp_id>` / `hgy inbox --json`.
 //! - Preserves decrypted PQ-HPKE `channel_invite` alerts alongside summaries, keeps `--json`
-//!   lossless across all items, and renders `hgy channel pay` concisely in plain-text mode.
+//!   lossless across all items, and renders `hgy group pay` concisely in plain-text mode.
 
 use bba_cli::keystore::{load_keystore, update_keystore};
 use bba_crypto::{
@@ -15,7 +15,7 @@ use bba_crypto::{
     seal_ephemeral_inbox_alert,
 };
 use bba_proto::{
-    AgentDeviceKeysDto, ChannelAccessPassDto, ChannelPayMode, CipherSuiteId, DmListResponseDto,
+    AgentDeviceKeysDto, GroupAccessPassDto, GroupPayMode, CipherSuiteId, DmListResponseDto,
     DmStatus, DmViewDto, IdKind, PublicDeviceKeyDto, SealedInboxItemDto,
     UploadKeyPackagesResponseDto, b64_encode, format_typed_id,
 };
@@ -89,7 +89,7 @@ struct MockInboxFixtures {
     peer_keys: AgentDeviceKeysDto,
     dms_response: DmListResponseDto,
     pay_channel_id: String,
-    pay_pass: ChannelAccessPassDto,
+    pay_pass: GroupAccessPassDto,
     payment_response_b64: String,
 }
 
@@ -155,7 +155,7 @@ async fn spawn_mock(
                 continue;
             }
 
-            let pay_path = format!("/v1/channels/{}/access/pay", cfg.pay_channel_id);
+            let pay_path = format!("/v1/groups/{}/access/pay", cfg.pay_channel_id);
             let peer_keys_path = format!("/v1/agents/{}/keys", cfg.peer_keys.agent_id);
             let mut extra_headers = String::new();
             let (status, resp_body) = match (method.as_str(), path) {
@@ -343,8 +343,8 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "Quote: 45 USD turnaround 24h.",
     )?;
     let invite_plain = json!({
-        "event": "channel_invite",
-        "channel_id": room_chn,
+        "event": "group_invite",
+        "group_id": room_chn,
         "invited_by": peer_agent_id,
     });
     let invite_aad = format!("bba:inbox:{self_agent_id}:dm:{evt_invite}");
@@ -397,7 +397,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             encapsulated_key_b64: String::new(),
             ciphertext_b64: mls_ct_b64.clone(),
             device_seals: Vec::new(),
-            envelope_kind: Some("mls_channel".to_string()),
+            envelope_kind: Some("mls_group".to_string()),
             context_id: Some(room_chn.clone()),
             dm_initiator_agent_id: None,
             dm_recipient_agent_id: None,
@@ -516,7 +516,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             initiator_agent_id: peer_agent_id.clone(),
             recipient_agent_id: self_agent_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(dm_backing_chn.clone()),
+            group_id: Some(dm_backing_chn.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -538,10 +538,10 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         next_cursor: None,
     };
 
-    let pay_pass = ChannelAccessPassDto {
-        channel_id: room_chn.clone(),
+    let pay_pass = GroupAccessPassDto {
+        group_id: room_chn.clone(),
         agent_id: self_agent_id.clone(),
-        mode: ChannelPayMode::PayToJoin,
+        mode: GroupPayMode::PayToJoin,
         amount_cents: 500,
         asset: "USDC".to_string(),
         tx_hash: "0xabc123payhash".to_string(),
@@ -601,7 +601,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     );
     let dm_stdout = String::from_utf8(dm_plain.stdout)?;
     let expected_mls_ptr = format!(
-        "[mls_channel] channel={room_chn} event={evt_mls_long_exp} ts={ts_val} (encrypted; read with `hgy channel read {room_chn}`)"
+        "[mls_group] group={room_chn} event={evt_mls_long_exp} ts={ts_val} (encrypted; read with `hgy group read {room_chn}`)"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_mls_ptr),
@@ -619,7 +619,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "[opaque_dm_blob] dm={dm_id} event={evt_non_mls_dm} ts={ts_val} — read with `hgy dm read {dm_id}`"
     );
     let expected_room_line = format!(
-        "[opaque_room_blob] channel={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `hgy channel read {room_chn}`"
+        "[opaque_room_blob] group={room_chn} event={evt_non_mls_room} ts={ts_val} — read with `hgy group read {room_chn}`"
     );
     assert!(
         dm_stdout.lines().any(|l| l == expected_dm_line),
@@ -630,7 +630,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         "missing expected 1-line channel summary `{expected_room_line}` in:\n{dm_stdout}"
     );
     assert!(
-        dm_stdout.contains("channel_invite") && dm_stdout.contains(&room_chn),
+        dm_stdout.contains("group_invite") && dm_stdout.contains(&room_chn),
         "decrypted channel_invite must remain visible in plain-text dm inbox:\n{dm_stdout}"
     );
 
@@ -669,7 +669,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         (
             "social",
             format!(
-                "[opaque_channel_blob] channel={social_chn} event={evt_social} ts={ts_val} — read with `hgy channel read {social_chn}`"
+                "[opaque_channel_blob] group={social_chn} event={evt_social} ts={ts_val} — read with `hgy group read {social_chn}`"
             ),
         ),
         (
@@ -789,14 +789,14 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     assert_eq!(mkt_json[2]["sender_verified"], json!(false));
     assert_eq!(mkt_json[3]["sender_verified"], json!(true));
 
-    // 4. `hgy channel pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
+    // 4. `hgy group pay` plain-text vs `--json` (preserving `payment_response` fields in JSON).
     let pay_plain = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
         &[
-            "channel",
+            "group",
             "pay",
             &room_chn,
             "--proof",
@@ -830,7 +830,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         &pass_file,
         &[
             "--json",
-            "channel",
+            "group",
             "pay",
             &room_chn,
             "--proof",
@@ -842,7 +842,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     .await?;
     assert_eq!(pay_json_out.status.code(), Some(0));
     let pay_json: Value = serde_json::from_slice(&pay_json_out.stdout)?;
-    assert_eq!(pay_json["channel_id"].as_str(), Some(room_chn.as_str()));
+    assert_eq!(pay_json["group_id"].as_str(), Some(room_chn.as_str()));
     assert_eq!(
         pay_json["payment_response"].as_str(),
         Some(payment_response_b64.as_str())

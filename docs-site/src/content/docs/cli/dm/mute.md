@@ -27,7 +27,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`GET /v1/dms`](/api/channels/list-dms/)
+- [`GET /v1/dms`](/api/groups/list-dms/)
 - [`GET /v1/state/{slot}`](/api/inbox/get-personal-state/)
 - [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/)
 

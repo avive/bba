@@ -22,10 +22,10 @@ use bba_crypto::{
     mls_group_info_bundle_digest_sha384, mls_welcomes_digest_sha384, sha384,
 };
 use bba_proto::{
-    ChannelAccessPassDto, ChannelDirectoryCardDto, CipherSuiteId, ClaimKeyPackagesRequestDto,
+    GroupAccessPassDto, GroupDirectoryCardDto, CipherSuiteId, ClaimKeyPackagesRequestDto,
     ClaimKeyPackagesResponseDto, DirectPayKind, DirectPayReceiptLookupRequestDto,
     DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, IdKind, MlsCommitRequestDto,
-    MlsWelcomeUploadDto, PayChannelAccessRequestDto, PrivateChannelDto, WIRE_PROTOCOL_VERSION_V2,
+    MlsWelcomeUploadDto, PayGroupAccessRequestDto, GroupDto, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::HashSet;
@@ -33,7 +33,7 @@ use std::collections::HashSet;
 /// Outcome of [`MlsSession::commit_remove_agents`] after the MLS `Remove` commit has been
 /// accepted by the server and best-effort Living Doc re-sealing has completed.
 pub struct RemoveCommitOutcome {
-    pub channel: PrivateChannelDto,
+    pub channel: GroupDto,
     pub rewrapped_docs: Vec<String>,
     pub skipped_docs: Vec<String>,
     pub rewrap_error: Option<CliError>,
@@ -44,9 +44,9 @@ fn reconciled_channel_dto(
     self_agent_id: &str,
     mls_epoch: u64,
     active_device_leaves: u32,
-) -> PrivateChannelDto {
-    PrivateChannelDto {
-        channel_id: channel_id.to_string(),
+) -> GroupDto {
+    GroupDto {
+        group_id: channel_id.to_string(),
         sysop_agent_id: self_agent_id.to_string(),
         member_agent_ids: Vec::new(),
         pending_invite_agent_ids: Vec::new(),
@@ -58,16 +58,16 @@ fn reconciled_channel_dto(
     }
 }
 
-/// Format the retry-without-proof CLI guidance command for `hgy channel join` without echoing any
+/// Format the retry-without-proof CLI guidance command for `hgy group join` without echoing any
 /// raw invite token secret into stderr logs.
 pub(crate) fn channel_join_retry_without_proof_cmd(
     channel_id: &str,
     has_invite_token: bool,
 ) -> String {
     if has_invite_token {
-        format!("hgy channel join {channel_id} --invite-token <your-invite-token>")
+        format!("hgy group join {channel_id} --invite-token <your-invite-token>")
     } else {
-        format!("hgy channel join {channel_id}")
+        format!("hgy group join {channel_id}")
     }
 }
 
@@ -84,13 +84,13 @@ pub(crate) fn is_settlement_pending_conflict(err: &CliError) -> bool {
             .is_some_and(|h| h.contains("settlement_pending=true"))
 }
 
-/// Read-only pre-payment join-eligibility check invoked by `hgy channel join --payment-proof`
-/// and `hgy social stream join --payment-proof` BEFORE calling `POST /v1/channels/{id}/access/pay`.
+/// Read-only pre-payment join-eligibility check invoked by `hgy group join --payment-proof`
+/// and `hgy social stream join --payment-proof` BEFORE calling `POST /v1/groups/{id}/access/pay`.
 ///
 /// Refuses paying up front when the caller cannot join immediately after settlement:
 /// - `request_to_join` directory channels or `request_to_join` invite links where the caller has
 ///   not yet been approved by an admin (directing them to wait for approval or use explicit
-///   `hgy channel pay`),
+///   `hgy group pay`),
 /// - channels whose epoch-0 `GroupInfo` has not been uploaded yet (`404 group_info not found`),
 /// - `403 FORBIDDEN` states (bans, revoked devices, or `approval_required` `to_followers` streams),
 /// - transient auth/rate-limit refusals (`401`/`429`) before any funds move.
@@ -118,7 +118,7 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
         extra_hdrs.push(("x-bba-invite-token", tok));
     }
     let gi_path = format!(
-        "/v1/channels/{}/mls/group-info",
+        "/v1/groups/{}/mls/group-info",
         percent_encode(channel_id)
     );
     match client
@@ -153,14 +153,14 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
             // rate-limit directory errors (`429`/`503`/transport) fail-closed before dispatch, and
             // refuse non-discoverable or non-paid cards (`404` / free card) with the original
             // `404` error so pending `request_to_join` applicants (listed or unlisted) never spend
-            // accidentally on `hgy channel join --payment-proof`; explicit `hgy channel pay`
+            // accidentally on `hgy group join --payment-proof`; explicit `hgy group pay`
             // remains the deliberate prepayment path.
             let dir_path = format!(
-                "/v1/channels/{}/directory?mode=facts_only",
+                "/v1/groups/{}/directory?mode=facts_only",
                 percent_encode(channel_id)
             );
             let card = match client
-                .get_json_with_headers::<ChannelDirectoryCardDto>(&dir_path, None, &extra_hdrs)
+                .get_json_with_headers::<GroupDirectoryCardDto>(&dir_path, None, &extra_hdrs)
                 .await
             {
                 Ok(card) => card,
@@ -188,14 +188,14 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
                     format!(
-                        "channel {channel_id} requires admin approval before joining (`request_to_join`); wait for admin approval before running `hgy channel join {channel_id} --payment-proof ...` (submit `hgy channel join-request {channel_id}` first if you have not applied yet, or prepay explicitly via `hgy channel pay {channel_id} --proof ...`)"
+                        "group {channel_id} requires admin approval before joining (`request_to_join`); wait for admin approval before running `hgy group join {channel_id} --payment-proof ...` (submit `hgy group join-request {channel_id}` first if you have not applied yet, or prepay explicitly via `hgy group pay {channel_id} --proof ...`)"
                     ),
                 ));
             }
             if card
                 .pay_config
                 .as_ref()
-                .is_some_and(|cfg| cfg.mode != bba_proto::ChannelPayMode::Free)
+                .is_some_and(|cfg| cfg.mode != bba_proto::GroupPayMode::Free)
             {
                 Ok(())
             } else {
@@ -232,15 +232,15 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
     channel_id: Option<&str>,
     target_agent_id: Option<&str>,
     payment_proof: &str,
-) -> Result<Option<(ChannelAccessPassDto, Option<String>)>, CliError> {
+) -> Result<Option<(GroupAccessPassDto, Option<String>)>, CliError> {
     let req = DirectPayReceiptLookupRequestDto {
         kind: DirectPayKind::ChannelPaidAccess,
-        channel_id: channel_id.map(str::to_string),
+        group_id: channel_id.map(str::to_string),
         target_agent_id: target_agent_id.map(str::to_string),
         payment_proof: payment_proof.to_string(),
     };
     match client
-        .authed_post_json_with_headers_and_response::<_, ChannelAccessPassDto>(
+        .authed_post_json_with_headers_and_response::<_, GroupAccessPassDto>(
             "/v1/payments/direct/receipt-lookup",
             &req,
             &[],
@@ -264,11 +264,11 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
     }
 }
 
-/// Extract the confirmed settlement `tx_hash` for a `ChannelAccessPassDto` and record it ONCE in
+/// Extract the confirmed settlement `tx_hash` for a `GroupAccessPassDto` and record it ONCE in
 /// the local `[pre_pay]` spend ledger when a reservation receipt is active.
 pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
     pre_pay_receipt: Option<PrePayLedgerReceipt>,
-    pass_resp: &ChannelAccessPassDto,
+    pass_resp: &GroupAccessPassDto,
     pr_hdr: Option<&str>,
     payment_proof: &str,
     retry_without_proof: Option<&str>,
@@ -289,7 +289,7 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
         if pass_resp.receipt_only {
             err.body.message = format!(
                 "payment already settled on-chain into a terminal receipt_only response (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-                pass_resp.channel_id
+                pass_resp.group_id
             );
             return Err(err.with_terminal_direct_pay_receipt(
                 TerminalDirectPayReceiptContext {
@@ -305,11 +305,11 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
         }
         err.body.message = format!(
             "payment already settled on-chain (channel_id={}, tx_hash={tx_hash}), but local spend-ledger.json persistence failed: {cause}; do not send a fresh payment proof — reconcile local spend-ledger.json",
-            pass_resp.channel_id
+            pass_resp.group_id
         );
         if let Some(retry_cmd) = retry_without_proof {
             return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                pass_resp.channel_id.clone(),
+                pass_resp.group_id.clone(),
                 pass_resp.clone(),
                 pr_hdr.map(str::to_string),
                 retry_cmd,
@@ -324,20 +324,20 @@ pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
 /// `delivery_uncertain: false`, zero `retry_without_proof`) error when a channel or stream
 /// `ChannelPaidAccess` proof settled on chain into a `receipt_only == true` terminal receipt.
 pub(crate) fn build_receipt_only_terminal_error(
-    pass: ChannelAccessPassDto,
+    pass: GroupAccessPassDto,
     pr_hdr: Option<String>,
     tx_hash: String,
 ) -> CliError {
     let reason_label = match pass.terminal_receipt_reason {
         Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-        Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+        Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
         None => "deleted",
     };
     let mut err = CliError::local(
         ErrorCode::NotFound,
         format!(
             "payment already settled on-chain (tx_hash={tx_hash}), but channel `{}` is no longer joinable ({reason_label}); receipt confirmed with zero access granted — do not send a fresh payment",
-            pass.channel_id
+            pass.group_id
         ),
     );
     err.body.retryable = false;
@@ -360,7 +360,7 @@ pub(crate) fn build_receipt_only_terminal_error(
 pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     code: ErrorCode,
     message: String,
-    pass: ChannelAccessPassDto,
+    pass: GroupAccessPassDto,
     pr_hdr: Option<String>,
     tx_hash: String,
     receipt_target_mismatch: bool,
@@ -368,7 +368,7 @@ pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     let mut err = CliError::local(code, message);
     err.body.retryable = false;
     err.delivery_uncertain = false;
-    let receipt_channel_id = pass.channel_id.clone();
+    let receipt_channel_id = pass.group_id.clone();
     err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
         receipt_only: false,
         terminal_receipt_reason: None,
@@ -380,7 +380,7 @@ pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
     })
 }
 
-/// Settle or renew a paid-channel access pass via `POST /v1/channels/{id}/access/pay` prior to
+/// Settle or renew a paid-channel access pass via `POST /v1/groups/{id}/access/pay` prior to
 /// fetching `GroupInfo` or submitting an MLS External Commit, preserving any `X-BBA-Invite-Token`
 /// header, quoted payment terms (`expected_pay_mode` / `expected_period_days`), and the local
 /// `[pre_pay]` spend-ledger reservation. If recording the confirmed tx in the local spend ledger
@@ -401,7 +401,7 @@ pub(crate) async fn settle_channel_access_pay(
     pay: &InlinePayOpts,
     pre_pay_receipt: Option<PrePayLedgerReceipt>,
     retry_without_proof: &str,
-) -> Result<(ChannelAccessPassDto, Option<String>), CliError> {
+) -> Result<(GroupAccessPassDto, Option<String>), CliError> {
     let mut guard = crate::hooks_state::PrePayDispatchGuard::new(pre_pay_receipt);
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
@@ -419,7 +419,7 @@ pub(crate) async fn settle_channel_access_pay(
         .map_err(keystore_err)?
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    let pay_req = PayChannelAccessRequestDto {
+    let pay_req = PayGroupAccessRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         payment_proof: Some(pay.payment_proof.clone()),
@@ -434,9 +434,9 @@ pub(crate) async fn settle_channel_access_pay(
         extra_headers.push(("x-bba-invite-token", tok));
     }
     let dispatched_receipt = guard.take();
-    let (pass_resp, resp_headers): (ChannelAccessPassDto, _) = match client
+    let (pass_resp, resp_headers): (GroupAccessPassDto, _) = match client
         .authed_post_json_with_headers_and_response(
-            &format!("/v1/channels/{}/access/pay", percent_encode(channel_id)),
+            &format!("/v1/groups/{}/access/pay", percent_encode(channel_id)),
             &pay_req,
             &extra_headers,
             ks,
@@ -668,10 +668,10 @@ impl MlsSession {
             if let Some(pay) = pay_opts {
                 extra_hdrs.push(("payment-signature", pay.payment_proof.as_str()));
             }
-            let res: Result<(PrivateChannelDto, http::HeaderMap), CliError> = client
+            let res: Result<(GroupDto, http::HeaderMap), CliError> = client
                 .authed_post_json_with_headers_and_response(
                     &format!(
-                        "/v1/channels/{}/mls/external-commit",
+                        "/v1/groups/{}/mls/external-commit",
                         percent_encode(channel_id)
                     ),
                     &req,
@@ -705,7 +705,7 @@ impl MlsSession {
                     let gid = group.group_id().as_slice().to_vec();
                     self.ensure_group_id_not_bound_to_other_channel(channel_id, &gid)?;
                     self.channel_group_ids.insert(channel_id.to_string(), gid);
-                    self.state.pending_rejoin_channels.remove(channel_id);
+                    self.state.pending_rejoin_groups.remove(channel_id);
                     self.save(passphrase)?;
                     return Ok(group);
                 }
@@ -763,7 +763,7 @@ impl MlsSession {
         channel_id: &str,
         target_agents: &[String],
         dm_peer_mode: bool,
-    ) -> Result<(PrivateChannelDto, Vec<String>), CliError> {
+    ) -> Result<(GroupDto, Vec<String>), CliError> {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_add_agents: Option<Vec<String>> = self
@@ -899,7 +899,7 @@ impl MlsSession {
             CliError::local(
                 ErrorCode::NotFound,
                 format!(
-                    "no local MLS group for {channel_id}; run `hgy channel sync-mls {channel_id}` first"
+                    "no local MLS group for {channel_id}; run `hgy group sync-mls {channel_id}` first"
                 ),
             )
         })?;
@@ -1053,9 +1053,9 @@ impl MlsSession {
                     })
                     .collect(),
             };
-            let res: Result<PrivateChannelDto, CliError> = client
+            let res: Result<GroupDto, CliError> = client
                 .authed_post_json(
-                    &format!("/v1/channels/{}/mls/commit", percent_encode(channel_id)),
+                    &format!("/v1/groups/{}/mls/commit", percent_encode(channel_id)),
                     &req,
                     ks,
                     &opts.keystore_path,
@@ -1265,7 +1265,7 @@ impl MlsSession {
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) =>
             {
                 eprintln!(
-                    "hgy doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `hgy channel sync-mls --channel {channel_id}` if any cached doc still needs re-sealing",
+                    "hgy doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `hgy group sync-mls --group {channel_id}` if any cached doc still needs re-sealing",
                     err.body.code.wire_name(),
                     err.body.message
                 );
@@ -1273,7 +1273,7 @@ impl MlsSession {
             }
             Ok((docs, Some(err))) => {
                 eprintln!(
-                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}` (add `--skip-unread` if newer commits are deferred)",
+                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy group sync-mls --group {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),
                     err.body.message
@@ -1282,7 +1282,7 @@ impl MlsSession {
             }
             Err(err) => {
                 eprintln!(
-                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy channel sync-mls --channel {channel_id}`",
+                    "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy group sync-mls --group {channel_id}`",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),
                     err.body.message
@@ -1358,7 +1358,7 @@ impl MlsSession {
             hook_breaker.attach_skipped_capture_hint(CliError::local(
                 ErrorCode::NotFound,
                 format!(
-                    "no local MLS group for {channel_id}; run `hgy channel sync-mls {channel_id}` first"
+                    "no local MLS group for {channel_id}; run `hgy group sync-mls {channel_id}` first"
                 ),
             ))
         })?;
@@ -1515,9 +1515,9 @@ impl MlsSession {
                 new_group_info_signature_b64: Some(b64_encode(&gi_sig)),
                 welcomes: Vec::new(),
             };
-            let res: Result<PrivateChannelDto, CliError> = client
+            let res: Result<GroupDto, CliError> = client
                 .authed_post_json(
-                    &format!("/v1/channels/{}/mls/commit", percent_encode(channel_id)),
+                    &format!("/v1/groups/{}/mls/commit", percent_encode(channel_id)),
                     &req,
                     ks,
                     &opts.keystore_path,

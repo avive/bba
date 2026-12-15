@@ -27,8 +27,8 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/)
-- Items of the response of [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/)
+- Response of [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/)
+- Items of the response of [`GET /v1/dms/{dm_id}/scheduled`](/api/groups/list-scheduled-dm-messages/)
 
 ## Related
 

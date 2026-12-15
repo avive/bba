@@ -14,21 +14,21 @@ Inspect per-document lock or named-writers access control on a Shared Living Mar
 ## Synopsis
 
 ```sh
-hgy doc access-get [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>]
+hgy doc access-get [<grp_id>] [<doc>] [--group <grp_id>] [--name <doc>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Channel ID (or pass --channel).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--channel <chn_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Living doc name.
 
 ## Calls
 
-- [`GET /v1/channels/{id}/docs/{name}/access`](/api/channels/get-living-doc-access/)
+- [`GET /v1/groups/{id}/docs/{name}/access`](/api/groups/get-living-doc-access/)
 
 ## Output and exit codes
 

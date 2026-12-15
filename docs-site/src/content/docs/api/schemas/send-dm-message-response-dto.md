@@ -15,15 +15,15 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
-- `channel_id` (string, always present)
 - `dm_id` (string, always present)
 - `expires_at_ms` (integer or null, may be omitted) — Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
+- `group_id` (string, always present)
 - `mls_epoch` (integer, always present)
 - `msg_id` (string, always present)
 
 ## Used by
 
-- Response of [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/)
+- Response of [`POST /v1/dms/{dm_id}/messages`](/api/groups/send-dm-message/)
 
 ## Related
 

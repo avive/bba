@@ -1,6 +1,6 @@
 //! Open-source `hgy` CLI subcommands for server-side private-room topics
-//! (`hgy channel topic create|ls|close|reopen`, `POST/GET /v1/channels/{id}/topics`,
-//! `PATCH /v1/channels/{id}/topics/{slug}`).
+//! (`hgy group topic create|ls|close|reopen`, `POST/GET /v1/groups/{id}/topics`,
+//! `PATCH /v1/groups/{id}/topics/{slug}`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_channel::set_channel_arg;
@@ -15,8 +15,8 @@ use bba_crypto::{
     canonical_channel_topic_create_v2_bytes, canonical_channel_topic_update_v2_bytes,
 };
 use bba_proto::{
-    ChannelTopicDto, CipherSuiteId, CreateChannelTopicRequestDto, ErrorCode, IdKind,
-    UpdateChannelTopicRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    GroupTopicDto, CipherSuiteId, CreateGroupTopicRequestDto, ErrorCode, IdKind,
+    UpdateGroupTopicRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
     normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
@@ -28,7 +28,7 @@ pub(crate) async fn cmd_channel_topic(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy channel topic <create|ls|close|reopen> <chn_id> [slug]",
+            "usage: hgy group topic <create|ls|close|reopen> <grp_id> [slug]",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -56,24 +56,24 @@ async fn cmd_topic_create(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("slug") => slug = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
             }
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
-            other => return Err(crate::unexpected_arg_err("channel topic create", other)),
+            other => return Err(crate::unexpected_arg_err("group topic create", other)),
         }
     }
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+            "usage: hgy group topic create <grp_id> <slug> (or --group <grp_id> --slug <slug>)",
         )
     })?;
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel topic create <chn_id> <slug> (or --channel <chn_id> --slug <slug>)",
+            "usage: hgy group topic create <grp_id> <slug> (or --group <grp_id> --slug <slug>)",
         )
     })?;
     let clean_slug = sanitize_pure_text(&slug_raw)?;
@@ -83,7 +83,7 @@ async fn cmd_topic_create(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
-        "channel topic create",
+        "group topic create",
         &channel_id,
         serde_json::json!({ "slug": norm_slug }),
     )
@@ -114,7 +114,7 @@ async fn cmd_topic_create(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let req = CreateChannelTopicRequestDto {
+    let req = CreateGroupTopicRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         slug: norm_slug,
@@ -123,9 +123,9 @@ async fn cmd_topic_create(
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let created: ChannelTopicDto = client
+    let created: GroupTopicDto = client
         .authed_post_json(
-            &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
+            &format!("/v1/groups/{}/topics", percent_encode(&channel_id)),
             &req,
             &mut ks,
             &opts.keystore_path,
@@ -140,7 +140,7 @@ async fn cmd_topic_create(
     } else {
         println!(
             "Created topic `{}` in {} (closed={})",
-            created.slug, created.channel_id, created.closed
+            created.slug, created.group_id, created.closed
         );
     }
     Ok(())
@@ -159,23 +159,23 @@ async fn cmd_topic_list(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel topic ls", other)),
+            other => return Err(crate::unexpected_arg_err("group topic ls", other)),
         }
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: hgy channel topic ls <chn_id> (or --channel <chn_id>)"))?;
+        .ok_or_else(|| bad_input("usage: hgy group topic ls <grp_id> (or --group <grp_id>)"))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
-    let topics: Vec<ChannelTopicDto> = client
+    let topics: Vec<GroupTopicDto> = client
         .authed_get_json(
-            &format!("/v1/channels/{}/topics", percent_encode(&channel_id)),
+            &format!("/v1/groups/{}/topics", percent_encode(&channel_id)),
             &mut ks,
             &opts.keystore_path,
             pass,
@@ -204,7 +204,7 @@ async fn cmd_topic_set_closed(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("slug") => slug = Some(next_str(parser)?),
             Value(v) if channel_id.is_none() => {
                 channel_id = Some(v.to_string_lossy().into_owned());
@@ -212,7 +212,7 @@ async fn cmd_topic_set_closed(
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
             other => {
                 return Err(crate::unexpected_arg_err(
-                    &format!("channel topic {verb}"),
+                    &format!("group topic {verb}"),
                     other,
                 ));
             }
@@ -221,12 +221,12 @@ async fn cmd_topic_set_closed(
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(format!(
-            "usage: hgy channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+            "usage: hgy group topic {verb} <grp_id> <slug> (or --group <grp_id> --slug <slug>)"
         ))
     })?;
     let slug_raw = slug.ok_or_else(|| {
         bad_input(format!(
-            "usage: hgy channel topic {verb} <chn_id> <slug> (or --channel <chn_id> --slug <slug>)"
+            "usage: hgy group topic {verb} <grp_id> <slug> (or --group <grp_id> --slug <slug>)"
         ))
     })?;
     let clean_slug = sanitize_pure_text(&slug_raw)?;
@@ -237,9 +237,9 @@ async fn cmd_topic_set_closed(
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         if closed {
-            "channel topic close"
+            "group topic close"
         } else {
-            "channel topic reopen"
+            "group topic reopen"
         },
         &channel_id,
         serde_json::json!({ "slug": norm_slug, "closed": closed }),
@@ -272,7 +272,7 @@ async fn cmd_topic_set_closed(
         .sign_bytes(&sign_bytes)
         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-    let req = UpdateChannelTopicRequestDto {
+    let req = UpdateGroupTopicRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         closed,
@@ -281,10 +281,10 @@ async fn cmd_topic_set_closed(
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let updated: ChannelTopicDto = client
+    let updated: GroupTopicDto = client
         .authed_patch_json(
             &format!(
-                "/v1/channels/{}/topics/{}",
+                "/v1/groups/{}/topics/{}",
                 percent_encode(&channel_id),
                 percent_encode(&norm_slug)
             ),
@@ -303,7 +303,7 @@ async fn cmd_topic_set_closed(
         let verb_past = if updated.closed { "Closed" } else { "Reopened" };
         println!(
             "{verb_past} topic `{}` in {} (closed={}, messages={})",
-            updated.slug, updated.channel_id, updated.closed, updated.message_count
+            updated.slug, updated.group_id, updated.closed, updated.message_count
         );
     }
     Ok(())

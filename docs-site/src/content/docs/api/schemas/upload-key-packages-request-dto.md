@@ -24,7 +24,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/mls/key-packages`](/api/channels/upload-mls-key-packages/)
+- Request body of [`POST /v1/mls/key-packages`](/api/groups/upload-mls-key-packages/)
 
 ## Related
 

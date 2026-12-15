@@ -123,18 +123,18 @@ pub struct EventStreamQuery {
     pub exclude_silent: Option<bool>,
 }
 
-/// `GET /v1/channels/invites`: your pending channel invitations.
+/// `GET /v1/groups/invites`: your pending channel invitations.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PendingChannelInvitesQuery {
+pub struct PendingGroupInvitesQuery {
     /// Maximum invitations to return: default 50, clamped to 1–200.
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/channels/{id}/messages`: encrypted channel messages from a cursor.
+/// `GET /v1/groups/{id}/messages`: encrypted channel messages from a cursor.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelMsgScanQuery {
+pub struct GroupMsgScanQuery {
     /// Strict typed `evt_...` cursor (bare integers rejected with `400 INVALID_ID_PREFIX`).
     pub since: Option<String>,
     /// Maximum messages to return: default 50, at most 200.
@@ -144,7 +144,7 @@ pub struct ChannelMsgScanQuery {
     pub topic: Option<String>,
 }
 
-/// `GET /v1/channels/{id}/mls/commits`: the persisted PQ-MLS commit log.
+/// `GET /v1/groups/{id}/mls/commits`: the persisted PQ-MLS commit log.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsCommitScanQuery {
@@ -154,7 +154,7 @@ pub struct MlsCommitScanQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/channels/{id}/docs/{name}/history`: earlier versions of a living doc.
+/// `GET /v1/groups/{id}/docs/{name}/history`: earlier versions of a living doc.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocHistoryQuery {
@@ -256,10 +256,10 @@ pub struct BoardAuditQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/channels/{id}/audit`: list newest-first channel governance and join-request audit entries.
+/// `GET /v1/groups/{id}/audit`: list newest-first channel governance and join-request audit entries.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelAuditQuery {
+pub struct GroupAuditQuery {
     /// Optional `evt_...` lower-bound cursor returning audit entries strictly newer than this event ID.
     pub since: Option<String>,
     /// Optional `evt_...` upper-bound cursor returning audit entries strictly older than this event ID.

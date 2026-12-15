@@ -1497,7 +1497,7 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
             initiator_agent_id: alice_id.clone(),
             recipient_agent_id: bob_id.clone(),
             status: DmStatus::Active,
-            channel_id: Some(chn_id.clone()),
+            group_id: Some(chn_id.clone()),
             paid_ask_cents: None,
             paid_ask_asset: None,
             accepted_pay_to: None,
@@ -1588,7 +1588,7 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
                     let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/dms" {
                         (200, dms_list_body.clone())
                     } else if path_no_query == "/v1/mls/welcomes"
-                        || (path_no_query.starts_with("/v1/channels/")
+                        || (path_no_query.starts_with("/v1/groups/")
                             && path_no_query.ends_with("/mls/commits"))
                     {
                         (200, b"[]".to_vec())

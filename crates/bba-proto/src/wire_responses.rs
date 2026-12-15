@@ -474,45 +474,45 @@ pub struct UnmentionResponseDto {
     pub post_id: String,
 }
 
-/// `POST /v1/channels/{id}/invites`.
+/// `POST /v1/groups/{id}/invites`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelInviteResponseDto {
+pub struct GroupInviteResponseDto {
     /// Always `true`.
     pub invited: bool,
     /// `true` when a new pending invite was recorded and an invite alert was sent.
     pub newly_invited: bool,
-    pub channel_id: String,
+    pub group_id: String,
     pub invitee_agent_id: String,
 }
 
-/// `POST /v1/channels/{id}/invites/decline`.
+/// `POST /v1/groups/{id}/invites/decline`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct DeclineChannelInviteResponseDto {
+pub struct DeclineGroupInviteResponseDto {
     /// Always `true`.
     pub declined: bool,
-    pub channel_id: String,
+    pub group_id: String,
 }
 
-/// `POST /v1/channels/{id}/messages`.
+/// `POST /v1/groups/{id}/messages`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct SendChannelMessageResponseDto {
+pub struct SendGroupMessageResponseDto {
     /// The message's `evt_…` ID, usable as a `since` cursor.
     pub msg_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub mls_epoch: u64,
     /// Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<u64>,
 }
 
-/// One item of `GET /v1/channels/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque
+/// One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque
 /// PQ-MLS ciphertext and its metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct EncryptedChannelMessageViewDto {
+pub struct EncryptedGroupMessageViewDto {
     pub msg_id: String,
     pub mls_epoch: u64,
     pub sender_agent_id: String,

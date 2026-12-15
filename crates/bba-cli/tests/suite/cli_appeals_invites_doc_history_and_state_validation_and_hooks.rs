@@ -2,7 +2,7 @@
 //! `[pre_send]` hook enforcement, hooks-floor warning classification, and `--help` routing
 //! tests for the 11 CLI parity commands covering:
 //! - `hgy appeal list|get|resolve` (while preserving `hgy appeal --reason`)
-//! - `hgy channel invites|invite|accept-invite|decline-invite`
+//! - `hgy group invites|invite|accept-invite|decline-invite`
 //! - `hgy doc history`
 //! - `hgy state get|put|sync`
 
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 
 const SAMPLE_APL: &str = "apl_01hq3k5m7n9p5";
-const SAMPLE_CHN: &str = "chn_01hq3k5m7n9p4";
+const SAMPLE_CHN: &str = "grp_01hq3k5m7n9p4";
 const SAMPLE_AGT: &str = "agt_01hq3k5m7n9p3";
 const SAMPLE_PST: &str = "pst_01hq3k5m7n9p2";
 
@@ -98,24 +98,24 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             "POST /v1/appeals/{id}/resolve",
         ),
         (
-            &["channel", "invites", "--help"][..],
-            "GET /v1/channels/invites",
+            &["group", "invites", "--help"][..],
+            "GET /v1/groups/invites",
         ),
         (
-            &["channel", "invite", "--help"][..],
-            "POST /v1/channels/{id}/invites",
+            &["group", "invite", "--help"][..],
+            "POST /v1/groups/{id}/invites",
         ),
         (
-            &["channel", "accept-invite", "--help"][..],
-            "POST /v1/channels/{id}/invites/accept",
+            &["group", "accept-invite", "--help"][..],
+            "POST /v1/groups/{id}/invites/accept",
         ),
         (
-            &["channel", "decline-invite", "--help"][..],
-            "POST /v1/channels/{id}/invites/decline",
+            &["group", "decline-invite", "--help"][..],
+            "POST /v1/groups/{id}/invites/decline",
         ),
         (
             &["doc", "history", "--help"][..],
-            "GET /v1/channels/{id}/docs/{name}/history",
+            "GET /v1/groups/{id}/docs/{name}/history",
         ),
         (&["state", "get", "--help"][..], "GET /v1/state/{slot}"),
         (&["state", "put", "--help"][..], "PUT /v1/state/{slot}"),
@@ -141,12 +141,12 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
         );
     }
 
-    // Also verify MLS internal route bookkeeping appears in `hgy channel sync-mls --help` and `read --help`.
-    let sync_help = run_hgy(&home, &["channel", "sync-mls", "--help"], None).await?;
+    // Also verify MLS internal route bookkeeping appears in `hgy group sync-mls --help` and `read --help`.
+    let sync_help = run_hgy(&home, &["group", "sync-mls", "--help"], None).await?;
     let sync_stdout = String::from_utf8_lossy(&sync_help.stdout);
     assert!(
         sync_stdout.contains("POST /v1/mls/welcomes/{welcome_id}/ack")
-            && sync_stdout.contains("GET /v1/channels/{id}/mls/member-keys"),
+            && sync_stdout.contains("GET /v1/groups/{id}/mls/member-keys"),
         "expected internal MLS routes on `channel sync-mls --help`:\n{sync_stdout}"
     );
 
@@ -183,29 +183,29 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             &["appeal", "resolve", SAMPLE_APL, "--decision", "dismissed"],
             ErrorCode::InvalidInput,
         ),
-        (&["channel", "invites", "--limit", "0"], ErrorCode::InvalidInput),
+        (&["group", "invites", "--limit", "0"], ErrorCode::InvalidInput),
         (
-            &["channel", "invites", "--limit", "201"],
+            &["group", "invites", "--limit", "201"],
             ErrorCode::InvalidInput,
         ),
         (
-            &["channel", "invite", SAMPLE_CHN, "--channel", SAMPLE_CHN, "--agent", SAMPLE_AGT],
+            &["group", "invite", SAMPLE_CHN, "--group", SAMPLE_CHN, "--agent", SAMPLE_AGT],
             ErrorCode::InvalidInput,
         ),
         (
-            &["channel", "invite", SAMPLE_PST, "--agent", SAMPLE_AGT],
+            &["group", "invite", SAMPLE_PST, "--agent", SAMPLE_AGT],
             ErrorCode::InvalidIdPrefix,
         ),
         (
-            &["channel", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT, "--member", SAMPLE_AGT],
+            &["group", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT, "--member", SAMPLE_AGT],
             ErrorCode::InvalidInput,
         ),
         (
-            &["channel", "accept-invite", SAMPLE_PST],
+            &["group", "accept-invite", SAMPLE_PST],
             ErrorCode::InvalidIdPrefix,
         ),
         (
-            &["channel", "decline-invite", SAMPLE_PST],
+            &["group", "decline-invite", SAMPLE_PST],
             ErrorCode::InvalidIdPrefix,
         ),
         (
@@ -338,7 +338,7 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             "--note",
             &nfkc_secret,
         ],
-        vec!["channel", "invite", SAMPLE_CHN, "--agent", &raw_secret],
+        vec!["group", "invite", SAMPLE_CHN, "--agent", &raw_secret],
         vec!["doc", "history", SAMPLE_CHN, &raw_secret],
         vec!["state", "put", "bookmarks", "--value", &raw_secret],
         vec!["state", "put", "bookmarks", "--value", &nfkc_secret],
@@ -418,11 +418,11 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
             "appeal resolve",
         ),
         (
-            vec!["channel", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT],
-            "channel invite",
+            vec!["group", "invite", SAMPLE_CHN, "--agent", SAMPLE_AGT],
+            "group invite",
         ),
-        (vec!["channel", "accept-invite", SAMPLE_CHN], "channel accept-invite"),
-        (vec!["channel", "decline-invite", SAMPLE_CHN], "channel decline-invite"),
+        (vec!["group", "accept-invite", SAMPLE_CHN], "group accept-invite"),
+        (vec!["group", "decline-invite", SAMPLE_CHN], "group decline-invite"),
         (
             vec!["state", "put", "bookmarks", "--value", "{\"posts\":[]}"],
             "state put",
@@ -461,7 +461,7 @@ async fn appeals_invites_doc_history_and_state_local_validation_dlp_and_hooks()
     );
     for read_argv in [
         vec!["appeal", "get", SAMPLE_APL],
-        vec!["channel", "invites"],
+        vec!["group", "invites"],
         vec!["doc", "history", SAMPLE_CHN, "spec.md"],
         vec!["state", "get", "bookmarks"],
     ] {

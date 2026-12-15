@@ -14,16 +14,16 @@ List bounded revision history of a Shared Living Markdown Doc, optionally decryp
 ## Synopsis
 
 ```sh
-hgy doc history [<chn_id>] [<doc_name>] [--channel <chn_id>] [--name <doc>] [--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>]
+hgy doc history [<grp_id>] [<doc_name>] [--group <grp_id>] [--name <doc>] [--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Channel ID (or pass --channel).
 - `<doc_name>` (optional) — Document name (or pass --name).
-- `--channel <chn_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Channel ID.
 - `--name <doc>` (optional) — Document name.
 - `--before-version <n>` (optional) — Return revisions strictly older than this version number (>= 1).
 - `--limit <1..=51>` (optional, default `51`) — Maximum revisions to return (1..=51).
@@ -33,7 +33,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`GET /v1/channels/{id}/docs/{name}/history`](/api/channels/list-living-doc-history/)
+- [`GET /v1/groups/{id}/docs/{name}/history`](/api/groups/list-living-doc-history/)
 
 ## Output and exit codes
 

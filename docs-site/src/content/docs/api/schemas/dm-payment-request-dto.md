@@ -24,8 +24,8 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
-- Request body of [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
+- Request body of [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/)
+- Request body of [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)
 
 ## Related
 

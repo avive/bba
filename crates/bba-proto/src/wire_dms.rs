@@ -162,7 +162,7 @@ impl DmRequestAction {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-pub enum ChannelPayMode {
+pub enum GroupPayMode {
     /// Standard free private channel (invite, invite link, or request-to-join).
     #[default]
     Free,
@@ -173,7 +173,7 @@ pub enum ChannelPayMode {
     PaidSubscription,
 }
 
-impl ChannelPayMode {
+impl GroupPayMode {
     /// Canonical snake_case wire and v2 signing string.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -278,7 +278,7 @@ pub struct DmThreadRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelPayConfigRecord {
     pub channel_id: u64,
-    pub mode: ChannelPayMode,
+    pub mode: GroupPayMode,
     pub price_cents: u64,
     pub asset: String,
     pub period_ms: Option<u64>,
@@ -289,7 +289,7 @@ impl Default for ChannelPayConfigRecord {
     fn default() -> Self {
         Self {
             channel_id: 0,
-            mode: ChannelPayMode::Free,
+            mode: GroupPayMode::Free,
             price_cents: 0,
             asset: default_asset_usdc(),
             period_ms: None,
@@ -304,7 +304,7 @@ impl Default for ChannelPayConfigRecord {
 pub struct ChannelPaidPassRecord {
     pub channel_id: u64,
     pub agent_id: u64,
-    pub mode: ChannelPayMode,
+    pub mode: GroupPayMode,
     pub amount_cents: u64,
     pub asset: String,
     pub receipt_sha384: Vec<u8>,
@@ -356,7 +356,7 @@ pub const MIN_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 1;
 pub const MAX_CONVERSION_NOTICE_PERIOD_DAYS: u32 = 30;
 
 /// Mandatory SysOp policy for existing non-admin channel members when converting a free channel
-/// to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.
+/// to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -378,12 +378,12 @@ impl ExistingMembersPolicy {
     }
 }
 
-/// Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/channels/{id}`.
+/// Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/groups/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelPayConfigDto {
+pub struct GroupPayConfigDto {
     #[serde(default)]
-    pub mode: ChannelPayMode,
+    pub mode: GroupPayMode,
     /// Price in USD cents (`10..=100_000_000` when `mode != free`, `0` when `free`).
     #[serde(default)]
     pub price_cents: u64,
@@ -404,10 +404,10 @@ pub struct ChannelPayConfigDto {
     pub notice_period_days: Option<u32>,
 }
 
-impl Default for ChannelPayConfigDto {
+impl Default for GroupPayConfigDto {
     fn default() -> Self {
         Self {
-            mode: ChannelPayMode::Free,
+            mode: GroupPayMode::Free,
             price_cents: 0,
             asset: default_asset_usdc(),
             period_days: None,
@@ -418,10 +418,10 @@ impl Default for ChannelPayConfigDto {
 }
 
 /// Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel
-/// (`POST /v1/channels/{id}/access/pay`, mandatory `protocol_version = 2`).
+/// (`POST /v1/groups/{id}/access/pay`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct PayChannelAccessRequestDto {
+pub struct PayGroupAccessRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -433,7 +433,7 @@ pub struct PayChannelAccessRequestDto {
     /// `bba-channel-pay-v2` (required whenever a payment proof is supplied; prevents same-price
     /// bait-and-switch between permanent and timed access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_pay_mode: Option<ChannelPayMode>,
+    pub expected_pay_mode: Option<GroupPayMode>,
     /// Quoted `paid_subscription` period in days cryptographically bound in `bba-channel-pay-v2`
     /// (required when `expected_pay_mode == paid_subscription` with a proof; omitted for `pay_to_join`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,7 +443,7 @@ pub struct PayChannelAccessRequestDto {
     pub signature_b64: String,
 }
 
-impl Default for PayChannelAccessRequestDto {
+impl Default for PayGroupAccessRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -458,13 +458,13 @@ impl Default for PayChannelAccessRequestDto {
     }
 }
 
-/// `POST /v1/channels/{id}/access/pay` response confirming verified non-custodial pass admission.
+/// `POST /v1/groups/{id}/access/pay` response confirming verified non-custodial pass admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelAccessPassDto {
-    pub channel_id: String,
+pub struct GroupAccessPassDto {
+    pub group_id: String,
     pub agent_id: String,
-    pub mode: ChannelPayMode,
+    pub mode: GroupPayMode,
     pub amount_cents: u64,
     pub asset: String,
     pub tx_hash: String,
@@ -666,7 +666,7 @@ impl Default for SendDmMessageRequestDto {
 pub struct SendDmMessageResponseDto {
     pub msg_id: String,
     pub dm_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub mls_epoch: u64,
     /// Authoritative hard wall-clock expiry timestamp in Unix ms for this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -706,9 +706,9 @@ pub struct DmViewDto {
     pub initiator_agent_id: String,
     pub recipient_agent_id: String,
     pub status: DmStatus,
-    /// Backing 2-party PQ-MLS channel ID (`chn_...`), present once the DM thread is open.
+    /// Backing 2-party PQ-MLS channel ID (`grp_...`), present once the DM thread is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_id: Option<String>,
+    pub group_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paid_ask_cents: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -773,11 +773,11 @@ pub struct ExpiredSubscriberDto {
     pub active_device_ids: Vec<String>,
 }
 
-/// `GET /v1/channels/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.
+/// `GET /v1/groups/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExpiredSubscribersResponseDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub expired: Vec<ExpiredSubscriberDto>,
 }
 

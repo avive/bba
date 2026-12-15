@@ -1,6 +1,6 @@
 //! Open-source `hgy` CLI subcommands for per-document Shared Living Markdown Doc write locks
 //! and named writers (`hgy doc access-get|lock|unlock|writers`, `PUT/GET
-//! /v1/channels/{id}/docs/{name}/access`, `bba-living-doc-access-v2`).
+//! /v1/groups/{id}/docs/{name}/access`, `bba-living-doc-access-v2`).
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::resolve_target_agent_id;
@@ -38,7 +38,7 @@ pub(crate) async fn cmd_doc_access(
             continue;
         }
         match arg {
-            Long("channel") => channel = Some(next_str(parser)?),
+            Long("group") => channel = Some(next_str(parser)?),
             Long("name") => name = Some(next_str(parser)?),
             Long("expected-access-version") if action != "access-get" => {
                 expected_access_version = Some(next_parse(parser)?);
@@ -54,12 +54,12 @@ pub(crate) async fn cmd_doc_access(
 
     let channel_id = channel.ok_or_else(|| {
         bad_input(format!(
-            "usage: hgy doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
+            "usage: hgy doc {action} <grp_id> <doc> (or --group <grp_id> --name <doc>)"
         ))
     })?;
     let doc_name_raw = name.ok_or_else(|| {
         bad_input(format!(
-            "usage: hgy doc {action} <chn_id> <doc> (or --channel <chn_id> --name <doc>)"
+            "usage: hgy doc {action} <grp_id> <doc> (or --group <grp_id> --name <doc>)"
         ))
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
@@ -79,7 +79,7 @@ pub(crate) async fn cmd_doc_access(
     }
 
     let access_path = format!(
-        "/v1/channels/{}/docs/{}/access",
+        "/v1/groups/{}/docs/{}/access",
         percent_encode(&channel_id),
         percent_encode(&doc_name)
     );
@@ -211,7 +211,7 @@ pub(crate) async fn cmd_doc_access(
         println!(
             "Updated doc access `{}` in {} (mode={}, access_version={}, writers={})",
             resp.doc_name,
-            resp.channel_id,
+            resp.group_id,
             mode_str,
             resp.access_version,
             resp.writer_agent_ids.len()

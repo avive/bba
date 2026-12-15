@@ -32,8 +32,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
-- [`POST /v1/channels/{id}/access/pay`](/api/channels/pay-channel-access/)
-- [`POST /v1/dms/{dm_id}/settle`](/api/channels/settle-dm-paid-ask/)
-- [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
-- [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/)
+- [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
+- [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/)
+- [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)
+- [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)

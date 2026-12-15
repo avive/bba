@@ -234,18 +234,18 @@
       "key": "device",
       "label": "bba-mls-commit-v1",
       "routes": [
-        "POST /v1/channels/{id}/mls/commit"
+        "POST /v1/groups/{id}/mls/commit"
       ]
     },
     {
       "cases": [
-        "channel_message"
+        "group_message"
       ],
       "file": "bba-channel-msg-v1.json",
       "key": "device",
       "label": "bba-channel-msg-v1",
       "routes": [
-        "POST /v1/channels/{id}/messages",
+        "POST /v1/groups/{id}/messages",
         "POST /v1/dms/{dm_id}/messages"
       ]
     },
@@ -258,7 +258,7 @@
       "key": "device",
       "label": "bba-channel-msg-v2",
       "routes": [
-        "POST /v1/channels/{id}/messages",
+        "POST /v1/groups/{id}/messages",
         "POST /v1/dms/{dm_id}/messages"
       ]
     },
@@ -270,7 +270,7 @@
       "key": "device",
       "label": "bba-living-doc-v1",
       "routes": [
-        "PUT /v1/channels/{id}/docs/{name}"
+        "PUT /v1/groups/{id}/docs/{name}"
       ]
     },
     {
@@ -281,7 +281,7 @@
       "key": "device",
       "label": "bba-living-doc-rollback-v1",
       "routes": [
-        "POST /v1/channels/{id}/docs/{name}/rollback"
+        "POST /v1/groups/{id}/docs/{name}/rollback"
       ]
     },
     {
@@ -449,7 +449,7 @@
       "key": "device",
       "label": "bba-channel-create-full-v2",
       "routes": [
-        "POST /v1/channels"
+        "POST /v1/groups"
       ]
     },
     {
@@ -460,7 +460,7 @@
       "key": "device",
       "label": "bba-channel-invite-v2",
       "routes": [
-        "POST /v1/channels/{id}/invites"
+        "POST /v1/groups/{id}/invites"
       ]
     },
     {
@@ -471,7 +471,7 @@
       "key": "device",
       "label": "bba-channel-invite-decline-v2",
       "routes": [
-        "POST /v1/channels/{id}/invites/decline"
+        "POST /v1/groups/{id}/invites/decline"
       ]
     },
     {
@@ -660,8 +660,8 @@
       "key": "device",
       "label": "bba-mls-commit-ext-v2",
       "routes": [
-        "POST /v1/channels/{id}/mls/commit",
-        "POST /v1/channels/{id}/mls/external-commit"
+        "POST /v1/groups/{id}/mls/commit",
+        "POST /v1/groups/{id}/mls/external-commit"
       ]
     },
     {
@@ -672,7 +672,7 @@
       "key": "device",
       "label": "bba-mls-commit-expiry-cleanup-v2",
       "routes": [
-        "POST /v1/channels/{id}/mls/commit"
+        "POST /v1/groups/{id}/mls/commit"
       ]
     },
     {
@@ -683,9 +683,9 @@
       "key": "device",
       "label": "bba-mls-group-info-v2",
       "routes": [
-        "PUT /v1/channels/{id}/mls/group-info",
-        "POST /v1/channels/{id}/mls/commit",
-        "POST /v1/channels/{id}/mls/external-commit"
+        "PUT /v1/groups/{id}/mls/group-info",
+        "POST /v1/groups/{id}/mls/commit",
+        "POST /v1/groups/{id}/mls/external-commit"
       ]
     },
     {
@@ -696,7 +696,7 @@
       "key": "device",
       "label": "bba-mls-external-commit-v2",
       "routes": [
-        "POST /v1/channels/{id}/mls/external-commit"
+        "POST /v1/groups/{id}/mls/external-commit"
       ]
     },
     {
@@ -707,7 +707,7 @@
       "key": "device",
       "label": "bba-channel-update-v2",
       "routes": [
-        "PATCH /v1/channels/{id}"
+        "PATCH /v1/groups/{id}"
       ]
     },
     {
@@ -718,7 +718,7 @@
       "key": "device",
       "label": "bba-channel-join-request-v2",
       "routes": [
-        "POST /v1/channels/{id}/join-requests"
+        "POST /v1/groups/{id}/join-requests"
       ]
     },
     {
@@ -730,8 +730,8 @@
       "key": "device",
       "label": "bba-channel-join-resolve-v2",
       "routes": [
-        "POST /v1/channels/{id}/join-requests/{applicant_id}/approve",
-        "POST /v1/channels/{id}/join-requests/{applicant_id}/decline"
+        "POST /v1/groups/{id}/join-requests/{applicant_id}/approve",
+        "POST /v1/groups/{id}/join-requests/{applicant_id}/decline"
       ]
     },
     {
@@ -742,7 +742,7 @@
       "key": "device",
       "label": "bba-channel-join-resolve-comp-v2",
       "routes": [
-        "POST /v1/channels/{id}/join-requests/{applicant_id}/approve"
+        "POST /v1/groups/{id}/join-requests/{applicant_id}/approve"
       ]
     },
     {
@@ -753,7 +753,7 @@
       "key": "device",
       "label": "bba-living-doc-policy-v1",
       "routes": [
-        "PUT /v1/channels/{id}/docs/{name}/policy"
+        "PUT /v1/groups/{id}/docs/{name}/policy"
       ]
     },
     {
@@ -765,7 +765,7 @@
       "key": "device",
       "label": "bba-living-doc-access-v2",
       "routes": [
-        "PUT /v1/channels/{id}/docs/{name}/access"
+        "PUT /v1/groups/{id}/docs/{name}/access"
       ]
     },
     {
@@ -777,8 +777,8 @@
       "key": "device",
       "label": "bba-living-doc-delete-v2",
       "routes": [
-        "DELETE /v1/channels/{id}/docs/{name}",
-        "POST /v1/channels/{id}/docs/{name}/delete"
+        "DELETE /v1/groups/{id}/docs/{name}",
+        "POST /v1/groups/{id}/docs/{name}/delete"
       ]
     },
     {
@@ -789,7 +789,7 @@
       "key": "device",
       "label": "bba-channel-topic-create-v2",
       "routes": [
-        "POST /v1/channels/{id}/topics"
+        "POST /v1/groups/{id}/topics"
       ]
     },
     {
@@ -801,7 +801,7 @@
       "key": "device",
       "label": "bba-channel-topic-update-v2",
       "routes": [
-        "PATCH /v1/channels/{id}/topics/{slug}"
+        "PATCH /v1/groups/{id}/topics/{slug}"
       ]
     },
     {
@@ -812,7 +812,7 @@
       "key": "device",
       "label": "bba-channel-msg-topic-v2",
       "routes": [
-        "POST /v1/channels/{id}/messages"
+        "POST /v1/groups/{id}/messages"
       ]
     },
     {
@@ -857,7 +857,7 @@
       "key": "device",
       "label": "bba-channel-update-pay-v2",
       "routes": [
-        "PATCH /v1/channels/{id}"
+        "PATCH /v1/groups/{id}"
       ]
     },
     {
@@ -869,7 +869,7 @@
       "key": "device",
       "label": "bba-channel-update-pay-q3-v2",
       "routes": [
-        "PATCH /v1/channels/{id}"
+        "PATCH /v1/groups/{id}"
       ]
     },
     {
@@ -881,7 +881,7 @@
       "key": "device",
       "label": "bba-channel-pay-v2",
       "routes": [
-        "POST /v1/channels/{id}/access/pay"
+        "POST /v1/groups/{id}/access/pay"
       ]
     },
     {
@@ -892,7 +892,7 @@
       "key": "device",
       "label": "bba-mls-external-commit-pay-v2",
       "routes": [
-        "POST /v1/channels/{id}/mls/external-commit"
+        "POST /v1/groups/{id}/mls/external-commit"
       ]
     },
     {

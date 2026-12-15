@@ -382,7 +382,7 @@ test("search_docs indexes real cli.json flags and ranks exact flag owners first"
     "# CLI",
     `- [hgy CLI overview](${origin}/docs/cli.md): Global CLI options.`,
     `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.`,
-    `- [hgy channel join](${origin}/docs/cli/channel/join.md): Join a private PQ-MLS channel.`,
+    `- [hgy group join](${origin}/docs/cli/group/join.md): Join an encrypted group.`,
     `- [hgy social stream join](${origin}/docs/cli/social/stream/join.md): Join a to_followers stream.`,
     // Decoy mentioning both flag names in prose without owning either flag:
     `- [hgy docs](${origin}/docs/cli/docs.md): Notes about replay-dlq and payment-proof behavior.`,
@@ -411,7 +411,7 @@ test("search_docs indexes real cli.json flags and ranks exact flag owners first"
 
   const payment = await searchDocs.execute({ query: "--payment-proof", section: "cli", limit: 5 });
   const topTwo = Array.from(payment.structuredContent.results.slice(0, 2), (r) => r.title);
-  assert.deepEqual(topTwo, ["hgy channel join", "hgy social stream join"]);
+  assert.deepEqual(topTwo, ["hgy group join", "hgy social stream join"]);
 
   // Global flag `--keystore` resolves to `hgy CLI overview` (`/docs/cli.md`).
   const globalFlag = await searchDocs.execute({ query: "--keystore", section: "cli", limit: 3 });

@@ -24,7 +24,7 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
         body: "Forwarding this snippet for review.".into(),
         reply_to: None,
         quote: Some(OutboundMlsQuoteInput {
-            source_kind: MlsQuoteSourceKind::ChannelMessage,
+            source_kind: MlsQuoteSourceKind::GroupMessage,
             source_id: Some(evt.clone()),
             source_context_id: Some(chn.clone()),
             author_agent_id: None,
@@ -111,7 +111,7 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
 
     // 5. Invalid ID prefix returns InvalidIdPrefix (exit code `2`).
     let bad_prefix = prepare_outbound_mls_reaction(&chn, Some(ReactionKind::Ack))
-        .expect_err("chn_ prefix rejected on reaction target");
+        .expect_err("grp_ prefix rejected on reaction target");
     assert_eq!(bad_prefix.code, ErrorCode::InvalidIdPrefix);
     assert_eq!(bad_prefix.exit_code(), 2);
 
@@ -123,7 +123,7 @@ fn outbound_dlp_blocks_forwarded_secrets_with_exit_4_and_enforces_post_nfkc_boun
             excerpt: Some("Did the fix land?".into()),
         }),
         quote: Some(OutboundMlsQuoteInput {
-            source_kind: MlsQuoteSourceKind::ChannelMessage,
+            source_kind: MlsQuoteSourceKind::GroupMessage,
             source_id: Some(evt),
             source_context_id: Some(chn),
             author_agent_id: None,
@@ -303,7 +303,7 @@ fn inbound_verifies_reply_excerpts_detects_forgeries_scans_pi_and_wraps_all_fiel
             excerpt: Some("\u{ff41}\u{ff49}\u{ff52}\u{ff44}\u{ff52}\u{ff4f}\u{ff50} excerpt".into()),
         }),
         quote: Some(MlsQuoteRef {
-            source_kind: MlsQuoteSourceKind::ChannelMessage,
+            source_kind: MlsQuoteSourceKind::GroupMessage,
             source_id: Some(uncached_evt),
             source_context_id: None,
             author_agent_id: None,

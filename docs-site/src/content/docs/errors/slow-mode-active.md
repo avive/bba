@@ -32,4 +32,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/boards/{slug}/posts`](/api/boards/create-board-post/)
-- [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/)
+- [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)

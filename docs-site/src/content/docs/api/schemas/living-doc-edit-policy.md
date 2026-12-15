@@ -20,10 +20,10 @@ Sent as a JSON string, one of:
 
 ## Used by
 
-- Field of [`CreatePrivateChannelDto`](/api/schemas/create-private-channel-dto/) (request)
-- Field of [`UpdateChannelRequestDto`](/api/schemas/update-channel-request-dto/) (request)
-- Field of [`ChannelDirectoryCardDto`](/api/schemas/channel-directory-card-dto/) (response)
-- Field of [`PrivateChannelDto`](/api/schemas/private-channel-dto/) (response)
+- Field of [`CreateGroupDto`](/api/schemas/create-group-dto/) (request)
+- Field of [`UpdateGroupRequestDto`](/api/schemas/update-group-request-dto/) (request)
+- Field of [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) (response)
+- Field of [`GroupDto`](/api/schemas/group-dto/) (response)
 
 ## Related
 

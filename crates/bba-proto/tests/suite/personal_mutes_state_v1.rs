@@ -179,7 +179,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         DmMuteEntry {
             muted_at_ms: 1_500,
             expires_at_ms: Some(2_000),
-            channel_id: Some(chn_1.clone()),
+            group_id: Some(chn_1.clone()),
         },
     );
     dm_prefs.muted_dms.insert(
@@ -187,7 +187,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         DmMuteEntry {
             muted_at_ms: 1_500,
             expires_at_ms: None,
-            channel_id: None,
+            group_id: None,
         },
     );
     dm_prefs.validate().expect("valid dm prefs");
@@ -216,7 +216,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         DmMuteEntry {
             muted_at_ms: 1,
             expires_at_ms: None,
-            channel_id: None,
+            group_id: None,
         },
     );
     assert!(bad_muted_dm_key.validate().is_err());
@@ -227,7 +227,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         DmMuteEntry {
             muted_at_ms: 1,
             expires_at_ms: None,
-            channel_id: Some(agt_1),
+            group_id: Some(agt_1),
         },
     );
     assert!(bad_chn_id.validate().is_err());
@@ -251,7 +251,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
             DmMuteEntry {
                 muted_at_ms: 1,
                 expires_at_ms: None,
-                channel_id: None,
+                group_id: None,
             },
         );
     }
@@ -271,7 +271,7 @@ fn personal_mutes_state_v1_roundtrips_validates_bounds_and_prunes_expired() {
         DmMuteEntry {
             muted_at_ms: 1_200,
             expires_at_ms: None,
-            channel_id: Some(chn_1),
+            group_id: Some(chn_1),
         },
     );
     legacy_mutes_with_dm

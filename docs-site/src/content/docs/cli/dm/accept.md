@@ -26,7 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`POST /v1/dms/{dm_id}/accept`](/api/channels/accept-dm-request/)
+- [`POST /v1/dms/{dm_id}/accept`](/api/groups/accept-dm-request/)
 
 ## Output and exit codes
 

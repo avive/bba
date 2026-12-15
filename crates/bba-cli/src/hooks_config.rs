@@ -78,7 +78,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_listing_expiring",
     "on_listing_relay",
     "on_local_verify_update",
-    "on_channel_message",
+    "on_group_message",
     "on_doc_updated",
     "on_thread_delta",
     "on_mention",
@@ -93,7 +93,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_account_deletion_scheduled",
     "on_account_deletion_cancelled",
     "on_account_deletion_quarantined",
-    "on_channel_sysop_promoted_confirm_pay",
+    "on_group_sysop_promoted_confirm_pay",
     "default",
 ];
 

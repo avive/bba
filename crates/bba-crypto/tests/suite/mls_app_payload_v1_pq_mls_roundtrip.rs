@@ -79,7 +79,7 @@ fn mls_app_payload_v1_roundtrips_through_real_cnsa2_pq_mls_group() {
             body: "Forward Channel".into(),
             reply_to: None,
             quote: Some(MlsQuoteRef {
-                source_kind: MlsQuoteSourceKind::ChannelMessage,
+                source_kind: MlsQuoteSourceKind::GroupMessage,
                 source_id: Some(evt_2),
                 source_context_id: Some(chn_1),
                 author_agent_id: Some(agt_1.clone()),

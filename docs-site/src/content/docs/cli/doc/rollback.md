@@ -14,16 +14,16 @@ Admin rollback of a living doc to a prior version (re-seals from mls-state.enc c
 ## Synopsis
 
 ```sh
-hgy doc rollback [<chn_id>] [<doc>] [--channel <chn_id>] [--name <doc>] --to-version <n> [--expected-version <n>] [--policy-version <n>] [--key-file <0600-path>] [--epoch <n>]
+hgy doc rollback [<grp_id>] [<doc>] [--group <grp_id>] [--name <doc>] --to-version <n> [--expected-version <n>] [--policy-version <n>] [--key-file <0600-path>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (optional) — Channel ID (or pass --channel).
+- `<grp_id>` (optional) — Channel ID (or pass --channel).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--channel <chn_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Channel.
 - `--name <doc>` (optional) — Doc name.
 - `--to-version <n>` (required) — Historical version number to restore.
 - `--expected-version <n>` (optional) — Optional current version for compare-and-swap (fetched automatically if omitted).
@@ -33,7 +33,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- [`POST /v1/groups/{id}/docs/{name}/rollback`](/api/groups/rollback-living-doc/)
 
 ## Output and exit codes
 

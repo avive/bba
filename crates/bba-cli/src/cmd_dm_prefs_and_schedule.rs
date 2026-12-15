@@ -56,7 +56,7 @@ async fn lookup_active_dm_channel_id(
         .dms
         .into_iter()
         .find(|d| d.dm_id == dm_id)
-        .and_then(|d| d.channel_id))
+        .and_then(|d| d.group_id))
 }
 
 fn is_mls_epoch_conflict(err: &CliError) -> bool {
@@ -252,7 +252,7 @@ pub(crate) async fn cmd_dm_mute(
             let channel_id = resolved_channel_id.clone().or_else(|| {
                 s.muted_dms
                     .get(&dm_id)
-                    .and_then(|existing| existing.channel_id.clone())
+                    .and_then(|existing| existing.group_id.clone())
             });
             tomb.clear_unmuted(&dm_id);
             s.muted_dms.insert(
@@ -260,7 +260,7 @@ pub(crate) async fn cmd_dm_mute(
                 DmMuteEntry {
                     muted_at_ms: now,
                     expires_at_ms: duration_ms.map(|d| now.saturating_add(d)),
-                    channel_id,
+                    group_id: channel_id,
                 },
             );
             Ok(())

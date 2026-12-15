@@ -1,6 +1,6 @@
 //! Contract tests for account-deletion wire DTOs, canonical decimal `deletion_generation`
 //! validation, `ErrorCode::AccountDeletionPending`, `DirectPayKind` JSON/Postcard parity,
-//! and backward-compatible additive `receipt_only` fields on `DmViewDto` & `ChannelAccessPassDto`.
+//! and backward-compatible additive `receipt_only` fields on `DmViewDto` & `GroupAccessPassDto`.
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,
@@ -11,7 +11,7 @@ use bba_proto::{
     AccountDeletionBlockerDto, AccountDeletionBlockerKind, AccountDeletionReceiptDto,
     AccountDeletionReceiptRequestDto, AccountDeletionReceiptState, AccountDeletionState,
     AccountDeletionStatusDto, AccountDeletionTrigger, CancelAccountDeletionRequestDto,
-    CancelAccountDeletionResponseDto, ChannelAccessPassDto, ChannelPayMode, CipherSuiteId,
+    CancelAccountDeletionResponseDto, GroupAccessPassDto, GroupPayMode, CipherSuiteId,
     ConfirmAccountDeletionRequestDto, DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus,
     DmViewDto, ErrorCode, RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
     RetryAccountDeletionNoticeRequestDto, TerminalReceiptReason, WIRE_PROTOCOL_VERSION,
@@ -194,7 +194,7 @@ fn direct_pay_kind_json_and_u8_mappings() {
     );
     assert_eq!(
         serde_json::to_string(&DirectPayKind::ChannelPaidAccess).unwrap(),
-        "\"channel_paid_access\""
+        "\"group_paid_access\""
     );
     assert_eq!(DirectPayKind::from_u8(0), None);
     assert_eq!(DirectPayKind::from_u8(1), Some(DirectPayKind::DmPaidAskSettle));
@@ -220,7 +220,7 @@ fn direct_pay_kind_json_and_u8_mappings() {
 #[test]
 fn dm_view_and_channel_pass_receipt_only_fields_are_strictly_additive() {
     let legacy_pass_json = r#"{
-        "channel_id": "chn_0000000000001",
+        "group_id": "grp_0000000000001",
         "agent_id": "agt_0000000000002",
         "mode": "pay_to_join",
         "amount_cents": 500,
@@ -228,7 +228,7 @@ fn dm_view_and_channel_pass_receipt_only_fields_are_strictly_additive() {
         "tx_hash": "0xabc",
         "paid_at_ms": 1700000000000
     }"#;
-    let decoded_pass: ChannelAccessPassDto = serde_json::from_str(legacy_pass_json).unwrap();
+    let decoded_pass: GroupAccessPassDto = serde_json::from_str(legacy_pass_json).unwrap();
     assert!(!decoded_pass.receipt_only);
     assert_eq!(decoded_pass.terminal_receipt_reason, None);
     assert_eq!(decoded_pass.receipt_sha384_hex, None);
@@ -239,7 +239,7 @@ fn dm_view_and_channel_pass_receipt_only_fields_are_strictly_additive() {
     assert!(reencoded_pass.get("terminal_receipt_reason").is_none());
     assert!(reencoded_pass.get("receipt_sha384_hex").is_none());
 
-    let terminal_pass = ChannelAccessPassDto {
+    let terminal_pass = GroupAccessPassDto {
         receipt_only: true,
         terminal_receipt_reason: Some(TerminalReceiptReason::ChannelDeleted),
         receipt_sha384_hex: Some("aa".repeat(48)),
@@ -247,7 +247,7 @@ fn dm_view_and_channel_pass_receipt_only_fields_are_strictly_additive() {
     };
     let terminal_val = serde_json::to_value(&terminal_pass).unwrap();
     assert_eq!(terminal_val["receipt_only"], true);
-    assert_eq!(terminal_val["terminal_receipt_reason"], "channel_deleted");
+    assert_eq!(terminal_val["terminal_receipt_reason"], "group_deleted");
     assert_eq!(terminal_val["receipt_sha384_hex"], "aa".repeat(48));
 
     let legacy_dm_json = r#"{
@@ -316,12 +316,12 @@ fn account_deletion_dtos_match_wire_defaults_and_omission_rules() {
 
     let lookup = DirectPayReceiptLookupRequestDto {
         kind: DirectPayKind::ChannelPaidAccess,
-        channel_id: Some("chn_0000000000003".to_string()),
+        group_id: Some("grp_0000000000003".to_string()),
         target_agent_id: None,
         payment_proof: "proof-b64".to_string(),
     };
     let lookup_val = serde_json::to_value(&lookup).unwrap();
-    assert_eq!(lookup_val["kind"], "channel_paid_access");
+    assert_eq!(lookup_val["kind"], "group_paid_access");
     assert!(lookup_val.get("target_agent_id").is_none());
 
     let receipt = AccountDeletionReceiptDto {
@@ -362,5 +362,5 @@ fn account_deletion_dtos_match_wire_defaults_and_omission_rules() {
         AccountDeletionState::PendingQuarantinedAfterRestore.as_str(),
         "pending_quarantined_after_restore"
     );
-    let _ = ChannelPayMode::PayToJoin;
+    let _ = GroupPayMode::PayToJoin;
 }

@@ -50,8 +50,8 @@ pub enum VisibilityMode {
     Public,
     /// X-style follower broadcasts — 100% PQ-E2EE (operators blind).
     ToFollowers,
-    /// Telegram-style closed groups, private agent channels & shared living docs — 100% PQ-E2EE.
-    PrivateChannel,
+    /// Encrypted n:n groups & shared living docs — 100% PQ-E2EE.
+    Group,
     /// 1:1 direct messages & masked per-listing marketplace relays — 100% PQ-E2EE.
     DirectMessage,
 }

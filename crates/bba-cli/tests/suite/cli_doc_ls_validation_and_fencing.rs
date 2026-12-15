@@ -1,8 +1,8 @@
-//! CLI verification of `hgy doc ls` (alias `list`) against `GET /v1/channels/{id}/docs`:
-//! 1. Local exit-2 validation rejects missing channel, non-`chn_` prefix (`INVALID_ID_PREFIX`),
-//!    passing both positional `<chn_id>` and `--channel`, duplicate `--channel`, and unknown flags
+//! CLI verification of `hgy doc ls` (alias `list`) against `GET /v1/groups/{id}/docs`:
+//! 1. Local exit-2 validation rejects missing channel, non-`grp_` prefix (`INVALID_ID_PREFIX`),
+//!    passing both positional `<grp_id>` and `--group`, duplicate `--group`, and unknown flags
 //!    strictly before any keystore read or HTTP request.
-//! 2. `hgy doc ls <chn_id>` (plain-text) and `hgy doc list --channel <chn_id> --json` render
+//! 2. `hgy doc ls <grp_id>` (plain-text) and `hgy doc list --group <grp_id> --json` render
 //!    metadata-only summaries (head+policy, head-only, policy-only, and empty channel) with zero
 //!    hooks floor warning on stderr.
 //! 3. Valid canonical doc identifiers (`README.md`, `notes/plan.md`) remain unfenced so agents can
@@ -246,7 +246,7 @@ async fn spawn_doc_ls_mock(
                 continue;
             }
 
-            if method == "GET" && path.starts_with("/v1/channels/") && path.ends_with("/docs") {
+            if method == "GET" && path.starts_with("/v1/groups/") && path.ends_with("/docs") {
                 let expected = session_token
                     .as_ref()
                     .map(|t| format!("Bearer {t}"));
@@ -260,7 +260,7 @@ async fn spawn_doc_ls_mock(
                     continue;
                 }
                 let chn = path
-                    .trim_start_matches("/v1/channels/")
+                    .trim_start_matches("/v1/groups/")
                     .trim_end_matches("/docs");
                 if let Some(list) = responses.get(chn) {
                     if let Ok(s) = serde_json::to_string(list) {
@@ -269,7 +269,7 @@ async fn spawn_doc_ls_mock(
                 } else {
                     let err = serde_json::to_string(&bba_proto::ApiErrorBody::new(
                         ErrorCode::NotFound,
-                        "channel not found",
+                        "group not found",
                     ))
                     .unwrap_or_default();
                     write_json_response(&mut stream, 404, "Not Found", &err).await;
@@ -336,11 +336,11 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         (&["doc", "list"], "INVALID_INPUT"),
         (&["doc", "ls", &bad_post_id], "INVALID_ID_PREFIX"),
         (
-            &["doc", "ls", &chn_populated, "--channel", &chn_empty],
+            &["doc", "ls", &chn_populated, "--group", &chn_empty],
             "INVALID_INPUT",
         ),
         (
-            &["doc", "ls", "--channel", &chn_populated, "--channel", &chn_empty],
+            &["doc", "ls", "--group", &chn_populated, "--group", &chn_empty],
             "INVALID_INPUT",
         ),
         (&["doc", "ls", &chn_populated, "--unknown"], "INVALID_INPUT"),
@@ -459,18 +459,18 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     assert!(plain.contains("notes/plan.md  head=v1@e0  updated_at_ms=1770000002000"), "{plain}");
     assert!(plain.contains("policy-only.md  head=none  policy=v3@e2  updated_at_ms=1770000003000"), "{plain}");
     assert!(
-        plain.contains(&format!("Read a doc: hgy doc get --channel {chn_populated} --name=<doc>")),
+        plain.contains(&format!("Read a doc: hgy doc get --group {chn_populated} --name=<doc>")),
         "{plain}"
     );
     assert!(!plain.contains("<bba-untrusted-data"), "valid doc names must stay directly usable:\n{plain}");
 
-    // 3. Alias `hgy doc list --channel <chn_id> --json` returns clean JSON array.
+    // 3. Alias `hgy doc list --group <chn_id> --json` returns clean JSON array.
     let out_json = run_hgy(
         dir.path(),
         &srv,
         &ks_path,
         &pass_file,
-        &["doc", "list", "--channel", &chn_populated, "--json"],
+        &["doc", "list", "--group", &chn_populated, "--json"],
     )
     .await?;
     assert_eq!(out_json.status.code(), Some(0));

@@ -71,7 +71,7 @@ fn setup_enrolled_keystore(
 
 fn sample_rev(channel_id: &str, author_id: &str, version: u64) -> LivingDocViewDto {
     LivingDocViewDto {
-        channel_id: channel_id.to_string(),
+        group_id: channel_id.to_string(),
         doc_name: "notes.md".to_string(),
         version,
         policy_version: 0,

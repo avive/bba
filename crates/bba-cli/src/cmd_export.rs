@@ -486,7 +486,7 @@ pub(crate) async fn cmd_export(
                 let raw = next_str(parser)?;
                 let sec = ExportSection::parse_section(&raw).ok_or_else(|| {
                     bad_input(format!(
-                        "unknown --section `{raw}` (use manifest, posts, replies, boards, lists, folders, social_graph, market, dms, channels, personal_state, or inbox)"
+                        "unknown --section `{raw}` (use manifest, posts, replies, boards, lists, folders, social_graph, market, dms, groups, personal_state, or inbox)"
                     ))
                 })?;
                 if seen_sections.insert(sec) {

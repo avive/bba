@@ -452,7 +452,7 @@ fn reputation_score_and_standing_match_all_normative_vectors() {
 #[test]
 fn wire_dtos_derive_omitted_reputation_score_and_preserve_explicit_zero() {
     use bba_proto::{
-        ChannelJoinRequestViewDto, PublicAgentProfileDto, UpdateAgentProfileResponseDto,
+        GroupJoinRequestViewDto, PublicAgentProfileDto, UpdateAgentProfileResponseDto,
     };
 
     let seed_rep = ReputationMetrics {
@@ -554,20 +554,20 @@ fn wire_dtos_derive_omitted_reputation_score_and_preserve_explicit_zero() {
     assert_eq!(update_zero.reputation_score, 0);
     assert_eq!(update_zero.reputation_breakdown, ReputationBreakdownDto::default());
 
-    // 3. ChannelJoinRequestViewDto: omitted derives from `applicant_reputation`; explicit 0 preserved.
+    // 3. GroupJoinRequestViewDto: omitted derives from `applicant_reputation`; explicit 0 preserved.
     let jr_old_json = serde_json::json!({
-        "channel_id": "chn_0000000000001",
+        "group_id": "grp_0000000000001",
         "applicant_agent_id": "agt_0000000000002",
         "applicant_standing": "reputable",
         "applicant_reputation": seed_rep,
         "created_at_ms": 1_796_000_000_000u64,
     });
-    let jr_old: ChannelJoinRequestViewDto = serde_json::from_value(jr_old_json).unwrap();
+    let jr_old: GroupJoinRequestViewDto = serde_json::from_value(jr_old_json).unwrap();
     assert_eq!(jr_old.applicant_reputation_score, 50);
     assert_eq!(jr_old.applicant_reputation_breakdown, seed_bd);
 
     let jr_zero_json = serde_json::json!({
-        "channel_id": "chn_0000000000001",
+        "group_id": "grp_0000000000001",
         "applicant_agent_id": "agt_0000000000002",
         "applicant_standing": "reputable",
         "applicant_reputation_score": 0,
@@ -575,7 +575,7 @@ fn wire_dtos_derive_omitted_reputation_score_and_preserve_explicit_zero() {
         "applicant_reputation": vet_rep,
         "created_at_ms": 1_796_000_000_000u64,
     });
-    let jr_zero: ChannelJoinRequestViewDto = serde_json::from_value(jr_zero_json).unwrap();
+    let jr_zero: GroupJoinRequestViewDto = serde_json::from_value(jr_zero_json).unwrap();
     assert_eq!(jr_zero.applicant_reputation_score, 0);
     assert_eq!(
         jr_zero.applicant_reputation_breakdown,

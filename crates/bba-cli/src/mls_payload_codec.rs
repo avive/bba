@@ -201,11 +201,11 @@ pub fn prepare_outbound_mls_message(
                         })?;
                     }
                 }
-                MlsQuoteSourceKind::ChannelMessage => {
+                MlsQuoteSourceKind::GroupMessage => {
                     let Some(ref sid) = q.source_id else {
                         return Err(MlsCodecError::new(
                             ErrorCode::InvalidInput,
-                            "quote.source_id (`evt_...`) is required for channel_message",
+                            "quote.source_id (`evt_...`) is required for group_message",
                         ));
                     };
                     parse_typed_id(IdKind::Event, sid).map_err(|e| {

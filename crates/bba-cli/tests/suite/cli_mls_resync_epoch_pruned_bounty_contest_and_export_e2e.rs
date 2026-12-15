@@ -6,10 +6,10 @@
 //!   instead of wedging the channel.
 //! - Cross-channel `group_id` reuse on a pending Welcome is refused and acknowledged rather than
 //!   binding an existing channel's `group_id` to another channel.
-//! - `hgy channel sync-mls` evicts cached living-doc snapshots on live `404 NotFound` and refuses
+//! - `hgy group sync-mls` evicts cached living-doc snapshots on live `404 NotFound` and refuses
 //!   re-wrapping recreated docs whose live ciphertext digest does not match the cache.
 //! - Live channel messages carrying forged `BBASDM02` magic bytes without server scheduled-DM
-//!   marking trigger zero `/keys` lookups and never stall `hgy channel read`.
+//!   marking trigger zero `/keys` lookups and never stall `hgy group read`.
 //! - `hgy bounty contest <id> --note ...` enforces `[pre_send]` and local outbound DLP, verifies
 //!   poster ownership and private-bounty surface, sets `contest: true`, and signs
 //!   `bba-bounty-contest-v2` end-to-end.
@@ -33,12 +33,12 @@ use bba_proto::{
     AckMlsWelcomeResponseDto, AgentDeviceKeysDto, AgentExportPageDto, AuthChallengeRequestDto,
     AuthChallengeResponseDto, AuthSessionRequestDto, AuthSessionResponseDto, BountyComplaintDto,
     BountyComplaintJudgmentDto, BountyComplaintResponseDto, BountyStatus, BountySurface,
-    BountyViewDto, ChannelMemberKeyEntryDto, ChannelMemberKeysPageDto, CipherSuiteId,
+    BountyViewDto, GroupMemberKeyEntryDto, GroupMemberKeysPageDto, CipherSuiteId,
     DeleteLivingDocResponseDto, DeviceInboxSealDto, DmListResponseDto,
-    DmStatus, DmViewDto, EncryptedChannelMessageViewDto, ExportSection, ExternalCommitRequestDto,
+    DmStatus, DmViewDto, EncryptedGroupMessageViewDto, ExportSection, ExternalCommitRequestDto,
     GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocViewDto,
     MarketListingStatus, MarketListingViewDto, MarketSection, MlsCommitViewDto, MlsWelcomeViewDto,
-    PrivateChannelDto, PublicAgentDeviceKeyDto, PublicDeviceKeyDto, ResolveFlagDto,
+    GroupDto, PublicAgentDeviceKeyDto, PublicDeviceKeyDto, ResolveFlagDto,
     ResolveFlagResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
     parse_typed_id,
 };
@@ -119,7 +119,7 @@ fn sign_group_info_view(
     );
     let sig = pub_signer.sign_bytes(&sign_bytes)?;
     Ok(GroupInfoViewDto {
-        channel_id: format_typed_id(IdKind::Channel, channel_raw),
+        group_id: format_typed_id(IdKind::Channel, channel_raw),
         epoch,
         publisher_agent_id: format_typed_id(IdKind::Agent, pub_agent_raw),
         publisher_device_id: format_typed_id(IdKind::Device, pub_dev_raw),
@@ -153,7 +153,7 @@ struct MockSecState {
     keys_429_remaining: HashMap<u64, usize>,
     per_device_429_remaining: HashMap<(u64, u64), usize>,
     per_device_key_hits: Vec<(u64, u64)>,
-    member_keys_by_chn: HashMap<u64, Vec<ChannelMemberKeyEntryDto>>,
+    member_keys_by_chn: HashMap<u64, Vec<GroupMemberKeyEntryDto>>,
     member_keys_403_chn: u64,
     expected_invite_token_by_chn: HashMap<u64, String>,
     member_keys_page_hits: Vec<(u64, Option<String>, Option<String>)>,
@@ -166,7 +166,7 @@ struct MockSecState {
     docs: HashMap<(u64, String), LivingDocViewDto>,
     deleted_docs: Vec<(u64, String)>,
     doc_put_count: usize,
-    channel_messages: HashMap<u64, Vec<EncryptedChannelMessageViewDto>>,
+    channel_messages: HashMap<u64, Vec<EncryptedGroupMessageViewDto>>,
     bogus_keys_lookups: usize,
     verified_bounty_contests: Vec<(u64, String)>,
     dm_list: Vec<DmViewDto>,
@@ -386,7 +386,7 @@ fn handle_mock(
                 .pending_welcomes
                 .iter()
                 .find(|w| w.welcome_id == wid)
-                .map(|w| (w.channel_id.clone(), w.epoch));
+                .map(|w| (w.group_id.clone(), w.epoch));
             st.acked_welcomes.push(wid.clone());
             st.pending_welcomes.retain(|w| w.welcome_id != wid);
             let (channel_id, epoch) = meta
@@ -396,19 +396,19 @@ fn handle_mock(
                 Vec::new(),
                 &AckMlsWelcomeResponseDto {
                     welcome_id: wid,
-                    channel_id,
+                    group_id: channel_id,
                     epoch,
                     acknowledged: true,
                     released: true,
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commits") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/commits") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/mls/commits");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             if chn_raw == st.evicted_chn {
@@ -441,18 +441,18 @@ fn handle_mock(
                 .collect();
             json_resp(StatusCode::OK, Vec::new(), &rows)
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/member-keys") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/member-keys") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/mls/member-keys");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             if let Some(expected_tok) = st.expected_invite_token_by_chn.get(&chn_raw)
                 && invite_hdr != Some(expected_tok.as_str())
             {
-                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found");
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "group not found");
             }
             if chn_raw == st.member_keys_403_chn {
                 return err_resp(
@@ -504,25 +504,25 @@ fn handle_mock(
             json_resp(
                 StatusCode::OK,
                 vec![("cache-control", "no-store".to_string())],
-                &ChannelMemberKeysPageDto {
-                    channel_id: format_typed_id(IdKind::Channel, chn_raw),
+                &GroupMemberKeysPageDto {
+                    group_id: format_typed_id(IdKind::Channel, chn_raw),
                     keys: slice,
                     next_cursor,
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/group-info") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             if let Some(expected_tok) = st.expected_invite_token_by_chn.get(&chn_raw)
                 && invite_hdr != Some(expected_tok.as_str())
             {
-                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "channel not found");
+                return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "group not found");
             }
             if let Some(gi) = st.group_infos.get(&chn_raw) {
                 json_resp(StatusCode::OK, Vec::new(), gi)
@@ -530,12 +530,12 @@ fn handle_mock(
                 err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "group-info missing")
             }
         }
-        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/external-commit") => {
+        ("POST", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/external-commit") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/mls/external-commit");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             let req: ExternalCommitRequestDto = match serde_json::from_slice(body_bytes) {
@@ -659,7 +659,7 @@ fn handle_mock(
             st.group_infos.insert(
                 chn_raw,
                 GroupInfoViewDto {
-                    channel_id: chn_str.to_string(),
+                    group_id: chn_str.to_string(),
                     epoch: new_ep,
                     publisher_agent_id: format_typed_id(IdKind::Agent, st.alice_agent_id),
                     publisher_device_id: format_typed_id(IdKind::Device, st.alice_device_id),
@@ -676,8 +676,8 @@ fn handle_mock(
             json_resp(
                 StatusCode::OK,
                 Vec::new(),
-                &PrivateChannelDto {
-                    channel_id: chn_str.to_string(),
+                &GroupDto {
+                    group_id: chn_str.to_string(),
                     sysop_agent_id: format_typed_id(IdKind::Agent, st.alice_agent_id),
                     member_agent_ids: vec![format_typed_id(IdKind::Agent, st.alice_agent_id)],
                     pending_invite_agent_ids: Vec::new(),
@@ -689,22 +689,22 @@ fn handle_mock(
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/messages") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/messages") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/messages");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             let msgs = st.channel_messages.get(&chn_raw).cloned().unwrap_or_default();
             json_resp(StatusCode::OK, Vec::new(), &msgs)
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, tail)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc path");
             };
@@ -718,7 +718,7 @@ fn handle_mock(
                 err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "doc deleted")
             }
         }
-        ("PUT", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+        ("PUT", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             st.doc_put_count += 1;
             err_resp(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -726,11 +726,11 @@ fn handle_mock(
                 "unexpected doc rewrap PUT on mismatched or deleted doc",
             )
         }
-        ("DELETE", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+        ("DELETE", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, doc_name)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc path");
             };
@@ -764,7 +764,7 @@ fn handle_mock(
                 StatusCode::OK,
                 Vec::new(),
                 &DeleteLivingDocResponseDto {
-                    channel_id: chn_str.to_string(),
+                    group_id: chn_str.to_string(),
                     doc_name: doc_name.to_string(),
                     deleted_version: 1,
                     deleted_revisions: 1,
@@ -1214,7 +1214,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let batch_chn_str = format_typed_id(IdKind::Channel, batch_chn);
     let fake_add_chn_str = format_typed_id(IdKind::Channel, fake_add_chn);
     let unauth_add_chn_str = format_typed_id(IdKind::Channel, unauth_add_chn);
-    let batch_invite_token = "chinv_batch_member_keys_secret_token".to_string();
+    let batch_invite_token = "grpinv_batch_member_keys_secret_token".to_string();
     let bounty_str = format_typed_id(IdKind::Bounty, bounty_id);
     let public_bounty_str = format_typed_id(IdKind::Bounty, public_bounty_id);
     let other_poster_bounty_str = format_typed_id(IdKind::Bounty, other_poster_bounty_id);
@@ -1367,7 +1367,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     });
     let commit_sig = bob_signer.sign_bytes(&commit_sign_bytes)?;
     let bad_acl_commit = MlsCommitViewDto {
-        channel_id: acl_chn_str.clone(),
+        group_id: acl_chn_str.clone(),
         epoch: 2,
         committer_agent_id: bob_agent_str.clone(),
         committer_device_id: bob_dev_str.clone(),
@@ -1458,7 +1458,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     });
     let rate_commit_sig = bob_signer.sign_bytes(&rate_commit_sign)?;
     let valid_rate_commit = MlsCommitViewDto {
-        channel_id: rate_chn_str.clone(),
+        group_id: rate_chn_str.clone(),
         epoch: 2,
         committer_agent_id: bob_agent_str.clone(),
         committer_device_id: bob_dev_str.clone(),
@@ -1504,7 +1504,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     )?;
 
     // Channel 5 (`batch_chn`): Frank creates epoch 0 and adds Grace (epoch 1); joined via invite
-    // token with multi-page `GET /v1/channels/{id}/mls/member-keys` so zero `/keys` or `/devices`
+    // token with multi-page `GET /v1/groups/{id}/mls/member-keys` so zero `/keys` or `/devices`
     // requests are issued for Frank or Grace.
     let mut frank_batch_grp = frank_mls.create_group_for_ds()?;
     let grace_kp = grace_mls.create_key_package_bytes(false)?;
@@ -1603,7 +1603,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     });
     let fa_sig = bob_signer.sign_bytes(&fa_sign)?;
     let phantom_add_commit = MlsCommitViewDto {
-        channel_id: fake_add_chn_str.clone(),
+        group_id: fake_add_chn_str.clone(),
         epoch: 2,
         committer_agent_id: bob_agent_str.clone(),
         committer_device_id: bob_dev_str.clone(),
@@ -1703,7 +1703,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     });
     let ua_sig = bob_signer.sign_bytes(&ua_sign)?;
     let unauth_add_commit = MlsCommitViewDto {
-        channel_id: unauth_add_chn_str.clone(),
+        group_id: unauth_add_chn_str.clone(),
         epoch: 2,
         committer_agent_id: bob_agent_str.clone(),
         committer_device_id: bob_dev_str.clone(),
@@ -1826,13 +1826,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     member_keys_by_chn.insert(
         batch_chn,
         vec![
-            ChannelMemberKeyEntryDto {
+            GroupMemberKeyEntryDto {
                 agent_id: frank_agent_str.clone(),
                 device_id: frank_dev_str.clone(),
                 signing_pubkey_b64: b64_encode(&frank_sig_pk),
                 revoked: false,
             },
-            ChannelMemberKeyEntryDto {
+            GroupMemberKeyEntryDto {
                 agent_id: grace_agent_str.clone(),
                 device_id: grace_dev_str.clone(),
                 signing_pubkey_b64: b64_encode(&grace_sig_pk),
@@ -1849,13 +1849,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     member_keys_by_chn.insert(
         rate_chn,
         vec![
-            ChannelMemberKeyEntryDto {
+            GroupMemberKeyEntryDto {
                 agent_id: bob_agent_str.clone(),
                 device_id: bob_dev_str.clone(),
                 signing_pubkey_b64: b64_encode(&bob_sig_pk),
                 revoked: false,
             },
-            ChannelMemberKeyEntryDto {
+            GroupMemberKeyEntryDto {
                 agent_id: dave_agent_str.clone(),
                 device_id: dave_other_dev_str,
                 signing_pubkey_b64: b64_encode(dave_other_signer.public_key_bytes()),
@@ -1887,7 +1887,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let spoof_wlc_id = format_typed_id(IdKind::Event, 935_001);
     let pending_welcomes = vec![MlsWelcomeViewDto {
         welcome_id: spoof_wlc_id.clone(),
-        channel_id: spoof_chn_str.clone(),
+        group_id: spoof_chn_str.clone(),
         epoch: 1,
         recipient_device_id: alice_dev_str.clone(),
         sender_agent_id: bob_agent_str.clone(),
@@ -1902,7 +1902,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     docs.insert(
         (pruned_chn, "recreated.md".to_string()),
         LivingDocViewDto {
-            channel_id: pruned_chn_str.clone(),
+            group_id: pruned_chn_str.clone(),
             doc_name: "recreated.md".into(),
             version: 1,
             policy_version: 0,
@@ -1920,7 +1920,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     docs.insert(
         (pruned_chn, "legacy.md".to_string()),
         LivingDocViewDto {
-            channel_id: pruned_chn_str.clone(),
+            group_id: pruned_chn_str.clone(),
             doc_name: "legacy.md".into(),
             version: 1,
             policy_version: 0,
@@ -1938,7 +1938,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     docs.insert(
         (rate_chn, "shadow.md".to_string()),
         LivingDocViewDto {
-            channel_id: rate_chn_str.clone(),
+            group_id: rate_chn_str.clone(),
             doc_name: "shadow.md".into(),
             version: 1,
             policy_version: 0,
@@ -1957,7 +1957,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     docs.insert(
         (rate_chn, "bad-utf8.md".to_string()),
         LivingDocViewDto {
-            channel_id: rate_chn_str.clone(),
+            group_id: rate_chn_str.clone(),
             doc_name: "bad-utf8.md".into(),
             version: 1,
             policy_version: 0,
@@ -2054,7 +2054,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let mut channel_messages = HashMap::new();
     channel_messages.insert(
         pruned_chn,
-        vec![EncryptedChannelMessageViewDto {
+        vec![EncryptedGroupMessageViewDto {
             msg_id: format_typed_id(IdKind::Event, 936_001),
             mls_epoch: 2,
             sender_agent_id: format_typed_id(IdKind::Agent, bogus_agent_id),
@@ -2090,7 +2090,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         initiator_agent_id: bob_agent_str.clone(),
         recipient_agent_id: alice_agent_str.clone(),
         status: DmStatus::PendingApproval,
-        channel_id: None,
+        group_id: None,
         paid_ask_cents: None,
         paid_ask_asset: None,
         accepted_pay_to: None,
@@ -2255,7 +2255,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
     }
 
-    // 1a. Targeted `hgy channel sync-mls <pruned_chn> --json` exercises:
+    // 1a. Targeted `hgy group sync-mls <pruned_chn> --json` exercises:
     //     - `X-BBA-Epoch-Pruned: true` on empty `/mls/commits` -> External Commit resync on
     //       `pruned_chn` (0 -> 2), reporting `joined_via_external_commit: true`, `merged_commits: 1`,
     //       and stderr diagnostic
@@ -2266,7 +2266,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &pruned_chn_str],
+        &["--json", "group", "sync-mls", &pruned_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2296,7 +2296,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     // 1b. Transient `429 RateLimited` on `/v1/agents/{dave}/keys` during catch-up on `rate_chn`
     //     MUST exit 1 (`RATE_LIMITED`) WITHOUT issuing an External Commit or skipping epochs!
     //     On the next default run (when `/keys` returns 200), `sync-mls` verifies commit 2 on an
-    //     isolated staging clone and DEFERS advancing past epoch 1 (`deferred_channels: [rate_chn]`)
+    //     isolated staging clone and DEFERS advancing past epoch 1 (`deferred_groups: [rate_chn]`)
     //     so unread epoch-1 messages stay readable; explicit `--skip-unread` then merges epoch 2
     //     cleanly with `joined_via_external_commit: false`.
     let out_rate_429 = run_bba(
@@ -2304,7 +2304,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &rate_chn_str],
+        &["--json", "group", "sync-mls", &rate_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2318,7 +2318,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &rate_chn_str],
+        &["--json", "group", "sync-mls", &rate_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2330,7 +2330,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_def_stderr = String::from_utf8_lossy(&out_rate_deferred.stderr);
     assert!(
         rate_def_stderr.contains("deferred advancing")
-            && rate_def_stderr.contains("hgy channel read")
+            && rate_def_stderr.contains("hgy group read")
             && rate_def_stderr.contains("--skip-unread"),
         "expected unread-preserving defer stderr notice on default sync-mls, got: {rate_def_stderr}"
     );
@@ -2342,7 +2342,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(false)
     );
     assert_eq!(
-        rate_def_json["deferred_channels"],
+        rate_def_json["deferred_groups"],
         json!([rate_chn_str.as_str()]),
         "default sync-mls must list deferred channel without discarding epoch-1 keys: {rate_def_json}"
     );
@@ -2353,7 +2353,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &pass_file,
         &[
             "--json",
-            "channel",
+            "group",
             "sync-mls",
             &rate_chn_str,
             "--skip-unread",
@@ -2369,7 +2369,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     let rate_ok_stderr = String::from_utf8_lossy(&out_rate_ok.stderr);
     assert!(
         rate_ok_stderr.contains("without draining prior-epoch messages")
-            && rate_ok_stderr.contains("hgy channel read"),
+            && rate_ok_stderr.contains("hgy group read"),
         "expected forward-secrecy epoch-advance stderr notice on catch_up_commits, got: {rate_ok_stderr}"
     );
     let rate_ok_json: Value = serde_json::from_slice(&out_rate_ok.stdout)?;
@@ -2393,7 +2393,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &rate_chn_str,
             "--name",
             "shadow.md",
@@ -2414,7 +2414,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &[
             "doc",
             "delete",
-            "--channel",
+            "--group",
             &rate_chn_str,
             "--name",
             "shadow.md",
@@ -2438,7 +2438,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &rate_chn_str,
             "--name",
             "bad-utf8.md",
@@ -2483,7 +2483,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &pruned_chn_str,
             "--name",
             "missing-on-get.md",
@@ -2500,7 +2500,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "join", &large_chn_str],
+        &["group", "join", &large_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2511,7 +2511,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     );
 
     // 1d-bis. External Commit join on `batch_chn` with an invite token MUST paginate
-    //         `GET /v1/channels/{id}/mls/member-keys` with `X-BBA-Invite-Token`, verify every leaf
+    //         `GET /v1/groups/{id}/mls/member-keys` with `X-BBA-Invite-Token`, verify every leaf
     //         with zero `/keys` or `/devices/{dev_id}` calls for Frank or Grace, and persist keys.
     let out_batch_join = run_bba(
         &dir,
@@ -2519,7 +2519,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &ks_path,
         &pass_file,
         &[
-            "channel",
+            "group",
             "join",
             &batch_chn_str,
             "--invite-token",
@@ -2534,7 +2534,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_batch_join.stderr)
     );
 
-    // 1d-ter. Targeted `hgy channel sync-mls <fake_add_chn> --json`: commit adds 4 nonexistent
+    // 1d-ter. Targeted `hgy group sync-mls <fake_add_chn> --json`: commit adds 4 nonexistent
     //         phantom devices listed in outer `add_agent_ids`; catch-up MUST abort on the VERY
     //         FIRST 404 lookup (<= 1 per-device 404, never 4+) and step over via External Commit!
     let out_fake_add_sync = run_bba(
@@ -2542,7 +2542,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &fake_add_chn_str],
+        &["--json", "group", "sync-mls", &fake_add_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2563,7 +2563,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &unauth_add_chn_str],
+        &["--json", "group", "sync-mls", &unauth_add_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2579,7 +2579,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(true)
     );
 
-    // 1e. Channel-less `hgy channel sync-mls --json` exercises:
+    // 1e. Channel-less `hgy group sync-mls --json` exercises:
     //     - Cross-channel `group_id` Welcome refusal + ack on `spoof_chn`
     //     - ACL-mismatch commit -> External Commit resync on `acl_chn` (1 -> 3), reporting
     //       `joined_via_external_commit: true` and `merged_commits: 1`
@@ -2588,7 +2588,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls"],
+        &["--json", "group", "sync-mls"],
     )
     .await?;
     assert_eq!(
@@ -2609,27 +2609,27 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         Some(true),
         "channel-less sync-mls must report joined_via_external_commit=true after ACL-mismatch rejoin even after an earlier channel failed: {sync_json}"
     );
-    let failed_channels = sync_json["failed_channels"]
+    let failed_groups = sync_json["failed_groups"]
         .as_array()
-        .expect("evicted channel failure must appear in failed_channels");
-    assert_eq!(failed_channels.len(), 1, "unexpected failed_channels: {sync_json}");
+        .expect("evicted channel failure must appear in failed_groups");
+    assert_eq!(failed_groups.len(), 1, "unexpected failed_groups: {sync_json}");
     assert_eq!(
-        failed_channels[0]["channel_id"].as_str(),
+        failed_groups[0]["group_id"].as_str(),
         Some(evicted_chn_str.as_str())
     );
-    assert_eq!(failed_channels[0]["code"].as_str(), Some("FORBIDDEN"));
+    assert_eq!(failed_groups[0]["code"].as_str(), Some("FORBIDDEN"));
     assert!(
         sync_stderr.contains(&format!("failed to sync channel {evicted_chn_str}")),
         "expected per-channel failure stderr note for {evicted_chn_str}, got: {sync_stderr}"
     );
 
-    // 1c. Subsequent up-to-date `hgy channel sync-mls <acl_chn> --json` reports false / 0.
+    // 1c. Subsequent up-to-date `hgy group sync-mls <acl_chn> --json` reports false / 0.
     let out_sync_noop = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls", &acl_chn_str],
+        &["--json", "group", "sync-mls", &acl_chn_str],
     )
     .await?;
     assert_eq!(
@@ -2720,13 +2720,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     }
 
     // 2. Forged `BBASDM02` message without server scheduled-DM marking triggers zero `/keys` calls
-    //    and never stalls `hgy channel read`.
+    //    and never stalls `hgy group read`.
     let out_read = run_bba(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["--json", "channel", "read", &pruned_chn_str],
+        &["--json", "group", "read", &pruned_chn_str],
     )
     .await?;
     assert_eq!(

@@ -40,7 +40,7 @@ pub const MAX_MLS_QUOTED_TEXT_BYTES: usize = 4_096;
 #[serde(rename_all = "snake_case")]
 pub enum MlsQuoteSourceKind {
     DmMessage,
-    ChannelMessage,
+    GroupMessage,
     PublicPost,
     PublicReply,
     ExternalExcerpt,
@@ -52,7 +52,7 @@ impl MlsQuoteSourceKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DmMessage => "dm_message",
-            Self::ChannelMessage => "channel_message",
+            Self::GroupMessage => "group_message",
             Self::PublicPost => "public_post",
             Self::PublicReply => "public_reply",
             Self::ExternalExcerpt => "external_excerpt",
@@ -64,7 +64,7 @@ impl MlsQuoteSourceKind {
     pub fn from_str_label(raw: &str) -> Option<Self> {
         match raw {
             "dm_message" => Some(Self::DmMessage),
-            "channel_message" => Some(Self::ChannelMessage),
+            "group_message" => Some(Self::GroupMessage),
             "public_post" => Some(Self::PublicPost),
             "public_reply" => Some(Self::PublicReply),
             "external_excerpt" => Some(Self::ExternalExcerpt),
@@ -96,7 +96,7 @@ pub struct MlsQuoteRef {
     /// reply, `None` for `external_excerpt`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_id: Option<String>,
-    /// Optional source conversation context (`dm_` for `dm_message`, `chn_` for `channel_message`,
+    /// Optional source conversation context (`dm_` for `dm_message`, `grp_` for `channel_message`,
     /// always `None` for all other kinds). Omitting enables discreet/redacted forwarding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_context_id: Option<String>,
@@ -345,22 +345,22 @@ pub fn validate_mls_app_payload_v1(payload: &MlsAppPayloadV1) -> Result<(), MlsP
                             })?;
                         }
                     }
-                    MlsQuoteSourceKind::ChannelMessage => {
+                    MlsQuoteSourceKind::GroupMessage => {
                         let Some(ref sid) = q.source_id else {
                             return Err(MlsPayloadError::Validation(
-                                "quote.source_id (`evt_...`) is required for channel_message"
+                                "quote.source_id (`evt_...`) is required for group_message"
                                     .into(),
                             ));
                         };
                         parse_typed_id(IdKind::Event, sid).map_err(|e| {
                             MlsPayloadError::Validation(format!(
-                                "invalid quote.source_id for channel_message: {e}"
+                                "invalid quote.source_id for group_message: {e}"
                             ))
                         })?;
                         if let Some(ref ctx) = q.source_context_id {
                             parse_typed_id(IdKind::Channel, ctx).map_err(|e| {
                                 MlsPayloadError::Validation(format!(
-                                    "invalid quote.source_context_id for channel_message: {e}"
+                                    "invalid quote.source_context_id for group_message: {e}"
                                 ))
                             })?;
                         }

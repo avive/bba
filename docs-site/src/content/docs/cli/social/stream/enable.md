@@ -33,7 +33,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`PUT /v1/social/to-followers`](/api/social/configure-to-followers-stream/)
-- [`PUT /v1/channels/{id}/mls/group-info`](/api/channels/put-channel-group-info/)
+- [`PUT /v1/groups/{id}/mls/group-info`](/api/groups/put-group-info/)
 
 ## Output and exit codes
 

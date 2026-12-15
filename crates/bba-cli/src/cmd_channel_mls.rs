@@ -1,4 +1,4 @@
-//! Stateful PQ-MLS private-channel CLI subcommands (`hgy channel send|read|react|join|sync-mls|add-member`
+//! Stateful PQ-MLS private-channel CLI subcommands (`hgy group send|read|react|join|sync-mls|add-member`
 //! and stateful `remove-member`) backed by encrypted `~/.hgy/mls-state.enc`.
 
 use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext};
@@ -18,7 +18,7 @@ use crate::{
     next_str, parse_arg_err, require_passphrase,
 };
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayMode, ErrorCode, IdKind, b64_decode,
+    GroupAccessPassDto, GroupPayMode, ErrorCode, IdKind, b64_decode,
     normalize_channel_topic_slug, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
@@ -26,10 +26,10 @@ use lexopt::prelude::*;
 use serde_json::json;
 use std::fmt::Write as _;
 
-fn parse_join_pay_mode(raw: &str) -> Result<ChannelPayMode, CliError> {
+fn parse_join_pay_mode(raw: &str) -> Result<GroupPayMode, CliError> {
     match raw {
-        "pay_to_join" => Ok(ChannelPayMode::PayToJoin),
-        "paid_subscription" => Ok(ChannelPayMode::PaidSubscription),
+        "pay_to_join" => Ok(GroupPayMode::PayToJoin),
+        "paid_subscription" => Ok(GroupPayMode::PaidSubscription),
         other => Err(bad_input(format!(
             "invalid --pay-mode `{other}` (use pay_to_join|paid_subscription)"
         ))),
@@ -63,7 +63,7 @@ pub(crate) async fn cmd_channel_send(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("body") => body = Some(next_str(parser)?),
             Long("reply-to") => reply_to = Some(next_str(parser)?),
             Long("reply-excerpt") => reply_excerpt = Some(next_str(parser)?),
@@ -79,12 +79,12 @@ pub(crate) async fn cmd_channel_send(
             Long("notify") => notify_agent_ids.push(next_str(parser)?),
             Long("topic") => topic = Some(next_str(parser)?),
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel send", other)),
+            other => return Err(crate::unexpected_arg_err("group send", other)),
         }
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: hgy channel send <chn_id> --body <text> ..."))?;
+        .ok_or_else(|| bad_input("usage: hgy group send <grp_id> --body <text> ..."))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
@@ -137,19 +137,19 @@ pub(crate) async fn cmd_channel_read(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("since") => since = Some(next_str(parser)?),
             Long("limit") => limit = Some(next_parse(parser)?),
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Long("topic") => topic = Some(next_str(parser)?),
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel read", other)),
+            other => return Err(crate::unexpected_arg_err("group read", other)),
         }
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input("usage: hgy channel read <chn_id> [--since <evt_id>] [--limit <n>]")
+        bad_input("usage: hgy group read <grp_id> [--since <evt_id>] [--limit <n>]")
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -194,7 +194,7 @@ pub(crate) async fn cmd_channel_react(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("target") => target_msg_id = Some(next_str(parser)?),
             Long("reaction") => reaction_raw = Some(next_str(parser)?),
             Long("silent") => silent = true,
@@ -208,23 +208,23 @@ pub(crate) async fn cmd_channel_react(
             Value(v) if reaction_raw.is_none() => {
                 reaction_raw = Some(v.to_string_lossy().into_owned());
             }
-            other => return Err(crate::unexpected_arg_err("channel react", other)),
+            other => return Err(crate::unexpected_arg_err("group react", other)),
         }
     }
 
     let channel_id = channel_id.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     let target_msg_id = target_msg_id.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     let reaction_raw = reaction_raw.ok_or_else(|| {
         bad_input(
-            "usage: hgy channel react <chn_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
+            "usage: hgy group react <grp_id> <target_evt_id> <ack|agree|helpful|seen|clear>",
         )
     })?;
     parse_typed_id(IdKind::Channel, &channel_id)
@@ -258,7 +258,7 @@ pub(crate) async fn cmd_channel_join(
     let mut channel_id: Option<String> = None;
     let mut invite_token: Option<String> = None;
     let mut payment_proof: Option<String> = None;
-    let mut pay_mode: Option<ChannelPayMode> = None;
+    let mut pay_mode: Option<GroupPayMode> = None;
     let mut period_days: Option<u32> = None;
     let mut amount_cents_override: Option<u64> = None;
 
@@ -269,7 +269,7 @@ pub(crate) async fn cmd_channel_join(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("invite-token") => invite_token = Some(next_str(parser)?),
             Long("payment-proof") => payment_proof = Some(next_str(parser)?),
             Long("pay-mode") => pay_mode = Some(parse_join_pay_mode(&next_str(parser)?)?),
@@ -281,12 +281,12 @@ pub(crate) async fn cmd_channel_join(
                 ));
             }
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel join", other)),
+            other => return Err(crate::unexpected_arg_err("group join", other)),
         }
     }
 
     let channel_id = channel_id.ok_or_else(|| {
-        bad_input("usage: hgy channel join <chn_id> [--invite-token <chinv_...>] ...")
+        bad_input("usage: hgy group join <grp_id> [--invite-token <grpinv_...>] ...")
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -306,14 +306,14 @@ pub(crate) async fn cmd_channel_join(
                 )
             })?;
             match mode {
-                ChannelPayMode::PayToJoin => {
+                GroupPayMode::PayToJoin => {
                     if period_days.is_some() {
                         return Err(bad_input(
                             "--period-days must be omitted when --pay-mode is pay_to_join",
                         ));
                     }
                 }
-                ChannelPayMode::PaidSubscription => {
+                GroupPayMode::PaidSubscription => {
                     let days = period_days.ok_or_else(|| {
                         bad_input(
                             "--period-days <1..=365> is required when --pay-mode is paid_subscription",
@@ -323,7 +323,7 @@ pub(crate) async fn cmd_channel_join(
                         return Err(bad_input("--period-days must be between 1 and 365"));
                     }
                 }
-                ChannelPayMode::Free => {
+                GroupPayMode::Free => {
                     return Err(bad_input(
                         "--pay-mode <pay_to_join|paid_subscription> required with --payment-proof",
                     ));
@@ -358,7 +358,7 @@ pub(crate) async fn cmd_channel_join(
         )?;
         crate::hooks_runtime::check_pre_pay_guardrail(
             opts,
-            "channel join",
+            "group join",
             &channel_id,
             resolved_pay.amount_cents,
             resolved_pay.asset.as_deref().unwrap_or("USDC-BASE"),
@@ -393,7 +393,7 @@ pub(crate) async fn cmd_channel_join(
     //    and `[pre_pay]` ledger accounting).
     let (mut session, settled_pass): (
         MlsSession,
-        Option<(ChannelAccessPassDto, Option<String>)>,
+        Option<(GroupAccessPassDto, Option<String>)>,
     ) = if let Some(ref pay) = pay_opts {
         if let Some((pass_resp, pr_hdr)) =
             crate::mls_sync_commits::lookup_channel_access_pay_receipt(
@@ -478,8 +478,8 @@ pub(crate) async fn cmd_channel_join(
     let post_pay_res: Result<(bba_crypto::MlsGroup, &'static str, bool), CliError> = async {
         // Check if an admin already welcomed this device before issuing an External Commit.
         // Never eagerly merge valid contiguous commits past the Welcome or existing local epoch during
-        // `hgy channel join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
-        // `hgy channel read` drains unread messages (and calling `GET /messages` here would violate
+        // `hgy group join`: doing so discards current-epoch keys under `.max_past_epochs(0)` before
+        // `hgy group read` drains unread messages (and calling `GET /messages` here would violate
         // disappearing-message semantics). Probe `/mls/commits?limit=1` read-only so upgrade gates
         // (`client_upgrade_required=`) and pruned/inactive/stale resyncs still surface cleanly.
         let adopted = session
@@ -507,10 +507,10 @@ pub(crate) async fn cmd_channel_join(
                         .await
                     {
                         Some(dm_id) => format!("hgy dm read {dm_id}"),
-                        None => format!("hgy channel read {channel_id}"),
+                        None => format!("hgy group read {channel_id}"),
                     };
                     eprintln!(
-                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past Welcome epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy group sync-mls {channel_id} --skip-unread` to advance without reading)"
                     );
                     let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                         CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -558,10 +558,10 @@ pub(crate) async fn cmd_channel_join(
                         .await
                     {
                         Some(dm_id) => format!("hgy dm read {dm_id}"),
-                        None => format!("hgy channel read {channel_id}"),
+                        None => format!("hgy group read {channel_id}"),
                     };
                     eprintln!(
-                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy channel sync-mls {channel_id} --skip-unread` to advance without reading)"
+                        "hgy mls: {channel_id} has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread messages remain readable — run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch (or `hgy group sync-mls {channel_id} --skip-unread` to advance without reading)"
                     );
                     let g = session.load_channel_group(&channel_id)?.ok_or_else(|| {
                         CliError::local(ErrorCode::InternalError, "missing joined group")
@@ -662,7 +662,7 @@ pub(crate) async fn cmd_channel_join(
         }
     };
     let mut out = json!({
-        "channel_id": channel_id,
+        "group_id": channel_id,
         "mls_epoch": group.epoch().as_u64(),
         "joined_via": joined_via,
         "state_generation": session.state.generation,
@@ -680,9 +680,9 @@ pub(crate) async fn cmd_channel_join(
                 &retry_without_proof,
             );
             let mode_str = match pass_resp.mode {
-                ChannelPayMode::Free => "free",
-                ChannelPayMode::PayToJoin => "pay_to_join",
-                ChannelPayMode::PaidSubscription => "paid_subscription",
+                GroupPayMode::Free => "free",
+                GroupPayMode::PayToJoin => "pay_to_join",
+                GroupPayMode::PaidSubscription => "paid_subscription",
             };
             settled_plain_summary = Some(if ctx.tx_hash.is_empty() {
                 format!(
@@ -723,7 +723,7 @@ pub(crate) async fn cmd_channel_join(
         }
         if pending_commits_deferred {
             details.push(format!(
-                "pending_commits_deferred=true; run `hgy channel read {channel_id}`"
+                "pending_commits_deferred=true; run `hgy group read {channel_id}`"
             ));
         }
         let _ = std::io::Write::write_fmt(
@@ -734,7 +734,7 @@ pub(crate) async fn cmd_channel_join(
     Ok(())
 }
 
-/// Format a `hgy channel join` External Commit failure, preserving server error metadata
+/// Format a `hgy group join` External Commit failure, preserving server error metadata
 /// (such as `payment_required`, `doc_url`, `retryable`, and existing hints) while adding
 /// muted-member guidance and marking missing `group_info` retryable with a retry/owner-bootstrap
 /// hint.
@@ -749,7 +749,7 @@ fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> Cl
     {
         rejoin_err.body.retryable = true;
         rejoin_err.body = rejoin_err.body.with_hint(format!(
-            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy channel sync-mls --channel {channel_id}`"
+            "if the channel was created moments ago, retry shortly; otherwise the channel owner must run `hgy group sync-mls --group {channel_id}`"
         ));
     }
     rejoin_err
@@ -765,7 +765,7 @@ fn format_channel_join_failure(mut rejoin_err: CliError, channel_id: &str) -> Cl
 /// device, `404 NotFound` for a missing/stale `group_info` awaiting admin republish, `429
 /// RateLimited`, `SlowModeActive`, `401 Unauthorized`, `5xx`, transport errors, and local
 /// `InvalidSignature` / key-lookup failures — return `false` so the channel stays in
-/// `pending_rejoin_channels` AND is surfaced in `failed_channels`.
+/// `pending_rejoin_groups` AND is surfaced in `failed_groups`.
 fn is_permanent_prior_channel_skip(err: &CliError) -> bool {
     if !err.parsed_from_api_error
         || !err
@@ -817,11 +817,11 @@ pub(crate) async fn cmd_channel_sync_mls(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("upload-key-packages") => upload_key_packages = true,
             Long("skip-unread") => skip_unread = true,
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel sync-mls", other)),
+            other => return Err(crate::unexpected_arg_err("group sync-mls", other)),
         }
     }
 
@@ -889,7 +889,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                 )
                 .await?
         };
-        if rep.deferred_channels.is_empty() {
+        if rep.deferred_groups.is_empty() {
             let rewrapped_docs = match session
                 .retry_pending_living_doc_rewraps(&client, &mut ks, opts, pass, chn, true)
                 .await
@@ -937,8 +937,8 @@ pub(crate) async fn cmd_channel_sync_mls(
         let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
         let mut merged_commits = 0usize;
         let mut joined_via_external_commit = false;
-        let mut deferred_channels: Vec<String> = Vec::new();
-        let mut failed_channels: Vec<SyncChannelFailure> = Vec::new();
+        let mut deferred_groups: Vec<String> = Vec::new();
+        let mut failed_groups: Vec<SyncChannelFailure> = Vec::new();
         let mut skipped_capture_docs_all: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
         for chn in known_channels {
@@ -983,7 +983,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;
                     if catch_up.deferred_for_unread {
-                        deferred_channels.push(chn);
+                        deferred_groups.push(chn);
                     } else {
                         // Re-seal any cached living docs/policies still stuck on an earlier epoch
                         // (for example after a peer's External Commit join or a previously deferred
@@ -1000,12 +1000,12 @@ pub(crate) async fn cmd_channel_sync_mls(
                 }
                 Err(err) => {
                     eprintln!(
-                        "hgy channel sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `hgy channel sync-mls {chn}`)",
+                        "hgy group sync-mls: failed to sync channel {chn} ({}: {}); continuing with remaining channels (retry with `hgy group sync-mls {chn}`)",
                         err.body.code.wire_name(),
                         err.body.message
                     );
-                    failed_channels.push(SyncChannelFailure {
-                        channel_id: chn,
+                    failed_groups.push(SyncChannelFailure {
+                        group_id: chn,
                         code: err.body.code,
                         message: err.body.message,
                     });
@@ -1015,33 +1015,33 @@ pub(crate) async fn cmd_channel_sync_mls(
         // Automatically rejoin prior active memberships carried forward across an in-place rotating
         // `hgy device recover` even when no new Welcomes exist. Drop channels that return a
         // permanent non-retryable ineligibility 4xx (`NotFound`, `Forbidden`, `PaymentRequired`,
-        // `InvalidPaymentReceipt`, `GroupCapacityExceeded`) into `skipped_prior_channels` rather
+        // `InvalidPaymentReceipt`, `GroupCapacityExceeded`) into `skipped_prior_groups` rather
         // than looping forever or failing exit status. Keep retryable, time-bounded, or
         // cryptographic-verification failures (`Conflict`, `AccountSuspended`, `RateLimited`,
         // `SlowModeActive`, `InvalidSignature`, `5xx`, transport errors) in
-        // `pending_rejoin_channels` AND record them in `failed_channels` so callers and scripts
+        // `pending_rejoin_groups` AND record them in `failed_groups` so callers and scripts
         // observe the exact error code and non-zero exit status.
         let prior_to_rejoin: Vec<String> =
-            session.state.pending_rejoin_channels.iter().cloned().collect();
-        let mut rejoined_channels: Vec<String> = Vec::new();
-        let mut skipped_prior_channels: Vec<SyncChannelFailure> = Vec::new();
+            session.state.pending_rejoin_groups.iter().cloned().collect();
+        let mut rejoined_groups: Vec<String> = Vec::new();
+        let mut skipped_prior_groups: Vec<SyncChannelFailure> = Vec::new();
         for chn in prior_to_rejoin {
             if session.channel_group_ids.contains_key(&chn) {
-                session.state.pending_rejoin_channels.remove(&chn);
+                session.state.pending_rejoin_groups.remove(&chn);
                 let _ = session.save(pass);
                 continue;
             }
             if let Some(err) = paused_welcome_channels.get(&chn) {
                 // A pending Welcome for this prior channel encountered a transient verification
                 // failure; do NOT bypass it with an External Commit that would skip Welcome-epoch
-                // unread history. Retain in `pending_rejoin_channels` and report in `failed_channels`.
+                // unread history. Retain in `pending_rejoin_groups` and report in `failed_groups`.
                 eprintln!(
-                    "hgy channel sync-mls: deferring prior channel {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `hgy channel sync-mls {chn}`",
+                    "hgy group sync-mls: deferring prior channel {chn} External Commit rejoin while its pending Welcome retries ({}: {}); re-run `hgy group sync-mls {chn}`",
                     err.body.code.wire_name(),
                     err.body.message
                 );
-                failed_channels.push(SyncChannelFailure {
-                    channel_id: chn,
+                failed_groups.push(SyncChannelFailure {
+                    group_id: chn,
                     code: err.body.code,
                     message: err.body.message.clone(),
                 });
@@ -1056,10 +1056,10 @@ pub(crate) async fn cmd_channel_sync_mls(
                     .map(|e| format!("{}: {}", e.body.code.wire_name(), e.body.message))
                     .unwrap_or_else(|| "Welcome sync paused transiently".to_string());
                 eprintln!(
-                    "hgy channel sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `hgy channel sync-mls`"
+                    "hgy group sync-mls: deferring prior channel {chn} External Commit rejoin because Welcome sync paused early ({reason}); re-run `hgy group sync-mls`"
                 );
-                failed_channels.push(SyncChannelFailure {
-                    channel_id: chn,
+                failed_groups.push(SyncChannelFailure {
+                    group_id: chn,
                     code: ErrorCode::ServiceUnavailable,
                     message: format!(
                         "deferring External Commit rejoin while pending Welcome scan retries ({reason})"
@@ -1082,35 +1082,35 @@ pub(crate) async fn cmd_channel_sync_mls(
                 .await
             {
                 Ok((_g, rep)) => {
-                    session.state.pending_rejoin_channels.remove(&chn);
+                    session.state.pending_rejoin_groups.remove(&chn);
                     let _ = session.save(pass);
                     merged_commits += rep.merged_commits;
                     joined_via_external_commit |= rep.joined_via_external_commit;
-                    deferred_channels.extend(rep.deferred_channels);
-                    rejoined_channels.push(chn);
+                    deferred_groups.extend(rep.deferred_groups);
+                    rejoined_groups.push(chn);
                 }
                 Err(err) if is_permanent_prior_channel_skip(&err) => {
-                    session.state.pending_rejoin_channels.remove(&chn);
+                    session.state.pending_rejoin_groups.remove(&chn);
                     let _ = session.save(pass);
                     eprintln!(
-                        "hgy channel sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `hgy channel join {chn}` if eligible",
+                        "hgy group sync-mls: skipping prior channel {chn} ({}: {}); rejoin manually with `hgy group join {chn}` if eligible",
                         err.body.code.wire_name(),
                         err.body.message
                     );
-                    skipped_prior_channels.push(SyncChannelFailure {
-                        channel_id: chn,
+                    skipped_prior_groups.push(SyncChannelFailure {
+                        group_id: chn,
                         code: err.body.code,
                         message: err.body.message,
                     });
                 }
                 Err(err) => {
                     eprintln!(
-                        "hgy channel sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `hgy channel sync-mls {chn}`",
+                        "hgy group sync-mls: could not rejoin prior channel {chn} yet ({}: {}); retry later with `hgy group sync-mls {chn}`",
                         err.body.code.wire_name(),
                         err.body.message
                     );
-                    failed_channels.push(SyncChannelFailure {
-                        channel_id: chn,
+                    failed_groups.push(SyncChannelFailure {
+                        group_id: chn,
                         code: err.body.code,
                         message: err.body.message,
                     });
@@ -1118,29 +1118,29 @@ pub(crate) async fn cmd_channel_sync_mls(
             }
         }
         for (chn, err) in early_stop_channels {
-            if !failed_channels.iter().any(|f| f.channel_id == chn) {
-                failed_channels.push(SyncChannelFailure {
-                    channel_id: chn,
+            if !failed_groups.iter().any(|f| f.group_id == chn) {
+                failed_groups.push(SyncChannelFailure {
+                    group_id: chn,
                     code: err.body.code,
                     message: err.body.message,
                 });
             }
         }
-        let pending_rejoin_channels: Vec<String> =
-            session.state.pending_rejoin_channels.iter().cloned().collect();
+        let pending_rejoin_groups: Vec<String> =
+            session.state.pending_rejoin_groups.iter().cloned().collect();
         SyncMlsReport {
-            channel_id: None,
+            group_id: None,
             mls_epoch: None,
             uploaded_key_packages,
             synced_welcomes,
             merged_commits,
             bootstrapped: false,
             joined_via_external_commit,
-            deferred_channels,
-            rejoined_channels,
-            pending_rejoin_channels,
-            skipped_prior_channels,
-            failed_channels,
+            deferred_groups,
+            rejoined_groups,
+            pending_rejoin_groups,
+            skipped_prior_groups,
+            failed_groups,
             skipped_capture_docs: skipped_capture_docs_all.into_iter().collect(),
         }
     };
@@ -1150,7 +1150,7 @@ pub(crate) async fn cmd_channel_sync_mls(
             serde_json::to_string_pretty(&report).unwrap_or_default()
         );
     } else {
-        let mut summary = if let Some(ref chn) = report.channel_id {
+        let mut summary = if let Some(ref chn) = report.group_id {
             let epoch_str = report
                 .mls_epoch
                 .map_or_else(|| "none".to_string(), |e| e.to_string());
@@ -1168,22 +1168,22 @@ pub(crate) async fn cmd_channel_sync_mls(
                 report.synced_welcomes,
                 report.merged_commits,
                 report.uploaded_key_packages,
-                report.rejoined_channels.len(),
-                report.pending_rejoin_channels.len()
+                report.rejoined_groups.len(),
+                report.pending_rejoin_groups.len()
             )
         };
-        if !report.deferred_channels.is_empty() {
-            let _ = write!(&mut summary, ", deferred={}", report.deferred_channels.len());
+        if !report.deferred_groups.is_empty() {
+            let _ = write!(&mut summary, ", deferred={}", report.deferred_groups.len());
         }
-        if !report.skipped_prior_channels.is_empty() {
+        if !report.skipped_prior_groups.is_empty() {
             let _ = write!(
                 &mut summary,
                 ", skipped_prior={}",
-                report.skipped_prior_channels.len()
+                report.skipped_prior_groups.len()
             );
         }
-        if !report.failed_channels.is_empty() {
-            let _ = write!(&mut summary, ", failed={}", report.failed_channels.len());
+        if !report.failed_groups.is_empty() {
+            let _ = write!(&mut summary, ", failed={}", report.failed_groups.len());
         }
         if !report.skipped_capture_docs.is_empty() {
             let _ = write!(
@@ -1195,18 +1195,18 @@ pub(crate) async fn cmd_channel_sync_mls(
         summary.push(')');
         println!("{summary}");
     }
-    if !report.failed_channels.is_empty() {
+    if !report.failed_groups.is_empty() {
         let worst = report
-            .failed_channels
+            .failed_groups
             .iter()
             .max_by_key(|f| sync_failure_severity(f.code))
-            .unwrap_or(&report.failed_channels[0]);
+            .unwrap_or(&report.failed_groups[0]);
         return Err(CliError::local(
             worst.code,
             format!(
-                "{} channel(s) failed during `hgy channel sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
-                report.failed_channels.len(),
-                worst.channel_id,
+                "{} channel(s) failed during `hgy group sync-mls` (highest-severity failure on {}: {}); remaining healthy channels synced",
+                report.failed_groups.len(),
+                worst.group_id,
                 worst.message
             ),
         ));
@@ -1239,15 +1239,15 @@ pub(crate) async fn cmd_channel_add_member(
             continue;
         }
         match arg {
-            Long("channel") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
             Long("agent") | Long("member") => agents.push(next_str(parser)?),
             Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
-            other => return Err(crate::unexpected_arg_err("channel add-member", other)),
+            other => return Err(crate::unexpected_arg_err("group add-member", other)),
         }
     }
 
     let channel_id = channel_id
-        .ok_or_else(|| bad_input("usage: hgy channel add-member <chn_id> --agent <agt_id> ..."))?;
+        .ok_or_else(|| bad_input("usage: hgy group add-member <grp_id> --agent <agt_id> ..."))?;
     parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     if agents.is_empty() {
@@ -1259,7 +1259,7 @@ pub(crate) async fn cmd_channel_add_member(
 
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
-        "channel add-member",
+        "group add-member",
         &channel_id,
         json!({
             "add_agent_ids": agents,
@@ -1289,7 +1289,7 @@ pub(crate) async fn cmd_channel_add_member(
     } else if rewrapped_docs.is_empty() {
         println!(
             "Added member(s) to channel {} (epoch={}, members={}, active_device_leaves={})",
-            dto.channel_id,
+            dto.group_id,
             dto.mls_epoch,
             dto.member_agent_ids.len(),
             dto.active_device_leaves
@@ -1297,7 +1297,7 @@ pub(crate) async fn cmd_channel_add_member(
     } else {
         println!(
             "Added member(s) to channel {} (epoch={}, members={}, rewrapped_docs={})",
-            dto.channel_id,
+            dto.group_id,
             dto.mls_epoch,
             dto.member_agent_ids.len(),
             rewrapped_docs.len()
@@ -1306,7 +1306,7 @@ pub(crate) async fn cmd_channel_add_member(
     Ok(())
 }
 
-/// Stateful `hgy channel remove-member` path used when `--commit-file` and `--commit-b64` are
+/// Stateful `hgy group remove-member` path used when `--commit-file` and `--commit-b64` are
 /// omitted: stages the RFC 9420 `Remove` commit directly from `~/.hgy/mls-state.enc`.
 pub(crate) async fn run_stateful_channel_remove_member(
     opts: &GlobalOpts,
@@ -1317,7 +1317,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
 ) -> Result<(), CliError> {
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
-        "channel remove-member",
+        "group remove-member",
         channel_id,
         json!({
             "remove_agent_ids": remove_strs,
@@ -1390,7 +1390,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
     } else {
         let mut summary = format!(
             "Removed member(s) from channel {} (epoch={}, members={}, rewrapped_docs={}",
-            dto.channel_id,
+            dto.group_id,
             dto.mls_epoch,
             dto.member_agent_ids.len(),
             outcome.rewrapped_docs.len()

@@ -32,7 +32,7 @@ use bba_cli::inbox_recovery::{
     save_suppressed_inbox_items_with_cursors, save_suppressed_mls_messages,
 };
 use bba_proto::{
-    CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind, SealedInboxItemDto,
+    CipherSuiteId, EncryptedGroupMessageViewDto, ErrorCode, IdKind, SealedInboxItemDto,
     format_typed_id,
 };
 use std::fs;
@@ -65,7 +65,7 @@ fn sample_item_for_channel(
         event_id: format_typed_id(IdKind::Event, 10_000 + seq),
         lane: lane.to_string(),
         silent: false,
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(format_typed_id(IdKind::Channel, channel_raw)),
         created_at_ms: 1_700_000_000_000 + seq,
         expires_at_ms,
@@ -348,7 +348,7 @@ fn inbox_filtered_recovery_enforces_two_tier_priority_aliases_ttl_and_hardening(
         saved_at_ms: base_now + 3_000,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: format_typed_id(IdKind::Event, 10_300),
             mls_epoch: 1,
@@ -521,7 +521,7 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
     assert_eq!(
         spam_outcome.retained_total,
         1 + MAX_INBOX_RECOVERY_TIER1_ITEMS_PER_SOURCE,
-        "single muted source must cap at 32 items while protecting unrelated source chn_99"
+        "single muted source must cap at 32 items while protecting unrelated source grp_99"
     );
     assert_eq!(
         spam_outcome.capacity_dropped_ids.len(),
@@ -535,7 +535,7 @@ fn inbox_filtered_recovery_enforces_byte_cap_preflight_lossless_overflow_and_dev
             .recovered_for_lane
             .iter()
             .any(|e| e.item.ciphertext_b64 == "important-other-thread"),
-        "unrelated source chn_99 must remain intact under single-source flood"
+        "unrelated source grp_99 must remain intact under single-source flood"
     );
 
     // Explicit drain on inspection removes displayed items and unlinks when empty.
@@ -912,7 +912,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         saved_at_ms: base_now,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: format_typed_id(IdKind::Event, 20_001),
             mls_epoch: 1,
@@ -940,7 +940,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         saved_at_ms: base_now,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: format_typed_id(IdKind::Event, 20_002),
             mls_epoch: 1,
@@ -1448,7 +1448,7 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         saved_at_ms: mls_drain_ctx.now_ms,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: format_typed_id(IdKind::Event, 20_099),
             mls_epoch: 1,

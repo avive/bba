@@ -32,7 +32,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
-    EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, SealedInboxItemDto,
+    EncryptedGroupMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, SealedInboxItemDto,
     b64_encode, encode_mls_app_payload_v1, format_typed_id,
 };
 use serde_json::Value;
@@ -208,7 +208,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         encapsulated_key_b64: String::new(),
         ciphertext_b64: format!("payload-{seq}"),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(format_typed_id(IdKind::Channel, 901)),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
@@ -439,7 +439,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
             .map(|i| format!("evt_disp_{i}"))
             .chain((1..=5).map(|i| format!("evt_ref_{i}")))
             .collect(),
-        capacity_dropped_sources: (1..=10).map(|i| format!("chn_src_{i}")).collect(),
+        capacity_dropped_sources: (1..=10).map(|i| format!("grp_src_{i}")).collect(),
         retained_inbox_deadlines: std::collections::HashMap::new(),
     };
     let msg = format_capacity_drop_stderr(
@@ -453,7 +453,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         msg.contains("displaced=6, refused=5")
             && msg.contains("evt_disp_1")
             && msg.contains("evt_ref_2 (+3 more)")
-            && msg.contains("chn_src_8 (+2 more)"),
+            && msg.contains("grp_src_8 (+2 more)"),
         "capacity-drop stderr must report split counts and capped (+N more) IDs & sources: {msg}"
     );
 
@@ -612,7 +612,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
 
     let dm_view = DmViewDto {
         dm_id: dm_id.clone(),
-        channel_id: Some(chn_id.clone()),
+        group_id: Some(chn_id.clone()),
         initiator_agent_id: alice_id.clone(),
         recipient_agent_id: bob_id.clone(),
         status: DmStatus::Active,
@@ -649,15 +649,15 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         (200, b"[]".to_vec()),
     );
     routes.insert(
-        format!("/v1/channels/{chn_id}/mls/commits"),
+        format!("/v1/groups/{chn_id}/mls/commits"),
         (200, b"[]".to_vec()),
     );
     routes.insert(
-        format!("/v1/channels/{chn_id}/mls/welcomes"),
+        format!("/v1/groups/{chn_id}/mls/welcomes"),
         (200, b"[]".to_vec()),
     );
     routes.insert(
-        format!("/v1/channels/{chn_id}/docs"),
+        format!("/v1/groups/{chn_id}/docs"),
         (200, b"[]".to_vec()),
     );
 
@@ -803,7 +803,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
             saved_at_ms: dm_now,
             saved_server_now_ms: None,
             reason: "muted_keyword".to_string(),
-            wire: EncryptedChannelMessageViewDto {
+            wire: EncryptedGroupMessageViewDto {
                 protocol_version: Some(2),
                 msg_id: msg_id.to_string(),
                 mls_epoch: 1,
@@ -1087,7 +1087,7 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
         encapsulated_key_b64: String::new(),
         ciphertext_b64: b64_encode(&mls_ct),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(chn_id.clone()),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,

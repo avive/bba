@@ -3,7 +3,7 @@ use super::{
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    AuthChallengeResponseDto, ChannelAccessPassDto, ChannelPayMode, IdKind, TerminalReceiptReason,
+    AuthChallengeResponseDto, GroupAccessPassDto, GroupPayMode, IdKind, TerminalReceiptReason,
     b64_encode, format_typed_id,
 };
 use serde_json::Value;
@@ -101,10 +101,10 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
                         "{\"code\":\"PAYMENT_REQUIRED\",\"message\":\"pay first\",\"retryable\":false}".to_string(),
                     ),
                     ("POST", p) if p.ends_with("/access/pay") => {
-                        let dto = ChannelAccessPassDto {
-                            channel_id: chn_a.clone(),
+                        let dto = GroupAccessPassDto {
+                            group_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
-                            mode: ChannelPayMode::PayToJoin,
+                            mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
                             tx_hash: "0x55556666777788889999aaaabbbbcccc".to_string(),
@@ -145,7 +145,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -176,7 +176,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -207,7 +207,7 @@ async fn receipt_lookup_requires_parsed_api_404_not_found_before_fresh_payment()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -335,10 +335,10 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
                             .to_string(),
                     ),
                     ("POST", "/v1/payments/direct/receipt-lookup") if m == 3 || m == 4 => {
-                        let dto = ChannelAccessPassDto {
-                            channel_id: chn_a.clone(),
+                        let dto = GroupAccessPassDto {
+                            group_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
-                            mode: ChannelPayMode::PayToJoin,
+                            mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
                             tx_hash: "0xaa11bb22cc33dd44ee55ff6677889900".to_string(),
@@ -405,7 +405,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -439,7 +439,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -475,7 +475,7 @@ async fn receipt_lookup_and_stream_resolve_ignore_auth_ceremony_404_not_found()
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",

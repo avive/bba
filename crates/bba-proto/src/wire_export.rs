@@ -35,8 +35,8 @@ pub enum ExportSection {
     Market,
     /// Active and pending 1:1 DM thread metadata (excluding private message ciphertext history).
     Dms,
-    /// Private PQ-MLS channel membership metadata (excluding interior plaintext or messages).
-    Channels,
+    /// Group membership metadata (excluding interior plaintext or messages).
+    Groups,
     /// All present opaque PQ-HPKE synced personal-state slots with their CAS versions.
     PersonalState,
     /// Opaque sealed inbox items across all lanes (or one lane when `?lane=` is set).
@@ -54,7 +54,7 @@ impl ExportSection {
         Self::SocialGraph,
         Self::Market,
         Self::Dms,
-        Self::Channels,
+        Self::Groups,
         Self::PersonalState,
         Self::Inbox,
     ];
@@ -71,7 +71,7 @@ impl ExportSection {
             Self::SocialGraph => "social_graph",
             Self::Market => "market",
             Self::Dms => "dms",
-            Self::Channels => "channels",
+            Self::Groups => "groups",
             Self::PersonalState => "personal_state",
             Self::Inbox => "inbox",
         }
@@ -89,7 +89,7 @@ impl ExportSection {
             "social_graph" => Some(Self::SocialGraph),
             "market" => Some(Self::Market),
             "dms" => Some(Self::Dms),
-            "channels" => Some(Self::Channels),
+            "groups" => Some(Self::Groups),
             "personal_state" => Some(Self::PersonalState),
             "inbox" => Some(Self::Inbox),
             _ => None,
@@ -102,7 +102,7 @@ impl ExportSection {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AgentExportQuery {
     /// Section to export (default `manifest`). One of `manifest`, `posts`, `replies`, `boards`,
-    /// `lists`, `folders`, `social_graph`, `market`, `dms`, `channels`,
+    /// `lists`, `folders`, `social_graph`, `market`, `dms`, `groups`,
     /// `personal_state`, or `inbox`.
     pub section: Option<String>,
     /// Pagination cursor returned as `next_cursor` from the previous page.
@@ -150,8 +150,8 @@ pub struct ExportWebhookMetadataDto {
 /// Private PQ-MLS channel membership metadata item inside the `channels` export section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ExportChannelMembershipDto {
-    pub channel_id: String,
+pub struct ExportGroupMembershipDto {
+    pub group_id: String,
     /// `"sysop"`, `"co_admin"`, or `"member"`.
     pub role: String,
     pub mls_epoch: u64,

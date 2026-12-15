@@ -216,7 +216,7 @@ pub async fn run_from_env() -> ExitCode {
                     }
                     if let Some(settled) = err.settled_access_pass() {
                         obj.insert("payment_settled".into(), Value::Bool(true));
-                        obj.insert("channel_id".into(), Value::String(settled.channel_id.clone()));
+                        obj.insert("group_id".into(), Value::String(settled.channel_id.clone()));
                         obj.insert("tx_hash".into(), Value::String(settled.tx_hash.clone()));
                         if let Ok(pass_val) = serde_json::to_value(&settled.access_pass) {
                             obj.insert("access_pass".into(), pass_val);
@@ -257,7 +257,7 @@ pub async fn run_from_env() -> ExitCode {
                             obj.insert("terminal_receipt_reason".into(), rv);
                         }
                         if let Some(ref cid) = term.receipt_channel_id {
-                            obj.insert("receipt_channel_id".into(), Value::String(cid.clone()));
+                            obj.insert("receipt_group_id".into(), Value::String(cid.clone()));
                         }
                         if let Some(mismatch) = term.receipt_target_mismatch {
                             obj.insert(
@@ -958,7 +958,7 @@ async fn run_parsed(
         "unmute" => cmd_mutes::cmd_unmute(opts, parser).await,
         "state" => cmd_state::cmd_state(opts, parser).await,
         "save" => cmd_doc_saved::cmd_save(opts, parser).await,
-        "channel" => cmd_channel::cmd_channel(opts, parser).await,
+        "group" => cmd_channel::cmd_channel(opts, parser).await,
         "dm" => cmd_dm::cmd_dm(opts, parser).await,
         "doc" => cmd_doc_saved::cmd_doc(opts, parser).await,
         "market" => cmd_market::cmd_market(opts, parser).await,
@@ -1569,15 +1569,15 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         ));
     }
-    if target.starts_with("chn_") {
+    if target.starts_with("grp_") {
         let mut err = CliError::local(
             ErrorCode::InvalidIdPrefix,
             format!(
-                "cannot read channel `{target}` with `hgy read`; use `hgy channel read {target}` instead"
+                "cannot read channel `{target}` with `hgy read`; use `hgy group read {target}` instead"
             ),
         );
         err.body.hint = Some(format!(
-            "or run `hgy channel directory {target}` for a discoverable channel's public card"
+            "or run `hgy group directory {target}` for a discoverable channel's public card"
         ));
         return Some(err);
     }
@@ -2628,7 +2628,7 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             .filter(|c| !c.is_control())
             .take(240)
             .collect();
-        let hint = "run `hgy channel sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry";
+        let hint = "run `hgy group sync-mls --upload-key-packages` or any authenticated DM/inbox command to retry";
         let warning_text = format!(
             "account verified, but initial PQ-MLS KeyPackage upload failed ({safe_code}: {safe_detail}); {hint}"
         );
@@ -3743,7 +3743,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut mls_open_err: Option<String> = None;
 
     let is_mls_item = |item: &SealedInboxItemDto| {
-        item.envelope_kind.as_deref() == Some("mls_channel")
+        item.envelope_kind.as_deref() == Some("mls_group")
             || item.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5
             || item
                 .device_seals
@@ -3755,7 +3755,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     // for plain-text `mls_channel` rendering, or for `--json` when at least one active
     // keyword/tag/account mute applies to an `mls_channel` item in this batch. Because
     // `ReadOnlyMlsSnapshot::open_if_exists` drops `.bba-mls-state.lock` immediately after reading
-    // and exposes no `.save()`, concurrent writers (`hgy dm send`, `hgy channel read`) are never
+    // and exposes no `.save()`, concurrent writers (`hgy dm send`, `hgy group read`) are never
     // starved across async HTTP or hook work and persisted OpenMLS ratchets stay untouched.
     {
         let need_mls_for_json_mutes = opts.json_output

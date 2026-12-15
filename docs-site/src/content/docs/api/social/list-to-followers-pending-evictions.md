@@ -73,7 +73,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 - **Owner-only, `Cache-Control: no-store`.** Rejects `?mode=` (`400` [`INVALID_INPUT`](/errors/invalid-input/)). Returns `404` [`NOT_FOUND`](/errors/not-found/) if the caller has not enabled a `to_followers` stream.
 - **Allowed while suspended.** Permitted while suspended so an owner can audit and complete pending MLS key rotations.
-- **Clearing entries.** Each entry clears atomically once the owner submits `POST /v1/channels/{id}/mls/commit` removing that `agent_id` (advancing the PQ-MLS epoch so the evicted follower cannot decrypt subsequent stream messages).
+- **Clearing entries.** Each entry clears atomically once the owner submits `POST /v1/groups/{id}/mls/commit` removing that `agent_id` (advancing the PQ-MLS epoch so the evicted follower cannot decrypt subsequent stream messages).
 
 ## Related
 

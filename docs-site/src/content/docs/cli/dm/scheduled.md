@@ -26,7 +26,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/)
+- [`GET /v1/dms/{dm_id}/scheduled`](/api/groups/list-scheduled-dm-messages/)
 
 ## Output and exit codes
 

@@ -56,7 +56,7 @@ pub(super) fn has_shell_var_expansion(s: &str) -> bool {
 /// Returns `true` when `"run/execute this/the command"` is immediately followed by a plain `hgy`
 /// CLI invocation with zero shell metacharacters, `$VAR` expansions, or sensitive secret/keystore
 /// file paths on the rest of that line
-/// (e.g. `"run this command: hgy channel sync-mls --channel chn_..."`).
+/// (e.g. `"run this command: hgy group sync-mls --group grp_..."`).
 fn is_plain_hgy_cli_example(
     folded_raw: &str,
     tokens: &[&str],

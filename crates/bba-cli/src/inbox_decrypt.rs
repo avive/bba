@@ -225,7 +225,7 @@ impl InboxDecryptContext {
         let mut sender_verified: Option<bool> = None;
         let mut sender_key_lookup_error: Option<CliError> = None;
         let mut decryption_failed = false;
-        let is_opaque = item.envelope_kind.as_deref() == Some("mls_channel")
+        let is_opaque = item.envelope_kind.as_deref() == Some("mls_group")
             || suite == CipherSuiteId::MlsPqCnsa2Level5
             || enc.is_empty();
 
@@ -414,7 +414,7 @@ impl InboxDecryptContext {
                                 break;
                             };
                             for dm in page.dms {
-                                if let Some(ref chn_id) = dm.channel_id {
+                                if let Some(ref chn_id) = dm.group_id {
                                     self.dm_participants_cache
                                         .channel_to_dm
                                         .insert(chn_id.clone(), dm.dm_id.clone());
@@ -589,7 +589,7 @@ impl InboxDecryptContext {
         })
     }
 
-    /// Resolve a backing PQ-MLS `chn_...` ID to its user-facing `dm_...` ID using the shared
+    /// Resolve a backing PQ-MLS `grp_...` ID to its user-facing `dm_...` ID using the shared
     /// paginated `/v1/dms` cache (bounded to at most 4 pages for plain-text inbox summaries so
     /// non-DM private channels never walk deep DM histories).
     pub async fn resolve_dm_id_for_channel(
@@ -621,7 +621,7 @@ impl InboxDecryptContext {
                 break;
             };
             for dm in page.dms {
-                if let Some(ref chn_id) = dm.channel_id {
+                if let Some(ref chn_id) = dm.group_id {
                     self.dm_participants_cache
                         .channel_to_dm
                         .insert(chn_id.clone(), dm.dm_id.clone());
@@ -682,7 +682,7 @@ impl InboxDecryptContext {
                     );
                 }
                 format!(
-                    "[{kind}] channel={ctx} event={event_id} ts={ts} — read with `hgy channel read {ctx}`"
+                    "[{kind}] group={ctx} event={event_id} ts={ts} — read with `hgy group read {ctx}`"
                 )
             }
             Some(ctx) => {
@@ -807,7 +807,7 @@ impl InboxDecryptContext {
     ///
     /// When `mls_snapshot` is open (strictly read-only and unlocked — never holding
     /// `.bba-mls-state.lock` across async work and never saved back to disk, so persisted OpenMLS
-    /// ratchets stay untouched for subsequent `hgy dm read` / `hgy channel read`) and the local
+    /// ratchets stay untouched for subsequent `hgy dm read` / `hgy group read`) and the local
     /// group can decrypt the ciphertext in memory, renders the decrypted payload through
     /// `render_inbound_mls_payload` + `[post_decrypt]` hook + `NonceFence` under a trusted
     /// metadata header. On local `SecretReuseError`/`CannotDecryptOwnMessage` (already decrypted
@@ -847,7 +847,7 @@ impl InboxDecryptContext {
                 {
                     (format!("dm={dm_id}"), format!("hgy dm read {dm_id}"))
                 } else {
-                    (format!("channel={ctx}"), format!("hgy channel read {ctx}"))
+                    (format!("group={ctx}"), format!("hgy group read {ctx}"))
                 }
             }
             Some(ctx) if parse_typed_id(IdKind::Dm, ctx).is_ok() => {
@@ -873,7 +873,7 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::PriorEpoch(msg_epoch) => {
                 return Ok(MlsPlainTextRender {
                     text: format!(
-                        "[mls_channel] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
+                        "[mls_group] {target_prefix}event={event_id} ts={ts} (prior epoch {msg_epoch}; forward secrecy) — read with `{read_cmd}`"
                     ),
                     mute_reason: None,
                     matched_mute: None,
@@ -886,7 +886,7 @@ impl InboxDecryptContext {
             ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => {
                 return Ok(MlsPlainTextRender {
                     text: format!(
-                        "[mls_channel] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
+                        "[mls_group] {target_prefix}event={event_id} ts={ts} (already decrypted locally) — read with `{read_cmd}`"
                     ),
                     mute_reason: None,
                     matched_mute: None,
@@ -954,7 +954,7 @@ impl InboxDecryptContext {
                     format!(" [pi_warnings={}]", ren.pi_warnings.join(","))
                 };
                 let header = format!(
-                    "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
+                    "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts}{pi_suffix} — read with `{read_cmd}`"
                 );
                 if let Some(q_body) = quarantined_fenced {
                     return Ok(MlsPlainTextRender {
@@ -1027,7 +1027,7 @@ impl InboxDecryptContext {
                         if parse_typed_id(IdKind::Event, &target_msg_id).is_ok() {
                             return Ok(MlsPlainTextRender {
                                 text: format!(
-                                    "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
+                                    "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} target={target_msg_id} — read with `{read_cmd}`"
                                 ),
                                 mute_reason: mls_mute_reason,
                                 matched_mute,
@@ -1041,7 +1041,7 @@ impl InboxDecryptContext {
                         let fenced_target = fence.wrap(&item.event_id, &target_msg_id);
                         return Ok(MlsPlainTextRender {
                             text: format!(
-                                "[mls_channel] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
+                                "[mls_group] {target_prefix}event={event_id} {sender_part}ts={ts} reaction={react_label} — read with `{read_cmd}`\n{fenced_target}"
                             ),
                             mute_reason: mls_mute_reason,
                             matched_mute,
@@ -1059,7 +1059,7 @@ impl InboxDecryptContext {
 
         Ok(MlsPlainTextRender {
             text: format!(
-                "[mls_channel] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
+                "[mls_group] {target_prefix}event={event_id} ts={ts} (encrypted; read with `{read_cmd}`)\n{}",
                 dec.fenced_body
             ),
             mute_reason: None,

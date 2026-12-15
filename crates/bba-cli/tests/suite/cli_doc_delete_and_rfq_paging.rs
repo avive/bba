@@ -1,10 +1,10 @@
 //! End-to-end CLI tests for:
-//! - `hgy doc delete` (v2 ML-DSA-87 signed `DELETE /v1/channels/{id}/docs/{name}`, paired
+//! - `hgy doc delete` (v2 ML-DSA-87 signed `DELETE /v1/groups/{id}/docs/{name}`, paired
 //!   `expected_version` + `expected_head_sha384_b64` CAS, local cache preference + eviction, and
 //!   `[pre_send]` guardrail)
 //! - `hgy doc rollback` digest-bound cache check refusing stale cached snapshots after delete+recreate
 //! - `hgy social stream evict-pending` `[pre_send]` hook enforcement
-//! - `hgy channel sync-mls` transient Welcome retry threshold (retaining on `409 Conflict` for 2
+//! - `hgy group sync-mls` transient Welcome retry threshold (retaining on `409 Conflict` for 2
 //!   runs, acknowledging on run 3; immediately acknowledging on `404 NotFound`)
 //! - `hgy rfq list --before <rfq_id>` (cursor validation, query forwarding, NonceFence framing, and
 //!   `X-BBA-Has-More` / `X-BBA-Next-Cursor` stderr reporting)
@@ -131,7 +131,7 @@ fn err_resp(
 
 fn doc_view_from(chn_str: &str, doc_name: &str, author: &str, h: &MockDocHead) -> LivingDocViewDto {
     LivingDocViewDto {
-        channel_id: chn_str.to_string(),
+        group_id: chn_str.to_string(),
         doc_name: doc_name.to_string(),
         version: h.version,
         policy_version: 0,
@@ -222,11 +222,11 @@ fn handle_mock_request(
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") && p.ends_with("/history") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") && p.ends_with("/history") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, tail)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc history path");
             };
@@ -253,11 +253,11 @@ fn handle_mock_request(
             let view = doc_view_from(chn_str, doc_name, &author, head);
             json_resp(StatusCode::OK, Vec::new(), &vec![view])
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, doc_name)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc path");
             };
@@ -268,11 +268,11 @@ fn handle_mock_request(
             let view = doc_view_from(chn_str, doc_name, &author, head);
             json_resp(StatusCode::OK, Vec::new(), &view)
         }
-        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/rollback") => {
+        ("POST", p) if p.starts_with("/v1/groups/") && p.ends_with("/rollback") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, tail)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad rollback path");
             };
@@ -287,7 +287,7 @@ fn handle_mock_request(
                 st.paged_rollback_targets.push(dto.target_version);
                 let author = format_typed_id(IdKind::Agent, st.agent_id);
                 let view = LivingDocViewDto {
-                    channel_id: chn_str.to_string(),
+                    group_id: chn_str.to_string(),
                     doc_name: doc_name.to_string(),
                     version: dto.expected_version + 1,
                     policy_version: dto.policy_version,
@@ -310,11 +310,11 @@ fn handle_mock_request(
                 "unexpected rollback POST",
             )
         }
-        ("DELETE", p) if p.starts_with("/v1/channels/") && p.contains("/docs/") => {
+        ("DELETE", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
-            let rest = p.trim_start_matches("/v1/channels/");
+            let rest = p.trim_start_matches("/v1/groups/");
             let Some((chn_str, doc_name)) = rest.split_once("/docs/") else {
                 return err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "bad doc path");
             };
@@ -407,7 +407,7 @@ fn handle_mock_request(
                 StatusCode::OK,
                 Vec::new(),
                 &DeleteLivingDocResponseDto {
-                    channel_id: chn_str.to_string(),
+                    group_id: chn_str.to_string(),
                     doc_name: doc_name.to_string(),
                     deleted_version: dto.expected_version.unwrap_or(5),
                     deleted_revisions: 5,
@@ -424,7 +424,7 @@ fn handle_mock_request(
                 Vec::new(),
                 &ToFollowersStreamDto {
                     owner_agent_id: format_typed_id(IdKind::Agent, st.agent_id),
-                    channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                    group_id: format_typed_id(IdKind::Channel, st.channel_id),
                     admission_policy: ToFollowersAdmissionPolicy::Open,
                     members_can_reply: false,
                     pay_config: None,
@@ -451,7 +451,7 @@ fn handle_mock_request(
                 }],
             )
         }
-        ("POST", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commit") => {
+        ("POST", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/commit") => {
             st.mls_commit_post_count += 1;
             err_resp(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -508,7 +508,7 @@ fn handle_mock_request(
                 .pending_welcomes
                 .iter()
                 .find(|w| w.welcome_id == wid)
-                .map(|w| (w.channel_id.clone(), w.epoch));
+                .map(|w| (w.group_id.clone(), w.epoch));
             st.acked_welcome_ids.push(wid.clone());
             st.pending_welcomes.retain(|w| w.welcome_id != wid);
             let (channel_id, epoch) = meta.unwrap_or_else(|| {
@@ -519,19 +519,19 @@ fn handle_mock_request(
                 Vec::new(),
                 &AckMlsWelcomeResponseDto {
                     welcome_id: wid,
-                    channel_id,
+                    group_id: channel_id,
                     epoch,
                     acknowledged: true,
                     released: true,
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/group-info") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/group-info") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
             let chn_str = p
-                .trim_start_matches("/v1/channels/")
+                .trim_start_matches("/v1/groups/")
                 .trim_end_matches("/mls/group-info");
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             if chn_raw == st.conflict_welcome_chn_id {
@@ -546,7 +546,7 @@ fn handle_mock_request(
                 err_resp(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown channel")
             }
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commits") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/commits") => {
             if !authed {
                 return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
             }
@@ -841,7 +841,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     let pending_welcomes = vec![
         MlsWelcomeViewDto {
             welcome_id: conflict_wlc_id.clone(),
-            channel_id: conflict_chn_str.clone(),
+            group_id: conflict_chn_str.clone(),
             epoch: 2,
             recipient_device_id: dev_str.clone(),
             sender_agent_id: agent_str.clone(),
@@ -851,7 +851,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         },
         MlsWelcomeViewDto {
             welcome_id: not_found_wlc_id.clone(),
-            channel_id: not_found_chn_str.clone(),
+            group_id: not_found_chn_str.clone(),
             epoch: 2,
             recipient_device_id: dev_str.clone(),
             sender_agent_id: agent_str.clone(),
@@ -951,7 +951,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         String::from_utf8_lossy(&out_del1.stderr)
     );
     let del1: DeleteLivingDocResponseDto = serde_json::from_slice(&out_del1.stdout)?;
-    assert_eq!(del1.channel_id, chn_str);
+    assert_eq!(del1.group_id, chn_str);
     assert_eq!(del1.doc_name, "roadmap.md");
     assert_eq!(del1.deleted_version, 5);
 
@@ -965,7 +965,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &[
             "doc",
             "delete",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "notes.md",
@@ -993,7 +993,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "notes.md",
@@ -1022,7 +1022,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             "--json",
             "doc",
             "delete",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "notes.md",
@@ -1182,7 +1182,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &[
             "doc",
             "rollback",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "paged.md",
@@ -1206,7 +1206,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         &[
             "doc",
             "rollback",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "paged.md",
@@ -1274,7 +1274,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
         String::from_utf8_lossy(&out_evict_denied.stderr)
     );
 
-    // 4. Transient Welcome retry threshold (`hgy channel sync-mls`):
+    // 4. Transient Welcome retry threshold (`hgy group sync-mls`):
     //    - Run 1: `wlc_notfound_01` (404) is acked immediately; `wlc_conflict_01` (409) is retained (1/3).
     //    - Run 2: `wlc_conflict_01` (409) is still retained (2/3).
     //    - Run 3: `wlc_conflict_01` (409) reaches 3/3 and is acknowledged!
@@ -1284,7 +1284,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             &server_url,
             &ks_path,
             &pass_file,
-            &["channel", "sync-mls"],
+            &["group", "sync-mls"],
         )
         .await?;
         assert_eq!(
@@ -1405,7 +1405,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
     use bba_crypto::mls_group_info_bundle_digest_sha384;
     use bba_proto::{
         AgentDeviceKeysDto, ExternalCommitRequestDto, GroupInfoViewDto, LivingDocEditPolicy,
-        LivingDocPolicyViewDto, MlsCommitViewDto, PrivateChannelDto, PublicDeviceKeyDto,
+        LivingDocPolicyViewDto, MlsCommitViewDto, GroupDto, PublicDeviceKeyDto,
         PutGroupInfoRequestDto, PutLivingDocPolicyRequestDto, PutLivingDocRequestDto,
         UploadKeyPackagesResponseDto,
     };
@@ -1485,7 +1485,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
     let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
     let bob_did_str = format_typed_id(IdKind::Device, bob_did);
     let chn_str = format_typed_id(IdKind::Channel, chn_raw);
-    let invite_token = "chinv_doc_reseal_external_join".to_string();
+    let invite_token = "grpinv_doc_reseal_external_join".to_string();
 
     let state = MockResealState {
         channel_id: chn_raw,
@@ -1587,7 +1587,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             }
 
             let chn_prefix = format!(
-                "/v1/channels/{}",
+                "/v1/groups/{}",
                 format_typed_id(IdKind::Channel, st.channel_id)
             );
             let (status, resp_body) = match (method.as_str(), clean_path) {
@@ -1695,7 +1695,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                     let (aid, did) = caller.unwrap();
                     let req: PutGroupInfoRequestDto = serde_json::from_slice(body).unwrap();
                     let gi = GroupInfoViewDto {
-                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        group_id: format_typed_id(IdKind::Channel, st.channel_id),
                         epoch: req.expected_epoch,
                         publisher_agent_id: format_typed_id(IdKind::Agent, aid),
                         publisher_device_id: format_typed_id(IdKind::Device, did),
@@ -1724,7 +1724,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                     let gi_sha =
                         mls_group_info_bundle_digest_sha384(&gi_bytes, tree_bytes.as_deref());
                     st.commits.push(MlsCommitViewDto {
-                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        group_id: format_typed_id(IdKind::Channel, st.channel_id),
                         epoch: new_epoch,
                         committer_agent_id: format_typed_id(IdKind::Agent, aid),
                         committer_device_id: format_typed_id(IdKind::Device, did),
@@ -1745,7 +1745,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         remove_if_expired_only: false,
                     });
                     st.group_info = Some(GroupInfoViewDto {
-                        channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        group_id: format_typed_id(IdKind::Channel, st.channel_id),
                         epoch: new_epoch,
                         publisher_agent_id: format_typed_id(IdKind::Agent, aid),
                         publisher_device_id: format_typed_id(IdKind::Device, did),
@@ -1767,8 +1767,8 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                     st.fail_spec_policy_put_once = true;
                     json_r(
                         StatusCode::OK,
-                        &PrivateChannelDto {
-                            channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                        &GroupDto {
+                            group_id: format_typed_id(IdKind::Channel, st.channel_id),
                             sysop_agent_id: format_typed_id(IdKind::Agent, st.alice_aid),
                             member_agent_ids: vec![
                                 format_typed_id(IdKind::Agent, st.alice_aid),
@@ -1834,7 +1834,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                             err_r(StatusCode::CONFLICT, "CONFLICT", "policy_version mismatch")
                         } else {
                             let pol = LivingDocPolicyViewDto {
-                                channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                                group_id: format_typed_id(IdKind::Channel, st.channel_id),
                                 doc_name: name.clone(),
                                 policy_version: cur_pv + 1,
                                 mls_epoch: req.mls_epoch,
@@ -1877,7 +1877,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         err_r(StatusCode::CONFLICT, "CONFLICT", "doc version mismatch")
                     } else {
                         let doc = LivingDocViewDto {
-                            channel_id: format_typed_id(IdKind::Channel, st.channel_id),
+                            group_id: format_typed_id(IdKind::Channel, st.channel_id),
                             doc_name: name.clone(),
                             version: cur_v + 1,
                             policy_version: req.policy_version,
@@ -1946,7 +1946,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &server_url,
         &alice_ks_path,
         &pass_file,
-        &["channel", "sync-mls", &chn_str],
+        &["group", "sync-mls", &chn_str],
     )
     .await?;
     assert_eq!(
@@ -1980,7 +1980,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             &[
                 "doc",
                 "policy-put",
-                "--channel",
+                "--group",
                 &chn_str,
                 "--name",
                 doc_name,
@@ -2003,7 +2003,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             &[
                 "doc",
                 "put",
-                "--channel",
+                "--group",
                 &chn_str,
                 "--name",
                 doc_name,
@@ -2029,7 +2029,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &bob_ks_path,
         &pass_file,
         &[
-            "channel",
+            "group",
             "join",
             &chn_str,
             "--invite-token",
@@ -2051,7 +2051,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &server_url,
         &bob_ks_path,
         &pass_file,
-        &["doc", "get", "--channel", &chn_str, "--name", "spec.md"],
+        &["doc", "get", "--group", &chn_str, "--name", "spec.md"],
     )
     .await?;
     assert_eq!(
@@ -2069,14 +2069,14 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             .is_some_and(|m| m.contains("sealed under epoch 0")
                 && m.contains("current channel epoch is 1")
                 && m.contains("wait for an existing editor")
-                && m.contains("hgy channel sync-mls --channel")),
+                && m.contains("hgy group sync-mls --group")),
         "unexpected doc get epoch-mismatch error: {doc_err_json}"
     );
     assert!(
         doc_err_json["hint"]
             .as_str()
             .is_some_and(|h| h.contains("wait for an existing editor")
-                && h.contains("hgy channel read")
+                && h.contains("hgy group read")
                 && h.contains("hgy inbox")),
         "unexpected doc get epoch-mismatch hint: {doc_err_json}"
     );
@@ -2089,7 +2089,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &[
             "doc",
             "policy-get",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "spec.md",
@@ -2128,7 +2128,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &[
             "doc",
             "put",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "cas-race.md",
@@ -2154,7 +2154,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &server_url,
         &alice_ks_path,
         &pass_file,
-        &["doc", "get", "--channel", &chn_str, "--name", "spec.md"],
+        &["doc", "get", "--group", &chn_str, "--name", "spec.md"],
     )
     .await?;
     assert_eq!(out_alice_get_before.status.code(), Some(1));
@@ -2166,7 +2166,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         "expected own-cache re-seal hint on Alice's doc get: {alice_get_err}"
     );
 
-    // 4. Alice runs bare `hgy channel sync-mls` (no `--channel` flag): even with 0 newly merged
+    // 4. Alice runs bare `hgy group sync-mls` (no `--group` flag): even with 0 newly merged
     //    commits (Alice already caught up to epoch 1 during `doc put`), bare `sync-mls` heals all
     //    remaining epoch-0 cached docs (`spec.md` policy+doc AND `member-notes.md` doc body even
     //    though policy PUT returned `403 FORBIDDEN`)!
@@ -2175,7 +2175,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
         &server_url,
         &alice_ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls"],
+        &["--json", "group", "sync-mls"],
     )
     .await?;
     assert_eq!(
@@ -2187,14 +2187,14 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
     let alice_sync_json: Value = serde_json::from_slice(&out_alice_sync.stdout)?;
     assert_eq!(alice_sync_json["merged_commits"].as_u64(), Some(0));
 
-    // A SECOND bare `hgy channel sync-mls` at the same epoch MUST skip already-settled epoch-1
+    // A SECOND bare `hgy group sync-mls` at the same epoch MUST skip already-settled epoch-1
     // docs AND the settled `403 FORBIDDEN` policy on `member-notes.md` (zero repeated PUT retries)!
     let out_alice_sync2 = run_bba(
         &alice_dir,
         &server_url,
         &alice_ks_path,
         &pass_file,
-        &["--json", "channel", "sync-mls"],
+        &["--json", "group", "sync-mls"],
     )
     .await?;
     assert_eq!(
@@ -2214,7 +2214,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "spec.md",
@@ -2246,7 +2246,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             "--json",
             "doc",
             "policy-get",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "spec.md",
@@ -2278,7 +2278,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
             "--json",
             "doc",
             "get",
-            "--channel",
+            "--group",
             &chn_str,
             "--name",
             "member-notes.md",

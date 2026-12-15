@@ -30,7 +30,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     ApiErrorBody, CipherSuiteId, DEFAULT_RELAY_RETENTION_MS, DmListResponseDto, DmStatus,
-    DmViewDto, EncryptedChannelMessageViewDto, ErrorCode, IdKind, InboxRetentionTier,
+    DmViewDto, EncryptedGroupMessageViewDto, ErrorCode, IdKind, InboxRetentionTier,
     MlsAppPayloadV1, SealedInboxItemDto, b64_encode, encode_mls_app_payload_v1, format_typed_id,
     parse_typed_id,
 };
@@ -374,7 +374,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
     let now = now_unix_ms();
     let dm_view = DmViewDto {
         dm_id: dm_id.clone(),
-        channel_id: Some(chn_id.clone()),
+        group_id: Some(chn_id.clone()),
         initiator_agent_id: alice_id.clone(),
         recipient_agent_id: bob_id.clone(),
         status: DmStatus::Active,
@@ -409,14 +409,14 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
     );
     routes.insert(format!("/v1/dms/{dm_id}/messages"), (200, b"[]".to_vec()));
     routes.insert(
-        format!("/v1/channels/{chn_id}/mls/commits"),
+        format!("/v1/groups/{chn_id}/mls/commits"),
         (200, b"[]".to_vec()),
     );
     routes.insert(
-        format!("/v1/channels/{chn_id}/mls/welcomes"),
+        format!("/v1/groups/{chn_id}/mls/welcomes"),
         (200, b"[]".to_vec()),
     );
-    routes.insert(format!("/v1/channels/{chn_id}/docs"), (200, b"[]".to_vec()));
+    routes.insert(format!("/v1/groups/{chn_id}/docs"), (200, b"[]".to_vec()));
 
     let server_empty = Arc::new(AtomicBool::new(true));
     let (base_url, stop_tx, mut tasks) =
@@ -470,7 +470,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         encapsulated_key_b64: String::new(),
         ciphertext_b64: b64_encode(&mls_ct),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(chn_id.clone()),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
@@ -656,7 +656,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         saved_at_ms: dm_now,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: msg_id.to_string(),
             mls_epoch: 1,
@@ -821,7 +821,7 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
         encapsulated_key_b64: String::new(),
         ciphertext_b64: b64_encode(b"opaque-mls-ciphertext-placeholder"),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(chn_id.clone()),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
@@ -1042,7 +1042,7 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
         saved_at_ms: unit_now,
         saved_server_now_ms: None,
         reason: "muted_keyword".to_string(),
-        wire: EncryptedChannelMessageViewDto {
+        wire: EncryptedGroupMessageViewDto {
             protocol_version: Some(2),
             msg_id: mid.to_string(),
             mls_epoch: 1,
@@ -2044,7 +2044,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         encapsulated_key_b64: String::new(),
         ciphertext_b64: b64_encode(b"opaque-mls-ciphertext"),
         device_seals: Vec::new(),
-        envelope_kind: Some("mls_channel".to_string()),
+        envelope_kind: Some("mls_group".to_string()),
         context_id: Some(chn_id.clone()),
         dm_initiator_agent_id: None,
         dm_recipient_agent_id: None,
@@ -2052,7 +2052,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         disappearing: None,
     };
 
-    let direct_wire = |expires_at_ms: u64, ttl_ms: u64| EncryptedChannelMessageViewDto {
+    let direct_wire = |expires_at_ms: u64, ttl_ms: u64| EncryptedGroupMessageViewDto {
         protocol_version: Some(2),
         msg_id: msg_direct_id.clone(),
         mls_epoch: 1,
@@ -2075,7 +2075,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
 
     let dm_view = DmViewDto {
         dm_id: dm_id.clone(),
-        channel_id: Some(chn_id.clone()),
+        group_id: Some(chn_id.clone()),
         initiator_agent_id: alice_id.clone(),
         recipient_agent_id: bob_id.clone(),
         status: DmStatus::Active,
@@ -2109,9 +2109,9 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
     let server_empty = Arc::new(AtomicBool::new(false));
     let server_empty_srv = Arc::clone(&server_empty);
     let dm_msgs_path = format!("/v1/dms/{dm_id}/messages");
-    let commits_path = format!("/v1/channels/{chn_id}/mls/commits");
-    let welcomes_path = format!("/v1/channels/{chn_id}/mls/welcomes");
-    let docs_path = format!("/v1/channels/{chn_id}/docs");
+    let commits_path = format!("/v1/groups/{chn_id}/mls/commits");
+    let welcomes_path = format!("/v1/groups/{chn_id}/mls/welcomes");
+    let docs_path = format!("/v1/groups/{chn_id}/docs");
 
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     let mut tasks = JoinSet::new();

@@ -67,8 +67,8 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
 /// performs the identical operation and is verified present in `cli.json`.
 const HTTP_TWIN_EXEMPTIONS: &[(&str, &str, &str)] = &[
     (
-        "POST /v1/channels/{id}/docs/{name}/delete",
-        "DELETE /v1/channels/{id}/docs/{name}",
+        "POST /v1/groups/{id}/docs/{name}/delete",
+        "DELETE /v1/groups/{id}/docs/{name}",
         "Body-safe HTTP POST twin of DELETE .../docs/{name} (`hgy doc delete`).",
     ),
     (

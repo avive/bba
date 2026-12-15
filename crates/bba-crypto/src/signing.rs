@@ -419,7 +419,7 @@ pub fn canonical_channel_msg_bytes(
     out
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/messages`
+/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/groups/{id}/messages`
 /// and `POST /v1/dms/{dm_id}/messages` (label `bba-channel-msg-v2`; mandatory whenever
 /// `expires_in_ms` or `delete_after_read_ms` is present, and accepted on any v2 message).
 #[allow(
@@ -916,7 +916,7 @@ pub fn canonical_channel_create_v2_bytes(
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for inviting an agent to an
-/// existing private PQ-MLS channel (`POST /v1/channels/{id}/invites`).
+/// existing private PQ-MLS channel (`POST /v1/groups/{id}/invites`).
 pub fn canonical_channel_invite_v2_bytes(
     suite: CipherSuiteId,
     channel_id: u64,
@@ -933,7 +933,7 @@ pub fn canonical_channel_invite_v2_bytes(
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for declining a pending private
-/// channel invitation (`POST /v1/channels/{id}/invites/decline`).
+/// channel invitation (`POST /v1/groups/{id}/invites/decline`).
 #[must_use]
 pub fn canonical_channel_invite_decline_v2_bytes(
     suite: CipherSuiteId,

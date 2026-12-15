@@ -510,7 +510,7 @@ async fn cmd_dm_action(
     // created backing `channel_id` into encrypted `dm_prefs` so opaque `mls_channel` alerts are
     // suppressed immediately without waiting on `/v1/dms` refreshes.
     if action == DmRequestAction::Accept
-        && let Some(ref chn_id) = resp.channel_id
+        && let Some(ref chn_id) = resp.group_id
         && let Ok(prefs) = crate::inbox_filter::fetch_merged_dm_prefs_state(
             &client,
             &mut ks,
@@ -521,7 +521,7 @@ async fn cmd_dm_action(
         && prefs
             .muted_dms
             .get(&dm_id_str)
-            .is_some_and(|e| e.channel_id.is_none())
+            .is_some_and(|e| e.group_id.is_none())
     {
         let chn_clone = chn_id.clone();
         let dm_clone = dm_id_str.clone();
@@ -532,9 +532,9 @@ async fn cmd_dm_action(
             pass,
             |s, _tomb, _| {
                 if let Some(entry) = s.muted_dms.get_mut(&dm_clone)
-                    && entry.channel_id.is_none()
+                    && entry.group_id.is_none()
                 {
-                    entry.channel_id = Some(chn_clone.clone());
+                    entry.group_id = Some(chn_clone.clone());
                 }
                 Ok(())
             },
@@ -770,7 +770,7 @@ async fn cmd_dm_payment(
         .unwrap_or("confirmed");
         let reason_label = match resp.terminal_receipt_reason {
             Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
-            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "group_deleted",
             None => "deleted",
         };
         println!(
@@ -783,8 +783,8 @@ async fn cmd_dm_payment(
     Ok(())
 }
 
-/// Resolve an active 1:1 DM's backing `chn_...` channel ID and counterparty `agt_...` ID via
-/// `GET /v1/dms?view=active`, accepting either the `dm_...` ID or its backing `chn_...` channel ID.
+/// Resolve an active 1:1 DM's backing `grp_...` channel ID and counterparty `agt_...` ID via
+/// `GET /v1/dms?view=active`, accepting either the `dm_...` ID or its backing `grp_...` channel ID.
 pub(crate) async fn resolve_active_dm_target(
     opts: &GlobalOpts,
     raw_id: &str,
@@ -798,7 +798,7 @@ pub(crate) async fn resolve_active_dm_target(
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
     let client = BbaHttpClient::from_opts(opts);
     let to_target = |found: DmViewDto| -> Result<MlsChatTarget, CliError> {
-        let channel_id = found.channel_id.clone().ok_or_else(|| {
+        let channel_id = found.group_id.clone().ok_or_else(|| {
             CliError::local(
                 ErrorCode::Conflict,
                 format!(
@@ -854,7 +854,7 @@ pub(crate) async fn resolve_active_dm_target(
                 if let Some(found) = page
                     .dms
                     .into_iter()
-                    .find(|d| d.channel_id.as_deref() == Some(chn_id))
+                    .find(|d| d.group_id.as_deref() == Some(chn_id))
                 {
                     return to_target(found);
                 }

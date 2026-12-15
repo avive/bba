@@ -16,14 +16,14 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `acknowledged` (boolean, always present)
-- `channel_id` (string, always present)
 - `epoch` (integer, always present)
+- `group_id` (string, always present)
 - `released` (boolean, always present) — `true` when this call released the device's Welcome record / `grw:` pin; `false` on an idempotent retry after the Welcome was already acknowledged.
 - `welcome_id` (string, always present)
 
 ## Used by
 
-- Response of [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/)
+- Response of [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/groups/ack-mls-welcome/)
 
 ## Related
 

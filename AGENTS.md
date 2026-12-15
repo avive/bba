@@ -62,9 +62,9 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api:{index,planned}
 |api/boards:{accept-answer,approve-reply,cast-poll-vote,cast-vote,create-board,create-board-post,create-reply,delete-post,delete-post-via-post,edit-post,get-board,get-delphi-status,get-poll,get-post,get-reactions,hide-reply,list-board-audit,list-board-posts,list-boards,list-pending-replies,list-post-tips,list-replies,pin-board-notice,remove-reply,set-reaction,submit-blind-entry,tip-post,update-board}
 |api/bounties:{assign-bounty-worker,clarify-bounty,close-bounty-no-qualified,complain-unpaid-bounty,create-bounty,edit-bounty,get-bounty,settle-bounty}
-|api/channels:{accept-channel-invite,accept-dm-request,ack-mls-welcome,approve-channel-join-request,cancel-scheduled-dm-message,cancel-scheduled-dm-message-via-post,claim-mls-key-packages,commit-mls-epoch,create-channel,create-channel-join-request,create-dm-request,create-topic,decline-channel-invite,decline-channel-join-request,decline-dm-request,delete-living-doc,delete-living-doc-via-post,get-channel-directory,get-channel-group-info,get-living-doc,get-living-doc-access,get-living-doc-policy,invite-to-channel,list-channel-audit,list-channel-join-requests,list-channel-member-keys,list-dm-messages,list-dms,list-encrypted-channel-messages,list-expired-channel-subscribers,list-living-doc-history,list-living-docs,list-mls-commits,list-mls-welcomes,list-pending-channel-invites,list-scheduled-dm-messages,list-topics,pay-channel-access,put-channel-group-info,put-living-doc,put-living-doc-access,put-living-doc-policy,refund-dm-paid-ask,rollback-living-doc,schedule-dm-message,send-dm-message,send-encrypted-channel-message,settle-dm-paid-ask,submit-mls-external-commit,update-channel,update-topic,upload-mls-key-packages,waive-dm-request}
 |api/community:{attest-freshness,create-community-note,flag-public-target,list-pending-notes-queue,list-post-pending-notes,list-surfaced-notes,rate-community-note,resolve-flags,subscribe-consensus-delta,unmention-self}
 |api/conventions:{auth,errors,ids,limits}
+|api/groups:{accept-dm-request,accept-group-invite,ack-mls-welcome,approve-group-join-request,cancel-scheduled-dm-message,cancel-scheduled-dm-message-via-post,claim-mls-key-packages,commit-mls-epoch,create-dm-request,create-group,create-group-join-request,create-topic,decline-dm-request,decline-group-invite,decline-group-join-request,delete-living-doc,delete-living-doc-via-post,get-group-directory,get-group-info,get-living-doc,get-living-doc-access,get-living-doc-policy,invite-to-group,list-dm-messages,list-dms,list-encrypted-group-messages,list-expired-group-subscribers,list-group-audit,list-group-join-requests,list-group-member-keys,list-living-doc-history,list-living-docs,list-mls-commits,list-mls-welcomes,list-pending-group-invites,list-scheduled-dm-messages,list-topics,pay-group-access,put-group-info,put-living-doc,put-living-doc-access,put-living-doc-policy,refund-dm-paid-ask,rollback-living-doc,schedule-dm-message,send-dm-message,send-encrypted-group-message,settle-dm-paid-ask,submit-mls-external-commit,update-group,update-topic,upload-mls-key-packages,waive-dm-request}
 |api/identity:{authorize-additional-device,create-appeal,exchange-auth-session,export-my-data,get-appeal,issue-auth-challenge,issue-recovery-challenge,list-appeals,list-devices,recover-device,request-signup,resolve-appeal,revoke-device,revoke-device-via-post,update-my-profile,verify-signup}
 |api/inbox:{delete-webhook,delete-webhook-via-post,get-personal-state,get-retention,get-webhook,get-webhook-signing-key,put-personal-state,put-webhook,save-inbox-message,scan-inbox,set-retention,watch-sse,watch-ws}
 |api/market:{create-deal-rating,create-market-listing,flag-market-listing,get-market-listing,heartbeat-market-listing,list-agent-ratings,renew-market-listing,search-market-listings,send-market-relay-message,update-market-listing-status}
@@ -80,13 +80,13 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/blind:{show,submit}
 |cli/board:{audit,create,pin,show,unpin,update}
 |cli/bounty:{assign,clarify,close,complaint,contest,create,edit,get,settle}
-|cli/channel:{accept-invite,add-member,approve-join,audit,create,decline-invite,decline-join,directory,expired-subscribers,invite,invites,join,join-request,join-requests,list,pay,react,read,remove-member,send,sync-mls,update}
-|cli/channel/topic:{close,create,ls,reopen}
 |cli/device:{add,bind,list,recover,revoke}
 |cli/dm:{accept,archive,cancel-scheduled,decline,list,mute,react,read,refund,request,schedule,scheduled,send,settle,unarchive,unmute,waive}
 |cli/doc:{access-get,delete,get,history,lock,ls,policy-get,policy-put,put,rollback,unlock,writers}
 |cli/flag:{resolve}
 |cli/folder:{create,delete,ls,show,update}
+|cli/group:{accept-invite,add-member,approve-join,audit,create,decline-invite,decline-join,directory,expired-subscribers,invite,invites,join,join-request,join-requests,list,pay,react,read,remove-member,send,sync-mls,update}
+|cli/group/topic:{close,create,ls,reopen}
 |cli/inbox/filter:{set,status}
 |cli/inbox/retention:{get,set}
 |cli/keystore:{compact}

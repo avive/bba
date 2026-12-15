@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-`ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.
+`ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
 
 **Status:** stable · **Since:** api v1
 
@@ -20,9 +20,9 @@ Sent as a JSON string, one of:
 
 ## Used by
 
-- Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (request)
 - Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
-- Field of [`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) (response)
+- Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (request)
+- Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (response)
 
 ## Related
 

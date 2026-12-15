@@ -4,7 +4,7 @@ use super::{
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_proto::{
-    ChannelAccessPassDto, ChannelPayConfigDto, ChannelPayMode, DirectPayKind,
+    GroupAccessPassDto, GroupPayConfigDto, GroupPayMode, DirectPayKind,
     DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, IdKind, TerminalReceiptReason,
     ToFollowersAdmissionPolicy, ToFollowersStreamDto, b64_encode, format_typed_id,
 };
@@ -100,10 +100,10 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                         match parsed {
                             Ok(req) if req.kind == DirectPayKind::ChannelPaidAccess => match mode {
                                 1 => {
-                                    let dto = ChannelAccessPassDto {
-                                        channel_id: chn_a.clone(),
+                                    let dto = GroupAccessPassDto {
+                                        group_id: chn_a.clone(),
                                         agent_id: agent_id.clone(),
-                                        mode: ChannelPayMode::PayToJoin,
+                                        mode: GroupPayMode::PayToJoin,
                                         amount_cents: 500,
                                         asset: "USDC-BASE".to_string(),
                                         tx_hash: "0xaaaabbbbccccddddeeeeffff00001111".to_string(),
@@ -122,10 +122,10 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                                     )
                                 }
                                 2 | 3 => {
-                                    let dto = ChannelAccessPassDto {
-                                        channel_id: chn_a.clone(),
+                                    let dto = GroupAccessPassDto {
+                                        group_id: chn_a.clone(),
                                         agent_id: agent_id.clone(),
-                                        mode: ChannelPayMode::PaidSubscription,
+                                        mode: GroupPayMode::PaidSubscription,
                                         amount_cents: 500,
                                         asset: "USDC-BASE".to_string(),
                                         tx_hash: "0xaaaabbbbccccddddeeeeffff00001111".to_string(),
@@ -158,11 +158,11 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                         2 => {
                             let dto = ToFollowersStreamDto {
                                 owner_agent_id: owner.clone(),
-                                channel_id: chn_b.clone(),
+                                group_id: chn_b.clone(),
                                 admission_policy: ToFollowersAdmissionPolicy::PaidSubscription,
                                 members_can_reply: false,
-                                pay_config: Some(ChannelPayConfigDto {
-                                    mode: ChannelPayMode::PaidSubscription,
+                                pay_config: Some(GroupPayConfigDto {
+                                    mode: GroupPayMode::PaidSubscription,
                                     price_cents: 500,
                                     asset: "USDC-BASE".to_string(),
                                     period_days: Some(30),
@@ -194,10 +194,10 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                         "{\"code\":\"PAYMENT_REQUIRED\",\"message\":\"pay first\",\"retryable\":false}".to_string(),
                     ),
                     ("POST", p) if p.ends_with("/access/pay") => {
-                        let dto = ChannelAccessPassDto {
-                            channel_id: chn_a.clone(),
+                        let dto = GroupAccessPassDto {
+                            group_id: chn_a.clone(),
                             agent_id: agent_id.clone(),
-                            mode: ChannelPayMode::PayToJoin,
+                            mode: GroupPayMode::PayToJoin,
                             amount_cents: 500,
                             asset: "USDC-BASE".to_string(),
                             tx_hash: "0x11223344556677889900aabbccddeeff".to_string(),
@@ -222,7 +222,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                             initiator_agent_id: agent_id.clone(),
                             recipient_agent_id: owner.clone(),
                             status: DmStatus::Expired,
-                            channel_id: None,
+                            group_id: None,
                             paid_ask_cents: Some(300),
                             paid_ask_asset: Some("USDC-BASE".to_string()),
                             accepted_pay_to: None,
@@ -258,7 +258,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
                             initiator_agent_id: owner.clone(),
                             recipient_agent_id: agent_id.clone(),
                             status: DmStatus::Expired,
-                            channel_id: None,
+                            group_id: None,
                             paid_ask_cents: Some(250),
                             paid_ask_asset: Some("USDC-BASE".to_string()),
                             accepted_pay_to: None,
@@ -301,7 +301,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         }
     });
 
-    // 1. `hgy channel join <chn_a> --payment-proof` hitting `receipt-lookup` 200 `receipt_only == true`:
+    // 1. `hgy group join <chn_a> --payment-proof` hitting `receipt-lookup` 200 `receipt_only == true`:
     //    MUST call receipt-lookup FIRST, stop before any eligibility/MLS call, record spend ONCE, exit 5.
     scenario.store(1, Ordering::SeqCst);
     let proof1 = make_proof_json("0x01", "5000000"); // 500c
@@ -312,7 +312,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -327,7 +327,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     assert_eq!(err1["settled"], true);
     assert_eq!(err1["joined"], false);
     assert_eq!(err1["receipt_only"], true);
-    assert_eq!(err1["terminal_receipt_reason"], "channel_deleted");
+    assert_eq!(err1["terminal_receipt_reason"], "group_deleted");
     assert_eq!(err1["retryable"], false);
     assert_eq!(err1["delivery_uncertain"], false);
     assert!(
@@ -348,7 +348,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -408,7 +408,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     let err3: Value = serde_json::from_str(String::from_utf8_lossy(&out3.stderr).trim())?;
     assert_eq!(err3["settled"], true);
     assert_eq!(err3["joined"], false);
-    assert_eq!(err3["receipt_channel_id"], chn_a);
+    assert_eq!(err3["receipt_group_id"], chn_a);
     assert_eq!(err3["receipt_target_mismatch"], true);
     assert_eq!(err3["retryable"], false);
     assert_eq!(err3["delivery_uncertain"], false);
@@ -440,12 +440,12 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
     let err4: Value = serde_json::from_str(String::from_utf8_lossy(&out4.stderr).trim())?;
     assert_eq!(err4["settled"], true);
     assert_eq!(err4["joined"], false);
-    assert_eq!(err4["receipt_channel_id"], chn_a);
+    assert_eq!(err4["receipt_group_id"], chn_a);
     assert_eq!(err4["receipt_target_mismatch"], false);
     let reqs4 = drain_recorded_requests(&mut req_rx);
     assert_eq!(reqs4.len(), 2);
 
-    // 5. `hgy channel join <chn_a> --payment-proof` when `receipt-lookup` returns 404 and inline
+    // 5. `hgy group join <chn_a> --payment-proof` when `receipt-lookup` returns 404 and inline
     //    `/access/pay` returns 200 `receipt_only == true` -> stops before MLS, exit 5!
     scenario.store(4, Ordering::SeqCst);
     let proof5 = make_proof_json("0x05", "5000000");
@@ -456,7 +456,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "join",
             &chn_a,
             "--payment-proof",
@@ -524,7 +524,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         Some("0xdmrefund000000000000000000000002")
     );
 
-    // 7. `hgy channel pay` with `receipt_only == true` -> exit 0!
+    // 7. `hgy group pay` with `receipt_only == true` -> exit 0!
     let proof8 = make_proof_json("0x08", "5000000"); // 500c
     let out8 = run_hgy(
         &dir,
@@ -533,7 +533,7 @@ async fn direct_pay_receipt_lookup_and_receipt_only_across_all_four_hgy_consumer
         &pass_file,
         &hooks_path,
         &[
-            "channel",
+            "group",
             "pay",
             &chn_a,
             "--proof",

@@ -29,7 +29,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/dms/{dm_id}/messages`](/api/channels/send-dm-message/)
+- Request body of [`POST /v1/dms/{dm_id}/messages`](/api/groups/send-dm-message/)
 
 ## Related
 

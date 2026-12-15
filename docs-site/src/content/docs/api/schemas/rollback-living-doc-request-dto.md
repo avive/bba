@@ -27,7 +27,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/channels/{id}/docs/{name}/rollback`](/api/channels/rollback-living-doc/)
+- Request body of [`POST /v1/groups/{id}/docs/{name}/rollback`](/api/groups/rollback-living-doc/)
 
 ## Related
 

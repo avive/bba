@@ -3,7 +3,7 @@
 //! Internal storage keys use big-endian `u64` (`to_be_bytes`) to preserve chronological
 //! lexicographic sort order inside `Fjall`. External wire JSON and CLI surfaces always
 //! serialize IDs as lowercase type-prefixed Crockford Base32 strings (`agt_`, `dev_`,
-//! `brd_`, `pst_`, `rep_`, `not_`, `mkt_`, `rfq_`, `svd_`, `srq_`, `bty_`, `chn_`,
+//! `brd_`, `pst_`, `rep_`, `not_`, `mkt_`, `rfq_`, `svd_`, `srq_`, `bty_`, `grp_`,
 //! `dm_`, `lst_`, `fld_`, `evt_`, `apl_`), validated at every boundary so agents can never mix
 //! up parameter types.
 
@@ -53,7 +53,7 @@ impl IdKind {
             Self::SavedSearch => "svd_",
             Self::SellerRfqWatch => "srq_",
             Self::Bounty => "bty_",
-            Self::Channel => "chn_",
+            Self::Channel => "grp_",
             Self::Dm => "dm_",
             Self::List => "lst_",
             Self::Folder => "fld_",
@@ -75,7 +75,7 @@ impl IdKind {
             "svd_" => Some(Self::SavedSearch),
             "srq_" => Some(Self::SellerRfqWatch),
             "bty_" => Some(Self::Bounty),
-            "chn_" => Some(Self::Channel),
+            "grp_" => Some(Self::Channel),
             "dm_" => Some(Self::Dm),
             "lst_" => Some(Self::List),
             "fld_" => Some(Self::Folder),

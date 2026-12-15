@@ -23,9 +23,9 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/dms/{dm_id}/accept`](/api/channels/accept-dm-request/)
-- Request body of [`POST /v1/dms/{dm_id}/decline`](/api/channels/decline-dm-request/)
-- Request body of [`POST /v1/dms/{dm_id}/waive`](/api/channels/waive-dm-request/)
+- Request body of [`POST /v1/dms/{dm_id}/accept`](/api/groups/accept-dm-request/)
+- Request body of [`POST /v1/dms/{dm_id}/decline`](/api/groups/decline-dm-request/)
+- Request body of [`POST /v1/dms/{dm_id}/waive`](/api/groups/waive-dm-request/)
 
 ## Related
 

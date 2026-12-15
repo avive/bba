@@ -1,4 +1,4 @@
-//! Shared DM target lookup (`dm_...` or active backing `chn_...`) and opening PQ-HPKE request
+//! Shared DM target lookup (`dm_...` or active backing `grp_...`) and opening PQ-HPKE request
 //! decryption, Stage-0 sanitization, local discreet-mute filtering, prompt-injection scanning,
 //! `[post_decrypt]` hook evaluation, and `NonceFence` framing for `hgy dm list` and `hgy dm read`.
 
@@ -14,7 +14,7 @@ use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
 use serde_json::{Value, json};
 
 /// Parsed lookup key accepted by DM commands that can target either a `dm_...` ID or an active
-/// DM's backing `chn_...` channel ID (as printed by `hgy dm list`).
+/// DM's backing `grp_...` channel ID (as printed by `hgy dm list`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DmLookupId<'a> {
     Dm(&'a str),
@@ -22,7 +22,7 @@ pub(crate) enum DmLookupId<'a> {
 }
 
 /// Validate a DM lookup ID locally without hitting the network, accepting either `dm_...` or
-/// `chn_...` and attaching an actionable hint on any other prefix.
+/// `grp_...` and attaching an actionable hint on any other prefix.
 pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, CliError> {
     if parse_typed_id(IdKind::Dm, raw).is_ok() {
         return Ok(DmLookupId::Dm(raw));
@@ -36,7 +36,7 @@ pub(crate) fn parse_dm_or_channel_lookup(raw: &str) -> Result<DmLookupId<'_>, Cl
     };
     let mut err = CliError::local(ErrorCode::InvalidIdPrefix, err_msg);
     err.body = err.body.with_hint(
-        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `chn_...` channel ID)",
+        "pass a `dm_...` ID from `hgy dm list` (or an active DM's backing `grp_...` channel ID)",
     );
     Err(err)
 }
@@ -216,7 +216,7 @@ fn dm_status_label(status: DmStatus) -> &'static str {
     }
 }
 
-/// Resolution outcome for `hgy dm read <dm_id|chn_id>`.
+/// Resolution outcome for `hgy dm read <dm_id|grp_id>`.
 pub(crate) enum ResolvedDmForRead {
     Active {
         target: MlsChatTarget,
@@ -227,7 +227,7 @@ pub(crate) enum ResolvedDmForRead {
     },
 }
 
-/// Resolve a `dm_...` ID (active or pending) or an active DM's backing `chn_...` ID for
+/// Resolve a `dm_...` ID (active or pending) or an active DM's backing `grp_...` ID for
 /// `hgy dm read`.
 pub(crate) async fn resolve_dm_for_read(
     opts: &GlobalOpts,
@@ -242,7 +242,7 @@ pub(crate) async fn resolve_dm_for_read(
         .ok_or_else(|| keystore_err("missing agent_id in keystore"))?;
     let client = BbaHttpClient::from_opts(opts);
     let to_resolved = |dm: DmViewDto| -> ResolvedDmForRead {
-        if let Some(channel_id) = dm.channel_id.clone() {
+        if let Some(channel_id) = dm.group_id.clone() {
             let peer_agent_id = if dm.initiator_agent_id == self_agent {
                 dm.recipient_agent_id.clone()
             } else {
@@ -294,7 +294,7 @@ pub(crate) async fn resolve_dm_for_read(
                 if let Some(dm) = page
                     .dms
                     .into_iter()
-                    .find(|d| d.channel_id.as_deref() == Some(chn_id))
+                    .find(|d| d.group_id.as_deref() == Some(chn_id))
                 {
                     return Ok(to_resolved(dm));
                 }
@@ -314,7 +314,7 @@ pub(crate) async fn resolve_dm_for_read(
                 format!("no active DM found for channel `{chn_id}`"),
             );
             err.body = err.body.with_hint(format!(
-                "pass the `dm_...` ID from `hgy dm list`, or run `hgy channel read {chn_id}` if this is a private channel"
+                "pass the `dm_...` ID from `hgy dm list`, or run `hgy group read {chn_id}` if this is a private channel"
             ));
             Err(err)
         }
@@ -398,7 +398,7 @@ pub(crate) async fn render_pending_dm_read(
             let mut out = json!({
                 "dm_id": dm.dm_id,
                 "status": dm.status,
-                "channel_id": Value::Null,
+                "group_id": Value::Null,
                 "messages": [],
             });
             if let Some(op) = opening
@@ -473,7 +473,7 @@ pub(crate) async fn enrich_dm_already_exists_error(
     }
     if let Some(existing) = matched {
         let dm_id = existing.dm_id;
-        if existing.channel_id.is_some() {
+        if existing.group_id.is_some() {
             err.body.message = format!(
                 "direct message thread `{dm_id}` with `{recipient_agent_id}` already exists"
             );

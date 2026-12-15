@@ -1,7 +1,7 @@
 //! Open-source `hgy` CLI subcommand for Shared Living Markdown Doc revision history:
-//! - `hgy doc history [<chn_id> <doc_name> | --channel <chn_id> --name <doc_name>]`
+//! - `hgy doc history [<grp_id> <doc_name> | --group <grp_id> --name <doc_name>]`
 //!   `[--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>]`
-//!   (`GET /v1/channels/{id}/docs/{name}/history`)
+//!   (`GET /v1/groups/{id}/docs/{name}/history`)
 //!
 //! Strictly read-only: never mutates `mls-state.enc` or sends network writes. With `--decrypt`,
 //! recovers same-epoch revisions via the channel's `MLS-Exporter` key (or explicit `--key-file` /
@@ -40,7 +40,7 @@ fn is_valid_doc_name(name: &str) -> bool {
 
 #[derive(Debug, Serialize)]
 struct LivingDocHistoryEntryOut {
-    channel_id: String,
+    group_id: String,
     doc_name: String,
     version: u64,
     policy_version: u64,
@@ -67,7 +67,7 @@ struct LivingDocHistoryEntryOut {
 
 #[derive(Debug, Serialize)]
 struct LivingDocHistoryResponseOut {
-    channel_id: String,
+    group_id: String,
     doc_name: String,
     decrypted: bool,
     count: usize,
@@ -156,7 +156,7 @@ fn open_read_only_decrypt_context(
     })
 }
 
-/// `hgy doc history [<chn_id> <doc_name> | --channel <chn_id> --name <doc_name>]`
+/// `hgy doc history [<grp_id> <doc_name> | --group <grp_id> --name <doc_name>]`
 /// `[--before-version <n>] [--limit <1..=51>] [--decrypt] [--key-file <0600-path>] [--epoch <n>] [--json]`
 pub(crate) async fn cmd_doc_history(
     opts: &mut GlobalOpts,
@@ -177,10 +177,10 @@ pub(crate) async fn cmd_doc_history(
             continue;
         }
         match arg {
-            Long("channel") => {
+            Long("group") => {
                 if channel.is_some() {
                     return Err(bad_input(
-                        "channel ID specified more than once; pass either <chn_id> or --channel <chn_id>, not both",
+                        "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
                     ));
                 }
                 channel = Some(next_str(parser)?);
@@ -247,12 +247,12 @@ pub(crate) async fn cmd_doc_history(
 
     let channel = channel.ok_or_else(|| {
         bad_input(
-            "usage: hgy doc history <chn_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
+            "usage: hgy doc history <grp_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
         )
     })?;
     let raw_name = doc_name.ok_or_else(|| {
         bad_input(
-            "usage: hgy doc history <chn_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
+            "usage: hgy doc history <grp_id> <doc_name> [--before-version <n>] [--limit <1..=51>] [--decrypt]",
         )
     })?;
 
@@ -268,7 +268,7 @@ pub(crate) async fn cmd_doc_history(
     }
 
     let mut path = format!(
-        "/v1/channels/{}/docs/{}/history",
+        "/v1/groups/{}/docs/{}/history",
         percent_encode(&channel),
         percent_encode(&clean_name)
     );
@@ -447,7 +447,7 @@ pub(crate) async fn cmd_doc_history(
         }
 
         entries.push(LivingDocHistoryEntryOut {
-            channel_id: rev.channel_id,
+            group_id: rev.group_id,
             doc_name: display_doc_name,
             version: rev.version,
             policy_version: rev.policy_version,
@@ -482,7 +482,7 @@ pub(crate) async fn cmd_doc_history(
             // distinguish byte-cap truncation from true end-of-history, failing open to `Some(m)`
             // on transient probe errors so older revisions are never silently hidden.
             let probe_path = format!(
-                "/v1/channels/{}/docs/{}/history?before_version={m}&limit=1",
+                "/v1/groups/{}/docs/{}/history?before_version={m}&limit=1",
                 percent_encode(&channel),
                 percent_encode(&clean_name)
             );
@@ -502,7 +502,7 @@ pub(crate) async fn cmd_doc_history(
         _ => None,
     };
     let resp = LivingDocHistoryResponseOut {
-        channel_id: channel,
+        group_id: channel,
         doc_name: clean_name,
         decrypted: decrypt,
         count: entries.len(),
@@ -521,7 +521,7 @@ pub(crate) async fn cmd_doc_history(
     if resp.revisions.is_empty() {
         println!(
             "(no history revisions for `{}` in {})",
-            resp.doc_name, resp.channel_id
+            resp.doc_name, resp.group_id
         );
         return Ok(());
     }
@@ -551,7 +551,7 @@ pub(crate) async fn cmd_doc_history(
     if let Some(next_bv) = resp.next_before_version {
         println!(
             "Older revisions: hgy doc history {} {} --before-version {next_bv}",
-            resp.channel_id, resp.doc_name
+            resp.group_id, resp.doc_name
         );
     }
     Ok(())

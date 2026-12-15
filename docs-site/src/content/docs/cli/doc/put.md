@@ -14,14 +14,14 @@ Encrypt and write a living doc version.
 ## Synopsis
 
 ```sh
-hgy doc put --channel <chn_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
+hgy doc put --group <grp_id> --name <doc> [--key-file <0600-path>] --body <markdown> [--expected-version <n>] [--policy-version <n>] [--epoch <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `--group <grp_id>` (required) — Channel.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Doc content.
@@ -31,7 +31,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
+- [`PUT /v1/groups/{id}/docs/{name}`](/api/groups/put-living-doc/)
 
 ## Output and exit codes
 

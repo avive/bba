@@ -100,6 +100,7 @@ mod serde_opt_deletion_generation {
 pub enum DirectPayKind {
     DmPaidAskSettle = 1,
     DmPaidAskRefund = 2,
+    #[serde(rename = "group_paid_access")]
     ChannelPaidAccess = 3,
 }
 
@@ -125,7 +126,7 @@ impl DirectPayKind {
         match self {
             Self::DmPaidAskSettle => "dm_paid_ask_settle",
             Self::DmPaidAskRefund => "dm_paid_ask_refund",
-            Self::ChannelPaidAccess => "channel_paid_access",
+            Self::ChannelPaidAccess => "group_paid_access",
         }
     }
 }
@@ -137,6 +138,7 @@ impl DirectPayKind {
 #[serde(rename_all = "snake_case")]
 pub enum TerminalReceiptReason {
     CounterpartyDeleted,
+    #[serde(rename = "group_deleted")]
     ChannelDeleted,
 }
 
@@ -146,7 +148,7 @@ impl TerminalReceiptReason {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::CounterpartyDeleted => "counterparty_deleted",
-            Self::ChannelDeleted => "channel_deleted",
+            Self::ChannelDeleted => "group_deleted",
         }
     }
 }
@@ -273,8 +275,8 @@ pub struct AccountDeletionDeleteImpactDto {
     pub saved_searches: u64,
     pub rfq_watches: u64,
     pub open_rfqs: u64,
-    pub solo_private_channels: u64,
-    pub multi_member_channels_to_leave: u64,
+    pub solo_groups: u64,
+    pub multi_member_groups_to_leave: u64,
     pub childless_posts_to_delete: u64,
     pub childless_replies_to_delete: u64,
     pub community_notes_to_delete: u64,
@@ -584,7 +586,7 @@ pub struct AccountDeletionReceiptDto {
 pub struct DirectPayReceiptLookupRequestDto {
     pub kind: DirectPayKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_id: Option<String>,
+    pub group_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_agent_id: Option<String>,
     pub payment_proof: String,

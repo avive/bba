@@ -89,7 +89,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy,
-    ChannelInviteLinkMode, ChannelPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
+    GroupInviteLinkMode, GroupPayMode, CipherSuiteId, DealRatingOutcome, DirectoryJoinMode,
     DmPolicy, DmRequestAction, DocKind, ExistingMembersPolicy, FreshnessKind, GroundingKind,
     IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode,
     LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto,
@@ -566,7 +566,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-commit-v1",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/commit"],
+            routes: &["POST /v1/groups/{id}/mls/commit"],
             cases: vec![(
                 "commit_without_acl_changes",
                 v1(json!({
@@ -580,11 +580,11 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-channel-msg-v1",
             key: KeyRole::Device,
             routes: &[
-                "POST /v1/channels/{id}/messages",
+                "POST /v1/groups/{id}/messages",
                 "POST /v1/dms/{dm_id}/messages",
             ],
             cases: vec![(
-                "channel_message",
+                "group_message",
                 v1(json!({
                     "channel_id": channel,
                     "mls_epoch": 7,
@@ -597,7 +597,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-channel-msg-v2",
             key: KeyRole::Device,
             routes: &[
-                "POST /v1/channels/{id}/messages",
+                "POST /v1/groups/{id}/messages",
                 "POST /v1/dms/{dm_id}/messages",
             ],
             cases: vec![
@@ -632,7 +632,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-living-doc-v1",
             key: KeyRole::Device,
-            routes: &["PUT /v1/channels/{id}/docs/{name}"],
+            routes: &["PUT /v1/groups/{id}/docs/{name}"],
             cases: vec![(
                 "put_doc",
                 v1(json!({
@@ -649,7 +649,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-living-doc-rollback-v1",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/docs/{name}/rollback"],
+            routes: &["POST /v1/groups/{id}/docs/{name}/rollback"],
             cases: vec![(
                 "rollback_doc",
                 v1(json!({
@@ -963,7 +963,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-create-full-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels"],
+            routes: &["POST /v1/groups"],
             cases: vec![(
                 "create_channel",
                 v2(json!({
@@ -980,7 +980,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-invite-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/invites"],
+            routes: &["POST /v1/groups/{id}/invites"],
             cases: vec![(
                 "invite",
                 v2(json!({
@@ -994,7 +994,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-invite-decline-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/invites/decline"],
+            routes: &["POST /v1/groups/{id}/invites/decline"],
             cases: vec![(
                 "decline",
                 v2(json!({
@@ -1388,8 +1388,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-mls-commit-ext-v2",
             key: KeyRole::Device,
             routes: &[
-                "POST /v1/channels/{id}/mls/commit",
-                "POST /v1/channels/{id}/mls/external-commit",
+                "POST /v1/groups/{id}/mls/commit",
+                "POST /v1/groups/{id}/mls/external-commit",
             ],
             cases: vec![
                 (
@@ -1430,7 +1430,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-commit-expiry-cleanup-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/commit"],
+            routes: &["POST /v1/groups/{id}/mls/commit"],
             cases: vec![(
                 "expired_subscriber_key_cut",
                 v2(json!({
@@ -1452,9 +1452,9 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-mls-group-info-v2",
             key: KeyRole::Device,
             routes: &[
-                "PUT /v1/channels/{id}/mls/group-info",
-                "POST /v1/channels/{id}/mls/commit",
-                "POST /v1/channels/{id}/mls/external-commit",
+                "PUT /v1/groups/{id}/mls/group-info",
+                "POST /v1/groups/{id}/mls/commit",
+                "POST /v1/groups/{id}/mls/external-commit",
             ],
             cases: vec![(
                 "publish_group_info",
@@ -1472,7 +1472,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-external-commit-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/external-commit"],
+            routes: &["POST /v1/groups/{id}/mls/external-commit"],
             cases: vec![(
                 "external_commit_with_invite_token",
                 v2(json!({
@@ -1482,7 +1482,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "external_commit_b64": ciphertext,
                     "new_group_info_b64": encap,
                     "new_ratchet_tree_b64": ciphertext,
-                    "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "invite_token": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -1491,7 +1491,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-update-v2",
             key: KeyRole::Device,
-            routes: &["PATCH /v1/channels/{id}"],
+            routes: &["PATCH /v1/groups/{id}"],
             cases: vec![(
                 "update_governance_and_invite_link",
                 v2(json!({
@@ -1519,12 +1519,12 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-join-request-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/join-requests"],
+            routes: &["POST /v1/groups/{id}/join-requests"],
             cases: vec![(
                 "apply_with_sealed_note",
                 v2(json!({
                     "channel_id": channel,
-                    "invite_token": "chinv_0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "invite_token": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
                     "sealed_note_seals": [
                         {
                             "device_id": old_device,
@@ -1542,8 +1542,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-channel-join-resolve-v2",
             key: KeyRole::Device,
             routes: &[
-                "POST /v1/channels/{id}/join-requests/{applicant_id}/approve",
-                "POST /v1/channels/{id}/join-requests/{applicant_id}/decline",
+                "POST /v1/groups/{id}/join-requests/{applicant_id}/approve",
+                "POST /v1/groups/{id}/join-requests/{applicant_id}/decline",
             ],
             cases: vec![
                 (
@@ -1571,7 +1571,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-join-resolve-comp-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/join-requests/{applicant_id}/approve"],
+            routes: &["POST /v1/groups/{id}/join-requests/{applicant_id}/approve"],
             cases: vec![(
                 "approve_applicant_comp",
                 v2(json!({
@@ -1587,7 +1587,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-living-doc-policy-v1",
             key: KeyRole::Device,
-            routes: &["PUT /v1/channels/{id}/docs/{name}/policy"],
+            routes: &["PUT /v1/groups/{id}/docs/{name}/policy"],
             cases: vec![(
                 "set_edit_instructions",
                 v1(json!({
@@ -1603,7 +1603,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-living-doc-access-v2",
             key: KeyRole::Device,
-            routes: &["PUT /v1/channels/{id}/docs/{name}/access"],
+            routes: &["PUT /v1/groups/{id}/docs/{name}/access"],
             cases: vec![
                 (
                     "lock_admins_only",
@@ -1637,8 +1637,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-living-doc-delete-v2",
             key: KeyRole::Device,
             routes: &[
-                "DELETE /v1/channels/{id}/docs/{name}",
-                "POST /v1/channels/{id}/docs/{name}/delete",
+                "DELETE /v1/groups/{id}/docs/{name}",
+                "POST /v1/groups/{id}/docs/{name}/delete",
             ],
             cases: vec![
                 (
@@ -1668,7 +1668,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-topic-create-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/topics"],
+            routes: &["POST /v1/groups/{id}/topics"],
             cases: vec![(
                 "create_topic",
                 v2(json!({
@@ -1683,7 +1683,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-topic-update-v2",
             key: KeyRole::Device,
-            routes: &["PATCH /v1/channels/{id}/topics/{slug}"],
+            routes: &["PATCH /v1/groups/{id}/topics/{slug}"],
             cases: vec![
                 (
                     "close_topic",
@@ -1712,7 +1712,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-msg-topic-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/messages"],
+            routes: &["POST /v1/groups/{id}/messages"],
             cases: vec![(
                 "topic_channel_message",
                 v2(json!({
@@ -1819,7 +1819,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-update-pay-v2",
             key: KeyRole::Device,
-            routes: &["PATCH /v1/channels/{id}"],
+            routes: &["PATCH /v1/groups/{id}"],
             cases: vec![(
                 "enable_paid_subscription",
                 v2(json!({
@@ -1839,7 +1839,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-update-pay-q3-v2",
             key: KeyRole::Device,
-            routes: &["PATCH /v1/channels/{id}"],
+            routes: &["PATCH /v1/groups/{id}"],
             cases: vec![
                 (
                     "convert_free_to_paid_require_payment_after_notice",
@@ -1877,7 +1877,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-channel-pay-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/access/pay"],
+            routes: &["POST /v1/groups/{id}/access/pay"],
             cases: vec![
                 (
                     "pay_channel_pass_subscription",
@@ -1905,7 +1905,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-mls-external-commit-pay-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/channels/{id}/mls/external-commit"],
+            routes: &["POST /v1/groups/{id}/mls/external-commit"],
             cases: vec![(
                 "paid_channel_external_commit",
                 v2(json!({
@@ -3874,7 +3874,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     .transpose()?;
                 Some((
                     sub.s("label")?.to_string(),
-                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    sub.parse::<GroupInviteLinkMode>("mode")?,
                     max_uses,
                     sub.opt_u("expires_at_ms")?,
                 ))
@@ -4248,7 +4248,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     .transpose()?;
                 Some((
                     sub.s("label")?.to_string(),
-                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    sub.parse::<GroupInviteLinkMode>("mode")?,
                     max_uses,
                     sub.opt_u("expires_at_ms")?,
                 ))
@@ -4291,7 +4291,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     client_nonce: &nonce,
                 },
                 &ChannelPayConfigSignInput {
-                    mode: pc.parse::<ChannelPayMode>("mode")?,
+                    mode: pc.parse::<GroupPayMode>("mode")?,
                     price_cents: pc.u("price_cents")?,
                     asset: pc.s("asset")?,
                     period_days,
@@ -4328,7 +4328,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     .transpose()?;
                 Some((
                     sub.s("label")?.to_string(),
-                    sub.parse::<ChannelInviteLinkMode>("mode")?,
+                    sub.parse::<GroupInviteLinkMode>("mode")?,
                     max_uses,
                     sub.opt_u("expires_at_ms")?,
                 ))
@@ -4379,7 +4379,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     client_nonce: &nonce,
                 },
                 &ChannelPayConfigSignInput {
-                    mode: pc.parse::<ChannelPayMode>("mode")?,
+                    mode: pc.parse::<GroupPayMode>("mode")?,
                     price_cents: pc.u("price_cents")?,
                     asset: pc.s("asset")?,
                     period_days,
@@ -4389,7 +4389,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             )
         }
         "bba-channel-pay-v2" => {
-            let expected_pay_mode = f.opt_parse::<ChannelPayMode>("expected_pay_mode")?;
+            let expected_pay_mode = f.opt_parse::<GroupPayMode>("expected_pay_mode")?;
             let expected_period_days = match f.opt_u("expected_period_days")? {
                 Some(v) => Some(u32::try_from(v).map_err(|_| "expected_period_days exceeds u32")?),
                 None => None,
@@ -4410,7 +4410,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let new_gi = f.bytes("new_group_info_b64")?;
             let new_tree = f.opt_bytes("new_ratchet_tree_b64")?;
             let nonce = f.bytes("client_nonce_b64")?;
-            let expected_pay_mode = f.opt_parse::<ChannelPayMode>("expected_pay_mode")?;
+            let expected_pay_mode = f.opt_parse::<GroupPayMode>("expected_pay_mode")?;
             let expected_period_days = match f.opt_u("expected_period_days")? {
                 Some(v) => Some(u32::try_from(v).map_err(|_| "expected_period_days exceeds u32")?),
                 None => None,
@@ -4505,7 +4505,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let pay_obj = f.get("pay_config");
             let pay_cfg = match pay_obj {
                 Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
-                    mode: serde_json::from_value::<ChannelPayMode>(
+                    mode: serde_json::from_value::<GroupPayMode>(
                         map.get("mode").cloned().unwrap_or(Value::Null),
                     )
                     .map_err(|e| format!("`pay_config.mode`: {e}"))?,
@@ -4545,7 +4545,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             let pay_obj = f.get("pay_config");
             let pay_cfg = match pay_obj {
                 Some(Value::Object(map)) => Some(ChannelPayConfigSignInput {
-                    mode: serde_json::from_value::<ChannelPayMode>(
+                    mode: serde_json::from_value::<GroupPayMode>(
                         map.get("mode").cloned().unwrap_or(Value::Null),
                     )
                     .map_err(|e| format!("`pay_config.mode`: {e}"))?,

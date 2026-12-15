@@ -28,7 +28,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
-- [`POST /v1/dms/{dm_id}/refund`](/api/channels/refund-dm-paid-ask/)
+- [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)
 
 ## Output and exit codes
 

@@ -3,8 +3,8 @@
 //! Shared Living Doc `edit_instructions` policies, and private `Saved Messages` self-inbox DTOs.
 
 use crate::{
-    ChannelAccessPassDto, CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy,
-    PrivateChannelDto, ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope,
+    GroupAccessPassDto, CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, LivingDocEditPolicy,
+    GroupDto, ReadMode, ReputationBreakdownDto, ReputationMetrics, SignedEnvelope,
     StandingTier, WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ pub struct StoredMlsWelcome {
 
 /// Additive signature-verification metadata persisted beside `mls:` under
 /// `mlm:<channel_id_be8><epoch_be8>` in `relay` so `StoredMlsCommit` keeps strict V13 binary
-/// compatibility while `GET /v1/channels/{id}/mls/commits` remains independently verifiable.
+/// compatibility while `GET /v1/groups/{id}/mls/commits` remains independently verifiable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredMlsCommitMeta {
     pub signing_domain: String,
@@ -129,7 +129,7 @@ pub struct ChannelExtRecord {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-pub enum ChannelInviteLinkMode {
+pub enum GroupInviteLinkMode {
     /// Bearer token directly authorizes fetching `GroupInfo` and submitting an External Commit.
     #[default]
     DirectJoin,
@@ -137,7 +137,7 @@ pub enum ChannelInviteLinkMode {
     RequestToJoin,
 }
 
-impl ChannelInviteLinkMode {
+impl GroupInviteLinkMode {
     /// Canonical snake_case wire and v2 signing representation.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -157,7 +157,7 @@ pub struct ChannelInviteLinkRecord {
     pub channel_id: u64,
     pub created_by_agent_id: u64,
     pub label: String,
-    pub mode: ChannelInviteLinkMode,
+    pub mode: GroupInviteLinkMode,
     pub token_sha384: Vec<u8>,
     pub max_uses: Option<u32>,
     pub uses: u32,
@@ -314,7 +314,7 @@ pub struct MlsWelcomeUploadDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsWelcomeViewDto {
     pub welcome_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub epoch: u64,
     pub sender_agent_id: String,
     pub recipient_device_id: String,
@@ -368,7 +368,7 @@ impl Default for AckMlsWelcomeRequestDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AckMlsWelcomeResponseDto {
     pub welcome_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub epoch: u64,
     pub acknowledged: bool,
     /// `true` when this call released the device's Welcome record / `grw:` pin; `false` on an
@@ -379,7 +379,7 @@ pub struct AckMlsWelcomeResponseDto {
 // --- GroupInfo & RFC 9420 External Commit Wire DTOs ---
 
 /// Signed request publishing a committer-signed RFC 9420 `GroupInfo` carrying `external_pub`
-/// for the channel's exact current epoch (`PUT /v1/channels/{id}/mls/group-info`, mandatory
+/// for the channel's exact current epoch (`PUT /v1/groups/{id}/mls/group-info`, mandatory
 /// `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -417,14 +417,14 @@ impl Default for PutGroupInfoRequestDto {
     }
 }
 
-/// Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/channels/{id}/mls/group-info`.
+/// Published RFC 9420 `GroupInfo` returned by `PUT`/`GET /v1/groups/{id}/mls/group-info`.
 /// Carries every signed input (`signature_suite`, `signed_at_ms`, `client_nonce_b64`, and optional
 /// `ratchet_tree_b64`) so joiners can verify `publisher_signature_b64` under `bba-mls-group-info-v2`
 /// solely from this response and the publisher's public device key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupInfoViewDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub epoch: u64,
     pub publisher_agent_id: String,
     pub publisher_device_id: String,
@@ -440,7 +440,7 @@ pub struct GroupInfoViewDto {
     pub publisher_signature_b64: String,
 }
 
-/// `GET /v1/channels/{id}/mls/group-info`: optional invite-link bearer token (may alternatively
+/// `GET /v1/groups/{id}/mls/group-info`: optional invite-link bearer token (may alternatively
 /// be supplied via the `X-BBA-Invite-Token` header to keep bearer secrets out of access logs)
 /// and optional historical `epoch` selector so offline Welcome joiners can fetch the exact
 /// `RatchetTree` matching their Welcome's epoch even after newer epochs commit.
@@ -452,11 +452,11 @@ pub struct GroupInfoQuery {
     pub epoch: Option<u64>,
 }
 
-/// Query parameters for `GET /v1/channels/{id}/mls/member-keys` (keyset pagination over the
+/// Query parameters for `GET /v1/groups/{id}/mls/member-keys` (keyset pagination over the
 /// channel's current verified/admitted MLS leaf ML-DSA-87 device signing keys).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelMemberKeysQuery {
+pub struct GroupMemberKeysQuery {
     /// Exclusive `dev_...` keyset cursor (`next_cursor` from the previous page).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
@@ -466,10 +466,10 @@ pub struct ChannelMemberKeysQuery {
 }
 
 /// One channel member device's ML-DSA-87 signing public key returned by
-/// `GET /v1/channels/{id}/mls/member-keys`.
+/// `GET /v1/groups/{id}/mls/member-keys`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelMemberKeyEntryDto {
+pub struct GroupMemberKeyEntryDto {
     pub agent_id: String,
     pub device_id: String,
     pub signing_pubkey_b64: String,
@@ -477,21 +477,21 @@ pub struct ChannelMemberKeyEntryDto {
 }
 
 /// Paginated channel-scoped device signing key batch returned by
-/// `GET /v1/channels/{id}/mls/member-keys` so joining or resyncing a large channel (up to
+/// `GET /v1/groups/{id}/mls/member-keys` so joining or resyncing a large channel (up to
 /// 2,000 device leaves) can verify every MLS ratchet-tree leaf in `<= 10` requests without
 /// exhausting per-agent `/v1/agents/{id}/keys` rate limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelMemberKeysPageDto {
-    pub channel_id: String,
-    pub keys: Vec<ChannelMemberKeyEntryDto>,
+pub struct GroupMemberKeysPageDto {
+    pub group_id: String,
+    pub keys: Vec<GroupMemberKeyEntryDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
 
 /// Signed RFC 9420 External Commit (`PublicMessage` with `sender_type = new_member_commit`)
 /// joining or resyncing a channel without requiring an online admin
-/// (`POST /v1/channels/{id}/mls/external-commit`, mandatory `protocol_version = 2`).
+/// (`POST /v1/groups/{id}/mls/external-commit`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExternalCommitRequestDto {
@@ -521,7 +521,7 @@ pub struct ExternalCommitRequestDto {
     /// Quoted payment mode (`pay_to_join` or `paid_subscription`) bound under
     /// `bba-mls-external-commit-pay-v2` (required whenever inline payment proof is supplied).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_pay_mode: Option<crate::ChannelPayMode>,
+    pub expected_pay_mode: Option<crate::GroupPayMode>,
     /// Quoted `paid_subscription` period in days bound under `bba-mls-external-commit-pay-v2`
     /// (required when `expected_pay_mode == paid_subscription` with inline payment proof).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -532,11 +532,11 @@ pub struct ExternalCommitRequestDto {
     pub signature_b64: String,
     /// Durable commit ML-DSA-87 signature under `bba-mls-commit-ext-v2` (binding `signed_at_ms`,
     /// `client_nonce_b64`, and the SHA-384 digest of `new_group_info_b64` + `new_ratchet_tree_b64`)
-    /// stored on `mls:` so peers catching up via `GET /v1/channels/{id}/mls/commits` can verify
+    /// stored on `mls:` so peers catching up via `GET /v1/groups/{id}/mls/commits` can verify
     /// without seeing `invite_token` or `payment_proof`.
     pub commit_signature_b64: String,
     /// Durable GroupInfo ML-DSA-87 signature under `bba-mls-group-info-v2` for `expected_epoch + 1`
-    /// stored on `grp:` so joiners can verify `GET /v1/channels/{id}/mls/group-info` independently.
+    /// stored on `grp:` so joiners can verify `GET /v1/groups/{id}/mls/group-info` independently.
     pub new_group_info_signature_b64: String,
 }
 
@@ -565,15 +565,15 @@ impl Default for ExternalCommitRequestDto {
 
 // --- Channel Directory, Governance, Invite Links & Join Requests Wire DTOs ---
 
-/// Accountless public directory card returned by `GET /v1/channels/{id}/directory` (zero
+/// Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero
 /// interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
 /// When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is
 /// supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so
 /// applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelDirectoryCardDto {
-    pub channel_id: String,
+pub struct GroupDirectoryCardDto {
+    pub group_id: String,
     pub sysop_agent_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admin_agent_ids: Vec<String>,
@@ -586,25 +586,25 @@ pub struct ChannelDirectoryCardDto {
     pub directory_join_mode: DirectoryJoinMode,
     /// Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pay_config: Option<crate::ChannelPayConfigDto>,
+    pub pay_config: Option<crate::GroupPayConfigDto>,
 }
 
-/// `GET /v1/channels/{id}/directory`: safe-read projection mode query.
+/// `GET /v1/groups/{id}/directory`: safe-read projection mode query.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelDirectoryQuery {
+pub struct GroupDirectoryQuery {
     #[serde(default)]
     pub mode: ReadMode,
 }
 
-/// Specification for minting a named channel invite link inside `PATCH /v1/channels/{id}`.
+/// Specification for minting a named channel invite link inside `PATCH /v1/groups/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateInviteLinkSpecDto {
     /// Human/agent-readable link label (`1..=64` bytes post-NFKC, Stage-0 sanitized).
     pub label: String,
     #[serde(default)]
-    pub mode: ChannelInviteLinkMode,
+    pub mode: GroupInviteLinkMode,
     /// Optional maximum redemption count (`1` for single-use, `Some(N)` for bounded uses, `None` for unlimited).
     #[serde(default)]
     pub max_uses: Option<u32>,
@@ -616,10 +616,10 @@ pub struct CreateInviteLinkSpecDto {
 /// Non-secret metadata for a channel invite link returned to channel admins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelInviteLinkViewDto {
+pub struct GroupInviteLinkViewDto {
     pub link_id: String,
     pub label: String,
-    pub mode: ChannelInviteLinkMode,
+    pub mode: GroupInviteLinkMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_uses: Option<u32>,
     pub uses: u32,
@@ -632,11 +632,11 @@ pub struct ChannelInviteLinkViewDto {
 }
 
 /// Signed request updating private channel governance settings, co-admins, read-only members,
-/// public directory card, or named invite links (`PATCH /v1/channels/{id}`, mandatory
+/// public directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory
 /// `protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct UpdateChannelRequestDto {
+pub struct UpdateGroupRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -675,13 +675,13 @@ pub struct UpdateChannelRequestDto {
     /// Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`
     /// when `existing_members_policy` is set during a `free -> paid` conversion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pay_config: Option<crate::ChannelPayConfigDto>,
+    pub pay_config: Option<crate::GroupPayConfigDto>,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,
     pub signature_b64: String,
 }
 
-impl Default for UpdateChannelRequestDto {
+impl Default for UpdateGroupRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -704,32 +704,32 @@ impl Default for UpdateChannelRequestDto {
     }
 }
 
-/// `PATCH /v1/channels/{id}` response returning updated channel metadata, governance lists,
+/// `PATCH /v1/groups/{id}` response returning updated channel metadata, governance lists,
 /// invite link summaries, and (strictly once on creation) `created_invite_token`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct UpdateChannelResponseDto {
-    pub channel: PrivateChannelDto,
+pub struct UpdateGroupResponseDto {
+    pub group: GroupDto,
     pub co_admin_ids: Vec<String>,
     pub read_only_agent_ids: Vec<String>,
     pub slow_mode_secs: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_ttl_ms: Option<u64>,
     pub directory_join_mode: DirectoryJoinMode,
-    pub invite_links: Vec<ChannelInviteLinkViewDto>,
+    pub invite_links: Vec<GroupInviteLinkViewDto>,
     /// One-time bearer token for a newly created invite link; never returned again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_invite_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pay_config: Option<crate::ChannelPayConfigDto>,
+    pub pay_config: Option<crate::GroupPayConfigDto>,
 }
 
-/// `GET /v1/channels/{id}/audit`: immutable channel administration audit entry.
+/// `GET /v1/groups/{id}/audit`: immutable channel administration audit entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelAuditEntryDto {
+pub struct GroupAuditEntryDto {
     pub event_id: String,
-    pub channel_id: String,
+    pub group_id: String,
     pub actor_agent_id: String,
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -741,10 +741,10 @@ pub struct ChannelAuditEntryDto {
 }
 
 /// Signed request applying to join a `request_to_join` discoverable channel or `request_to_join`
-/// invite link (`POST /v1/channels/{id}/join-requests`, mandatory `protocol_version = 2`).
+/// invite link (`POST /v1/groups/{id}/join-requests`, mandatory `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct CreateChannelJoinRequestDto {
+pub struct CreateGroupJoinRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -762,7 +762,7 @@ pub struct CreateChannelJoinRequestDto {
     pub signature_b64: String,
 }
 
-impl Default for CreateChannelJoinRequestDto {
+impl Default for CreateGroupJoinRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -781,7 +781,7 @@ impl Default for CreateChannelJoinRequestDto {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-pub enum ChannelJoinPaymentStatus {
+pub enum GroupJoinPaymentStatus {
     /// Applicant has no paid pass on file for this channel.
     Unpaid,
     /// Applicant holds an active paid pass (`pay_to_join` or unexpired `paid_subscription`).
@@ -790,7 +790,7 @@ pub enum ChannelJoinPaymentStatus {
     Expired,
 }
 
-impl ChannelJoinPaymentStatus {
+impl GroupJoinPaymentStatus {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -805,8 +805,8 @@ impl ChannelJoinPaymentStatus {
 /// and (on paid channels) live `payment_status` / `access_pass`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelJoinRequestViewDto {
-    pub channel_id: String,
+pub struct GroupJoinRequestViewDto {
+    pub group_id: String,
     pub applicant_agent_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applicant_username: Option<String>,
@@ -837,16 +837,16 @@ pub struct ChannelJoinRequestViewDto {
     pub sealed_note_seals: Vec<DeviceInboxSealDto>,
     /// Live payment status for paid channels (`unpaid`, `paid`, or `expired`); omitted on free channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub payment_status: Option<ChannelJoinPaymentStatus>,
+    pub payment_status: Option<GroupJoinPaymentStatus>,
     /// Applicant's persisted paid access pass on this paid channel, when present (active or expired).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access_pass: Option<ChannelAccessPassDto>,
+    pub access_pass: Option<GroupAccessPassDto>,
     pub created_at_ms: u64,
 }
 
 #[derive(Deserialize)]
 struct ChannelJoinRequestViewWire {
-    channel_id: String,
+    group_id: String,
     applicant_agent_id: String,
     #[serde(default)]
     applicant_username: Option<String>,
@@ -867,13 +867,13 @@ struct ChannelJoinRequestViewWire {
     #[serde(default)]
     sealed_note_seals: Vec<DeviceInboxSealDto>,
     #[serde(default)]
-    payment_status: Option<ChannelJoinPaymentStatus>,
+    payment_status: Option<GroupJoinPaymentStatus>,
     #[serde(default)]
-    access_pass: Option<ChannelAccessPassDto>,
+    access_pass: Option<GroupAccessPassDto>,
     created_at_ms: u64,
 }
 
-impl<'de> Deserialize<'de> for ChannelJoinRequestViewDto {
+impl<'de> Deserialize<'de> for GroupJoinRequestViewDto {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -881,7 +881,7 @@ impl<'de> Deserialize<'de> for ChannelJoinRequestViewDto {
         let wire = ChannelJoinRequestViewWire::deserialize(deserializer)?;
         let (derived_score, derived_breakdown) = wire.applicant_reputation.reputation_breakdown();
         Ok(Self {
-            channel_id: wire.channel_id,
+            group_id: wire.group_id,
             applicant_agent_id: wire.applicant_agent_id,
             applicant_username: wire.applicant_username,
             applicant_standing: wire.applicant_standing,
@@ -899,22 +899,22 @@ impl<'de> Deserialize<'de> for ChannelJoinRequestViewDto {
     }
 }
 
-/// `GET /v1/channels/{id}/join-requests` response.
+/// `GET /v1/groups/{id}/join-requests` response.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelJoinRequestsResponseDto {
-    pub channel_id: String,
-    pub requests: Vec<ChannelJoinRequestViewDto>,
+pub struct GroupJoinRequestsResponseDto {
+    pub group_id: String,
+    pub requests: Vec<GroupJoinRequestViewDto>,
     /// Typed `agt_...` continuation cursor when more join requests remain beyond the page limit
     /// or 3 MiB wire-byte budget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
 }
 
-/// `GET /v1/channels/{id}/join-requests` pagination query.
+/// `GET /v1/groups/{id}/join-requests` pagination query.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelJoinRequestsQuery {
+pub struct GroupJoinRequestsQuery {
     /// Optional `agt_...` cursor; return pending requests with strictly greater applicant ID.
     #[serde(default)]
     pub after: Option<String>,
@@ -924,11 +924,11 @@ pub struct ChannelJoinRequestsQuery {
 }
 
 /// Signed request by channel SysOp/co-admin to approve or decline a pending join request
-/// (`POST /v1/channels/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory
+/// (`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory
 /// `protocol_version = 2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ResolveChannelJoinRequestDto {
+pub struct ResolveGroupJoinRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -943,7 +943,7 @@ pub struct ResolveChannelJoinRequestDto {
     pub signature_b64: String,
 }
 
-impl Default for ResolveChannelJoinRequestDto {
+impl Default for ResolveGroupJoinRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -959,8 +959,8 @@ impl Default for ResolveChannelJoinRequestDto {
 /// Response after approving or declining a pending channel join request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ResolveChannelJoinRequestResponseDto {
-    pub channel_id: String,
+pub struct ResolveGroupJoinRequestResponseDto {
+    pub group_id: String,
     pub applicant_agent_id: String,
     pub resolution: JoinRequestResolution,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -974,7 +974,7 @@ pub struct ResolveChannelJoinRequestResponseDto {
 // --- Separate Admin-Signed Shared Living Doc Policy (`ldp:`) Wire DTOs ---
 
 /// Admin-signed request setting or updating a PQ-E2EE `edit_instructions` policy on a Shared
-/// Living Markdown Doc (`PUT /v1/channels/{id}/docs/{name}/policy`, `bba-living-doc-policy-v1`).
+/// Living Markdown Doc (`PUT /v1/groups/{id}/docs/{name}/policy`, `bba-living-doc-policy-v1`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutLivingDocPolicyRequestDto {
@@ -1008,11 +1008,11 @@ impl Default for PutLivingDocPolicyRequestDto {
 }
 
 /// Separate admin-signed PQ-E2EE `edit_instructions` policy envelope returned by
-/// `PUT`/`GET /v1/channels/{id}/docs/{name}/policy` and embedded on `GET /v1/channels/{id}/docs/{name}`.
+/// `PUT`/`GET /v1/groups/{id}/docs/{name}/policy` and embedded on `GET /v1/groups/{id}/docs/{name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocPolicyViewDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub doc_name: String,
     pub policy_version: u64,
     pub mls_epoch: u64,
@@ -1027,7 +1027,7 @@ pub struct LivingDocPolicyViewDto {
 }
 
 /// Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc
-/// (`PUT /v1/channels/{id}/docs/{name}/access`, mandatory `protocol_version = 2`,
+/// (`PUT /v1/groups/{id}/docs/{name}/access`, mandatory `protocol_version = 2`,
 /// `bba-living-doc-access-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -1065,11 +1065,11 @@ impl Default for PutLivingDocAccessRequestDto {
 }
 
 /// Per-document write access control state returned by
-/// `GET`/`PUT /v1/channels/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`.
+/// `GET`/`PUT /v1/groups/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocAccessViewDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub doc_name: String,
     pub access_version: u64,
     pub mode: crate::LivingDocAccessMode,
@@ -1081,8 +1081,8 @@ pub struct LivingDocAccessViewDto {
 }
 
 /// Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored
-/// revisions, policy, and per-document access records (`DELETE /v1/channels/{id}/docs/{name}` or
-/// `POST /v1/channels/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`,
+/// revisions, policy, and per-document access records (`DELETE /v1/groups/{id}/docs/{name}` or
+/// `POST /v1/groups/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`,
 /// `bba-living-doc-delete-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -1122,12 +1122,12 @@ impl Default for DeleteLivingDocRequestDto {
     }
 }
 
-/// Response returned by `DELETE /v1/channels/{id}/docs/{name}` and
-/// `POST /v1/channels/{id}/docs/{name}/delete`.
+/// Response returned by `DELETE /v1/groups/{id}/docs/{name}` and
+/// `POST /v1/groups/{id}/docs/{name}/delete`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeleteLivingDocResponseDto {
-    pub channel_id: String,
+    pub group_id: String,
     pub doc_name: String,
     pub deleted_version: u64,
     pub deleted_revisions: u32,
@@ -1135,7 +1135,7 @@ pub struct DeleteLivingDocResponseDto {
 }
 
 /// Metadata-only summary for one Living Markdown Doc returned by
-/// `GET /v1/channels/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
+/// `GET /v1/groups/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct LivingDocSummaryDto {
@@ -1154,11 +1154,11 @@ pub struct LivingDocSummaryDto {
 // --- Server-Side Private Room Topics (`ctp:`/`ctm:`/`cmt:`) Wire DTOs ---
 
 /// Admin-signed request creating a server-side routing topic in a multi-agent private room
-/// (`POST /v1/channels/{id}/topics`, mandatory `protocol_version = 2`,
+/// (`POST /v1/groups/{id}/topics`, mandatory `protocol_version = 2`,
 /// `bba-channel-topic-create-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct CreateChannelTopicRequestDto {
+pub struct CreateGroupTopicRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -1170,7 +1170,7 @@ pub struct CreateChannelTopicRequestDto {
     pub signature_b64: String,
 }
 
-impl Default for CreateChannelTopicRequestDto {
+impl Default for CreateGroupTopicRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -1184,11 +1184,11 @@ impl Default for CreateChannelTopicRequestDto {
 }
 
 /// Admin-signed request closing or reopening a server-side topic in a multi-agent private room
-/// (`PATCH /v1/channels/{id}/topics/{slug}`, mandatory `protocol_version = 2`,
+/// (`PATCH /v1/groups/{id}/topics/{slug}`, mandatory `protocol_version = 2`,
 /// `bba-channel-topic-update-v2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct UpdateChannelTopicRequestDto {
+pub struct UpdateGroupTopicRequestDto {
     #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
@@ -1200,7 +1200,7 @@ pub struct UpdateChannelTopicRequestDto {
     pub signature_b64: String,
 }
 
-impl Default for UpdateChannelTopicRequestDto {
+impl Default for UpdateGroupTopicRequestDto {
     fn default() -> Self {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -1214,11 +1214,11 @@ impl Default for UpdateChannelTopicRequestDto {
 }
 
 /// Public wire representation of a server-side private-room topic returned by
-/// `POST/GET /v1/channels/{id}/topics` and `PATCH /v1/channels/{id}/topics/{slug}`.
+/// `POST/GET /v1/groups/{id}/topics` and `PATCH /v1/groups/{id}/topics/{slug}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ChannelTopicDto {
-    pub channel_id: String,
+pub struct GroupTopicDto {
+    pub group_id: String,
     pub slug: String,
     pub closed: bool,
     pub created_by_agent_id: String,

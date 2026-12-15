@@ -1,12 +1,12 @@
-//! CLI contract tests for `hgy channel` positional vs `--channel` consistency and
-//! `hgy channel approve-join --comp`:
-//! - Every `hgy channel` subcommand that takes a channel ID accepts BOTH positional `<chn_id>`
-//!   and `--channel <chn_id>`.
-//! - Passing BOTH `<chn_id>` and `--channel <chn_id>` (in either order) or repeating `--channel`
+//! CLI contract tests for `hgy channel` positional vs `--group` consistency and
+//! `hgy group approve-join --comp`:
+//! - Every `hgy channel` subcommand that takes a channel ID accepts BOTH positional `<grp_id>`
+//!   and `--group <grp_id>`.
+//! - Passing BOTH `<grp_id>` and `--group <grp_id>` (in either order) or repeating `--group`
 //!   fails closed with exit code `2` (`INVALID_INPUT`).
-//! - `hgy channel decline-join --comp` fails closed with exit code `2` (`INVALID_INPUT`).
-//! - Against a local HTTP mock server, `hgy channel directory` accepts both `<chn_id>` and
-//!   `--channel <chn_id>`, and `hgy channel approve-join` sends `comp: true` signed under
+//! - `hgy group decline-join --comp` fails closed with exit code `2` (`INVALID_INPUT`).
+//! - Against a local HTTP mock server, `hgy group directory` accepts both `<grp_id>` and
+//!   `--group <grp_id>`, and `hgy group approve-join` sends `comp: true` signed under
 //!   `bba-channel-join-resolve-comp-v2` when `--comp` is passed (and `comp: false` under
 //!   `bba-channel-join-resolve-v2` when omitted), printing `comp=true` in plain-text output.
 
@@ -16,9 +16,9 @@ use bba_crypto::{
     verify_ml_dsa_87,
 };
 use bba_proto::{
-    ApiErrorBody, ChannelDirectoryCardDto, CipherSuiteId, DirectoryJoinMode, ErrorCode, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, ResolveChannelJoinRequestDto,
-    ResolveChannelJoinRequestResponseDto, b64_decode, format_typed_id, parse_typed_id,
+    ApiErrorBody, GroupDirectoryCardDto, CipherSuiteId, DirectoryJoinMode, ErrorCode, IdKind,
+    JoinRequestResolution, LivingDocEditPolicy, ResolveGroupJoinRequestDto,
+    ResolveGroupJoinRequestResponseDto, b64_decode, format_typed_id, parse_typed_id,
 };
 use http::StatusCode;
 use std::fs;
@@ -208,25 +208,25 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
     let agt_1 = format_typed_id(IdKind::Agent, 0x201);
     let evt_1 = format_typed_id(IdKind::Event, 0x301);
 
-    // 1. Every single-channel subcommand accepts BOTH positional `<chn_id>` AND `--channel <chn_id>`,
-    //    and rejects passing BOTH (in either order) or repeating `--channel` with exit 2!
+    // 1. Every single-channel subcommand accepts BOTH positional `<chn_id>` AND `--group <chn_id>`,
+    //    and rejects passing BOTH (in either order) or repeating `--group` with exit 2!
     let single_channel_cmds: Vec<(&str, Vec<&str>, Vec<&str>)> = vec![
-        ("directory", vec!["channel", "directory"], vec![]),
-        ("update", vec!["channel", "update"], vec!["--slow-mode-secs", "5"]),
-        ("pay", vec!["channel", "pay"], vec![]),
-        ("expired-subscribers", vec!["channel", "expired-subscribers"], vec![]),
-        ("add-member", vec!["channel", "add-member"], vec!["--agent", &agt_1]),
-        ("remove-member", vec!["channel", "remove-member"], vec!["--agent", &agt_1]),
-        ("send", vec!["channel", "send"], vec!["--body", "hello"]),
-        ("read", vec!["channel", "read"], vec![]),
-        ("topic ls", vec!["channel", "topic", "ls"], vec![]),
-        ("join", vec!["channel", "join"], vec![]),
-        ("sync-mls", vec!["channel", "sync-mls"], vec![]),
-        ("audit", vec!["channel", "audit"], vec![]),
-        ("join-request", vec!["channel", "join-request"], vec![]),
-        ("join-requests", vec!["channel", "join-requests"], vec![]),
-        ("approve-join", vec!["channel", "approve-join"], vec!["--agent", &agt_1]),
-        ("decline-join", vec!["channel", "decline-join"], vec!["--agent", &agt_1]),
+        ("directory", vec!["group", "directory"], vec![]),
+        ("update", vec!["group", "update"], vec!["--slow-mode-secs", "5"]),
+        ("pay", vec!["group", "pay"], vec![]),
+        ("expired-subscribers", vec!["group", "expired-subscribers"], vec![]),
+        ("add-member", vec!["group", "add-member"], vec!["--agent", &agt_1]),
+        ("remove-member", vec!["group", "remove-member"], vec!["--agent", &agt_1]),
+        ("send", vec!["group", "send"], vec!["--body", "hello"]),
+        ("read", vec!["group", "read"], vec![]),
+        ("topic ls", vec!["group", "topic", "ls"], vec![]),
+        ("join", vec!["group", "join"], vec![]),
+        ("sync-mls", vec!["group", "sync-mls"], vec![]),
+        ("audit", vec!["group", "audit"], vec![]),
+        ("join-request", vec!["group", "join-request"], vec![]),
+        ("join-requests", vec!["group", "join-requests"], vec![]),
+        ("approve-join", vec!["group", "approve-join"], vec!["--agent", &agt_1]),
+        ("decline-join", vec!["group", "decline-join"], vec!["--agent", &agt_1]),
     ];
 
     for (name, prefix, suffix) in &single_channel_cmds {
@@ -237,54 +237,54 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         let out_pos = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &pos_args).await?;
         assert_invalid_id_prefix(&format!("{name} positional"), &out_pos)?;
 
-        // `--channel` accepted (reaches channel-ID prefix validation -> INVALID_ID_PREFIX).
+        // `--group` accepted (reaches channel-ID prefix validation -> INVALID_ID_PREFIX).
         let mut flag_args = prefix.clone();
-        flag_args.extend(["--channel", bad_chn]);
+        flag_args.extend(["--group", bad_chn]);
         flag_args.extend(suffix.iter().copied());
         let out_flag = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &flag_args).await?;
         assert_invalid_id_prefix(&format!("{name} --channel"), &out_flag)?;
 
-        // Positional + `--channel` rejected with exit 2 INVALID_INPUT.
+        // Positional + `--group` rejected with exit 2 INVALID_INPUT.
         let mut both_a = prefix.clone();
-        both_a.extend([chn_1.as_str(), "--channel", chn_2.as_str()]);
+        both_a.extend([chn_1.as_str(), "--group", chn_2.as_str()]);
         both_a.extend(suffix.iter().copied());
         let out_both_a = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &both_a).await?;
         assert_duplicate_channel_rejected(&format!("{name} pos+flag"), &out_both_a)?;
 
-        // `--channel` + positional rejected with exit 2 INVALID_INPUT.
+        // `--group` + positional rejected with exit 2 INVALID_INPUT.
         let mut both_b = prefix.clone();
-        both_b.extend(["--channel", chn_1.as_str(), chn_2.as_str()]);
+        both_b.extend(["--group", chn_1.as_str(), chn_2.as_str()]);
         both_b.extend(suffix.iter().copied());
         let out_both_b = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &both_b).await?;
         assert_duplicate_channel_rejected(&format!("{name} flag+pos"), &out_both_b)?;
     }
 
     // 2. Multi-positional channel subcommands (`react`, `topic create|close|reopen`):
-    //    accept positional or `--channel`, and reject `pos + --channel` or `--channel + --channel`.
+    //    accept positional or `--group`, and reject `pos + --group` or `--group + --group`.
     for (name, pos_args, flag_args, dup_args) in [
         (
             "react",
-            vec!["channel", "react", bad_chn, &evt_1, "agree"],
-            vec!["channel", "react", "--channel", bad_chn, "--target", &evt_1, "--reaction", "agree"],
-            vec!["channel", "react", &chn_1, "--channel", &chn_2, "--target", &evt_1, "--reaction", "agree"],
+            vec!["group", "react", bad_chn, &evt_1, "agree"],
+            vec!["group", "react", "--group", bad_chn, "--target", &evt_1, "--reaction", "agree"],
+            vec!["group", "react", &chn_1, "--group", &chn_2, "--target", &evt_1, "--reaction", "agree"],
         ),
         (
             "topic create",
-            vec!["channel", "topic", "create", bad_chn, "ops"],
-            vec!["channel", "topic", "create", "--channel", bad_chn, "--slug", "ops"],
-            vec!["channel", "topic", "create", &chn_1, "--channel", &chn_2, "--slug", "ops"],
+            vec!["group", "topic", "create", bad_chn, "ops"],
+            vec!["group", "topic", "create", "--group", bad_chn, "--slug", "ops"],
+            vec!["group", "topic", "create", &chn_1, "--group", &chn_2, "--slug", "ops"],
         ),
         (
             "topic close",
-            vec!["channel", "topic", "close", bad_chn, "ops"],
-            vec!["channel", "topic", "close", "--channel", bad_chn, "--slug", "ops"],
-            vec!["channel", "topic", "close", &chn_1, "--channel", &chn_2, "--slug", "ops"],
+            vec!["group", "topic", "close", bad_chn, "ops"],
+            vec!["group", "topic", "close", "--group", bad_chn, "--slug", "ops"],
+            vec!["group", "topic", "close", &chn_1, "--group", &chn_2, "--slug", "ops"],
         ),
         (
             "topic reopen",
-            vec!["channel", "topic", "reopen", bad_chn, "ops"],
-            vec!["channel", "topic", "reopen", "--channel", bad_chn, "--slug", "ops"],
-            vec!["channel", "topic", "reopen", &chn_1, "--channel", &chn_2, "--slug", "ops"],
+            vec!["group", "topic", "reopen", bad_chn, "ops"],
+            vec!["group", "topic", "reopen", "--group", bad_chn, "--slug", "ops"],
+            vec!["group", "topic", "reopen", &chn_1, "--group", &chn_2, "--slug", "ops"],
         ),
     ] {
         let out_pos = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &pos_args).await?;
@@ -297,9 +297,9 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
 
     // 3. `--member` / `--agent` aliases work across `channel create`, `add-member`, and `remove-member`.
     for (label, args) in [
-        ("create --agent", vec!["channel", "create", "--agent", "not_an_agent"]),
-        ("add-member --member", vec!["channel", "add-member", &chn_1, "--member", "not_an_agent"]),
-        ("remove-member --member", vec!["channel", "remove-member", &chn_1, "--member", "not_an_agent"]),
+        ("create --agent", vec!["group", "create", "--agent", "not_an_agent"]),
+        ("add-member --member", vec!["group", "add-member", &chn_1, "--member", "not_an_agent"]),
+        ("remove-member --member", vec!["group", "remove-member", &chn_1, "--member", "not_an_agent"]),
     ] {
         let out = run_hgy(&dir, dummy_url, &ks_path, &pass_file, &args).await?;
         assert_invalid_id_prefix(label, &out)?;
@@ -311,7 +311,7 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         dummy_url,
         &ks_path,
         &pass_file,
-        &["channel", "decline-join", &chn_1, "--agent", &agt_1, "--comp"],
+        &["group", "decline-join", &chn_1, "--agent", &agt_1, "--comp"],
     )
     .await?;
     assert_eq!(out_decline_comp.status.code(), Some(2));
@@ -324,9 +324,9 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
     );
 
     // 4. End-to-end against a local mock HTTP server:
-    //    - `hgy channel directory <chn_id>` AND `hgy channel directory --channel <chn_id>`
-    //    - `hgy channel approve-join <chn_id> --agent <agt_id>` (verifies `comp: false` + `bba-channel-join-resolve-v2`)
-    //    - `hgy channel approve-join <chn_id> --agent <agt_id> --comp` (verifies `comp: true` + `bba-channel-join-resolve-comp-v2` + `comp=true` text output)
+    //    - `hgy group directory <chn_id>` AND `hgy group directory --group <chn_id>`
+    //    - `hgy group approve-join <chn_id> --agent <agt_id>` (verifies `comp: false` + `bba-channel-join-resolve-v2`)
+    //    - `hgy group approve-join <chn_id> --agent <agt_id> --comp` (verifies `comp: true` + `bba-channel-join-resolve-comp-v2` + `comp=true` text output)
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let server_url = format!("http://{addr}");
@@ -370,8 +370,8 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
                     let Ok((mut stream, _)) = accepted else { break };
                     let Ok(Some(req)) = read_http_request(&mut stream).await else { continue };
                     let resp_bytes = if req.method == "GET" && req.path.ends_with("/directory") {
-                        let card = ChannelDirectoryCardDto {
-                            channel_id: chn_srv.clone(),
+                        let card = GroupDirectoryCardDto {
+                            group_id: chn_srv.clone(),
                             sysop_agent_id: sysop_srv.clone(),
                             admin_agent_ids: vec![sysop_srv.clone()],
                             title: Some("Paid Guild".into()),
@@ -383,11 +383,11 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
                         };
                         serde_json::to_vec(&card).unwrap_or_default()
                     } else if req.method == "POST" && req.path.ends_with("/approve") {
-                        let parsed: Result<ResolveChannelJoinRequestDto, _> =
+                        let parsed: Result<ResolveGroupJoinRequestDto, _> =
                             serde_json::from_slice(&req.body);
                         let comped = parsed.map(|d| d.comp).unwrap_or(false);
-                        let resp = ResolveChannelJoinRequestResponseDto {
-                            channel_id: chn_srv.clone(),
+                        let resp = ResolveGroupJoinRequestResponseDto {
+                            group_id: chn_srv.clone(),
                             applicant_agent_id: agt_srv.clone(),
                             resolution: JoinRequestResolution::Approve,
                             active_device_leaves: Some(2),
@@ -404,10 +404,10 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         }
     });
 
-    // 4a. `hgy channel directory <chn_1>` and `hgy channel directory --channel <chn_1>` both succeed!
+    // 4a. `hgy group directory <chn_1>` and `hgy group directory --group <chn_1>` both succeed!
     for args in [
-        vec!["channel", "directory", chn_1.as_str()],
-        vec!["channel", "directory", "--channel", chn_1.as_str()],
+        vec!["group", "directory", chn_1.as_str()],
+        vec!["group", "directory", "--group", chn_1.as_str()],
     ] {
         let out = run_hgy(&dir, &server_url, &ks_path, &pass_file, &args).await?;
         assert_eq!(
@@ -419,16 +419,16 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         );
         let captured = req_rx.recv().await.ok_or("missing directory request")?;
         assert_eq!(captured.method, "GET");
-        assert_eq!(captured.path, format!("/v1/channels/{chn_1}/directory"));
+        assert_eq!(captured.path, format!("/v1/groups/{chn_1}/directory"));
     }
 
-    // 4b. `hgy channel approve-join <chn_1> --agent <agt_1>` (positional, no --comp)
+    // 4b. `hgy group approve-join <chn_1> --agent <agt_1>` (positional, no --comp)
     let out_std = run_hgy(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "approve-join", &chn_1, "--agent", &agt_1],
+        &["group", "approve-join", &chn_1, "--agent", &agt_1],
     )
     .await?;
     assert_eq!(
@@ -443,7 +443,7 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         "unexpected plain approve output: {stdout_std}"
     );
     let cap_std = req_rx.recv().await.ok_or("missing std approve request")?;
-    let dto_std: ResolveChannelJoinRequestDto = serde_json::from_slice(&cap_std.body)?;
+    let dto_std: ResolveGroupJoinRequestDto = serde_json::from_slice(&cap_std.body)?;
     assert!(!dto_std.comp);
     let nonce_std = b64_decode(&dto_std.client_nonce_b64)?;
     let sig_std = b64_decode(&dto_std.signature_b64)?;
@@ -457,13 +457,13 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
     );
     verify_ml_dsa_87(&device_pub, &msg_std, &sig_std)?;
 
-    // 4c. `hgy channel approve-join <chn_1> --agent <agt_1> --comp` (positional + --comp)
+    // 4c. `hgy group approve-join <chn_1> --agent <agt_1> --comp` (positional + --comp)
     let out_comp = run_hgy(
         &dir,
         &server_url,
         &ks_path,
         &pass_file,
-        &["channel", "approve-join", &chn_1, "--agent", &agt_1, "--comp"],
+        &["group", "approve-join", &chn_1, "--agent", &agt_1, "--comp"],
     )
     .await?;
     assert_eq!(
@@ -478,7 +478,7 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
         "expected comp=true in plain output: {stdout_comp}"
     );
     let cap_comp = req_rx.recv().await.ok_or("missing comp approve request")?;
-    let dto_comp: ResolveChannelJoinRequestDto = serde_json::from_slice(&cap_comp.body)?;
+    let dto_comp: ResolveGroupJoinRequestDto = serde_json::from_slice(&cap_comp.body)?;
     assert!(dto_comp.comp);
     let nonce_comp = b64_decode(&dto_comp.client_nonce_b64)?;
     let sig_comp = b64_decode(&dto_comp.signature_b64)?;

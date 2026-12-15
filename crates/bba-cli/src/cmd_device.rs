@@ -1607,7 +1607,7 @@ async fn cmd_device_recover(
     // When an in-place recovery rotated an existing enrolled device (`prev_device_id = Some(old)`)
     // to a different `device_id`, verify under `.bba-mls-state.lock` that any sibling `mls-state.enc`
     // belongs strictly to `(prev_agent_id, old_device_id, prev_origin)` before moving it aside and
-    // seeding a fresh state carrying forward prior channel IDs for `hgy channel sync-mls`.
+    // seeding a fresh state carrying forward prior channel IDs for `hgy group sync-mls`.
     // Never move foreign MLS state (including `--out-keystore` or unbound staged retries sharing a
     // directory with another active device), and never silently swallow lock/rename errors.
     let mut rotated_mls_state_backup: Option<String> = None;
@@ -1644,13 +1644,13 @@ async fn cmd_device_recover(
                     let backup_str = backup_path.display().to_string();
                     if prior_channels.is_empty() {
                         eprintln!(
-                            "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `hgy channel sync-mls` to upload KeyPackages and process new Welcomes",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `hgy group sync-mls` to upload KeyPackages and process new Welcomes",
                             mls_path.display(),
                             resp.device_id
                         );
                     } else {
                         eprintln!(
-                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `hgy channel sync-mls` (or `hgy channel sync-mls <chn_id>` per channel)",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or `hgy group sync-mls <grp_id>` per channel)",
                             mls_path.display(),
                             prior_channels.len(),
                             prior_channels.join(", ")
@@ -1681,7 +1681,7 @@ async fn cmd_device_recover(
                         ),
                     );
                     e.body = e.body.with_hint(format!(
-                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy channel sync-mls <chn_id>` for each prior channel",
+                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy group sync-mls <grp_id>` for each prior channel",
                         mls_path.display()
                     ));
                     return Err(e);
@@ -1805,7 +1805,7 @@ async fn cmd_device_recover(
         && let Some(obj) = out.as_object_mut()
     {
         obj.insert(
-            "prior_channels_to_rejoin".into(),
+            "prior_groups_to_rejoin".into(),
             json!(prior_channels_to_rejoin),
         );
     }

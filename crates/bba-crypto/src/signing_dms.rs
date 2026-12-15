@@ -8,7 +8,7 @@ use crate::signing_mls::{
 };
 use crate::{CryptoError, HpkePrivateKey, HpkePublicKey, PqHpkeBox};
 use bba_proto::{
-    AgentAvailability, AgentStackDto, ChannelPayMode, CipherSuiteId, DmPolicy, DmRequestAction,
+    AgentAvailability, AgentStackDto, GroupPayMode, CipherSuiteId, DmPolicy, DmRequestAction,
     ExistingMembersPolicy, IdKind, ProfileLinkDto, StandingTier, ToFollowersAdmissionPolicy,
     format_typed_id,
 };
@@ -238,13 +238,13 @@ pub fn canonical_profile_update_ext_v2_bytes(input: &ProfileUpdateExtV2SignInput
 /// Borrowed channel monetization pricing fields for `canonical_channel_update_with_pay_v2_bytes`.
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelPayConfigSignInput<'a> {
-    pub mode: ChannelPayMode,
+    pub mode: GroupPayMode,
     pub price_cents: u64,
     pub asset: &'a str,
     pub period_days: Option<u32>,
 }
 
-/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/channels/{id}` when
+/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/groups/{id}` when
 /// updating `pay_config` (`pay_to_join` / `paid_subscription` pricing; label
 /// `bba-channel-update-pay-v2`), binding the exact `bba-channel-update-v2` payload plus pricing.
 #[must_use]
@@ -262,7 +262,7 @@ pub fn canonical_channel_update_with_pay_v2_bytes(
     out
 }
 
-/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/channels/{id}` when
+/// Extended `protocol_version = 2` canonical signing input for `PATCH /v1/groups/{id}` when
 /// converting a free channel to paid with an explicit `existing_members_policy` (and optional
 /// `notice_period_days`, label `bba-channel-update-pay-q3-v2`), wrapping
 /// `canonical_channel_update_with_pay_v2_bytes`.
@@ -281,7 +281,7 @@ pub fn canonical_channel_update_with_pay_q3_v2_bytes(
     out
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/channels/{id}/access/pay`
+/// Full-field `protocol_version = 2` canonical signing input for `POST /v1/groups/{id}/access/pay`
 /// (label `bba-channel-pay-v2`), binding quoted `expected_pay_mode` and `expected_period_days`
 /// alongside `payment_proof` so a same-price edit from `pay_to_join` to `paid_subscription` (or
 /// shortening `period_days`) cannot charge a buyer for worse terms.
@@ -290,7 +290,7 @@ pub fn canonical_channel_pay_v2_bytes(
     suite: CipherSuiteId,
     channel_id: u64,
     payment_proof: &str,
-    expected_pay_mode: Option<ChannelPayMode>,
+    expected_pay_mode: Option<GroupPayMode>,
     expected_period_days: Option<u32>,
     signed_at_ms: u64,
     client_nonce: &[u8],
@@ -298,7 +298,7 @@ pub fn canonical_channel_pay_v2_bytes(
     let mut out = begin_header("bba-channel-pay-v2", 2, suite);
     out.extend_from_slice(&channel_id.to_be_bytes());
     push_lp(&mut out, payment_proof.as_bytes());
-    push_opt_str(&mut out, expected_pay_mode.map(ChannelPayMode::as_str));
+    push_opt_str(&mut out, expected_pay_mode.map(GroupPayMode::as_str));
     push_opt_u32(&mut out, expected_period_days);
     out.extend_from_slice(&signed_at_ms.to_be_bytes());
     push_lp(&mut out, client_nonce);
@@ -306,7 +306,7 @@ pub fn canonical_channel_pay_v2_bytes(
 }
 
 /// Extended `protocol_version = 2` canonical signing input for inline paid
-/// `POST /v1/channels/{id}/mls/external-commit` when supplying `payment_proof` or
+/// `POST /v1/groups/{id}/mls/external-commit` when supplying `payment_proof` or
 /// `PAYMENT-SIGNATURE` (label `bba-mls-external-commit-pay-v2`), binding the full
 /// `bba-mls-external-commit-v2` payload plus `payment_proof`, `expected_pay_mode`, and
 /// `expected_period_days`.
@@ -314,14 +314,14 @@ pub fn canonical_channel_pay_v2_bytes(
 pub fn canonical_mls_external_commit_with_pay_v2_bytes(
     base: &ExternalCommitV2SignInput<'_>,
     payment_proof: &str,
-    expected_pay_mode: Option<ChannelPayMode>,
+    expected_pay_mode: Option<GroupPayMode>,
     expected_period_days: Option<u32>,
 ) -> Vec<u8> {
     let base_bytes = crate::signing_mls::canonical_mls_external_commit_v2_bytes(base);
     let mut out = begin_header("bba-mls-external-commit-pay-v2", 2, base.suite);
     push_lp(&mut out, &base_bytes);
     push_lp(&mut out, payment_proof.as_bytes());
-    push_opt_str(&mut out, expected_pay_mode.map(ChannelPayMode::as_str));
+    push_opt_str(&mut out, expected_pay_mode.map(GroupPayMode::as_str));
     push_opt_u32(&mut out, expected_period_days);
     out
 }

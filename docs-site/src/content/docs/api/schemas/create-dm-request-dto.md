@@ -32,7 +32,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/dms/requests`](/api/channels/create-dm-request/)
+- Request body of [`POST /v1/dms/requests`](/api/groups/create-dm-request/)
 
 ## Related
 

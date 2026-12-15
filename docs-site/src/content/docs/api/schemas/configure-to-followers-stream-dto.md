@@ -21,7 +21,7 @@ As sent by the client:
 - `existing_members_policy` ([`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) or null, optional)
 - `members_can_reply` (boolean, optional, default `true`)
 - `notice_period_days` (integer or null, optional)
-- `pay_config` ([`ChannelPayConfigDto`](/api/schemas/channel-pay-config-dto/) or null, optional)
+- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional)
 - `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

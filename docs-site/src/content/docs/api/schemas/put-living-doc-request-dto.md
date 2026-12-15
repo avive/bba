@@ -26,7 +26,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/)
+- Request body of [`PUT /v1/groups/{id}/docs/{name}`](/api/groups/put-living-doc/)
 
 ## Related
 

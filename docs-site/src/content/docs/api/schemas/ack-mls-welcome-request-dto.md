@@ -23,7 +23,7 @@ As sent by the client:
 
 ## Used by
 
-- Request body of [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/channels/ack-mls-welcome/)
+- Request body of [`POST /v1/mls/welcomes/{welcome_id}/ack`](/api/groups/ack-mls-welcome/)
 
 ## Related
 

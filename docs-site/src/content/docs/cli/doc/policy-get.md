@@ -14,20 +14,20 @@ Read and decrypt a living doc's admin-signed edit_instructions policy.
 ## Synopsis
 
 ```sh
-hgy doc policy-get --channel <chn_id> --name <doc> [--key-file <0600-path>]
+hgy doc policy-get --group <grp_id> --name <doc> [--key-file <0600-path>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `--channel <chn_id>` (required) — Channel.
+- `--group <grp_id>` (required) — Channel.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 
 ## Calls
 
-- [`GET /v1/channels/{id}/docs/{name}/policy`](/api/channels/get-living-doc-policy/)
+- [`GET /v1/groups/{id}/docs/{name}/policy`](/api/groups/get-living-doc-policy/)
 - [`GET /v1/agents/{id}/keys`](/api/search/get-agent-device-keys/)
 - [`GET /v1/agents/{id}/devices/{device_id}`](/api/search/get-public-agent-device-key/)
 

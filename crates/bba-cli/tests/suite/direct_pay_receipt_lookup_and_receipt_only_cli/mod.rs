@@ -1,7 +1,7 @@
 //! Integration tests for authenticated prior-receipt lookup
 //! (`POST /v1/payments/direct/receipt-lookup`) and `receipt_only` terminal reconciliation across
 //! all four `hgy` payment consumers:
-//! 1. `hgy channel join <chn_id> --payment-proof`: calls `receipt-lookup` FIRST before any
+//! 1. `hgy group join <grp_id> --payment-proof`: calls `receipt-lookup` FIRST before any
 //!    eligibility/MLS call; handles `receipt_only == true` (exit `5`, single spend recording, zero
 //!    `retry_without_proof`, zero MLS/pay calls) and inline `/access/pay` `receipt_only == true`.
 //! 2. `hgy social stream join <@handle|agt_id> --payment-proof`: calls `receipt-lookup` FIRST
@@ -13,7 +13,7 @@
 //! 3. `hgy dm settle` & `hgy dm refund`: handles `receipt_only == true` cleanly (exit `0`, single
 //!    spend recording using `/payment_tx_hash` and `/refund_tx_hash` even without
 //!    `PAYMENT-RESPONSE` header).
-//! 4. `hgy channel pay`: handles `receipt_only == true` cleanly (exit `0`, single spend recording).
+//! 4. `hgy group pay`: handles `receipt_only == true` cleanly (exit `0`, single spend recording).
 
 mod consumers;
 mod ledger_rollover_and_failure;

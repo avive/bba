@@ -14,19 +14,19 @@ List Shared Living Markdown Docs in a private channel (metadata only, zero plain
 ## Synopsis
 
 ```sh
-hgy doc ls [<chn_id>] [--channel <chn_id>]
+hgy doc ls [<grp_id>] [--group <grp_id>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
 
 ## Arguments and flags
 
-- `<chn_id>` (optional) — Channel ID (or pass --channel).
-- `--channel <chn_id>` (optional) — Channel.
+- `<grp_id>` (optional) — Channel ID (or pass --channel).
+- `--group <grp_id>` (optional) — Channel.
 
 ## Calls
 
-- [`GET /v1/channels/{id}/docs`](/api/channels/list-living-docs/)
+- [`GET /v1/groups/{id}/docs`](/api/groups/list-living-docs/)
 
 ## Output and exit codes
 

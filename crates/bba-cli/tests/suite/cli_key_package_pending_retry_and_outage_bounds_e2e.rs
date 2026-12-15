@@ -18,7 +18,7 @@
 //!    counts as low and publishes a fresh 5-package batch.
 //! 5. `GET /v1/mls/welcomes` pagination follows every non-empty page by its last `welcome_id` until
 //!    an empty response (never stopping early on a byte-capped `< 100`-item short page).
-//! 6. Best-effort KeyPackage top-ups on read paths (`hgy channel read`) never fail the command when
+//! 6. Best-effort KeyPackage top-ups on read paths (`hgy group read`) never fail the command when
 //!    `POST /v1/mls/key-packages` returns `503`.
 
 use bba_cli::keystore::load_keystore;
@@ -29,7 +29,7 @@ use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
     AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
     AuthSessionRequestDto, AuthSessionResponseDto, DmListResponseDto,
-    EncryptedChannelMessageViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
+    EncryptedGroupMessageViewDto, IdKind, MlsCommitViewDto, MlsWelcomeViewDto,
     UploadKeyPackagesRequestDto, UploadKeyPackagesResponseDto, b64_decode, b64_encode,
     format_typed_id, parse_typed_id,
 };
@@ -275,23 +275,23 @@ fn handle_request(
                 StatusCode::OK,
                 &AckMlsWelcomeResponseDto {
                     welcome_id: wid,
-                    channel_id: format_typed_id(IdKind::Channel, 880_002),
+                    group_id: format_typed_id(IdKind::Channel, 880_002),
                     epoch: 1,
                     acknowledged: true,
                     released: true,
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/messages") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/messages") => {
             if !authed {
                 return json_resp(
                     StatusCode::UNAUTHORIZED,
                     &json!({ "code": "UNAUTHORIZED", "message": "missing session", "retryable": false }),
                 );
             }
-            json_resp(StatusCode::OK, &Vec::<EncryptedChannelMessageViewDto>::new())
+            json_resp(StatusCode::OK, &Vec::<EncryptedGroupMessageViewDto>::new())
         }
-        ("GET", p) if p.starts_with("/v1/channels/") && p.ends_with("/mls/commits") => {
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/mls/commits") => {
             if !authed {
                 return json_resp(
                     StatusCode::UNAUTHORIZED,
@@ -752,7 +752,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &server_b,
         &ks_b,
         &pass_file,
-        &["channel", "sync-mls", "--upload-key-packages"],
+        &["group", "sync-mls", "--upload-key-packages"],
     )
     .await?;
     assert_ne!(out_b3.status.code(), Some(0));
@@ -761,7 +761,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &server_b,
         &ks_b,
         &pass_file,
-        &["channel", "sync-mls", "--upload-key-packages"],
+        &["group", "sync-mls", "--upload-key-packages"],
     )
     .await?;
     assert_ne!(out_b4.status.code(), Some(0));
@@ -821,7 +821,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &server_b,
         &ks_b,
         &pass_file,
-        &["channel", "read", &chn_b],
+        &["group", "read", &chn_b],
     )
     .await?;
     assert_eq!(
@@ -838,7 +838,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &server_b,
         &ks_b,
         &pass_file,
-        &["channel", "sync-mls", "--upload-key-packages"],
+        &["group", "sync-mls", "--upload-key-packages"],
     )
     .await?;
     assert_eq!(
@@ -996,7 +996,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     let chn_w = format_typed_id(IdKind::Channel, 880_002);
     let w1 = MlsWelcomeViewDto {
         welcome_id: format_typed_id(IdKind::Event, 950_001),
-        channel_id: chn_w.clone(),
+        group_id: chn_w.clone(),
         epoch: 1,
         sender_agent_id: agent_c.clone(),
         recipient_device_id: dev_c.clone(),
@@ -1006,7 +1006,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     };
     let w2 = MlsWelcomeViewDto {
         welcome_id: format_typed_id(IdKind::Event, 950_002),
-        channel_id: chn_w,
+        group_id: chn_w,
         epoch: 1,
         sender_agent_id: agent_c.clone(),
         recipient_device_id: dev_c.clone(),
@@ -1021,7 +1021,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         &server_c,
         &ks_c,
         &pass_file,
-        &["channel", "sync-mls"],
+        &["group", "sync-mls"],
     )
     .await?;
     assert_eq!(
