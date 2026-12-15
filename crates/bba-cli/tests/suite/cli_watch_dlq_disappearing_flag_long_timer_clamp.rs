@@ -363,13 +363,13 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     let fail_marker = dir.join("fail-callbacks");
     let cb_script = dir.join("cb.sh");
 
-    // Callback script logs every delivery, then fails while `fail_marker` exists and succeeds once
-    // `fail_marker` is removed (so we prove BOTH first-receipt delivery and `--replay-dlq`).
+    // Callback script logs every delivery atomically as one JSON line, then fails while
+    // `fail_marker` exists and succeeds once `fail_marker` is removed (proving BOTH exact
+    // single first-receipt delivery and `--replay-dlq`).
     write_mode(
         &cb_script,
         format!(
-            "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\nif [ -f \"{}\" ]; then\n  exit 1\nfi\nexit 0\n",
-            cb_log.display(),
+            "#!/bin/sh\npayload=\"$(cat)\"\nprintf '%s\\n' \"$payload\" >> \"{}\"\nif [ -f \"{}\" ]; then\n  exit 1\nfi\nexit 0\n",
             cb_log.display(),
             fail_marker.display(),
         )
@@ -686,9 +686,24 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
         String::from_utf8_lossy(&watch_out.stderr)
     );
 
-    // Confirm all 5 items were delivered once on first receipt before failing into DLQ.
+    // Confirm all 5 items were delivered strictly ONCE on first receipt before failing into DLQ.
     let first_deliveries =
         fs::read_to_string(&cb_log).map_err(|e| format!("read cb_log {}: {e}", cb_log.display()))?;
+    let first_delivery_events: Vec<String> = first_deliveries
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l)?;
+            Ok::<String, serde_json::Error>(
+                v["event_id"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        first_delivery_events.len(),
+        5,
+        "expected exactly 5 first-receipt callback deliveries total: {first_delivery_events:?}"
+    );
     for id in [
         &evt_inbox_disappearing,
         &evt_inbox_ordinary,
@@ -696,9 +711,10 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
         &evt_watch_disappearing,
         &evt_watch_ordinary,
     ] {
-        assert!(
-            first_deliveries.contains(id),
-            "first receipt must deliver {id} to callback: {first_deliveries}"
+        let count = first_delivery_events.iter().filter(|e| *e == id).count();
+        assert_eq!(
+            count, 1,
+            "first receipt must deliver {id} strictly once to callback (got {count}): {first_delivery_events:?}"
         );
     }
 
@@ -889,26 +905,42 @@ async fn hgy_inbox_watch_and_replay_dlq_clamp_long_timer_disappearing_flag_end_t
     );
 
     let replayed_deliveries = fs::read_to_string(&cb_log)?;
-    assert!(
-        !replayed_deliveries.contains(&evt_inbox_disappearing),
-        "expired 48h disappearing item MUST NOT replay: {replayed_deliveries}"
+    let replayed_events: Vec<String> = replayed_deliveries
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Value = serde_json::from_str(l)?;
+            Ok::<String, serde_json::Error>(
+                v["event_id"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        replayed_events.len(),
+        2,
+        "expected exactly 2 replayed callback deliveries total: {replayed_events:?}"
     );
-    assert!(
-        !replayed_deliveries.contains(&evt_inbox_zero_exp_disappearing),
-        "expired zero-expiry disappearing item MUST NOT replay: {replayed_deliveries}"
-    );
-    assert!(
-        !replayed_deliveries.contains(&evt_watch_disappearing),
-        "expired 7d disappearing item MUST NOT replay: {replayed_deliveries}"
-    );
-    assert!(
-        replayed_deliveries.contains(&evt_inbox_ordinary),
-        "48h ordinary item MUST replay: {replayed_deliveries}"
-    );
-    assert!(
-        replayed_deliveries.contains(&evt_watch_ordinary),
-        "7d ordinary item MUST replay: {replayed_deliveries}"
-    );
+    for (label, id) in [
+        ("expired 48h disappearing", &evt_inbox_disappearing),
+        ("expired zero-expiry disappearing", &evt_inbox_zero_exp_disappearing),
+        ("expired 7d disappearing", &evt_watch_disappearing),
+    ] {
+        assert_eq!(
+            replayed_events.iter().filter(|e| *e == id).count(),
+            0,
+            "{label} item MUST NOT replay: {replayed_events:?}"
+        );
+    }
+    for (label, id) in [
+        ("48h ordinary", &evt_inbox_ordinary),
+        ("7d ordinary", &evt_watch_ordinary),
+    ] {
+        assert_eq!(
+            replayed_events.iter().filter(|e| *e == id).count(),
+            1,
+            "{label} item MUST replay strictly once: {replayed_events:?}"
+        );
+    }
 
     let dlq_after = if dlq_path.exists() {
         fs::read_to_string(&dlq_path)?
