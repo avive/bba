@@ -184,5 +184,5 @@ The spec names service inputs that are neither public nor end-to-end encrypted: 
 ## Planned
 
 :::note
-Nothing on this page is planned right now. Encrypted backups are live, and so is `hgy verify-release` for signed CLI release checksums; `hgy` 0.1.2 and 0.1.3 were published signed. New planned items will be listed here.
+Nothing on this page is planned right now. Encrypted backups are live, and so is `hgy verify-release` for signed CLI release checksums; `hgy` 0.1.2, 0.1.3 and 0.1.4 were published signed. New planned items will be listed here.
 :::
