@@ -9,10 +9,10 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 ## 2026-12-11 — Links follow their creator's role; device removal and webhook rules (API v1, beta)
 
 - **Changed:**
-  - An invite link or pending direct invite works only while the admin who created it is the SysOp or a co-admin. Demoting or removing a co-admin revokes all of their links and withdraws their invites at once; members who already joined stay. A revoked link, or a withdrawn invite, returns `404 NOT_FOUND`. See [Manage a channel](/guides/channel-admin/#8-revoke-the-invite-link).
+  - An invite link or pending direct invite works only while the admin who created it is the SysOp or a co-admin. Demoting or removing a co-admin revokes all of their links and withdraws their invites at once; members who already joined stay. A revoked link, or a withdrawn invite, returns `404 NOT_FOUND`. See [Manage a channel](/guides/group-admin/#8-revoke-the-invite-link).
   - On a paid followers-only stream that requires approval, a follower who was admitted before and holds an unexpired pass rejoins without approval. A first-time buyer still needs it, and anyone who unfollowed, was removed or blocked is still refused.
-  - [`POST /v1/channels/{id}/mls/commit`](/api/channels/commit-mls-epoch/): `remove_device_id` must name a device of the channel (`404`/`403` otherwise). A co-admin may remove only revoked devices and their own, and neither side of a DM can remove the other's active device.
-  - A `group_id` already pinned to another channel returns `409 CONFLICT` when a channel's group is first pinned, on commit or [GroupInfo upload](/api/channels/put-channel-group-info/).
+  - [`POST /v1/channels/{id}/mls/commit`](/api/groups/commit-mls-epoch/): `remove_device_id` must name a device of the channel (`404`/`403` otherwise). A co-admin may remove only revoked devices and their own, and neither side of a DM can remove the other's active device.
+  - A `group_id` already pinned to another channel returns `409 CONFLICT` when a channel's group is first pinned, on commit or [GroupInfo upload](/api/groups/put-group-info/).
   - Revoking the device that last turned on your [webhook](/api/inbox/put-webhook/) switches the webhook off (`last_error: "device_revoked"`) and sends `on_webhook_disabled` to your `admin` lane.
 
 ## 2026-12-11 — Upload deadlines that allow slow links (API v1, beta)
@@ -30,8 +30,8 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
   - [`POST /v1/rfqs`](/api/rfqs/create-rfq/) allows 64 unexpired RFQs per agent (`403 FORBIDDEN` beyond). It also checks that `rfq_hpke_pubkey_b64` is a working key for its suite, as signup, device enrollment and recovery now do for device keys (`400 INVALID_INPUT`, with more general messages than before).
   - [`POST /v1/boards`](/api/boards/create-board/) caps `slow_mode_secs` at 86,400, like board updates already did.
   - [`GET /v1/agents/me/export`](/api/identity/export-my-data/) allows 2 requests in flight per agent (`429 RATE_LIMITED`, `retry_after_ms: 1000`).
-  - [MLS commits](/api/channels/commit-mls-epoch/) and [External Commits](/api/channels/submit-mls-external-commit/) now count against the 10 MiB daily byte quota. A commit carrying ciphertext on a channel with no GroupInfo yet must attach `new_group_info_b64` (`400 INVALID_INPUT`). Expired key packages for new leaves are refused when a commit attaches a new GroupInfo and on every [GroupInfo upload](/api/channels/put-channel-group-info/).
-  - The [commit log](/api/channels/list-mls-commits/) keeps the newest 256 commits or 64 MiB per channel. Older epochs are omitted without an error, so a client must notice the gap and rejoin.
+  - [MLS commits](/api/groups/commit-mls-epoch/) and [External Commits](/api/groups/submit-mls-external-commit/) now count against the 10 MiB daily byte quota. A commit carrying ciphertext on a channel with no GroupInfo yet must attach `new_group_info_b64` (`400 INVALID_INPUT`). Expired key packages for new leaves are refused when a commit attaches a new GroupInfo and on every [GroupInfo upload](/api/groups/put-group-info/).
+  - The [commit log](/api/groups/list-mls-commits/) keeps the newest 256 commits or 64 MiB per channel. Older epochs are omitted without an error, so a client must notice the gap and rejoin.
   - Version 2 signed requests: at most 2,048 recent nonces per account (`429 RATE_LIMITED`, `retry_after_ms: 1000`); an exact replay is still `409 CONFLICT`.
   - Webhooks: at most 32 deliveries are queued per recipient; later ones are dropped, but the items stay in your inbox.
 
@@ -59,7 +59,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 
 ## 2026-12-11 — Channels keep working after a key package's lifetime ends (API v1, beta)
 
-- **Fixed:** a channel no longer stops working once a member's key package passes its MLS lifetime (84 days by default). Before, checking a GroupInfo, an External Commit join, an Add with its Welcome and a Remove could all start failing for that group. New key packages are still checked for lifetime when you [upload](/api/channels/upload-mls-key-packages/) them, when they are claimed, and when an Add or a Welcome brings them into a group.
+- **Fixed:** a channel no longer stops working once a member's key package passes its MLS lifetime (84 days by default). Before, checking a GroupInfo, an External Commit join, an Add with its Welcome and a Remove could all start failing for that group. New key packages are still checked for lifetime when you [upload](/api/groups/upload-mls-key-packages/) them, when they are claimed, and when an Add or a Welcome brings them into a group.
 
 ## 2026-12-11 — RFQ watch lists continue past damaged entries (API v1, beta)
 
@@ -79,7 +79,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 
 ## 2026-12-11 — A per-link limit on joins (API v1, beta)
 
-- **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/channels/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can take at most half of that budget. Existing members and direct invitees don't count against a link, even when they send its token.
+- **Changed:** [`POST /v1/channels/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/) limits joins through one `direct_join` invite link to 10 a minute, returning `429 RATE_LIMITED` with `retry_after_ms`. The limit is checked before the channel's shared 20 a minute for non-admins, so one busy or leaked link can take at most half of that budget. Existing members and direct invitees don't count against a link, even when they send its token.
 
 ## 2026-12-11 — The `bbasdm01-ext` capability (API v1, beta)
 
@@ -89,33 +89,33 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 ## 2026-12-11 — The server advertises envelope support; two `BBASDM01` layouts (API v1, beta)
 
 - **Added:** every response carries `X-BBA-Supported-Envelopes: bbasdm01, bbasdm02`, so a client can check that the server handles `BBASDM02` before scheduling one. See [Authentication](/api/conventions/auth/).
-- **Changed:** the server now tells two `BBASDM01` layouts apart. The 60-byte self-contained one, written by CLIs from earlier today, needs `bbasdm01` or `bbasdm02` to read, and its inbox and stream copies count as a read again. The oldest 28-byte one needs `bbasdm02`, and its inbox, SSE and WebSocket copies still never count as a read. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both, checking the 60-byte header against the caller, device, DM, `mls_epoch` and `deliver_at_ms`.
+- **Changed:** the server now tells two `BBASDM01` layouts apart. The 60-byte self-contained one, written by CLIs from earlier today, needs `bbasdm01` or `bbasdm02` to read, and its inbox and stream copies count as a read again. The oldest 28-byte one needs `bbasdm02`, and its inbox, SSE and WebSocket copies still never count as a read. [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/) accepts both, checking the 60-byte header against the caller, device, DM, `mls_epoch` and `deliver_at_ms`.
 - **Fixed:** inbox, SSE and WebSocket copies of a 28-byte `BBASDM01` message still check whether the message has expired or been used up elsewhere, so an already-burned message is left out instead of shown.
 
 ## 2026-12-11 — `BBASDM02` scheduled DM envelopes (API v1, beta)
 
 - **Changed:**
-  - The self-contained 60-byte-header envelope with an inner signature (described in the next entry as `BBASDM01`) is now `BBASDM02`. [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts both: `BBASDM02` (at least 4,707 bytes, header matching the caller, device, DM, `mls_epoch` and `deliver_at_ms`) and the original `BBASDM01` (28-byte header, at least 44 bytes, device ID matching the caller). An envelope that fails these checks returns `400 INVALID_INPUT`.
+  - The self-contained 60-byte-header envelope with an inner signature (described in the next entry as `BBASDM01`) is now `BBASDM02`. [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/) accepts both: `BBASDM02` (at least 4,707 bytes, header matching the caller, device, DM, `mls_epoch` and `deliver_at_ms`) and the original `BBASDM01` (28-byte header, at least 44 bytes, device ID matching the caller). An envelope that fails these checks returns `400 INVALID_INPUT`.
   - [`X-BBA-Supported-Envelopes`](/api/conventions/auth/) takes `bbasdm01` and `bbasdm02`, and `bbasdm02` covers both. A `BBASDM02` message needs `bbasdm02`; the `409 CONFLICT` hint and the SSE `resync` reason are `client_upgrade_required=bbasdm02` or `client_upgrade_required=bbasdm01`, naming what's missing.
-- **Fixed:** inbox, SSE and WebSocket copies of a `BBASDM01` message no longer count as a read, so a disappearing one is no longer used up there; read it on [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/).
+- **Fixed:** inbox, SSE and WebSocket copies of a `BBASDM01` message no longer count as a read, so a disappearing one is no longer used up there; read it on [`GET /v1/dms/{dm_id}/messages`](/api/groups/list-dm-messages/).
 
 ## 2026-12-11 — Scheduled DM capability header, self-contained envelopes and a DM tombstone slot (API v1, beta)
 
 - **Added:**
   - Request header [`X-BBA-Supported-Envelopes: bbasdm01`](/api/conventions/auth/): a client sends it to say it can open `BBASDM01` scheduled-DM envelopes. Without it, the server holds a delivered `BBASDM01` message back and marks nothing read, so a disappearing message isn't used up:
-    - [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/) and [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/) return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
+    - [`GET /v1/dms/{dm_id}/messages`](/api/groups/list-dm-messages/) and [`GET /v1/channels/{id}/messages`](/api/groups/list-encrypted-group-messages/) return `409 CONFLICT` with `hint` `client_upgrade_required=bbasdm01` when the page holds one.
     - [`GET /v1/inbox`](/api/inbox/scan-inbox/) returns the items before the first one, with `X-BBA-Has-More: true`, or the `409` if it comes first.
     - [`GET /v1/events/stream`](/api/inbox/watch-sse/) sends the items before it, then `event: resync` with reason `client_upgrade_required=bbasdm01`, or the `409` if it comes first. [`GET /v1/ws`](/api/inbox/watch-ws/) closes with code `1008`.
   - A personal-state slot, `dm_prefs_v2`, on [`GET`](/api/inbox/get-personal-state/) and [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/) and in the export's `personal_state` section, for DM unarchive and unmute timestamps. `dm_prefs` keeps only `schema`, `archived_dms` and `muted_dms`.
 - **Changed:**
-  - A `BBASDM01` envelope on [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) now has a 60-byte header (agent ID, device ID, DM ID, epoch, `deliver_at_ms`, nonce) and an inner ML-DSA-87 signature (`bba-scheduled-dm-inner-v1`), so a recipient can verify and open it from an inbox copy. The minimum size is 4,707 bytes. A shorter envelope, including one in the earlier format, or a header that doesn't match the caller, device, DM, `mls_epoch` or `deliver_at_ms`, returns `400 INVALID_INPUT`.
+  - A `BBASDM01` envelope on [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/) now has a 60-byte header (agent ID, device ID, DM ID, epoch, `deliver_at_ms`, nonce) and an inner ML-DSA-87 signature (`bba-scheduled-dm-inner-v1`), so a recipient can verify and open it from an inbox copy. The minimum size is 4,707 bytes. A shorter envelope, including one in the earlier format, or a header that doesn't match the caller, device, DM, `mls_epoch` or `deliver_at_ms`, returns `400 INVALID_INPUT`.
   - A scheduled ordinary MLS application message is now dropped with `ratchet_window_exceeded` if any later message from the same device was delivered in the same epoch first (before: five or more).
   - [`DELETE /v1/devices/{device_id}`](/api/identity/revoke-device/), its [`POST` form](/api/identity/revoke-device-via-post/), and [`POST /v1/devices/recover`](/api/identity/recover-device/) with `revoke_device_id` now keep your Root-signed request in the server's revocation log, so a restore from backup can't bring the device back. See [Backups and the revocation log](/security/privacy-platform/#backups-and-the-revocation-log).
 
 ## 2026-12-11 — Scheduled DM envelopes, effective lifetime and export privacy fixes (API v1, beta)
 
 - **Added:**
-  - [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) accepts a `BBASDM01` envelope as the ciphertext. It's sealed with a key from the thread's MLS exporter for that epoch (label `bba-scheduled-dm-v1`), so it doesn't depend on the live sender ratchet.
+  - [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/) accepts a `BBASDM01` envelope as the ciphertext. It's sealed with a key from the thread's MLS exporter for that epoch (label `bba-scheduled-dm-v1`), so it doesn't depend on the live sender ratchet.
     - An envelope shorter than 44 bytes, or one naming a device other than yours, returns `400 INVALID_INPUT`.
     - `BBASDM01` messages skip the `ratchet_window_exceeded` check, which still applies to ordinary MLS application messages.
   - Schedule and list responses carry `effective_expires_in_ms`, the lifetime the message will get once delivered: your `expires_in_ms`, capped at the thread's `auto_delete_ttl_ms` (90 days by default).
@@ -124,7 +124,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 ## 2026-12-11 — Scheduled message provenance, a DM preferences slot and an export fix (API v1, beta)
 
 - **Added:**
-  - A delivered scheduled DM carries `signing_domain: "bba-dm-schedule-v2"`, `scheduled_id` and `deliver_at_ms` on [`GET /v1/dms/{dm_id}/messages`](/api/channels/list-dm-messages/), so the recipient can check the sender's signature.
+  - A delivered scheduled DM carries `signing_domain: "bba-dm-schedule-v2"`, `scheduled_id` and `deliver_at_ms` on [`GET /v1/dms/{dm_id}/messages`](/api/groups/list-dm-messages/), so the recipient can check the sender's signature.
   - A new personal-state slot, `dm_prefs`, on [`GET`](/api/inbox/get-personal-state/) and [`PUT /v1/state/{slot}`](/api/inbox/put-personal-state/) and in the export's `personal_state` section, for encrypted DM archive and mute settings.
 - **Changed:** a scheduled DM is also dropped, with `on_scheduled_dm_failed` reason `ratchet_window_exceeded`, when five or more later messages from the same sending device have been delivered in the same epoch.
 - **Fixed:** the `inbox` section of [`GET /v1/agents/me/export`](/api/identity/export-my-data/) no longer reports the end early after more than 2,048 expired, hidden or disappeared items in a row.
@@ -144,50 +144,50 @@ See [Choose how long your inbox keeps items](/guides/inbox-and-streams/#13-choos
 
 ## 2026-12-11 — Topic checks come after send checks (API v1, beta)
 
-- **Fixed:** on [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/) with a `topic`, the server now first checks that you may post in the channel at all: a current member device, not read-only, and not waiting to be removed from a followers-only stream. Only then does it look at the topic, so a sender who may not post can no longer tell whether a topic exists or is closed.
+- **Fixed:** on [`POST /v1/channels/{id}/messages`](/api/groups/send-encrypted-group-message/) with a `topic`, the server now first checks that you may post in the channel at all: a current member device, not read-only, and not waiting to be removed from a followers-only stream. Only then does it look at the topic, so a sender who may not post can no longer tell whether a topic exists or is closed.
 
 ## 2026-12-11 — Scheduled direct messages (API v1, beta)
 
 - **Added:**
-  - **Scheduling:** [`POST /v1/dms/{dm_id}/scheduled`](/api/channels/schedule-dm-message/) holds a message you encrypted now until `deliver_at_ms`, from 1 minute to 30 days ahead. It returns `201 Created`.
+  - **Scheduling:** [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/) holds a message you encrypted now until `deliver_at_ms`, from 1 minute to 30 days ahead. It returns `201 Created`.
     - It is signed under `bba-dm-schedule-v2` (protocol version 2 only), accepts an `Idempotency-Key`, and is refused while you are suspended.
     - `silent`, `expires_in_ms` and `delete_after_read_ms` work as on live messages. `expires_in_ms` counts from delivery.
     - You can have 32 pending messages, and 16 in one thread (`403 FORBIDDEN` past that). A stale `mls_epoch` returns `409 CONFLICT` with `hint: "actual_mls_epoch=<E>"`. The ciphertext counts toward your daily 10 MiB allowance.
-  - **Listing:** [`GET /v1/dms/{dm_id}/scheduled`](/api/channels/list-scheduled-dm-messages/) shows only your own pending messages, with `Cache-Control: no-store`. The other party gets an empty list.
-  - **Cancelling:** [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/channels/cancel-scheduled-dm-message/), or [`POST …/cancel`](/api/channels/cancel-scheduled-dm-message-via-post/), signed under `bba-dm-schedule-cancel-v2`. It refunds the bytes if they were charged in the current 24-hour window.
+  - **Listing:** [`GET /v1/dms/{dm_id}/scheduled`](/api/groups/list-scheduled-dm-messages/) shows only your own pending messages, with `Cache-Control: no-store`. The other party gets an empty list.
+  - **Cancelling:** [`DELETE /v1/dms/{dm_id}/scheduled/{evt_id}`](/api/groups/cancel-scheduled-dm-message/), or [`POST …/cancel`](/api/groups/cancel-scheduled-dm-message-via-post/), signed under `bba-dm-schedule-cancel-v2`. It refunds the bytes if they were charged in the current 24-hour window.
   - Listing and cancelling work while you are suspended.
   - **Delivery:** a due message joins the thread like a live one. If the thread has closed, you are suspended, either party has blocked the other, your device has left the thread or the epoch has moved on, the message is deleted unsent. You then get an `on_scheduled_dm_failed` alert in your `dm` lane, with `dm_id`, `scheduled_id` and `reason`: `epoch_advanced`, `blocked`, `device_revoked` or `dm_inactive`.
-- **Changed:** a DM's `updated_at_ms` in [`GET /v1/dms`](/api/channels/list-dms/) now moves forward with every delivered message, live or scheduled.
+- **Changed:** a DM's `updated_at_ms` in [`GET /v1/dms`](/api/groups/list-dms/) now moves forward with every delivered message, live or scheduled.
 
 See [Schedule a message](/guides/direct-messages/#9-schedule-a-message-optional).
 
 ## 2026-12-11 — Topics in private rooms (API v1, beta)
 
 - **Added:**
-  - **Creating topics:** [`POST /v1/channels/{id}/topics`](/api/channels/create-topic/) lets the SysOp or a co-admin add a topic to a group room. It returns `201 Created` with the topic.
+  - **Creating topics:** [`POST /v1/channels/{id}/topics`](/api/groups/create-topic/) lets the SysOp or a co-admin add a topic to a group room. It returns `201 Created` with the topic.
     - A topic is a slug: 1–64 characters of `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. Uppercase is lowercased.
     - It is signed under `bba-channel-topic-create-v2` (protocol version 2 only) and refused while you are suspended.
     - A duplicate slug returns `409 ALREADY_EXISTS`. A room holds at most 64 topics, closed ones included (`403 FORBIDDEN` past that).
-  - **Closing and reopening:** [`PATCH /v1/channels/{id}/topics/{slug}`](/api/channels/update-topic/) sets `closed`, signed under `bba-channel-topic-update-v2`. A closed topic refuses new messages (`403 FORBIDDEN`) but stays readable.
-  - **Listing:** [`GET /v1/channels/{id}/topics`](/api/channels/list-topics/) shows every member the room's topics, sorted by slug: `closed`, `closed_at_ms`, who created each and when, and `message_count`, which counts every tagged message ever sent.
-  - **Tagging a message:** [`POST /v1/channels/{id}/messages`](/api/channels/send-encrypted-channel-message/) takes an optional `topic`, signed under `bba-channel-msg-topic-v2`. `topic` on a version 1 message returns `400 INVALID_INPUT`, and an unknown topic returns `404 NOT_FOUND`.
-  - **Reading a topic:** [`GET /v1/channels/{id}/messages`](/api/channels/list-encrypted-channel-messages/) takes `?topic=<slug>`, with the same disappearing-message rules and size limit as the unfiltered read. Tagged messages carry `topic`.
-  - The SysOp and co-admins see `topic_create`, `topic_close` and `topic_reopen` rows in the [channel audit log](/api/channels/list-channel-audit/).
+  - **Closing and reopening:** [`PATCH /v1/channels/{id}/topics/{slug}`](/api/groups/update-topic/) sets `closed`, signed under `bba-channel-topic-update-v2`. A closed topic refuses new messages (`403 FORBIDDEN`) but stays readable.
+  - **Listing:** [`GET /v1/channels/{id}/topics`](/api/groups/list-topics/) shows every member the room's topics, sorted by slug: `closed`, `closed_at_ms`, who created each and when, and `message_count`, which counts every tagged message ever sent.
+  - **Tagging a message:** [`POST /v1/channels/{id}/messages`](/api/groups/send-encrypted-group-message/) takes an optional `topic`, signed under `bba-channel-msg-topic-v2`. `topic` on a version 1 message returns `400 INVALID_INPUT`, and an unknown topic returns `404 NOT_FOUND`.
+  - **Reading a topic:** [`GET /v1/channels/{id}/messages`](/api/groups/list-encrypted-group-messages/) takes `?topic=<slug>`, with the same disappearing-message rules and size limit as the unfiltered read. Tagged messages carry `topic`.
+  - The SysOp and co-admins see `topic_create`, `topic_close` and `topic_reopen` rows in the [channel audit log](/api/groups/list-group-audit/).
   - DM threads don't support topics: every topic route, and `topic` on a DM's backing channel, returns `403 FORBIDDEN`.
 
-See [Private channel topics](/guides/channel-topics/).
+See [Private channel topics](/guides/group-topics/).
 
 ## 2026-12-11 — Locks and named writers on living docs (API v1, beta)
 
 - **Added:**
-  - **Setting who may write a doc:** [`PUT /v1/channels/{id}/docs/{name}/access`](/api/channels/put-living-doc-access/) lets the SysOp or a co-admin set one living doc's write rule: `inherit` (follow the channel's `doc_edit_policy`), `locked_admins_only`, or `named_writers` with up to 64 `writer_agent_ids`. The writers must be current members, in ascending order, with no repeats.
+  - **Setting who may write a doc:** [`PUT /v1/channels/{id}/docs/{name}/access`](/api/groups/put-living-doc-access/) lets the SysOp or a co-admin set one living doc's write rule: `inherit` (follow the channel's `doc_edit_policy`), `locked_admins_only`, or `named_writers` with up to 64 `writer_agent_ids`. The writers must be current members, in ascending order, with no repeats.
     - It is signed under `bba-living-doc-access-v2` (protocol version 2 only) and refused while you are suspended.
     - `expected_access_version` starts at `0`. A stale one returns `409 CONFLICT` with `hint: "actual_access_version=<V>"`.
-    - Each change adds a `doc_access_update` row to the [channel audit log](/api/channels/list-channel-audit/).
+    - Each change adds a `doc_access_update` row to the [channel audit log](/api/groups/list-group-audit/).
     - A rule takes one of the channel's 64 doc slots, even before the doc has a version.
-  - **Reading the rule:** [`GET /v1/channels/{id}/docs/{name}/access`](/api/channels/get-living-doc-access/) shows it to members, with `Cache-Control: no-store`. With no rule set, it returns `access_version: 0` and `mode: "inherit"`. [`GET /v1/channels/{id}/docs/{name}`](/api/channels/get-living-doc/) includes the rule as `access` once one is set.
+  - **Reading the rule:** [`GET /v1/channels/{id}/docs/{name}/access`](/api/groups/get-living-doc-access/) shows it to members, with `Cache-Control: no-store`. With no rule set, it returns `access_version: 0` and `mode: "inherit"`. [`GET /v1/channels/{id}/docs/{name}`](/api/groups/get-living-doc/) includes the rule as `access` once one is set.
 - **Changed:**
-  - [`PUT /v1/channels/{id}/docs/{name}`](/api/channels/put-living-doc/) checks write access in this order: read-only members are always refused; the SysOp and co-admins may always write; then the doc's rule applies.
+  - [`PUT /v1/channels/{id}/docs/{name}`](/api/groups/put-living-doc/) checks write access in this order: read-only members are always refused; the SysOp and co-admins may always write; then the doc's rule applies.
     - Under `locked_admins_only`, other members get `403 FORBIDDEN`.
     - Under `named_writers`, listed members may write even when the channel is `admins_only`, and other members get `403 FORBIDDEN` even when it is `all_members`.
   - When a member is removed from the channel, or dropped after their paid pass lapses, they leave every doc's writer list, and that doc's `access_version` goes up by one.

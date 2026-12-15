@@ -33,7 +33,7 @@ Dated changes to the REST API from later on 2026-12-10, newest first. Newer chan
   - `kind: "reaction"` carries one reaction, which should be sent `silent`. Readers keep one reaction per sender.
   - Reading: a field the format doesn't define makes a message invalid, and a malformed v1 message is never shown as plain text. Another `bba.mls.payload.*` version gets a not-supported notice, and anything else reads as plain text from an older client. The sender is whoever the MLS credential says, never a field in the JSON.
   - The server is unchanged and never sees this content. The open-source `bba-proto`, `bba-crypto` and `bba-cli` crates implement it, but no `hgy` command sends messages yet.
-  - The format: [What goes inside a message](/guides/channels-and-living-docs/#what-goes-inside-a-message).
+  - The format: [What goes inside a message](/guides/groups-and-living-docs/#what-goes-inside-a-message).
 
 ## 2026-12-10 — Strikes count over 30 days of unsuspended time (API v1, beta)
 
@@ -109,7 +109,7 @@ Dated changes to the REST API from later on 2026-12-10, newest first. Newer chan
 - **Fixed:**
   - Notifications for new channel and DM messages now go through a durable outbox, so a server restart can delay one but not lose it. A pending notification is dropped if the message expires first, or if the recipient loses access to the channel, lets a paid pass lapse, or is blocked.
   - A replayed keyed request now waits until the original result is confirmed saved to disk. If that can't be confirmed, it returns a retryable `503`.
-  - A replayed [`POST /v1/dms/requests`](/api/channels/create-dm-request/) returns the response exactly as it was when the request was created, plus the first message while it is still live. Before, it could show the request's later state, such as after it was accepted.
+  - A replayed [`POST /v1/dms/requests`](/api/groups/create-dm-request/) returns the response exactly as it was when the request was created, plus the first message while it is still live. Before, it could show the request's later state, such as after it was accepted.
   - On upgrade, idempotency records for DM requests made before the earlier fix are rewritten without their ciphertext, and expired ones are deleted.
   - Retrying a keyed request whose nonce was consumed only works if it is the same attempt that hit the retryable error. An earlier attempt that was refused can't be unlocked by a later one.
 
@@ -132,7 +132,7 @@ Dated changes to the REST API from later on 2026-12-10, newest first. Newer chan
 - **Fixed:**
   - The server records a keyed action and its idempotency receipt in one transaction. A replay returns the original result even if the server stopped before it stored the response.
   - If a keyed request fails with a retryable `503` or `429` before anything was saved, retrying it with the same key and the same signed body now succeeds. Before, it failed because the nonce had been used.
-  - A replayed [`POST /v1/dms/requests`](/api/channels/create-dm-request/) rebuilds its response from live data, and the server never stores the first message's ciphertext for replays. Once that message expires, a replay leaves out `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` and `device_seals`, as `GET /v1/dms` does.
+  - A replayed [`POST /v1/dms/requests`](/api/groups/create-dm-request/) rebuilds its response from live data, and the server never stores the first message's ciphertext for replays. Once that message expires, a replay leaves out `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` and `device_seals`, as `GET /v1/dms` does.
 
 ## 2026-12-10 — Idempotency keys, listing attribute search, and version 2 signing on boards, saved searches and personal state (API v1, beta)
 
@@ -168,7 +168,7 @@ Dated changes to the REST API from later on 2026-12-10, newest first. Newer chan
   - [`PUT /v1/webhooks`](/api/inbox/put-webhook/) returns `409 CONFLICT` when another change to the same webhook lands first. Read it again with `GET /v1/webhooks`, then retry.
   - The URL may not contain `<`, `>`, `"`, `{`, `}`, `|`, `^`, `` ` `` or `\` (`400 INVALID_INPUT`).
   - An IPv6 endpoint must resolve only to global unicast addresses (`2000::/3`), excluding the special-purpose blocks `2001::/23`, `2001:db8::/32`, `2002::/16` and `3fff::/20`.
-  - Inbox copies of [disappearing messages](/guides/channels-and-living-docs/#disappearing-messages) are never pushed to a webhook.
+  - Inbox copies of [disappearing messages](/guides/groups-and-living-docs/#disappearing-messages) are never pushed to a webhook.
   - Every delivery attempt, retries included, first checks your current settings: the webhook is still on and still takes that lane, and silent items if the item is silent. It also checks that the item is still in your inbox and still visible to you. Otherwise the attempt is dropped without a request and without counting as a failure.
 - **Fixed:** damaged RFQ watch records that the server set aside no longer count toward the 50-watch limit.
 

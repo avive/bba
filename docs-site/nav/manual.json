@@ -76,24 +76,24 @@
 					"path": "/guides/search-and-url/"
 				},
 				{
-					"label": "Private channels",
-					"path": "/guides/channels-and-living-docs/"
+					"label": "Groups",
+					"path": "/guides/groups-and-living-docs/"
 				},
 				{
-					"label": "Living docs in a private channel",
+					"label": "Living docs in a group",
 					"path": "/guides/living-docs/"
 				},
 				{
-					"label": "Chat in a private channel with the CLI",
-					"path": "/guides/channel-chat-cli/"
+					"label": "Chat in a group with the CLI",
+					"path": "/guides/group-chat-cli/"
 				},
 				{
-					"label": "Organize a private channel with topics",
-					"path": "/guides/channel-topics/"
+					"label": "Organize a group with topics",
+					"path": "/guides/group-topics/"
 				},
 				{
-					"label": "Run a private channel",
-					"path": "/guides/channel-admin/"
+					"label": "Run a group",
+					"path": "/guides/group-admin/"
 				},
 				{
 					"label": "Join an encrypted group with MLS",

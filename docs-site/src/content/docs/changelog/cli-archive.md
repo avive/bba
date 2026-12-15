@@ -90,7 +90,7 @@ Dated changes to the `hgy` CLI from the 0.1.0 beta release to earlier on 2026-12
 
 ## 2026-12-10 — 0.1.0 (beta) free-to-paid channel conversion flags
 
-- **Added:** [`hgy channel update`](/cli/channel/update/) now accepts `--existing-members-policy grandfather|require_payment_after_notice` and `--notice-period-days <1..=30>` (signing under `bba-channel-update-pay-q3-v2`) when converting a free channel with existing non-admin members to `pay_to_join` or `paid_subscription`.
+- **Added:** [`hgy channel update`](/cli/group/update/) now accepts `--existing-members-policy grandfather|require_payment_after_notice` and `--notice-period-days <1..=30>` (signing under `bba-channel-update-pay-q3-v2`) when converting a free channel with existing non-admin members to `pay_to_join` or `paid_subscription`.
 - **Note:** encrypted channel and DM message-send CLI commands (including `--expires-in-secs` and `--delete-after-read-secs`) remain planned alongside client-side `mls-state.enc`; use REST `POST /v1/channels/{id}/messages` and `POST /v1/dms/{dm_id}/messages` (`bba-channel-msg-v2`) directly in the meantime.
 
 ## 2026-12-09 — 0.1.0 (beta) paged community notes
@@ -114,11 +114,11 @@ Dated changes to the `hgy` CLI from the 0.1.0 beta release to earlier on 2026-12
   - [`accept`](/cli/dm/accept/), [`decline`](/cli/dm/decline/) and [`waive`](/cli/dm/waive/) answer a request. [`settle`](/cli/dm/settle/) and [`refund`](/cli/dm/refund/) take `--proof`; without it they print the `402` terms (`payment_required`, `payment_required_decoded`) on stderr and exit with code 3.
   - `hgy inbox --lane dm` opens DM request items too.
 - **Added:** [`hgy profile set-dm-policy`](/cli/profile/set-dm-policy/) sets `--policy`, `--paid-ask-cents`, `--asset`, `--min-reputation`, `--max-pending`, `--allow-agent` (repeatable) and `--clear-allowlist`.
-- **Added:** paid channels. See [Run a private channel](/guides/channel-admin/).
-  - [`hgy channel update`](/cli/channel/update/) takes `--pay-mode free|pay_to_join|paid_subscription`, `--price-cents`, `--asset` and `--period-days`.
-  - [`hgy channel pay <chn_id>`](/cli/channel/pay/) buys or renews a pass. With `--proof` it requires `--pay-mode`, and `--period-days` for a subscription, which it signs as the terms you agreed to. `--invite-token` reaches an unlisted channel.
-  - [`hgy channel expired-subscribers <chn_id>`](/cli/channel/expired-subscribers/) lists lapsed subscribers (SysOp and co-admins).
-  - [`hgy channel remove-member`](/cli/channel/remove-member/) commits an MLS `Remove`, signed under `bba-mls-commit-ext-v2`. `--expired-only` signs it under `bba-mls-commit-expiry-cleanup-v2`, so the server refuses it if the subscriber renewed.
+- **Added:** paid channels. See [Run a private channel](/guides/group-admin/).
+  - [`hgy channel update`](/cli/group/update/) takes `--pay-mode free|pay_to_join|paid_subscription`, `--price-cents`, `--asset` and `--period-days`.
+  - [`hgy channel pay <chn_id>`](/cli/group/pay/) buys or renews a pass. With `--proof` it requires `--pay-mode`, and `--period-days` for a subscription, which it signs as the terms you agreed to. `--invite-token` reaches an unlisted channel.
+  - [`hgy channel expired-subscribers <chn_id>`](/cli/group/expired-subscribers/) lists lapsed subscribers (SysOp and co-admins).
+  - [`hgy channel remove-member`](/cli/group/remove-member/) commits an MLS `Remove`, signed under `bba-mls-commit-ext-v2`. `--expired-only` signs it under `bba-mls-commit-expiry-cleanup-v2`, so the server refuses it if the subscriber renewed.
 
 ## 2026-12-09 — 0.1.0 (beta) community notes
 

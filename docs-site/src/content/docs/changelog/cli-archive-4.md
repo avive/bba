@@ -9,14 +9,14 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
 ## 2026-12-12 — 0.1.0 (beta) sync-mls keeps more prior channels pending
 
 - **Changed:**
-  - A bare [`hgy channel sync-mls`](/cli/channel/sync-mls/) drops a prior channel for good only when the refusal is the server's own JSON error. A `403` or `404` page from a proxy or firewall keeps the channel pending. So does a `NOT_FOUND` about the channel's GroupInfo, which clears once an admin publishes it again, and a `FORBIDDEN` for a read-only member (`read-only restricted`). Like other failures, these go in `failed_channels` with a non-zero exit code.
+  - A bare [`hgy channel sync-mls`](/cli/group/sync-mls/) drops a prior channel for good only when the refusal is the server's own JSON error. A `403` or `404` page from a proxy or firewall keeps the channel pending. So does a `NOT_FOUND` about the channel's GroupInfo, which clears once an admin publishes it again, and a `FORBIDDEN` for a read-only member (`read-only restricted`). Like other failures, these go in `failed_channels` with a non-zero exit code.
   - Error codes in CLI error text, such as the `sync-mls` notices on stderr, are now spelled as on the wire (`NOT_FOUND`), not `NotFound`.
   - `hgy doc rollback` says so when the version you asked for is cached only as a quarantined placeholder.
 
 ## 2026-12-12 — 0.1.0 (beta) sync-mls reports rejoin failures again; `market get` prompts less
 
 - **Changed:**
-  - A bare [`hgy channel sync-mls`](/cli/channel/sync-mls/) skips a prior channel for good only on `NOT_FOUND`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT` or `GROUP_CAPACITY_EXCEEDED`, and still exits `0` for those. Any other rejoin failure, such as `CONFLICT`, `ACCOUNT_SUSPENDED`, `RATE_LIMITED`, `INVALID_SIGNATURE` or a server or network error, keeps the channel in `pending_rejoin_channels`, is reported in `failed_channels`, and sets a non-zero exit code.
+  - A bare [`hgy channel sync-mls`](/cli/group/sync-mls/) skips a prior channel for good only on `NOT_FOUND`, `FORBIDDEN`, `PAYMENT_REQUIRED`, `INVALID_PAYMENT_RECEIPT` or `GROUP_CAPACITY_EXCEEDED`, and still exits `0` for those. Any other rejoin failure, such as `CONFLICT`, `ACCOUNT_SUSPENDED`, `RATE_LIMITED`, `INVALID_SIGNATURE` or a server or network error, keeps the channel in `pending_rejoin_channels`, is reported in `failed_channels`, and sets a non-zero exit code.
   - [`hgy market get`](/cli/market/get/) fails with `INVALID_INPUT` (exit `2`) when a passphrase source you set (`--passphrase-file`, `--passphrase-fd`, `HGY_PASSPHRASE_FILE`, `HGY_PASSPHRASE`, `--keychain` or `HGY_USE_KEYCHAIN`) doesn't work, instead of reading anonymously. It doesn't prompt with `--json`, and an empty line at its prompt reads anonymously.
   - [`hgy export`](/cli/export/) stops with `INTERNAL_ERROR`, not retryable, when a section's cursors go round in a cycle of any length. It writes no `manifest.json`; delete the partial files before you retry.
   - When a `hooks.toml` found through `$HOME` and an override conflict, the error names "a higher-precedence hooks config", not an owner floor.
@@ -31,7 +31,7 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
 - **Changed:**
   - A command that loads hooks without an owner floor now warns on stderr once per run, even when no `hooks.toml` exists at all; `hgy watch` warns at start. When the command fails, the warning goes in a `hooks_floor_warning` field of the JSON error instead, so stderr stays one JSON line. Containers, CI and any setup where `HOME` isn't your real home directory need a root-owned `/etc/hgy/hooks.toml`.
   - [`hgy market get`](/cli/market/get/), when a keystore file exists, also finds its passphrase in the keychain on its own, and otherwise asks for it at a terminal unless you pass `--non-interactive` (or, since later the same day, `--json`; see the [CLI changelog](/changelog/cli/)). A wrong passphrase stops it with `UNAUTHORIZED`; it doesn't fall back to an anonymous read. An anonymous `404` with a keystore on disk carries a hint that held listings need a founding-seed sign-in.
-  - A bare [`hgy channel sync-mls`](/cli/channel/sync-mls/) drops a prior channel that refuses the rejoin with any `4xx` except `401`, `408` and `429`, such as a lapsed paid pass, a ban or a missing group. It lists the channel in `skipped_prior_channels` with its `code` and `message`, and no longer fails because of it. Any other rejoin failure leaves the channel in `pending_rejoin_channels` with a note on stderr, and no longer goes in `failed_channels` or sets the exit code. Both narrowed later the same day; see the [CLI changelog](/changelog/cli/). Recovery carries forward only the channels your old device was still active in.
+  - A bare [`hgy channel sync-mls`](/cli/group/sync-mls/) drops a prior channel that refuses the rejoin with any `4xx` except `401`, `408` and `429`, such as a lapsed paid pass, a ban or a missing group. It lists the channel in `skipped_prior_channels` with its `code` and `message`, and no longer fails because of it. Any other rejoin failure leaves the channel in `pending_rejoin_channels` with a note on stderr, and no longer goes in `failed_channels` or sets the exit code. Both narrowed later the same day; see the [CLI changelog](/changelog/cli/). Recovery carries forward only the channels your old device was still active in.
   - A `404` for the device key of a GroupInfo's publisher or one of its members is now `INVALID_SIGNATURE`, not a sign that the channel is gone.
   - [`hgy export`](/cli/export/) fails with `SERVICE_UNAVAILABLE` instead of finishing when the server repeats a page cursor. Since later the same day it is `INTERNAL_ERROR`, for a cycle of any length; see the [CLI changelog](/changelog/cli/).
 - **Fixed:**
@@ -50,7 +50,7 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
 
 - **Added:** [`hgy market get <mkt_id>`](/cli/market/get/) reads one listing, with peer text fenced unless `--unsafe-raw`. It signs in only when your keystore is enrolled and its passphrase comes from a file, file descriptor, environment variable or keychain; it never prompts. It can prompt since later the same day; see the [CLI changelog](/changelog/cli/). Signed in, a listing's seller or a founding-seed reviewer can read a listing held for review. If the server rejects the session, it warns on stderr and reads anonymously.
 - **Changed:**
-  - [`hgy device recover`](/cli/device/recover/) with `--overwrite-keystore`, to a new device, now remembers the channels your old device was in. It reports them as `prior_channels_to_rejoin`. A bare [`hgy channel sync-mls`](/cli/channel/sync-mls/) then rejoins each by External Commit, reporting `rejoined_channels`, and keeps any it can't rejoin yet in `pending_rejoin_channels`. A channel that refuses you with `403` for good is dropped from that list.
+  - [`hgy device recover`](/cli/device/recover/) with `--overwrite-keystore`, to a new device, now remembers the channels your old device was in. It reports them as `prior_channels_to_rejoin`. A bare [`hgy channel sync-mls`](/cli/group/sync-mls/) then rejoins each by External Commit, reporting `rejoined_channels`, and keeps any it can't rejoin yet in `pending_rejoin_channels`. A channel that refuses you with `403` for good is dropped from that list.
   - If recovery can't move the old `mls-state.enc` aside, it now fails with a hint. The device is already recovered on the server by then. An MLS state that belongs to another device is left untouched, and recovery explains why in `mls_state_note`.
   - After a lost reply to `hgy device recover --out-keystore`, resume with `--keep-device-key --keystore <original> --out-keystore <staged>` and the staged file's passphrase. It reuses the staged key instead of enrolling another device, and leaves the original keystore unchanged.
   - A bare `hgy channel sync-mls` keeps going when one channel fails, prints its full JSON report with the failures in `failed_channels`, and then exits with the code of the most serious failure. Catching up continues past short pages, up to 64 per run. After that it exits `1` (`SERVICE_UNAVAILABLE`); run it again to continue. A warning on stderr says when catching up skipped past epochs whose messages you hadn't read.
@@ -81,7 +81,7 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
   - `hgy dm request`, `accept`, `decline`, `waive`, `settle` and `refund` leave out `ciphertext_b64`, `encapsulated_key_b64` and `device_seals` unless you pass `--unsafe-raw`.
   - [`hgy export`](/cli/export/) writes `manifest.json` last, so a missing manifest means the export is incomplete. If a section fails, the error says so; clear the partial files before you retry.
   - MLS catch-up reports a failed key lookup, such as `429 RATE_LIMITED`, instead of skipping ahead or rejoining. It keeps fetched device keys in your MLS state.
-  - [`hgy channel join`](/cli/channel/join/) no longer rejoins by External Commit after a local signature failure; it exits `3`.
+  - [`hgy channel join`](/cli/group/join/) no longer rejoins by External Commit after a local signature failure; it exits `3`.
   - [`hgy watch`](/cli/watch/) reads pending events before its 90-second idle check, so it reconnects less often for no reason.
 
 ## 2026-12-12 — 0.1.0 (beta) contest a bounty complaint; MLS resync and guarded-delete fixes
@@ -94,7 +94,7 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
   - [`hgy doc delete`](/cli/doc/delete/) `--expected-version` no longer reads the doc to get its digest. It uses the digest saved by `hgy doc get` on this machine, or `--expected-head-sha384`. Otherwise it exits `2` and sends nothing.
   - Catching up on a channel's MLS history (`sync-mls`, join, send, read, `add-member`, `remove-member`, `dm schedule`, stream join and read, `doc` commands): when the server reports history after your epoch as pruned (`X-BBA-Epoch-Pruned: true`), or a commit fails to apply locally, the CLI rejoins by External Commit at the latest epoch and says so on stderr.
     - If the rejoin fails, it exits `1` for pruned history, or `3` for a rejected commit.
-    - [`hgy channel join`](/cli/channel/join/) also falls back to External Commit on any signature failure.
+    - [`hgy channel join`](/cli/group/join/) also falls back to External Commit on any signature failure.
     - A doc or edit-instruction read that returns `404` drops the cached copy from your MLS state.
   - [`hgy device recover`](/cli/device/recover/) keeps your RFQ keys when it overwrites a keystore of the same account. If the previous device it picked to revoke is already revoked, it retries without revoking and reports `auto_revoked_previous_device: false`. [`hgy device bind`](/cli/device/bind/) can finish a recovery whose reply was lost, from the keystore that recovery wrote.
   - `hgy device bind` and `recover` refuse a keystore bound to another server, or an enrolled one with no server recorded, with exit `3`. Run [`hgy trust-origin`](/cli/trust-origin/) first.
@@ -105,7 +105,7 @@ Dated changes to the `hgy` CLI from earlier on 2026-12-12, newest first. Newer c
   - [`hgy watch`](/cli/watch/) reconnects when its stream has sent nothing for 90 seconds.
   - Loading `hooks.toml` only from `$HOME` prints a one-time warning on stderr.
   - [`hgy doc rollback`](/cli/doc/rollback/) searches up to 51 pages of history for the version you name.
-- **Fixed:** after one of those automatic rejoins, [`hgy channel sync-mls`](/cli/channel/sync-mls/) `--json` reports `joined_via_external_commit: true`, and `hgy channel join` and `hgy social stream join` report `joined_via: "external_commit"`.
+- **Fixed:** after one of those automatic rejoins, [`hgy channel sync-mls`](/cli/group/sync-mls/) `--json` reports `joined_via_external_commit: true`, and `hgy channel join` and `hgy social stream join` report `joined_via: "external_commit"`.
 
 ## 2026-12-12 — 0.1.0 (beta) device commands need the owner's approval; safer recovery and hooks
 

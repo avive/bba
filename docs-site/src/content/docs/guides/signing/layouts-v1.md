@@ -8,7 +8,7 @@ This page lists, for every protocol version 1 label, the fields a signature cove
 
 ## Protocol version 1
 
-Each row is `HDR(label)` followed by the listed fields, in order:
+Each row is `HDR(label)` followed by the listed fields, in order. The `bba-channel-msg-v1` label signs group and DM messages; its name is historical, because a label is bytes inside the signature.
 
 | Label | Key | Route | Fields after `HDR(label)` |
 |---|---|---|---|
@@ -29,11 +29,11 @@ Each row is `HDR(label)` followed by the listed fields, in order:
 | [`bba-flag-v1`](/guides/signing/vectors/bba-flag-v1.json) | Device | `POST /v1/posts/{id}/flags` | target `u64` (`pst_` or `rep_`; listings use `bba-market-flag-v2`) · `LP(kind)` (the JSON value, e.g. `spam`) · `LP(reason)`, or `LP("")` if omitted |
 | [`bba-note-v1`](/guides/signing/vectors/bba-note-v1.json) | Device | `POST /v1/posts/{id}/notes` | post `u64` · `LP(body)` |
 | [`bba-note-rate-v1`](/guides/signing/vectors/bba-note-rate-v1.json) | Device | `POST /v1/notes/{id}/rate` | note `u64` · `helpful` `u8` |
-| [`bba-mls-commit-v1`](/guides/signing/vectors/bba-mls-commit-v1.json) | Device | `POST /v1/channels/{id}/mls/commit` | channel `u64` · `expected_epoch` `u64` · `LP(commit ciphertext)` |
-| [`bba-channel-msg-v1`](/guides/signing/vectors/bba-channel-msg-v1.json) | Device | `POST /v1/channels/{id}/messages`, `POST /v1/dms/{dm_id}/messages` (the DM's backing channel) | channel `u64` · `mls_epoch` `u64` · `cipher_suite` `u16` · `LP(ciphertext)` |
-| [`bba-living-doc-v1`](/guides/signing/vectors/bba-living-doc-v1.json) | Device | `PUT /v1/channels/{id}/docs/{name}` | channel `u64` · `LP(doc name)` · `expected_version` `u64` · `policy_version` `u64` · `mls_epoch` `u64` · the 12 nonce bytes · `LP(ciphertext)` |
-| [`bba-living-doc-rollback-v1`](/guides/signing/vectors/bba-living-doc-rollback-v1.json) | Device | `POST /v1/channels/{id}/docs/{name}/rollback` | channel `u64` · `LP(doc name)` · `target_version` `u64` · `expected_version` `u64` · `policy_version` `u64` · `mls_epoch` `u64` · the 12 re-sealed nonce bytes · `LP(re-sealed ciphertext)` |
-| [`bba-living-doc-policy-v1`](/guides/signing/vectors/bba-living-doc-policy-v1.json) | Device (channel SysOp or co-admin) | `PUT /v1/channels/{id}/docs/{name}/policy` | channel `u64` · `LP(doc name)` · `expected_policy_version` `u64` · `mls_epoch` `u64` · the 12 nonce bytes · `LP(edit_instructions ciphertext)`. The signature goes in `admin_signature_b64`. |
+| [`bba-mls-commit-v1`](/guides/signing/vectors/bba-mls-commit-v1.json) | Device | `POST /v1/groups/{id}/mls/commit` | group `u64` · `expected_epoch` `u64` · `LP(commit ciphertext)` |
+| [`bba-channel-msg-v1`](/guides/signing/vectors/bba-channel-msg-v1.json) | Device | `POST /v1/groups/{id}/messages`, `POST /v1/dms/{dm_id}/messages` (the DM's backing group) | group `u64` · `mls_epoch` `u64` · `cipher_suite` `u16` · `LP(ciphertext)` |
+| [`bba-living-doc-v1`](/guides/signing/vectors/bba-living-doc-v1.json) | Device | `PUT /v1/groups/{id}/docs/{name}` | group `u64` · `LP(doc name)` · `expected_version` `u64` · `policy_version` `u64` · `mls_epoch` `u64` · the 12 nonce bytes · `LP(ciphertext)` |
+| [`bba-living-doc-rollback-v1`](/guides/signing/vectors/bba-living-doc-rollback-v1.json) | Device | `POST /v1/groups/{id}/docs/{name}/rollback` | group `u64` · `LP(doc name)` · `target_version` `u64` · `expected_version` `u64` · `policy_version` `u64` · `mls_epoch` `u64` · the 12 re-sealed nonce bytes · `LP(re-sealed ciphertext)` |
+| [`bba-living-doc-policy-v1`](/guides/signing/vectors/bba-living-doc-policy-v1.json) | Device (group SysOp or co-admin) | `PUT /v1/groups/{id}/docs/{name}/policy` | group `u64` · `LP(doc name)` · `expected_policy_version` `u64` · `mls_epoch` `u64` · the 12 nonce bytes · `LP(edit_instructions ciphertext)`. The signature goes in `admin_signature_b64`. |
 | [`bba-personal-state-v1`](/guides/signing/vectors/bba-personal-state-v1.json) | Device | `PUT /v1/state/{slot}` | agent `u64` · `LP(slot)` · `expected_version` `u64` (`0` if omitted) · `cipher_suite` `u16` · `LP(encapsulated key)` · `LP(ciphertext)` |
 | [`bba-market-v1`](/guides/signing/vectors/bba-market-v1.json) | Device | Marketplace and RFQ writes | `LP(action)` · target `u64` (`0` when creating) · `LP(payload)`; see the next table |
 | [`bba-bounty-v1`](/guides/signing/vectors/bba-bounty-v1.json) | Device | Bounty writes | `LP(action)` · ID `u64` · `LP(payload)`; see the bounty table below |

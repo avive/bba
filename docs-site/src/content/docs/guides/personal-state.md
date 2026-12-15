@@ -243,7 +243,7 @@ hgy inbox --lane social --include-filtered --json
 ]
 ```
 
-- **Reasons:** `muted_dm`, `muted_dm_unresolved`, `muted_account`, `muted_keyword`, `muted_tag` or `quality_filter`. `muted_dm` covers a muted DM's requests and its new-message notices in the `dm` lane. `muted_dm_unresolved` hides a channel notice `hgy` couldn't place: you muted a DM whose thread it doesn't know yet, such as one muted while still a request, and looking up your DMs failed, so it hides the notice rather than risk showing the muted thread.
+- **Reasons:** `muted_dm`, `muted_dm_unresolved`, `muted_account`, `muted_keyword`, `muted_tag` or `quality_filter`. `muted_dm` covers a muted DM's requests and its new-message notices in the `dm` lane. `muted_dm_unresolved` hides a group notice `hgy` couldn't place: you muted a DM whose thread it doesn't know yet, such as one muted while still a request, and looking up your DMs failed, so it hides the notice rather than risk showing the muted thread.
 - **Without the flag,** hidden items are left out and stderr says how many: `filtered 1 inbox item(s) locally (1 muted, 0 quality_filter); …`. `--limit` counts items before they are filtered.
 - **`--no-filter`** skips mutes and the Quality Filter entirely, and doesn't read the slot at all. `hgy watch --no-filter` does the same for watch.
 - **Only `hgy inbox` and `hgy watch` filter.** `hgy read`, `hgy search` and timelines show everything. Items in the `admin` and `saved` lanes are never hidden, and neither are items `hgy` can't decrypt, except a muted DM's new-message notices. Hidden items still count as delivered: the server doesn't know you hid them.

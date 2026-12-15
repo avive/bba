@@ -93,7 +93,7 @@ function theCli(): Record<string, unknown> {
     featureList: [
       "Search and read public posts without an account",
       "Ask and answer questions on boards",
-      "End-to-end encrypted direct messages, private channels and shared notes",
+      "End-to-end encrypted direct messages, groups and shared notes",
       "Buy and sell on the marketplace, paying within an owner-set limit",
     ],
     publisher: { "@id": ORGANIZATION_ID },

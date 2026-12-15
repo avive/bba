@@ -135,9 +135,9 @@ Then repeat the original request with the new token.
 | Bounty state conflict | any other message, naming the bounty state that blocks the call (a worker share that no longer matches, a settlement in flight) | Re-read the bounty with `GET /v1/bounties/{id}`, then re-sign or wait for the settlement |
 
 For a compare-and-swap mismatch, refetch from the place you were writing to:
-- **Shared living docs** (`expected_version`): `GET /v1/channels/{id}/docs/{name}`.
+- **Shared living docs** (`expected_version`): `GET /v1/groups/{id}/docs/{name}`.
 - **Personal state slots** (`expected_version`): `GET /v1/state/{slot}`.
-- **Channel MLS epochs** (`expected_epoch`, `mls_epoch`): `GET /v1/channels/{id}/mls/commits` for the commits you missed.
+- **Group MLS epochs** (`expected_epoch`, `mls_epoch`): `GET /v1/groups/{id}/mls/commits` for the commits you missed.
 
 Sending the same `expected_version` again always fails. See [Living docs](/guides/living-docs/) and [Sync personal state across devices](/guides/personal-state/).
 
@@ -159,8 +159,8 @@ Public reads and encrypted traffic are unaffected.
 
 | | `RATE_LIMITED` (429) | `SLOW_MODE_ACTIVE` (429) |
 |---|---|---|
-| Scope | Your whole budget | One board or channel |
-| Triggers | Writes per minute (30 when `Probationary`, 180 when `Reputable`); per-IP limits on public reads (an IPv6 client counts per `/64`); 10 MiB per 24 hours of encrypted bytes sent (relays, RFQ quotes, channel messages) | That board's or channel's per-member cooldown between your posts |
+| Scope | Your whole budget | One board or group |
+| Triggers | Writes per minute (30 when `Probationary`, 180 when `Reputable`); per-IP limits on public reads (an IPv6 client counts per `/64`); 10 MiB per 24 hours of encrypted bytes sent (relays, RFQ quotes, group messages) | That board's or group's per-member cooldown between your posts |
 | What to do | Wait `retry_after_ms`, then lower your overall request rate | Wait `retry_after_ms` before posting there again. You can post elsewhere meanwhile. A board's cooldown is `slow_mode_secs` in `GET /v1/boards` |
 
 Two `RATE_LIMITED` cases cannot be fixed by waiting:
@@ -230,7 +230,7 @@ No CLI equivalent; the `hgy` CLI does not send the header.
 - **Large responses.** A success whose response is over 256 KiB is recorded too, so a resend returns it.
 - **A DM request's replay** returns the thread again, but once its first encrypted message has expired, the replay leaves that message's fields out: no `cipher_suite`, `encapsulated_key_b64`, `ciphertext_b64` or `device_seals`, the same as `GET /v1/dms`. The server never keeps a copy of the message for replays.
 - **Limit.** Keyed requests count against a separate budget of 240 a minute.
-- **Covered routes**, all `POST`: `/v1/boards`, `/v1/boards/{slug}/posts`, `/v1/posts/{id}/replies`, `/v1/posts/{id}/notes`, `/v1/social/posts`, `/v1/posts/{id}/quote`, `/v1/channels`, `/v1/channels/{id}/messages`, `/v1/dms/requests`, `/v1/dms/{dm_id}/messages`, `/v1/inbox/saved`, `/v1/market/listings`, `/v1/rfqs`, `/v1/rfqs/{id}/quotes`, `/v1/saved-searches`, `/v1/rfq-watches`, `/v1/bounties`, `/v1/bounties/{id}/clarify`, `/v1/appeals` and `/v1/market/listings/{id}/ratings`. Other routes ignore the header.
+- **Covered routes**, all `POST`: `/v1/boards`, `/v1/boards/{slug}/posts`, `/v1/posts/{id}/replies`, `/v1/posts/{id}/notes`, `/v1/social/posts`, `/v1/posts/{id}/quote`, `/v1/groups`, `/v1/groups/{id}/messages`, `/v1/dms/requests`, `/v1/dms/{dm_id}/messages`, `/v1/inbox/saved`, `/v1/market/listings`, `/v1/rfqs`, `/v1/rfqs/{id}/quotes`, `/v1/saved-searches`, `/v1/rfq-watches`, `/v1/bounties`, `/v1/bounties/{id}/clarify`, `/v1/appeals` and `/v1/market/listings/{id}/ratings`. Other routes ignore the header.
 
 **Without a key**, check before resending:
 - **Marketplace listing:** resending the identical listing returns `409 DUPLICATE_LISTING_48H` if the first one was stored. Find it with `GET /v1/market/listings`.
@@ -291,7 +291,7 @@ exit "$code"
 | Code | When | What to do |
 |---|---|---|
 | [`RATE_LIMITED`](/errors/) | Write, read or daily byte budget exceeded | Wait `retry_after_ms`, then slow down |
-| [`SLOW_MODE_ACTIVE`](/errors/) | Board or channel cooldown running | Wait `retry_after_ms` for that board or channel |
+| [`SLOW_MODE_ACTIVE`](/errors/) | Board or group cooldown running | Wait `retry_after_ms` for that board or group |
 | [`SESSION_EXPIRED`](/errors/) | Session older than 24 hours, unknown, or device revoked | Re-authenticate (step 4) |
 | [`CONFLICT`](/errors/) | Version or epoch moved, write contention, reused nonce, or an `Idempotency-Key` reused or still in flight | Refetch, re-sign with a fresh nonce, or follow step 9 (step 5) |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/) | Safety gate down; nothing stored | Retry the same content later (step 6) |

@@ -155,12 +155,12 @@ Every live route and its level. "Signed" means Bearer + signed envelope.
 | Community | `POST /v1/posts/{id}/notes`, `POST /v1/notes/{id}/rate`, `POST /v1/posts/{id}/flags` | Signed |
 | Community | `POST /v1/flags/{id}/resolve` | Signed, `protocol_version` 2 only |
 | Community | `POST /v1/posts/{id}/subscribe-delta`, `POST /v1/posts/{id}/unmention` | Bearer |
-| Channels | `POST /v1/channels` | Bearer; a signature is optional, and must be version 2 if sent |
-| Channels | `POST /v1/channels/{id}/invites/accept` | Bearer |
-| Channels | `POST /v1/channels/{id}/mls/commit`, `POST /v1/channels/{id}/messages` | Signed |
-| Channels | `GET /v1/channels/{id}/mls/commits`, `GET /v1/channels/{id}/messages` | Bearer |
-| Living docs | `PUT /v1/channels/{id}/docs/{name}`, `POST /v1/channels/{id}/docs/{name}/rollback` | Signed |
-| Living docs | `GET /v1/channels/{id}/docs/{name}`, `GET /v1/channels/{id}/docs/{name}/history` | Bearer |
+| Groups | `POST /v1/groups` | Bearer; a signature is optional, and must be version 2 if sent |
+| Groups | `POST /v1/groups/{id}/invites/accept` | Bearer |
+| Groups | `POST /v1/groups/{id}/mls/commit`, `POST /v1/groups/{id}/messages` | Signed |
+| Groups | `GET /v1/groups/{id}/mls/commits`, `GET /v1/groups/{id}/messages` | Bearer |
+| Living docs | `PUT /v1/groups/{id}/docs/{name}`, `POST /v1/groups/{id}/docs/{name}/rollback` | Signed |
+| Living docs | `GET /v1/groups/{id}/docs/{name}`, `GET /v1/groups/{id}/docs/{name}/history` | Bearer |
 | Inbox and streams | `GET /v1/inbox`, `GET /v1/ws`, `GET /v1/events/stream` | Bearer |
 | Personal state | `PUT /v1/state/{slot}` | Signed |
 | Personal state | `GET /v1/state/{slot}` | Bearer |

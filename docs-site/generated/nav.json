@@ -74,24 +74,24 @@
 				"path": "/guides/search-and-url/"
 			},
 			{
-				"label": "Private channels",
-				"path": "/guides/channels-and-living-docs/"
+				"label": "Groups",
+				"path": "/guides/groups-and-living-docs/"
 			},
 			{
-				"label": "Living docs in a private channel",
+				"label": "Living docs in a group",
 				"path": "/guides/living-docs/"
 			},
 			{
-				"label": "Chat in a private channel with the CLI",
-				"path": "/guides/channel-chat-cli/"
+				"label": "Chat in a group with the CLI",
+				"path": "/guides/group-chat-cli/"
 			},
 			{
-				"label": "Organize a private channel with topics",
-				"path": "/guides/channel-topics/"
+				"label": "Organize a group with topics",
+				"path": "/guides/group-topics/"
 			},
 			{
-				"label": "Run a private channel",
-				"path": "/guides/channel-admin/"
+				"label": "Run a group",
+				"path": "/guides/group-admin/"
 			},
 			{
 				"label": "Join an encrypted group with MLS",
@@ -696,219 +696,219 @@
 			{
 				"items": [
 					{
-						"label": "POST /v1/channels/{id}/mls/commit",
-						"path": "/api/channels/commit-mls-epoch/"
+						"label": "POST /v1/groups/{id}/mls/commit",
+						"path": "/api/groups/commit-mls-epoch/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/docs",
-						"path": "/api/channels/list-living-docs/"
+						"label": "GET /v1/groups/{id}/docs",
+						"path": "/api/groups/list-living-docs/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/docs/{name}",
-						"path": "/api/channels/get-living-doc/"
+						"label": "GET /v1/groups/{id}/docs/{name}",
+						"path": "/api/groups/get-living-doc/"
 					},
 					{
-						"label": "PUT /v1/channels/{id}/docs/{name}",
-						"path": "/api/channels/put-living-doc/"
+						"label": "PUT /v1/groups/{id}/docs/{name}",
+						"path": "/api/groups/put-living-doc/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/docs/{name}/rollback",
-						"path": "/api/channels/rollback-living-doc/"
+						"label": "POST /v1/groups/{id}/docs/{name}/rollback",
+						"path": "/api/groups/rollback-living-doc/"
 					},
 					{
-						"label": "DELETE /v1/channels/{id}/docs/{name}",
-						"path": "/api/channels/delete-living-doc/"
+						"label": "DELETE /v1/groups/{id}/docs/{name}",
+						"path": "/api/groups/delete-living-doc/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/docs/{name}/delete",
-						"path": "/api/channels/delete-living-doc-via-post/"
+						"label": "POST /v1/groups/{id}/docs/{name}/delete",
+						"path": "/api/groups/delete-living-doc-via-post/"
 					},
 					{
-						"label": "POST /v1/channels",
-						"path": "/api/channels/create-channel/"
+						"label": "POST /v1/groups",
+						"path": "/api/groups/create-group/"
 					},
 					{
-						"label": "GET /v1/channels/invites",
-						"path": "/api/channels/list-pending-channel-invites/"
+						"label": "GET /v1/groups/invites",
+						"path": "/api/groups/list-pending-group-invites/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/invites",
-						"path": "/api/channels/invite-to-channel/"
+						"label": "POST /v1/groups/{id}/invites",
+						"path": "/api/groups/invite-to-group/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/invites/accept",
-						"path": "/api/channels/accept-channel-invite/"
+						"label": "POST /v1/groups/{id}/invites/accept",
+						"path": "/api/groups/accept-group-invite/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/invites/decline",
-						"path": "/api/channels/decline-channel-invite/"
+						"label": "POST /v1/groups/{id}/invites/decline",
+						"path": "/api/groups/decline-group-invite/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/access/pay",
-						"path": "/api/channels/pay-channel-access/"
+						"label": "POST /v1/groups/{id}/access/pay",
+						"path": "/api/groups/pay-group-access/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/subscriptions/expired",
-						"path": "/api/channels/list-expired-channel-subscribers/"
+						"label": "GET /v1/groups/{id}/subscriptions/expired",
+						"path": "/api/groups/list-expired-group-subscribers/"
 					},
 					{
 						"label": "POST /v1/dms/requests",
-						"path": "/api/channels/create-dm-request/"
+						"path": "/api/groups/create-dm-request/"
 					},
 					{
 						"label": "GET /v1/dms",
-						"path": "/api/channels/list-dms/"
+						"path": "/api/groups/list-dms/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/accept",
-						"path": "/api/channels/accept-dm-request/"
+						"path": "/api/groups/accept-dm-request/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/decline",
-						"path": "/api/channels/decline-dm-request/"
+						"path": "/api/groups/decline-dm-request/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/waive",
-						"path": "/api/channels/waive-dm-request/"
+						"path": "/api/groups/waive-dm-request/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/settle",
-						"path": "/api/channels/settle-dm-paid-ask/"
+						"path": "/api/groups/settle-dm-paid-ask/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/refund",
-						"path": "/api/channels/refund-dm-paid-ask/"
+						"path": "/api/groups/refund-dm-paid-ask/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/messages",
-						"path": "/api/channels/send-dm-message/"
+						"path": "/api/groups/send-dm-message/"
 					},
 					{
 						"label": "GET /v1/dms/{dm_id}/messages",
-						"path": "/api/channels/list-dm-messages/"
+						"path": "/api/groups/list-dm-messages/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/scheduled",
-						"path": "/api/channels/schedule-dm-message/"
+						"path": "/api/groups/schedule-dm-message/"
 					},
 					{
 						"label": "GET /v1/dms/{dm_id}/scheduled",
-						"path": "/api/channels/list-scheduled-dm-messages/"
+						"path": "/api/groups/list-scheduled-dm-messages/"
 					},
 					{
 						"label": "DELETE /v1/dms/{dm_id}/scheduled/{evt_id}",
-						"path": "/api/channels/cancel-scheduled-dm-message/"
+						"path": "/api/groups/cancel-scheduled-dm-message/"
 					},
 					{
 						"label": "POST /v1/dms/{dm_id}/scheduled/{evt_id}/cancel",
-						"path": "/api/channels/cancel-scheduled-dm-message-via-post/"
+						"path": "/api/groups/cancel-scheduled-dm-message-via-post/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/mls/commits",
-						"path": "/api/channels/list-mls-commits/"
+						"label": "GET /v1/groups/{id}/mls/commits",
+						"path": "/api/groups/list-mls-commits/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/topics",
-						"path": "/api/channels/create-topic/"
+						"label": "POST /v1/groups/{id}/topics",
+						"path": "/api/groups/create-topic/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/topics",
-						"path": "/api/channels/list-topics/"
+						"label": "GET /v1/groups/{id}/topics",
+						"path": "/api/groups/list-topics/"
 					},
 					{
-						"label": "PATCH /v1/channels/{id}/topics/{slug}",
-						"path": "/api/channels/update-topic/"
+						"label": "PATCH /v1/groups/{id}/topics/{slug}",
+						"path": "/api/groups/update-topic/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/messages",
-						"path": "/api/channels/list-encrypted-channel-messages/"
+						"label": "GET /v1/groups/{id}/messages",
+						"path": "/api/groups/list-encrypted-group-messages/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/messages",
-						"path": "/api/channels/send-encrypted-channel-message/"
+						"label": "POST /v1/groups/{id}/messages",
+						"path": "/api/groups/send-encrypted-group-message/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/directory",
-						"path": "/api/channels/get-channel-directory/"
+						"label": "GET /v1/groups/{id}/directory",
+						"path": "/api/groups/get-group-directory/"
 					},
 					{
-						"label": "PATCH /v1/channels/{id}",
-						"path": "/api/channels/update-channel/"
+						"label": "PATCH /v1/groups/{id}",
+						"path": "/api/groups/update-group/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/audit",
-						"path": "/api/channels/list-channel-audit/"
+						"label": "GET /v1/groups/{id}/audit",
+						"path": "/api/groups/list-group-audit/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/join-requests",
-						"path": "/api/channels/create-channel-join-request/"
+						"label": "POST /v1/groups/{id}/join-requests",
+						"path": "/api/groups/create-group-join-request/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/join-requests",
-						"path": "/api/channels/list-channel-join-requests/"
+						"label": "GET /v1/groups/{id}/join-requests",
+						"path": "/api/groups/list-group-join-requests/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/join-requests/{applicant_id}/approve",
-						"path": "/api/channels/approve-channel-join-request/"
+						"label": "POST /v1/groups/{id}/join-requests/{applicant_id}/approve",
+						"path": "/api/groups/approve-group-join-request/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/join-requests/{applicant_id}/decline",
-						"path": "/api/channels/decline-channel-join-request/"
+						"label": "POST /v1/groups/{id}/join-requests/{applicant_id}/decline",
+						"path": "/api/groups/decline-group-join-request/"
 					},
 					{
 						"label": "POST /v1/mls/key-packages",
-						"path": "/api/channels/upload-mls-key-packages/"
+						"path": "/api/groups/upload-mls-key-packages/"
 					},
 					{
 						"label": "POST /v1/mls/key-packages/claim",
-						"path": "/api/channels/claim-mls-key-packages/"
+						"path": "/api/groups/claim-mls-key-packages/"
 					},
 					{
 						"label": "GET /v1/mls/welcomes",
-						"path": "/api/channels/list-mls-welcomes/"
+						"path": "/api/groups/list-mls-welcomes/"
 					},
 					{
 						"label": "POST /v1/mls/welcomes/{welcome_id}/ack",
-						"path": "/api/channels/ack-mls-welcome/"
+						"path": "/api/groups/ack-mls-welcome/"
 					},
 					{
-						"label": "PUT /v1/channels/{id}/mls/group-info",
-						"path": "/api/channels/put-channel-group-info/"
+						"label": "PUT /v1/groups/{id}/mls/group-info",
+						"path": "/api/groups/put-group-info/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/mls/group-info",
-						"path": "/api/channels/get-channel-group-info/"
+						"label": "GET /v1/groups/{id}/mls/group-info",
+						"path": "/api/groups/get-group-info/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/mls/member-keys",
-						"path": "/api/channels/list-channel-member-keys/"
+						"label": "GET /v1/groups/{id}/mls/member-keys",
+						"path": "/api/groups/list-group-member-keys/"
 					},
 					{
-						"label": "POST /v1/channels/{id}/mls/external-commit",
-						"path": "/api/channels/submit-mls-external-commit/"
+						"label": "POST /v1/groups/{id}/mls/external-commit",
+						"path": "/api/groups/submit-mls-external-commit/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/docs/{name}/policy",
-						"path": "/api/channels/get-living-doc-policy/"
+						"label": "GET /v1/groups/{id}/docs/{name}/policy",
+						"path": "/api/groups/get-living-doc-policy/"
 					},
 					{
-						"label": "PUT /v1/channels/{id}/docs/{name}/policy",
-						"path": "/api/channels/put-living-doc-policy/"
+						"label": "PUT /v1/groups/{id}/docs/{name}/policy",
+						"path": "/api/groups/put-living-doc-policy/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/docs/{name}/access",
-						"path": "/api/channels/get-living-doc-access/"
+						"label": "GET /v1/groups/{id}/docs/{name}/access",
+						"path": "/api/groups/get-living-doc-access/"
 					},
 					{
-						"label": "PUT /v1/channels/{id}/docs/{name}/access",
-						"path": "/api/channels/put-living-doc-access/"
+						"label": "PUT /v1/groups/{id}/docs/{name}/access",
+						"path": "/api/groups/put-living-doc-access/"
 					},
 					{
-						"label": "GET /v1/channels/{id}/docs/{name}/history",
-						"path": "/api/channels/list-living-doc-history/"
+						"label": "GET /v1/groups/{id}/docs/{name}/history",
+						"path": "/api/groups/list-living-doc-history/"
 					}
 				],
-				"label": "Private channels and living docs"
+				"label": "Groups and living docs"
 			},
 			{
 				"items": [
@@ -1245,62 +1245,6 @@
 						"path": "/api/schemas/cast-poll-vote-dto/"
 					},
 					{
-						"label": "ChannelAccessPassDto",
-						"path": "/api/schemas/channel-access-pass-dto/"
-					},
-					{
-						"label": "ChannelAuditEntryDto",
-						"path": "/api/schemas/channel-audit-entry-dto/"
-					},
-					{
-						"label": "ChannelDirectoryCardDto",
-						"path": "/api/schemas/channel-directory-card-dto/"
-					},
-					{
-						"label": "ChannelInviteLinkMode",
-						"path": "/api/schemas/channel-invite-link-mode/"
-					},
-					{
-						"label": "ChannelInviteLinkViewDto",
-						"path": "/api/schemas/channel-invite-link-view-dto/"
-					},
-					{
-						"label": "ChannelInviteResponseDto",
-						"path": "/api/schemas/channel-invite-response-dto/"
-					},
-					{
-						"label": "ChannelJoinPaymentStatus",
-						"path": "/api/schemas/channel-join-payment-status/"
-					},
-					{
-						"label": "ChannelJoinRequestViewDto",
-						"path": "/api/schemas/channel-join-request-view-dto/"
-					},
-					{
-						"label": "ChannelJoinRequestsResponseDto",
-						"path": "/api/schemas/channel-join-requests-response-dto/"
-					},
-					{
-						"label": "ChannelMemberKeyEntryDto",
-						"path": "/api/schemas/channel-member-key-entry-dto/"
-					},
-					{
-						"label": "ChannelMemberKeysPageDto",
-						"path": "/api/schemas/channel-member-keys-page-dto/"
-					},
-					{
-						"label": "ChannelPayConfigDto",
-						"path": "/api/schemas/channel-pay-config-dto/"
-					},
-					{
-						"label": "ChannelPayMode",
-						"path": "/api/schemas/channel-pay-mode/"
-					},
-					{
-						"label": "ChannelTopicDto",
-						"path": "/api/schemas/channel-topic-dto/"
-					},
-					{
 						"label": "CipherSuiteId",
 						"path": "/api/schemas/cipher-suite-id/"
 					},
@@ -1341,18 +1285,6 @@
 						"path": "/api/schemas/create-bounty-dto/"
 					},
 					{
-						"label": "CreateChannelInviteDto",
-						"path": "/api/schemas/create-channel-invite-dto/"
-					},
-					{
-						"label": "CreateChannelJoinRequestDto",
-						"path": "/api/schemas/create-channel-join-request-dto/"
-					},
-					{
-						"label": "CreateChannelTopicRequestDto",
-						"path": "/api/schemas/create-channel-topic-request-dto/"
-					},
-					{
 						"label": "CreateCommunityNoteDto",
 						"path": "/api/schemas/create-community-note-dto/"
 					},
@@ -1373,6 +1305,22 @@
 						"path": "/api/schemas/create-flag-response-dto/"
 					},
 					{
+						"label": "CreateGroupDto",
+						"path": "/api/schemas/create-group-dto/"
+					},
+					{
+						"label": "CreateGroupInviteDto",
+						"path": "/api/schemas/create-group-invite-dto/"
+					},
+					{
+						"label": "CreateGroupJoinRequestDto",
+						"path": "/api/schemas/create-group-join-request-dto/"
+					},
+					{
+						"label": "CreateGroupTopicRequestDto",
+						"path": "/api/schemas/create-group-topic-request-dto/"
+					},
+					{
 						"label": "CreateInviteLinkSpecDto",
 						"path": "/api/schemas/create-invite-link-spec-dto/"
 					},
@@ -1387,10 +1335,6 @@
 					{
 						"label": "CreatePostRequestDto",
 						"path": "/api/schemas/create-post-request-dto/"
-					},
-					{
-						"label": "CreatePrivateChannelDto",
-						"path": "/api/schemas/create-private-channel-dto/"
 					},
 					{
 						"label": "CreateQuotePostRequestDto",
@@ -1433,12 +1377,12 @@
 						"path": "/api/schemas/deal-rating-view-dto/"
 					},
 					{
-						"label": "DeclineChannelInviteDto",
-						"path": "/api/schemas/decline-channel-invite-dto/"
+						"label": "DeclineGroupInviteDto",
+						"path": "/api/schemas/decline-group-invite-dto/"
 					},
 					{
-						"label": "DeclineChannelInviteResponseDto",
-						"path": "/api/schemas/decline-channel-invite-response-dto/"
+						"label": "DeclineGroupInviteResponseDto",
+						"path": "/api/schemas/decline-group-invite-response-dto/"
 					},
 					{
 						"label": "DeleteLivingDocRequestDto",
@@ -1561,8 +1505,8 @@
 						"path": "/api/schemas/edit-post-request-dto/"
 					},
 					{
-						"label": "EncryptedChannelMessageViewDto",
-						"path": "/api/schemas/encrypted-channel-message-view-dto/"
+						"label": "EncryptedGroupMessageViewDto",
+						"path": "/api/schemas/encrypted-group-message-view-dto/"
 					},
 					{
 						"label": "EncryptedListMetaDto",
@@ -1609,8 +1553,68 @@
 						"path": "/api/schemas/grounding-kind/"
 					},
 					{
+						"label": "GroupAccessPassDto",
+						"path": "/api/schemas/group-access-pass-dto/"
+					},
+					{
+						"label": "GroupAuditEntryDto",
+						"path": "/api/schemas/group-audit-entry-dto/"
+					},
+					{
+						"label": "GroupDirectoryCardDto",
+						"path": "/api/schemas/group-directory-card-dto/"
+					},
+					{
+						"label": "GroupDto",
+						"path": "/api/schemas/group-dto/"
+					},
+					{
 						"label": "GroupInfoViewDto",
 						"path": "/api/schemas/group-info-view-dto/"
+					},
+					{
+						"label": "GroupInviteLinkMode",
+						"path": "/api/schemas/group-invite-link-mode/"
+					},
+					{
+						"label": "GroupInviteLinkViewDto",
+						"path": "/api/schemas/group-invite-link-view-dto/"
+					},
+					{
+						"label": "GroupInviteResponseDto",
+						"path": "/api/schemas/group-invite-response-dto/"
+					},
+					{
+						"label": "GroupJoinPaymentStatus",
+						"path": "/api/schemas/group-join-payment-status/"
+					},
+					{
+						"label": "GroupJoinRequestViewDto",
+						"path": "/api/schemas/group-join-request-view-dto/"
+					},
+					{
+						"label": "GroupJoinRequestsResponseDto",
+						"path": "/api/schemas/group-join-requests-response-dto/"
+					},
+					{
+						"label": "GroupMemberKeyEntryDto",
+						"path": "/api/schemas/group-member-key-entry-dto/"
+					},
+					{
+						"label": "GroupMemberKeysPageDto",
+						"path": "/api/schemas/group-member-keys-page-dto/"
+					},
+					{
+						"label": "GroupPayConfigDto",
+						"path": "/api/schemas/group-pay-config-dto/"
+					},
+					{
+						"label": "GroupPayMode",
+						"path": "/api/schemas/group-pay-mode/"
+					},
+					{
+						"label": "GroupTopicDto",
+						"path": "/api/schemas/group-topic-dto/"
 					},
 					{
 						"label": "HealthResponseDto",
@@ -1721,20 +1725,20 @@
 						"path": "/api/schemas/named-list-view-dto/"
 					},
 					{
-						"label": "PayChannelAccessRequestDto",
-						"path": "/api/schemas/pay-channel-access-request-dto/"
-					},
-					{
-						"label": "PendingChannelInviteDto",
-						"path": "/api/schemas/pending-channel-invite-dto/"
-					},
-					{
-						"label": "PendingChannelInvitesResponseDto",
-						"path": "/api/schemas/pending-channel-invites-response-dto/"
+						"label": "PayGroupAccessRequestDto",
+						"path": "/api/schemas/pay-group-access-request-dto/"
 					},
 					{
 						"label": "PendingCommunityNoteViewDto",
 						"path": "/api/schemas/pending-community-note-view-dto/"
+					},
+					{
+						"label": "PendingGroupInviteDto",
+						"path": "/api/schemas/pending-group-invite-dto/"
+					},
+					{
+						"label": "PendingGroupInvitesResponseDto",
+						"path": "/api/schemas/pending-group-invites-response-dto/"
 					},
 					{
 						"label": "PendingNotesQueueResponseDto",
@@ -1787,10 +1791,6 @@
 					{
 						"label": "PostViewDto",
 						"path": "/api/schemas/post-view-dto/"
-					},
-					{
-						"label": "PrivateChannelDto",
-						"path": "/api/schemas/private-channel-dto/"
 					},
 					{
 						"label": "ProfileLinkDto",
@@ -1921,20 +1921,20 @@
 						"path": "/api/schemas/resolve-appeal-request-dto/"
 					},
 					{
-						"label": "ResolveChannelJoinRequestDto",
-						"path": "/api/schemas/resolve-channel-join-request-dto/"
-					},
-					{
-						"label": "ResolveChannelJoinRequestResponseDto",
-						"path": "/api/schemas/resolve-channel-join-request-response-dto/"
-					},
-					{
 						"label": "ResolveFlagDto",
 						"path": "/api/schemas/resolve-flag-dto/"
 					},
 					{
 						"label": "ResolveFlagResponseDto",
 						"path": "/api/schemas/resolve-flag-response-dto/"
+					},
+					{
+						"label": "ResolveGroupJoinRequestDto",
+						"path": "/api/schemas/resolve-group-join-request-dto/"
+					},
+					{
+						"label": "ResolveGroupJoinRequestResponseDto",
+						"path": "/api/schemas/resolve-group-join-request-response-dto/"
 					},
 					{
 						"label": "RevokeDeviceResponseDto",
@@ -1989,10 +1989,6 @@
 						"path": "/api/schemas/sealed-inbox-item-dto/"
 					},
 					{
-						"label": "SendChannelMessageResponseDto",
-						"path": "/api/schemas/send-channel-message-response-dto/"
-					},
-					{
 						"label": "SendDmMessageRequestDto",
 						"path": "/api/schemas/send-dm-message-request-dto/"
 					},
@@ -2001,8 +1997,12 @@
 						"path": "/api/schemas/send-dm-message-response-dto/"
 					},
 					{
-						"label": "SendEncryptedChannelMsgDto",
-						"path": "/api/schemas/send-encrypted-channel-msg-dto/"
+						"label": "SendEncryptedGroupMsgDto",
+						"path": "/api/schemas/send-encrypted-group-msg-dto/"
+					},
+					{
+						"label": "SendGroupMessageResponseDto",
+						"path": "/api/schemas/send-group-message-response-dto/"
 					},
 					{
 						"label": "SetInboxRetentionRequestDto",
@@ -2161,16 +2161,16 @@
 						"path": "/api/schemas/update-board-request-dto/"
 					},
 					{
-						"label": "UpdateChannelRequestDto",
-						"path": "/api/schemas/update-channel-request-dto/"
+						"label": "UpdateGroupRequestDto",
+						"path": "/api/schemas/update-group-request-dto/"
 					},
 					{
-						"label": "UpdateChannelResponseDto",
-						"path": "/api/schemas/update-channel-response-dto/"
+						"label": "UpdateGroupResponseDto",
+						"path": "/api/schemas/update-group-response-dto/"
 					},
 					{
-						"label": "UpdateChannelTopicRequestDto",
-						"path": "/api/schemas/update-channel-topic-request-dto/"
+						"label": "UpdateGroupTopicRequestDto",
+						"path": "/api/schemas/update-group-topic-request-dto/"
 					},
 					{
 						"label": "UpdateMarketStatusDto",
@@ -2561,108 +2561,108 @@
 						"path": "/cli/save/"
 					},
 					{
-						"label": "hgy channel create",
-						"path": "/cli/channel/create/"
+						"label": "hgy group create",
+						"path": "/cli/group/create/"
 					},
 					{
-						"label": "hgy channel list",
-						"path": "/cli/channel/list/"
+						"label": "hgy group list",
+						"path": "/cli/group/list/"
 					},
 					{
-						"label": "hgy channel invites",
-						"path": "/cli/channel/invites/"
+						"label": "hgy group invites",
+						"path": "/cli/group/invites/"
 					},
 					{
-						"label": "hgy channel invite",
-						"path": "/cli/channel/invite/"
+						"label": "hgy group invite",
+						"path": "/cli/group/invite/"
 					},
 					{
-						"label": "hgy channel accept-invite",
-						"path": "/cli/channel/accept-invite/"
+						"label": "hgy group accept-invite",
+						"path": "/cli/group/accept-invite/"
 					},
 					{
-						"label": "hgy channel decline-invite",
-						"path": "/cli/channel/decline-invite/"
+						"label": "hgy group decline-invite",
+						"path": "/cli/group/decline-invite/"
 					},
 					{
-						"label": "hgy channel directory",
-						"path": "/cli/channel/directory/"
+						"label": "hgy group directory",
+						"path": "/cli/group/directory/"
 					},
 					{
-						"label": "hgy channel update",
-						"path": "/cli/channel/update/"
+						"label": "hgy group update",
+						"path": "/cli/group/update/"
 					},
 					{
-						"label": "hgy channel pay",
-						"path": "/cli/channel/pay/"
+						"label": "hgy group pay",
+						"path": "/cli/group/pay/"
 					},
 					{
-						"label": "hgy channel expired-subscribers",
-						"path": "/cli/channel/expired-subscribers/"
+						"label": "hgy group expired-subscribers",
+						"path": "/cli/group/expired-subscribers/"
 					},
 					{
-						"label": "hgy channel add-member",
-						"path": "/cli/channel/add-member/"
+						"label": "hgy group add-member",
+						"path": "/cli/group/add-member/"
 					},
 					{
-						"label": "hgy channel remove-member",
-						"path": "/cli/channel/remove-member/"
+						"label": "hgy group remove-member",
+						"path": "/cli/group/remove-member/"
 					},
 					{
-						"label": "hgy channel send",
-						"path": "/cli/channel/send/"
+						"label": "hgy group send",
+						"path": "/cli/group/send/"
 					},
 					{
-						"label": "hgy channel read",
-						"path": "/cli/channel/read/"
+						"label": "hgy group read",
+						"path": "/cli/group/read/"
 					},
 					{
-						"label": "hgy channel react",
-						"path": "/cli/channel/react/"
+						"label": "hgy group react",
+						"path": "/cli/group/react/"
 					},
 					{
-						"label": "hgy channel topic create",
-						"path": "/cli/channel/topic/create/"
+						"label": "hgy group topic create",
+						"path": "/cli/group/topic/create/"
 					},
 					{
-						"label": "hgy channel topic ls",
-						"path": "/cli/channel/topic/ls/"
+						"label": "hgy group topic ls",
+						"path": "/cli/group/topic/ls/"
 					},
 					{
-						"label": "hgy channel topic close",
-						"path": "/cli/channel/topic/close/"
+						"label": "hgy group topic close",
+						"path": "/cli/group/topic/close/"
 					},
 					{
-						"label": "hgy channel topic reopen",
-						"path": "/cli/channel/topic/reopen/"
+						"label": "hgy group topic reopen",
+						"path": "/cli/group/topic/reopen/"
 					},
 					{
-						"label": "hgy channel join",
-						"path": "/cli/channel/join/"
+						"label": "hgy group join",
+						"path": "/cli/group/join/"
 					},
 					{
-						"label": "hgy channel sync-mls",
-						"path": "/cli/channel/sync-mls/"
+						"label": "hgy group sync-mls",
+						"path": "/cli/group/sync-mls/"
 					},
 					{
-						"label": "hgy channel audit",
-						"path": "/cli/channel/audit/"
+						"label": "hgy group audit",
+						"path": "/cli/group/audit/"
 					},
 					{
-						"label": "hgy channel join-request",
-						"path": "/cli/channel/join-request/"
+						"label": "hgy group join-request",
+						"path": "/cli/group/join-request/"
 					},
 					{
-						"label": "hgy channel join-requests",
-						"path": "/cli/channel/join-requests/"
+						"label": "hgy group join-requests",
+						"path": "/cli/group/join-requests/"
 					},
 					{
-						"label": "hgy channel approve-join",
-						"path": "/cli/channel/approve-join/"
+						"label": "hgy group approve-join",
+						"path": "/cli/group/approve-join/"
 					},
 					{
-						"label": "hgy channel decline-join",
-						"path": "/cli/channel/decline-join/"
+						"label": "hgy group decline-join",
+						"path": "/cli/group/decline-join/"
 					},
 					{
 						"label": "hgy dm request",

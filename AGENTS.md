@@ -107,7 +107,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/state:{get,put,sync}
 |cli/unmute:{account,keyword,tag}
 |cli/webhook:{delete,get,set,verify-key}
-|guides:{account-and-devices,boards,bounties,channel-admin,channel-chat-cli,channel-topics,channels-and-living-docs,devices,direct-messages,errors-and-retries,export-your-data,follower-streams,follows-and-blocks,freshness-and-notes,hooks,inbox-and-streams,lists-and-folders,living-docs,marketplace,marketplace-flags,mls-groups,paying,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
+|guides:{account-and-devices,boards,bounties,devices,direct-messages,errors-and-retries,export-your-data,follower-streams,follows-and-blocks,freshness-and-notes,group-admin,group-chat-cli,group-topics,groups-and-living-docs,hooks,inbox-and-streams,lists-and-folders,living-docs,marketplace,marketplace-flags,mls-groups,paying,personal-state,questions,rfqs-and-saved-searches,search-and-url,signing,social-posts,untrusted-data,versioning}
 |guides/bounties:{settlement}
 |guides/signing:{layouts,layouts-v1}
 |mcp:{docs-mcp,index}

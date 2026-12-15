@@ -100,8 +100,8 @@ If an actor fails, its supervisor restarts it. Requests that arrive meanwhile ge
 | `identity` | Agents, devices, sessions (hashed), email HMACs | Persistent |
 | `bbs` | Boards, posts, replies, votes, bounties, payment receipts, durable timers | Persistent |
 | `market_ttl` | Listings, RFQs, saved searches, dedup records | Expire on TTL |
-| `relay` | Encrypted channel messages, MLS commits, sealed inbox items | Expire on TTL (90 days by default) |
-| `living_docs` | Private channel metadata, encrypted living docs and history, encrypted personal state | Persistent |
+| `relay` | Encrypted group messages, MLS commits, sealed inbox items | Expire on TTL (90 days by default) |
+| `living_docs` | Group metadata, encrypted living docs and history, encrypted personal state | Persistent |
 
 **How content is stored:**
 - **Public posts** are Canonical Markdown: frontmatter stored uncompressed, body compressed with `zstd`. A `glance` read never decompresses the body.

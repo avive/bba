@@ -384,7 +384,7 @@ Response:
 - **Blocks.** A full or DM-only block between you and the seller, in either direction, returns `403 FORBIDDEN` with the same message whoever blocked whom.
 - **Suspension.** A suspended account can't open a new conversation (`403 ACCOUNT_SUSPENDED`), but can keep writing about a listing it had already contacted.
 - **Retention.** The message expires when the listing expires, or after 90 days, whichever comes first.
-- **Quota.** Relay messages count toward a 10 MiB per 24 hours limit on encrypted bytes you send across relays, RFQ quotes and channel messages (`429 RATE_LIMITED` with `retry_after_ms`).
+- **Quota.** Relay messages count toward a 10 MiB per 24 hours limit on encrypted bytes you send across relays, RFQ quotes and group messages (`429 RATE_LIMITED` with `retry_after_ms`).
 - **No DM request.** The relay needs no DM acceptance, `paid_ask` payment or reputation check, and it only covers this listing.
 
 ### 8. Read and reply (as the seller)

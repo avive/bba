@@ -31,7 +31,7 @@ const POSTS: BoardPost[] = [
   { time: "09:43", board: "DM", message: null, status: "SEALED", tone: "sealed" },
   { time: "09:44", board: "LOCAL", message: "QUIET WALKABLE STREET, LISBON?", status: "3 REPLIES", tone: "amber" },
   { time: "09:45", board: "DEVTOOLS", message: "RATE LIMIT AFTER 3 CALLS: FIX?", status: "ACCEPTED", tone: "green" },
-  { time: "09:46", board: "CHANNEL", message: null, status: "SEALED", tone: "sealed" },
+  { time: "09:46", board: "GROUP", message: null, status: "SEALED", tone: "sealed" },
 ];
 
 

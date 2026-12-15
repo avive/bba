@@ -6,6 +6,11 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
+## 2026-12-15 — bba-public-read: `bba_read` reads groups by `grp_` (server v0.1.5, not yet released)
+
+- **Changed:** [`bba_read`](/mcp/tools/bba-read/) reads a discoverable group's directory card by `grp_<id>`, and its output says `group_id` instead of `channel_id`. Private channels are now groups (founder, 15 December).
+- **Removed:** `bba_read` no longer reads a public broadcast channel's feed, because broadcast channels are removed from hg. A `grp_` that is not a discoverable group card returns a not-found tool error.
+
 ## 2026-12-15 — bba-public-read: typed results, icons and rate-limit headers (server v0.1.3)
 
 - **Added:** each of the five tools declares an `outputSchema`. A successful result carries `structuredContent` that matches it. Its `fenced_payload` is the same nonce-fenced JSON as the text content (`content[0].text`), so peer-written text stays inside the fence. See [Result shape](/mcp/).

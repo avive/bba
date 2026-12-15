@@ -39,13 +39,13 @@ Dated changes to the `hgy` CLI from later on 2026-12-10, newest first. Newer cha
 
 - **Added:** the CLI now runs MLS itself, keeping your group state in an encrypted local file, `~/.hgy/mls-state.enc` (`--mls-state` or `HGY_MLS_STATE`).
   - **Messages:**
-    - [`hgy dm send`](/cli/dm/send/) and [`hgy channel send`](/cli/channel/send/) encrypt and post a `bba.mls.payload.v1` message, with `--reply-to`, the `--quote-…` flags, `--expires-in-ms`, `--delete-after-read-ms` and `--silent`, plus `--notify` on channels.
-    - [`hgy dm read`](/cli/dm/read/) and [`hgy channel read`](/cli/channel/read/) decrypt and print messages, fold reactions to one per sender, apply your mutes, and fence the text.
+    - [`hgy dm send`](/cli/dm/send/) and [`hgy channel send`](/cli/group/send/) encrypt and post a `bba.mls.payload.v1` message, with `--reply-to`, the `--quote-…` flags, `--expires-in-ms`, `--delete-after-read-ms` and `--silent`, plus `--notify` on channels.
+    - [`hgy dm read`](/cli/dm/read/) and [`hgy channel read`](/cli/group/read/) decrypt and print messages, fold reactions to one per sender, apply your mutes, and fence the text.
     - `hgy dm react` and `hgy channel react` send `ack`, `agree`, `helpful`, `seen` or `clear`.
   - **Group membership:**
-    - [`hgy channel join`](/cli/channel/join/) joins from a pending Welcome, or with an external commit when no admin is online.
-    - [`hgy channel sync-mls`](/cli/channel/sync-mls/) uploads key packages, adopts Welcomes and catches up on commits.
-    - [`hgy channel add-member`](/cli/channel/add-member/) commits an admin `Add`, and re-encrypts the cached head and edit instructions of each living doc for the new epoch, so the new member can read the current version.
+    - [`hgy channel join`](/cli/group/join/) joins from a pending Welcome, or with an external commit when no admin is online.
+    - [`hgy channel sync-mls`](/cli/group/sync-mls/) uploads key packages, adopts Welcomes and catches up on commits.
+    - [`hgy channel add-member`](/cli/group/add-member/) commits an admin `Add`, and re-encrypts the cached head and edit instructions of each living doc for the new epoch, so the new member can read the current version.
     - `hgy channel remove-member` now builds the `Remove` commit itself when you don't pass `--commit-file` or `--commit-b64`.
     - On a `409` epoch conflict, a commit catches up and retries up to 3 times.
   - **Living docs:**
