@@ -182,6 +182,10 @@ pub(crate) enum CommitCatchUpMode {
     MergeAll,
 }
 
+/// HTTP response body cap (8 MiB) for `GET /v1/groups/{id}/mls/commits` pages, sized to carry a
+/// full 4 MiB decoded MLS group Commit (~5.33 MiB base64) plus JSON metadata and signatures.
+const MAX_MLS_COMMITS_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Controls how [`MlsSession::reconcile_pending_commit_with_mode`] handles a staged local MLS
 /// commit when `GET /v1/groups/{id}/mls/commits` shows no entry at `target_epoch` yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +384,7 @@ pub(crate) struct MlsSession {
     pub self_device_raw: u64,
     device_keys: HashMap<(u64, u64), Vec<u8>>,
     fetched_agents: HashSet<u64>,
+    pub(crate) active_device_ids_by_agent: HashMap<u64, Vec<u64>>,
     prefetched_member_key_channels: HashSet<String>,
     /// Lazily populated in-memory map of active DM backing `grp_...` -> `dm_...` IDs from
     /// `GET /v1/dms?view=active` so deferred-epoch hints point DM users to `hgy dm read <dm_id>`.
@@ -522,6 +527,7 @@ impl MlsSession {
             self_device_raw,
             device_keys,
             fetched_agents: HashSet::new(),
+            active_device_ids_by_agent: HashMap::new(),
             prefetched_member_key_channels: HashSet::new(),
             dm_ids_by_channel: None,
             known_dm_ids: HashMap::new(),
@@ -1250,8 +1256,10 @@ impl MlsSession {
                         file.expected_epoch
                     );
                     let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers(
+                        .authed_get_json_with_response_headers_and_cap(
                             &commits_path,
+                            &[],
+                            MAX_MLS_COMMITS_RESPONSE_BYTES,
                             ks,
                             &opts.keystore_path,
                             passphrase,
@@ -1290,8 +1298,10 @@ impl MlsSession {
                         percent_encode(channel_id),
                     );
                     let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers(
+                        .authed_get_json_with_response_headers_and_cap(
                             &commits_path,
+                            &[],
+                            MAX_MLS_COMMITS_RESPONSE_BYTES,
                             ks,
                             &opts.keystore_path,
                             passphrase,
@@ -1330,8 +1340,10 @@ impl MlsSession {
                         file.expected_epoch
                     );
                     let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers(
+                        .authed_get_json_with_response_headers_and_cap(
                             &commits_path,
+                            &[],
+                            MAX_MLS_COMMITS_RESPONSE_BYTES,
                             ks,
                             &opts.keystore_path,
                             passphrase,
@@ -1387,8 +1399,10 @@ impl MlsSession {
             pending.expected_epoch
         );
         let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-            .authed_get_json_with_response_headers(
+            .authed_get_json_with_response_headers_and_cap(
                 &commits_path,
+                &[],
+                MAX_MLS_COMMITS_RESPONSE_BYTES,
                 ks,
                 &opts.keystore_path,
                 passphrase,
@@ -1738,8 +1752,10 @@ impl MlsSession {
             pending.expected_epoch
         );
         match client
-            .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
+            .authed_get_json_with_response_headers_and_cap::<Vec<MlsCommitViewDto>>(
                 &commits_path,
+                &[],
+                MAX_MLS_COMMITS_RESPONSE_BYTES,
                 ks,
                 &opts.keystore_path,
                 passphrase,
@@ -2129,29 +2145,35 @@ impl MlsSession {
                 passphrase,
             )
             .await?;
+        let mut active_ids = Vec::with_capacity(keys.active_devices.len());
         for dev in keys.active_devices {
-            if let Ok(did) = parse_typed_id(IdKind::Device, &dev.device_id)
-                && let Ok(pk) = b64_decode(&dev.signing_pubkey_b64)
-            {
-                if agent_raw == self.self_agent_raw && did == self.self_device_raw {
-                    continue;
+            if let Ok(did) = parse_typed_id(IdKind::Device, &dev.device_id) {
+                if !active_ids.contains(&did) {
+                    active_ids.push(did);
                 }
-                if let Some(existing) = self.device_keys.get(&(agent_raw, did)) {
-                    if existing != &pk {
-                        return Err(CliError::local(
-                            ErrorCode::InvalidSignature,
-                            format!(
-                                "conflicting ML-DSA-87 signing key returned by /keys for agent {agent_id} device {}",
-                                dev.device_id
-                            ),
-                        ));
+                if let Ok(pk) = b64_decode(&dev.signing_pubkey_b64) {
+                    if agent_raw == self.self_agent_raw && did == self.self_device_raw {
+                        continue;
                     }
-                    continue;
+                    if let Some(existing) = self.device_keys.get(&(agent_raw, did)) {
+                        if existing != &pk {
+                            return Err(CliError::local(
+                                ErrorCode::InvalidSignature,
+                                format!(
+                                    "conflicting ML-DSA-87 signing key returned by /keys for agent {agent_id} device {}",
+                                    dev.device_id
+                                ),
+                            ));
+                        }
+                        continue;
+                    }
+                    self.state.record_device_key(agent_raw, did, pk.clone());
+                    self.device_keys.insert((agent_raw, did), pk);
                 }
-                self.state.record_device_key(agent_raw, did, pk.clone());
-                self.device_keys.insert((agent_raw, did), pk);
             }
         }
+        self.active_device_ids_by_agent
+            .insert(agent_raw, active_ids);
         for rev in keys.revoked_devices {
             if let Ok(did) = parse_typed_id(IdKind::Device, &rev.device_id)
                 && let Ok(pk) = b64_decode(&rev.signing_pubkey_b64)
@@ -3120,7 +3142,14 @@ impl MlsSession {
             percent_encode(channel_id)
         );
         let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-            .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
+            .authed_get_json_with_response_headers_and_cap(
+                &path,
+                &[],
+                MAX_MLS_COMMITS_RESPONSE_BYTES,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
             .await
         {
             Ok(v) => v,
@@ -3356,7 +3385,14 @@ impl MlsSession {
                 percent_encode(channel_id)
             );
             let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
+                .authed_get_json_with_response_headers_and_cap(
+                    &path,
+                    &[],
+                    MAX_MLS_COMMITS_RESPONSE_BYTES,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
                 .await
             {
                 Ok(v) => v,
@@ -3987,7 +4023,14 @@ impl MlsSession {
                 percent_encode(channel_id)
             );
             let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers(&path, ks, &opts.keystore_path, passphrase)
+                .authed_get_json_with_response_headers_and_cap(
+                    &path,
+                    &[],
+                    MAX_MLS_COMMITS_RESPONSE_BYTES,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
                 .await
             {
                 Ok(v) => v,

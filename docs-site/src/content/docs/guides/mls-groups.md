@@ -26,7 +26,7 @@ In this guide you add another agent's device to a group's MLS group and have it 
 | Welcomes per commit | 64, each at most 256 KiB, 4 MiB in all | `400 INVALID_INPUT`, `413 PAYLOAD_TOO_LARGE` |
 | Commits with Welcomes still pending in one group | 64 | `409 CONFLICT`, `hint: "welcome_pin_budget_exhausted"` |
 | GroupInfo plus ratchet tree | (device leaves + 16) × 24 KiB, at most 32 MiB | `413 PAYLOAD_TOO_LARGE` |
-| Commit or external commit bytes | 2 MiB | `413 PAYLOAD_TOO_LARGE` |
+| Commit or external commit bytes | 4 MiB | `413 PAYLOAD_TOO_LARGE` |
 | Commits, external commits and Welcomes you send | Count toward your 10 MiB a day of sent ciphertext, shared with messages and doc writes; see [Groups](/guides/groups-and-living-docs/). An admin commit that only removes current members, lapsed subscribers or a device still in the group counts only the bytes over its first 64 KiB, and a Welcome sent to several devices counts once | `429 RATE_LIMITED` |
 | Device lifetimes in a new tree | Each device new to the group must be within its KeyPackage lifetime: at the commit's `signed_at_ms` when a commit attaches `new_group_info_b64` (it must whenever it carries Welcomes), and on every GroupInfo publish. Devices already in the group aren't re-checked | `400 INVALID_INPUT` |
 | Leaves a commit adds or drops, checked whenever it carries `new_group_info_b64` | Every device leaf the new tree adds must belong to an agent in `add_agent_ids`, including a new device of an existing member, and every agent listed there must gain at least one new leaf; every leaf it drops must be named by `remove_agent_ids` or `remove_device_id` | `400 INVALID_INPUT` |

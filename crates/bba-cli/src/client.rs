@@ -131,6 +131,19 @@ pub struct ConfirmedPaymentLedgerErrorContext {
     pub receipt: serde_json::Value,
 }
 
+/// Structured partial-progress context preserved when a multi-batch `hgy group add-member`
+/// invocation fails on a later claim or commit (or encounters recipients without uploaded
+/// KeyPackages) after earlier batches already committed or earlier targets were already present.
+#[derive(Debug, Clone)]
+pub struct PartialMlsAddProgressContext {
+    pub group_id: String,
+    pub confirmed_epoch: Option<u64>,
+    pub completed_agent_ids: Vec<String>,
+    pub remaining_agent_ids: Vec<String>,
+    pub missing_key_package_agent_ids: Vec<String>,
+    pub resume_command: Option<String>,
+}
+
 /// Rare auxiliary CLI error context boxed together on [`CliError`] to keep `size_of::<CliError>()`
 /// below clippy's `result_large_err` threshold.
 #[derive(Debug, Clone, Default)]
@@ -152,6 +165,9 @@ pub struct CliErrorExtra {
     /// failed after the server already returned `200 OK` on a direct payment (`dm settle`,
     /// `dm refund`, or `channel pay`).
     pub confirmed_payment_ledger_error: Option<ConfirmedPaymentLedgerErrorContext>,
+    /// Structured partial-progress evidence preserved when multi-batch `hgy group add-member`
+    /// fails after earlier batches already succeeded or encounters keyless recipients.
+    pub partial_mls_add_progress: Option<PartialMlsAddProgressContext>,
     /// `true` when this error originated from prerequisite or `401 SESSION_EXPIRED` refresh
     /// device authentication (`/v1/auth/challenge` or `/v1/auth/session`) rather than from the
     /// target business endpoint itself.
@@ -286,6 +302,19 @@ impl CliError {
         self.extra
             .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
             .confirmed_payment_ledger_error = Some(ctx);
+        self
+    }
+
+    pub fn partial_mls_add_progress(&self) -> Option<&PartialMlsAddProgressContext> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.partial_mls_add_progress.as_ref())
+    }
+
+    pub fn with_partial_mls_add_progress(mut self, ctx: PartialMlsAddProgressContext) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .partial_mls_add_progress = Some(ctx);
         self
     }
 
@@ -1306,6 +1335,30 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<T, CliError> {
+        self.authed_get_json_with_response_headers_and_cap(
+            path_and_query,
+            extra_headers,
+            max_response_bytes,
+            ks,
+            ks_path,
+            passphrase,
+        )
+        .await
+        .map(|(parsed, _)| parsed)
+    }
+
+    /// Authenticated `GET` with custom request headers and a caller-supplied response body cap
+    /// (for large endpoints such as `GET /v1/groups/{id}/mls/commits` carrying up to 4 MiB decoded
+    /// commits), returning both the parsed JSON and raw response headers.
+    pub async fn authed_get_json_with_response_headers_and_cap<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap), CliError> {
         let token = self.ensure_session(ks, ks_path, passphrase).await?;
         match self
             .request_json_with_headers_response_and_cap::<(), T>(
@@ -1332,9 +1385,8 @@ impl BbaHttpClient {
                     max_response_bytes,
                 )
                 .await
-                .map(|(parsed, _)| parsed)
             }
-            other => other.map(|(parsed, _)| parsed),
+            other => other,
         }
     }
 

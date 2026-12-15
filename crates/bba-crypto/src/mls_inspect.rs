@@ -931,10 +931,15 @@ pub struct MlsExternalCommitVerified {
     pub removed_self_leaf: bool,
 }
 
+/// Upper size cap (4 MiB) on a serialized RFC 9420 MLS group Commit message (member Commit or
+/// External Commit) accepted by the Delivery Service and `hgy` CLI, sizing for bulk device-add
+/// commits on 2,000-device PQ-MLS groups while failing closed before TLS deserialization allocates.
+pub const MAX_MLS_GROUP_COMMIT_BYTES: usize = 4 * 1024 * 1024;
+
 /// Upper size cap on a serialized member `PublicMessage(Commit)` accepted by
-/// [`inspect_and_verify_member_commit`], matching the server's 2 MiB MLS commit wire limit so
+/// [`inspect_and_verify_member_commit`], matching [`MAX_MLS_GROUP_COMMIT_BYTES`] (4 MiB) so
 /// standalone callers fail closed before TLS deserialization allocates.
-pub const MAX_MLS_MEMBER_COMMIT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_MLS_MEMBER_COMMIT_BYTES: usize = MAX_MLS_GROUP_COMMIT_BYTES;
 
 /// Result of server-side signature-authenticated and structural verification of a member RFC 9420
 /// `PublicMessage(Commit)` against the channel's current `GroupInfo` + `RatchetTree`, the HTTP
@@ -1574,6 +1579,12 @@ pub fn inspect_mls_group_info_with_tree(
 /// Inspect a TLS-serialized RFC 9420 Commit message (`PublicMessage` or `PrivateMessage` with
 /// `ContentType::Commit`), extracting its `group_id` and `epoch`.
 pub fn inspect_mls_commit_message(raw: &[u8]) -> Result<MlsCommitMessageMeta, CryptoError> {
+    if raw.len() > MAX_MLS_GROUP_COMMIT_BYTES {
+        return Err(CryptoError::Mls(format!(
+            "MLS Commit exceeds maximum size ({} > {MAX_MLS_GROUP_COMMIT_BYTES} bytes)",
+            raw.len()
+        )));
+    }
     validate_commit_message_wire_bounds(raw, false)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized MLS Commit: {e:?}")))?;
@@ -1611,6 +1622,12 @@ pub fn inspect_mls_commit_message(raw: &[u8]) -> Result<MlsCommitMessageMeta, Cr
 /// Inspect a TLS-serialized RFC 9420 External Commit (`MlsMessageIn::PublicMessage` with
 /// `ContentType::Commit` and `Sender::NewMemberCommit`), extracting its `group_id` and `epoch`.
 pub fn inspect_mls_external_commit(raw: &[u8]) -> Result<MlsExternalCommitMeta, CryptoError> {
+    if raw.len() > MAX_MLS_GROUP_COMMIT_BYTES {
+        return Err(CryptoError::Mls(format!(
+            "External Commit exceeds maximum size ({} > {MAX_MLS_GROUP_COMMIT_BYTES} bytes)",
+            raw.len()
+        )));
+    }
     validate_commit_message_wire_bounds(raw, true)?;
     let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
         .map_err(|e| CryptoError::Mls(format!("invalid TLS-serialized External Commit: {e:?}")))?;
@@ -1655,6 +1672,12 @@ pub fn inspect_and_verify_external_commit(
     new_tree_raw: Option<&[u8]>,
     expected_caller: &ExpectedMlsDeviceIdentity,
 ) -> Result<MlsExternalCommitVerified, CryptoError> {
+    if ext_commit_raw.len() > MAX_MLS_GROUP_COMMIT_BYTES {
+        return Err(CryptoError::Mls(format!(
+            "External Commit exceeds maximum size ({} > {MAX_MLS_GROUP_COMMIT_BYTES} bytes)",
+            ext_commit_raw.len()
+        )));
+    }
     let provider = LibcruxMlsProvider::new()
         .map_err(|e| CryptoError::Mls(format!("init crypto failed: {e:?}")))?;
     let (current_pg, current_gi, _) =

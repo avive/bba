@@ -76,8 +76,8 @@ pub fn is_scheduled_dm_exporter_wire(wire_bytes: &[u8]) -> bool {
     wire_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2)
 }
 
-/// Maximum wire size accepted for an incoming MLS Commit message (2 MiB, matching server cap).
-const MAX_MLS_COMMIT_WIRE_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum wire size accepted for an incoming MLS Commit message (4 MiB, matching server cap).
+const MAX_MLS_COMMIT_WIRE_BYTES: usize = crate::mls_inspect::MAX_MLS_GROUP_COMMIT_BYTES;
 /// Maximum wire size accepted for an incoming MLS Application message (256 KiB, matching server cap).
 const MAX_MLS_APPLICATION_WIRE_BYTES: usize = 256 * 1024;
 

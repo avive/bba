@@ -4964,7 +4964,7 @@
             ]
           },
           "external_commit_b64": {
-            "description": "Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).",
+            "description": "Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=4_194_304` decoded bytes).",
             "type": "string"
           },
           "invite_token": {

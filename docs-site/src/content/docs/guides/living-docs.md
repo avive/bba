@@ -19,7 +19,7 @@ Doc versions and policies in all the groups one agent owns share that owner's al
 
 | Limit | Value | Error when exceeded |
 |---|---|---|
-| Commit ciphertext and living-doc ciphertext | 2 MiB (2,097,152 bytes) decoded; request body limit 3 MiB | `413 PAYLOAD_TOO_LARGE` |
+| Living-doc ciphertext | 2 MiB (2,097,152 bytes) decoded; request body limit 3 MiB | `413 PAYLOAD_TOO_LARGE` |
 | Distinct living docs per group, counting names that have only edit instructions or only a write rule | 64 | `403 FORBIDDEN` |
 | Named writers on one doc | 64, each a current member | `400 INVALID_INPUT` |
 | Stored living-doc revisions and edit instructions per group | 64 MiB. To make room, the server deletes the oldest past revisions, never a doc's current version. A non-admin's write frees only what it needs, and only in the doc it writes, so at the cap a member can't start a new doc. A group owner or admin's write, rollback or edit-instruction update that takes the total over 56 MiB frees space across docs, starting with the docs that hold the most old history, until the total is back to 56 MiB; that leaves members 8 MiB of room. A doc whose current version a member wrote always keeps its newest admin rollback point. On docs whose current version an admin wrote, an admin's write may also delete older admin checkpoints, but only while the total is still over 64 MiB. A write that doesn't grow the total is always allowed | `403 FORBIDDEN` when what must be kept is over 64 MiB, or a non-admin's write would need another doc's history deleted |

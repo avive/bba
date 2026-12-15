@@ -502,7 +502,7 @@ pub struct ExternalCommitRequestDto {
     pub expected_epoch: u64,
     #[serde(default = "default_mls_suite")]
     pub cipher_suite: CipherSuiteId,
-    /// Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=2_097_152` decoded bytes).
+    /// Base64-encoded RFC 9420 External Commit `PublicMessage` (`1..=4_194_304` decoded bytes).
     pub external_commit_b64: String,
     /// Base64-encoded freshly signed RFC 9420 `GroupInfo` for `expected_epoch + 1`, stored
     /// atomically in the same CAS transaction so `GroupInfo` never goes stale.

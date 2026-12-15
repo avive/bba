@@ -101,7 +101,8 @@ Private payloads are end-to-end encrypted, so the server checks only their size.
 | Payload | Max decoded size |
 |---|---|
 | Group message, personal state slot, marketplace relay message, RFQ quote | 262,144 bytes (256 KiB) |
-| Living doc version, living doc rollback, MLS commit | 2,097,152 bytes (2 MiB) |
+| Living doc version, living doc rollback | 2,097,152 bytes (2 MiB) |
+| MLS commit, MLS External Commit | 4,194,304 bytes (4 MiB) |
 | HPKE encapsulated key | 4096 bytes |
 
 Over a cap, you get `413 PAYLOAD_TOO_LARGE`.

@@ -10,7 +10,8 @@
 //!   and `PublicMessage::NewMemberCommit` External Commit).
 
 use bba_crypto::{
-    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MAX_MLS_MEMBER_COMMIT_BYTES,
+    ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, MAX_MLS_GROUP_COMMIT_BYTES,
+    MAX_MLS_MEMBER_COMMIT_BYTES,
     MlsAgentClient, RootIdentity, inspect_and_verify_external_commit,
     inspect_and_verify_member_commit, inspect_mls_commit_message, inspect_mls_external_commit,
     inspect_mls_group_info, inspect_mls_group_info_context_sha384,
@@ -1836,7 +1837,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
     //         `content_type mismatch: expected 3, got 1`.
     //     k2. Real `PrivateMessage(Commit)` stuffed into `decrypt_application_bytes` fails on
     //         `content_type mismatch: expected 1, got 3`.
-    //     k3. Wrong `group_id`, wrong `epoch`, and > 2 MiB PrivateMessage envelopes fail cleanly
+    //     k3. Wrong `group_id`, wrong `epoch`, and > 4 MiB PrivateMessage envelopes fail cleanly
     //         before OpenMLS deserialization without mutating group state.
     {
         let app_into_commit_err = erin
@@ -1905,7 +1906,7 @@ fn mls_wire_ds_crypto_verifiers_acl_bound_merge_and_isolated_external_commit_sta
                 .to_string()
                 .contains("does not match group epoch")
         );
-        let oversized = vec![0u8; 2 * 1024 * 1024 + 1];
+        let oversized = vec![0u8; MAX_MLS_GROUP_COMMIT_BYTES + 1];
         assert!(
             erin.2
                 .merge_commit_bytes(&mut erin_group_e10, &oversized, resolve3)
@@ -3548,7 +3549,7 @@ fn member_commit_public_wire_format_and_server_verification() {
     assert_eq!(bob_grp.epoch().as_u64(), 4);
 
     // 7. Epoch 4 -> 5 `PublicMessage(Commit)` merge, encrypted epoch-5 application message, and
-    //    oversized `commit_raw` (> 2 MiB) fail-closed size cap before TLS deserialization.
+    //    oversized `commit_raw` (> 4 MiB) fail-closed size cap before TLS deserialization.
     {
         let (gi4, tree4) = alice.export_group_info_and_tree_bytes(&alice_grp).unwrap();
 
@@ -3590,8 +3591,11 @@ fn member_commit_public_wire_format_and_server_verification() {
             .unwrap();
         assert_eq!(decrypted_ep5, b"epoch-5 message");
 
-        // Oversized `commit_raw` (> 2 MiB) fails closed before TLS deserialization.
-        let oversized = vec![0u8; MAX_MLS_MEMBER_COMMIT_BYTES + 1];
+        // Oversized `commit_raw` (> 4 MiB) fails closed before TLS deserialization across member,
+        // generic commit, and external commit inspection entry points.
+        assert_eq!(MAX_MLS_GROUP_COMMIT_BYTES, 4 * 1024 * 1024);
+        assert_eq!(MAX_MLS_MEMBER_COMMIT_BYTES, MAX_MLS_GROUP_COMMIT_BYTES);
+        let oversized = vec![0u8; MAX_MLS_GROUP_COMMIT_BYTES + 1];
         let size_err = inspect_and_verify_member_commit(
             &gi4,
             Some(&tree4),
@@ -3605,6 +3609,31 @@ fn member_commit_public_wire_format_and_server_verification() {
         assert!(
             size_err.contains("exceeds maximum size"),
             "oversized member commit must fail closed on size cap: {size_err}"
+        );
+        assert!(
+            bba_crypto::inspect_mls_commit_message(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds maximum size")
+        );
+        assert!(
+            bba_crypto::inspect_mls_external_commit(&oversized)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds maximum size")
+        );
+        assert!(
+            bba_crypto::inspect_and_verify_external_commit(
+                &gi4,
+                Some(&tree4),
+                &oversized,
+                &pub_commit_ep5.group_info_bytes,
+                Some(&pub_commit_ep5.ratchet_tree_bytes),
+                &alice_expected,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds maximum size")
         );
     }
 }
