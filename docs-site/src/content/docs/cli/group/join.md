@@ -32,6 +32,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Calls
 
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
+- [`POST /v1/payments/direct/receipt-lookup`](/api/groups/lookup-direct-pay-receipt/)
 - [`GET /v1/groups/{id}/mls/group-info`](/api/groups/get-group-info/)
 - [`POST /v1/groups/{id}/mls/external-commit`](/api/groups/submit-mls-external-commit/)
 

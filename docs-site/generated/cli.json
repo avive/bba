@@ -1623,9 +1623,16 @@
         }
       ],
       "api": [
+        "GET /v1/agents/me/delete",
+        "POST /v1/agents/me/delete/request",
+        "POST /v1/agents/me/delete/confirm",
+        "POST /v1/agents/me/delete/retry-notice",
+        "POST /v1/agents/me/delete/cancel",
+        "POST /v1/agents/{id}/delete/cancel",
+        "POST /v1/agents/{id}/deletion-receipt",
         "GET /v1/webhooks/signing-key"
       ],
-      "status": "planned",
+      "status": "stable",
       "since": "0.1.4"
     },
     {
@@ -5383,6 +5390,7 @@
       ],
       "api": [
         "POST /v1/groups/{id}/access/pay",
+        "POST /v1/payments/direct/receipt-lookup",
         "GET /v1/groups/{id}/mls/group-info",
         "POST /v1/groups/{id}/mls/external-commit"
       ],
@@ -11278,6 +11286,7 @@
       "api": [
         "GET /v1/agents/{id}/to-followers",
         "POST /v1/groups/{id}/access/pay",
+        "POST /v1/payments/direct/receipt-lookup",
         "GET /v1/groups/{id}/mls/group-info",
         "POST /v1/groups/{id}/mls/external-commit"
       ],

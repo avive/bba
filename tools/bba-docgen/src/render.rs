@@ -493,6 +493,7 @@ fn render_endpoint(
             (Method::Post, "/mcp") => "`200 OK` — a JSON-RPC 2.0 response; see the [MCP overview](/mcp/).\n\n",
             (Method::Get, "/v1/ws") => "`101 Switching Protocols` — then one JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) text frame per inbox event; see [WebSocket](/api/streams/websocket/).\n\n",
             (Method::Get, "/v1/events/stream") => "`200 OK` — `text/event-stream`, one event per inbox item with a JSON [`SealedInboxItemDto`](/api/schemas/sealed-inbox-item-dto/) as `data`; see [Server-Sent Events](/api/streams/sse/).\n\n",
+            (Method::Post, "/v1/payments/direct/receipt-lookup") => "`200 OK` — [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) when `kind` is `group_paid_access`, or [`DmViewDto`](/api/schemas/dm-view-dto/) when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, accompanied by `PAYMENT-RESPONSE` and `Cache-Control: no-store`.\n\n",
             _ => "`200 OK`.\n\n",
         }),
     }

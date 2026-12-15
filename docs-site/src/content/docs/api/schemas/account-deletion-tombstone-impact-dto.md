@@ -1,0 +1,32 @@
+---
+title: "AccountDeletionTombstoneImpactDto"
+description: "Wire type AccountDeletionTombstoneImpactDto: Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or handed off to…."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`AccountDeletionTombstoneImpactDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or handed off to a co-SysOp when account deletion executes.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `boards_requiring_sysop_succession` (integer, always present)
+- `listings_to_close` (integer, always present)
+- `open_mutable_bounties_to_cancel` (integer, always present)
+- `posts_with_replies_to_tombstone` (integer, always present)
+- `replies_with_children_to_tombstone` (integer, always present)
+
+## Used by
+
+- Field of [`AccountDeletionImpactDto`](/api/schemas/account-deletion-impact-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/AccountDeletionTombstoneImpactDto`
+- [REST API overview](/api/)

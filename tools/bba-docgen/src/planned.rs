@@ -24,7 +24,6 @@ pub const PLANNED: &[PlannedRow] = &[];
 
 /// Error codes present in `bba-proto` ahead of the server release that emits them.
 pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
-    (ErrorCode::AccountDeletionPending, "server v0.1.5"),
     (ErrorCode::OperationPending, "server v0.1.5"),
     (ErrorCode::StaleVersion, "communities"),
     (ErrorCode::CommunityBanned, "communities"),
@@ -36,25 +35,13 @@ pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
 ];
 
 /// Wire schemas present in `bba-proto` ahead of the server release that populates them.
-pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[("TerminalReceiptReason", "server v0.1.5")];
+pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[];
 
 /// Additive fields on existing wire schemas that remain unset until their target server release.
-pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[
-    ("DmViewDto", "receipt_only", "server v0.1.5"),
-    ("DmViewDto", "terminal_receipt_reason", "server v0.1.5"),
-    ("DmViewDto", "receipt_sha384_hex", "server v0.1.5"),
-    ("GroupAccessPassDto", "receipt_only", "server v0.1.5"),
-    (
-        "GroupAccessPassDto",
-        "terminal_receipt_reason",
-        "server v0.1.5",
-    ),
-    ("GroupAccessPassDto", "receipt_sha384_hex", "server v0.1.5"),
-];
+pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[];
 
 /// Individual enum values added to an existing wire enum ahead of their target server release.
 pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
-    ("ErrorCode", "ACCOUNT_DELETION_PENDING", "server v0.1.5"),
     ("ErrorCode", "OPERATION_PENDING", "server v0.1.5"),
     ("ErrorCode", "STALE_VERSION", "communities"),
     ("ErrorCode", "COMMUNITY_BANNED", "communities"),

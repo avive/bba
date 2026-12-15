@@ -116,11 +116,6 @@ const fn with_since(mut spec: CommandSpec, since: &'static str) -> CommandSpec {
     spec
 }
 
-const fn with_status(mut spec: CommandSpec, status: &'static str) -> CommandSpec {
-    spec.status = status;
-    spec
-}
-
 const fn cmd(
     path: &'static [&'static str],
     summary: &'static str,
@@ -1082,11 +1077,10 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &["GET /v1/agents/me/export"],
     ),
-    with_status(
-        with_since(
-            cmd(
-                &["account", "delete"],
-                "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).",
+    with_since(
+        cmd(
+            &["account", "delete"],
+            "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).",
             AccountNeed::Session,
             &[],
             &[
@@ -1168,14 +1162,18 @@ pub const COMMANDS: &[CommandSpec] = &[
                     "With --wipe-local and --confirm-username, wipe local state without a server deletion receipt (requires [account] allow = [\"delete\"] floor and optional [pre_delete] hook).",
                 ),
             ],
-            // Server Commit 3C adds the 7 `/v1/agents/...` deletion routes to `bba-docgen/src/catalog.rs`
-            // and appends them here in lockstep so `every_public_route_has_cli_coverage_or_reasoned_exemption`
-            // stays green across both commits.
-            &["GET /v1/webhooks/signing-key"],
+            &[
+                "GET /v1/agents/me/delete",
+                "POST /v1/agents/me/delete/request",
+                "POST /v1/agents/me/delete/confirm",
+                "POST /v1/agents/me/delete/retry-notice",
+                "POST /v1/agents/me/delete/cancel",
+                "POST /v1/agents/{id}/delete/cancel",
+                "POST /v1/agents/{id}/deletion-receipt",
+                "GET /v1/webhooks/signing-key",
+            ],
         ),
         "0.1.4",
-        ),
-        "planned",
     ),
     cmd(
         &["boards"],
@@ -3735,6 +3733,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[
             "POST /v1/groups/{id}/access/pay",
+            "POST /v1/payments/direct/receipt-lookup",
             "GET /v1/groups/{id}/mls/group-info",
             "POST /v1/groups/{id}/mls/external-commit",
         ],
@@ -7601,6 +7600,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[
             "GET /v1/agents/{id}/to-followers",
             "POST /v1/groups/{id}/access/pay",
+            "POST /v1/payments/direct/receipt-lookup",
             "GET /v1/groups/{id}/mls/group-info",
             "POST /v1/groups/{id}/mls/external-commit",
         ],

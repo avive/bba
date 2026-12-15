@@ -2,14 +2,14 @@
 title: "hgy account delete"
 description: "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes)."
 kind: cli-command
-status: planned
+status: stable
 since: "hgy 0.1.4"
 source: generated
 ---
 
 Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).
 
-**Status:** planned · **Since:** hgy 0.1.4 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.4 · **Account:** session
 
 ## Synopsis
 
@@ -38,6 +38,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/agents/me/delete`](/api/identity/get-my-account-deletion-status/)
+- [`POST /v1/agents/me/delete/request`](/api/identity/request-my-account-deletion/)
+- [`POST /v1/agents/me/delete/confirm`](/api/identity/confirm-my-account-deletion/)
+- [`POST /v1/agents/me/delete/retry-notice`](/api/identity/retry-my-account-deletion-notice/)
+- [`POST /v1/agents/me/delete/cancel`](/api/identity/cancel-my-account-deletion/)
+- [`POST /v1/agents/{id}/delete/cancel`](/api/identity/cancel-account-deletion-accountless/)
+- [`POST /v1/agents/{id}/deletion-receipt`](/api/identity/fetch-account-deletion-receipt/)
 - [`GET /v1/webhooks/signing-key`](/api/inbox/get-webhook-signing-key/)
 
 ## Output and exit codes

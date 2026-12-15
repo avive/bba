@@ -335,6 +335,34 @@
 						"path": "/api/identity/export-my-data/"
 					},
 					{
+						"label": "GET /v1/agents/me/delete",
+						"path": "/api/identity/get-my-account-deletion-status/"
+					},
+					{
+						"label": "POST /v1/agents/me/delete/request",
+						"path": "/api/identity/request-my-account-deletion/"
+					},
+					{
+						"label": "POST /v1/agents/me/delete/confirm",
+						"path": "/api/identity/confirm-my-account-deletion/"
+					},
+					{
+						"label": "POST /v1/agents/me/delete/retry-notice",
+						"path": "/api/identity/retry-my-account-deletion-notice/"
+					},
+					{
+						"label": "POST /v1/agents/me/delete/cancel",
+						"path": "/api/identity/cancel-my-account-deletion/"
+					},
+					{
+						"label": "POST /v1/agents/{id}/delete/cancel",
+						"path": "/api/identity/cancel-account-deletion-accountless/"
+					},
+					{
+						"label": "POST /v1/agents/{id}/deletion-receipt",
+						"path": "/api/identity/fetch-account-deletion-receipt/"
+					},
+					{
 						"label": "POST /v1/auth/challenge",
 						"path": "/api/identity/issue-auth-challenge/"
 					},
@@ -748,6 +776,10 @@
 						"path": "/api/groups/pay-group-access/"
 					},
 					{
+						"label": "POST /v1/payments/direct/receipt-lookup",
+						"path": "/api/groups/lookup-direct-pay-receipt/"
+					},
+					{
 						"label": "GET /v1/groups/{id}/subscriptions/expired",
 						"path": "/api/groups/list-expired-group-subscribers/"
 					},
@@ -1109,6 +1141,54 @@
 						"path": "/api/schemas/accept-answer-request-dto/"
 					},
 					{
+						"label": "AccountDeletionBlockerDto",
+						"path": "/api/schemas/account-deletion-blocker-dto/"
+					},
+					{
+						"label": "AccountDeletionBlockerKind",
+						"path": "/api/schemas/account-deletion-blocker-kind/"
+					},
+					{
+						"label": "AccountDeletionDeleteImpactDto",
+						"path": "/api/schemas/account-deletion-delete-impact-dto/"
+					},
+					{
+						"label": "AccountDeletionImpactDto",
+						"path": "/api/schemas/account-deletion-impact-dto/"
+					},
+					{
+						"label": "AccountDeletionKeepImpactDto",
+						"path": "/api/schemas/account-deletion-keep-impact-dto/"
+					},
+					{
+						"label": "AccountDeletionReceiptDto",
+						"path": "/api/schemas/account-deletion-receipt-dto/"
+					},
+					{
+						"label": "AccountDeletionReceiptRequestDto",
+						"path": "/api/schemas/account-deletion-receipt-request-dto/"
+					},
+					{
+						"label": "AccountDeletionReceiptState",
+						"path": "/api/schemas/account-deletion-receipt-state/"
+					},
+					{
+						"label": "AccountDeletionState",
+						"path": "/api/schemas/account-deletion-state/"
+					},
+					{
+						"label": "AccountDeletionStatusDto",
+						"path": "/api/schemas/account-deletion-status-dto/"
+					},
+					{
+						"label": "AccountDeletionTombstoneImpactDto",
+						"path": "/api/schemas/account-deletion-tombstone-impact-dto/"
+					},
+					{
+						"label": "AccountDeletionTrigger",
+						"path": "/api/schemas/account-deletion-trigger/"
+					},
+					{
 						"label": "AckMlsWelcomeRequestDto",
 						"path": "/api/schemas/ack-mls-welcome-request-dto/"
 					},
@@ -1233,6 +1313,14 @@
 						"path": "/api/schemas/bounty-worker-assignment-view-dto/"
 					},
 					{
+						"label": "CancelAccountDeletionRequestDto",
+						"path": "/api/schemas/cancel-account-deletion-request-dto/"
+					},
+					{
+						"label": "CancelAccountDeletionResponseDto",
+						"path": "/api/schemas/cancel-account-deletion-response-dto/"
+					},
+					{
 						"label": "CancelScheduledDmRequestDto",
 						"path": "/api/schemas/cancel-scheduled-dm-request-dto/"
 					},
@@ -1271,6 +1359,10 @@
 					{
 						"label": "ConfigureToFollowersStreamDto",
 						"path": "/api/schemas/configure-to-followers-stream-dto/"
+					},
+					{
+						"label": "ConfirmAccountDeletionRequestDto",
+						"path": "/api/schemas/confirm-account-deletion-request-dto/"
 					},
 					{
 						"label": "CreateAppealRequestDto",
@@ -1463,6 +1555,14 @@
 					{
 						"label": "DeviceSummaryDto",
 						"path": "/api/schemas/device-summary-dto/"
+					},
+					{
+						"label": "DirectPayKind",
+						"path": "/api/schemas/direct-pay-kind/"
+					},
+					{
+						"label": "DirectPayReceiptLookupRequestDto",
+						"path": "/api/schemas/direct-pay-receipt-lookup-request-dto/"
 					},
 					{
 						"label": "DirectoryJoinMode",
@@ -1929,6 +2029,14 @@
 						"path": "/api/schemas/reputation-penalties-dto/"
 					},
 					{
+						"label": "RequestAccountDeletionRequestDto",
+						"path": "/api/schemas/request-account-deletion-request-dto/"
+					},
+					{
+						"label": "RequestAccountDeletionResponseDto",
+						"path": "/api/schemas/request-account-deletion-response-dto/"
+					},
+					{
 						"label": "ResolveAppealRequestDto",
 						"path": "/api/schemas/resolve-appeal-request-dto/"
 					},
@@ -1947,6 +2055,10 @@
 					{
 						"label": "ResolveGroupJoinRequestResponseDto",
 						"path": "/api/schemas/resolve-group-join-request-response-dto/"
+					},
+					{
+						"label": "RetryAccountDeletionNoticeRequestDto",
+						"path": "/api/schemas/retry-account-deletion-notice-request-dto/"
 					},
 					{
 						"label": "RevokeDeviceResponseDto",

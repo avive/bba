@@ -198,6 +198,25 @@ fn success_response(
                     "schema": { "type": "string", "enum": ["true", "false"] }
                 }
             });
+        } else if matches!(
+            r.path,
+            "/v1/agents/me/delete"
+                | "/v1/agents/me/delete/request"
+                | "/v1/agents/me/delete/confirm"
+                | "/v1/agents/me/delete/retry-notice"
+                | "/v1/agents/me/delete/cancel"
+                | "/v1/agents/{id}/delete/cancel"
+                | "/v1/agents/{id}/deletion-receipt"
+        ) {
+            resp["headers"] = json!({
+                "Cache-Control": {
+                    "description": "Always `no-store` (including on `4xx`/`5xx` error responses).",
+                    "schema": { "type": "string", "enum": ["no-store"] }
+                }
+            });
+            if r.path == "/v1/agents/me/delete/request" {
+                resp["description"] = json!("OK (or 202 Accepted when verification email dispatch timed out while retaining the ephemeral deletion_token in server RAM).");
+            }
         }
         (code.to_string(), resp)
     } else {
@@ -281,6 +300,27 @@ fn success_response(
                                 }
                             } }
                         ]
+                    }),
+                )
+            }
+            (Method::Post, "/v1/payments/direct/receipt-lookup") => {
+                let pass = body_schema(generator, "GroupAccessPassDto")?;
+                let dm = body_schema(generator, "DmViewDto")?;
+                (
+                    "200".to_string(),
+                    json!({
+                        "description": "OK — returns `GroupAccessPassDto` when `kind` is `group_paid_access` or `DmViewDto` when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, together with `PAYMENT-RESPONSE` and `Cache-Control: no-store`.",
+                        "headers": {
+                            "PAYMENT-RESPONSE": {
+                                "description": "Base64-encoded x402 v2 settlement receipt header matching the stored direct-payment proof.",
+                                "schema": { "type": "string" }
+                            },
+                            "Cache-Control": {
+                                "description": "Always `no-store`.",
+                                "schema": { "type": "string", "enum": ["no-store"] }
+                            }
+                        },
+                        "content": json_content(json!({ "oneOf": [pass, dm] }))
                     }),
                 )
             }
