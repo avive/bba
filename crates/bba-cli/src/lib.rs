@@ -50,6 +50,7 @@ pub mod hooks_config;
 pub mod hooks_path_guard;
 mod hooks_runtime;
 pub mod hooks_state;
+mod http_date;
 mod inbox_decrypt;
 mod inbox_filter;
 pub mod inbox_recovery;

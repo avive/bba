@@ -12,7 +12,7 @@ fn http_date_header_imf_fixdate_parsing_and_rejection_matrix() {
         parse_imf_fixdate_ms("Thu, 01 Jan 1970 00:00:00 GMT"),
         Some(0)
     );
-    // Known reference timestamp: Sun, 14 Dec 2026 23:20:00 GMT.
+    // Known reference timestamp: Mon, 14 Dec 2026 23:20:00 GMT.
     // 2026-12-14 is 20801 days after 1970-01-01; 20801 * 86400 + 23 * 3600 + 20 * 60 = 1_797_290_400.
     assert_eq!(
         parse_imf_fixdate_ms("Mon, 14 Dec 2026 23:20:00 GMT"),

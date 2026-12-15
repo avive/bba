@@ -351,8 +351,45 @@ fn inbox_recovery_key_cache_reuses_key_rotates_salt_at_256_and_binds_passphrase_
     assert_eq!(cache.writes_with_current_salt(), writes_before_err);
     assert_eq!(cache.kdf_derivations(), kdfs_before_err);
 
-    // Explicit `clear()` wipes warm state.
+    // Warm cache opening a ciphertext whose salt another process rotated must adopt the new salt
+    // (1 Argon2id derivation, resetting count to 1) and reuse that adopted salt on the next seal
+    // with 0 additional Argon2id derivations and a distinct fresh 12-byte GCM nonce.
+    let external_rotated =
+        seal_inbox_recovery(pass_b, b"external-process-rotated").expect("external seal");
+    assert_ne!(Some(external_rotated.salt), cache.cached_salt());
+    let kdfs_before_adopt = cache.kdf_derivations();
+    assert_eq!(
+        open_inbox_recovery_cached(pass_b, &external_rotated, Some(&mut cache))
+            .expect("adopt rotated salt"),
+        b"external-process-rotated"
+    );
+    assert_eq!(cache.cached_salt(), Some(external_rotated.salt));
+    assert_eq!(cache.writes_with_current_salt(), 1);
+    assert_eq!(cache.kdf_derivations(), kdfs_before_adopt + 1);
+    let sealed_adopted =
+        seal_inbox_recovery_cached(pass_b, b"sealed-under-adopted-salt", Some(&mut cache))
+            .expect("seal under adopted salt");
+    assert_eq!(sealed_adopted.salt, external_rotated.salt);
+    assert_ne!(sealed_adopted.nonce, external_rotated.nonce);
+    assert_eq!(cache.writes_with_current_salt(), 2);
+    assert_eq!(cache.kdf_derivations(), kdfs_before_adopt + 1);
+    assert_eq!(
+        open_inbox_recovery(pass_b, &sealed_adopted).expect("uncached open adopted"),
+        b"sealed-under-adopted-salt"
+    );
+
+    // Explicit `clear()` wipes warm state; reopening the same on-disk ciphertext re-derives once
+    // (restarting this cache instance's per-salt write count at 1).
+    let kdfs_before_clear = cache.kdf_derivations();
     cache.clear();
     assert!(cache.cached_salt().is_none());
     assert_eq!(cache.writes_with_current_salt(), 0);
+    assert_eq!(
+        open_inbox_recovery_cached(pass_b, &sealed_adopted, Some(&mut cache))
+            .expect("reopen after clear"),
+        b"sealed-under-adopted-salt"
+    );
+    assert_eq!(cache.cached_salt(), Some(sealed_adopted.salt));
+    assert_eq!(cache.writes_with_current_salt(), 1);
+    assert_eq!(cache.kdf_derivations(), kdfs_before_clear + 1);
 }
