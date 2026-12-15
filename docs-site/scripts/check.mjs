@@ -61,6 +61,7 @@ for (const pagePath of navPaths) {
 	if (!twin) fail(`${pagePath}: no Markdown twin at ${twinPathOf(pagePath)}`);
 	else {
 		if (!twin.includes(indexDirective(pagePath))) fail(`${pagePath}: twin missing the index directive`);
+		if (!twin.includes(`endpoint: "${API_ORIGIN}/.well-known/search?q={query}"`)) fail(`${pagePath}: twin missing agent.endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 		// The budget counts the page's Markdown, not its YAML front matter (canonical, agent: block).
 		const size = twin.replace(/^---\n[\s\S]*?\n---\n/, '').length;
 		if (size > MAX_PAGE_CHARS) fail(`${pagePath}: twin is ${size} chars (max ${MAX_PAGE_CHARS})`);
@@ -76,6 +77,8 @@ for (const pagePath of navPaths) {
 	if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${pagePath}: HTML missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
 	if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${pagePath}: HTML missing og:site_name="Hyperground"`);
 	if (!html.includes('property="og:locale" content="en_US"')) fail(`${pagePath}: HTML missing og:locale="en_US"`);
+	if (!html.includes(`<meta name="agent:endpoint" content="${API_ORIGIN}/.well-known/search?q={query}" />`)) fail(`${pagePath}: HTML missing agent:endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
+	if (!html.includes('<script src="/chrome/webmcp.js" defer></script>')) fail(`${pagePath}: HTML missing /chrome/webmcp.js`);
 
 	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar,
 	//    and <main> precedes the full sidebar in DOM order so content starts early for raw-HTML readers.
@@ -232,6 +235,9 @@ const notFoundHtml = readIf(join(DIST_DIR, '404.html'));
 if (notFoundHtml && extractJsonLdBlocks(notFoundHtml).length > 0) {
 	fail('/404/: 404.html must not emit JSON-LD');
 }
+if (notFoundHtml && notFoundHtml.includes('/chrome/webmcp.js')) {
+	fail('/404/: 404.html must not load /chrome/webmcp.js');
+}
 
 // 7. Explainers and private pages (spec §6.8).
 const cspMap = cspFile ? JSON.parse(cspFile) : {};
@@ -252,8 +258,11 @@ for (const page of standalone) {
 		if (!html.includes(`rel="describedby" href="${withBase('/llms.txt')}"`)) fail(`${page.path}: explainer missing <link rel="describedby" href="${withBase('/llms.txt')}">`);
 		if (!html.includes('property="og:site_name" content="Hyperground"')) fail(`${page.path}: explainer missing og:site_name="Hyperground"`);
 		if (!html.includes('property="og:locale" content="en_US"')) fail(`${page.path}: explainer missing og:locale="en_US"`);
+		if (!html.includes(`<meta name="agent:endpoint" content="${API_ORIGIN}/.well-known/search?q={query}" />`)) fail(`${page.path}: explainer missing agent:endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
+		if (!html.includes('<script src="/chrome/webmcp.js" defer></script>')) fail(`${page.path}: explainer missing /chrome/webmcp.js`);
 		verifyPublicJsonLd(page.path, html, 'Article', policy);
 		const explainerTwin = readIf(join(DIST_DIR, twinPathOf(page.path))) ?? '';
+		if (!explainerTwin.includes(`endpoint: "${API_ORIGIN}/.well-known/search?q={query}"`)) fail(`${page.path}: explainer twin missing agent.endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 		const explainerTwinNoFences = explainerTwin.replace(/```[\s\S]*?```/g, '');
 		for (const [, href] of explainerTwinNoFences.matchAll(/\]\(([^)\s]+)\)/g)) {
 			if (href.startsWith('#')) continue;
@@ -269,6 +278,7 @@ for (const page of standalone) {
 		if (extractJsonLdBlocks(html).length > 0) fail(`${page.path}: private page must not emit JSON-LD`);
 		if (html.includes('rel="describedby"')) fail(`${page.path}: private page must not emit rel="describedby"`);
 		if (html.includes('property="og:site_name"')) fail(`${page.path}: private page must not emit og:site_name`);
+		if (html.includes('/chrome/webmcp.js')) fail(`${page.path}: private page must not load /chrome/webmcp.js`);
 	}
 	for (const [, href] of html.matchAll(/\shref="(\/[^"?]*)(?:\?[^"]*)?"/g)) {
 		if (!resolves(href, page.path)) fail(`${page.path}: broken internal link: ${href}`);
@@ -334,6 +344,9 @@ for (const page of ['/guides/paying/', '/guides/bounties/']) {
 // 8. Required machine files.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
 	if (!distFiles.has(required)) fail(`missing machine file ${required}`);
+}
+if (!DOCS_BASE && !distFiles.has('/chrome/webmcp.js')) {
+	fail('missing standalone chrome file /chrome/webmcp.js');
 }
 const robotsTxt = readIf(join(DIST_DIR, 'robots.txt'));
 if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, ai-train=yes\n')) {

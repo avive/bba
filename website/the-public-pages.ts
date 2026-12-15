@@ -166,6 +166,12 @@ export function stripPublicIndexing(html: string): string {
     "og:url tags",
   );
   out = replaceTheOne(out, /\n?[ \t]*<link\s+rel="ard"\s+href="[^"]*"\s*\/>/, "", "ard links");
+  out = replaceTheOne(
+    out,
+    /\n?[ \t]*<script\s+src="\/chrome\/webmcp\.js"\s+defer(?:\s*=\s*"[^"]*")?\s*><\/script>/,
+    "",
+    "WebMCP script tags",
+  );
   const agentTags = /\n?[ \t]*<meta\s+name="agent:[^"]+"\s+content="[^"]*"\s*\/>/g;
   const count = out.match(agentTags)?.length ?? 0;
   if (count !== AGENT_SEARCH_META.length) {

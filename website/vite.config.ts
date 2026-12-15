@@ -72,6 +72,7 @@ const CHROME_DIR = new URL("../design-system/chrome/", import.meta.url);
 const CHROME_FILES: Record<string, string> = {
   "chrome.css": "text/css; charset=utf-8",
   "chrome.js": "text/javascript; charset=utf-8",
+  "webmcp.js": "text/javascript; charset=utf-8",
   "hyperground.svg": "image/svg+xml",
   "hyperground-light.svg": "image/svg+xml",
   "manrope-latin-800-normal.woff2": "font/woff2",
@@ -85,6 +86,7 @@ function theSharedChrome(): Plugin {
       handler: () => [
         { tag: "link", attrs: { rel: "stylesheet", href: "/chrome/chrome.css" }, injectTo: "head" },
         { tag: "script", attrs: { src: "/chrome/chrome.js", defer: true }, injectTo: "head" },
+        { tag: "script", attrs: { src: "/chrome/webmcp.js", defer: true }, injectTo: "head" },
       ],
     },
     generateBundle(options) {

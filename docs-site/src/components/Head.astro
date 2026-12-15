@@ -62,6 +62,7 @@ const jsonLd = !isNotFound
 <Fragment set:html={ICON_TAGS} />
 <link rel="stylesheet" href="/chrome/chrome.css" />
 <script is:inline src="/chrome/chrome.js" defer></script>
+{!isNotFound && <script is:inline src="/chrome/webmcp.js" defer></script>}
 {isNotFound && <meta name="robots" content="noindex, nofollow" />}
 {!isNotFound && <link rel="alternate" type="text/markdown" href={twin} />}
 <link rel="describedby" href={withBase('/llms.txt')} />

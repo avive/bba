@@ -36,7 +36,7 @@ import {
 } from '../../design-system/chrome/draw-the-chrome.ts';
 
 const CHROME_DIR = fileURLToPath(new URL('../../design-system/chrome/', import.meta.url));
-const CHROME_FILES = ['chrome.css', 'chrome.js', 'hyperground.svg', 'hyperground-light.svg', 'manrope-latin-800-normal.woff2'];
+const CHROME_FILES = ['chrome.css', 'chrome.js', 'webmcp.js', 'hyperground.svg', 'hyperground-light.svg', 'manrope-latin-800-normal.woff2'];
 const NAV = JSON.parse(readFileSync(join(CHROME_DIR, 'site-nav.json'), 'utf8'));
 const ORIGINS = { site: API_ORIGIN, docs: DOCS_ORIGIN };
 
@@ -70,6 +70,7 @@ function headFor(html, pagePath) {
 			}),
 		);
 		parts.push(
+			'<script src="/chrome/webmcp.js" defer></script>',
 			`<link rel="canonical" href="${escapeAttr(url)}">`,
 			`<link rel="alternate" type="text/markdown" href="${escapeAttr(withBase(twinPathOf(pagePath)))}">`,
 			`<link rel="describedby" href="${escapeAttr(withBase('/llms.txt'))}">`,

@@ -80,13 +80,25 @@ for (const page of PUBLIC_PAGES) {
     ["twitter:card", /<meta name="twitter:card" content="summary_large_image" \/>/],
     ["JSON-LD", /<script type="application\/ld\+json">\{"@context":"https:\/\/schema\.org"/],
     ["Markdown alternate", /<link rel="alternate" type="text\/markdown" href="[^"]+" \/>/],
-    ["agent:endpoint", /<meta name="agent:endpoint" content="[^"]+" \/>/],
+    [
+      "agent:endpoint",
+      new RegExp(`<meta name="agent:endpoint" content="${SITE_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\.well-known/search\\?q=\\{query\\}" />`),
+    ],
+    ["WebMCP script", /<script src="\/chrome\/webmcp\.js" defer><\/script>/],
     ["drawn page", /<div id="bba"><div/],
   ] as const) {
     if (!pattern.test(html)) fail(`${page.path}: no ${what}`);
   }
-  if (page.markdownPath && !existsSync(join(DIST, page.markdownPath.slice(1)))) {
-    fail(`${page.path}: twin ${page.markdownPath} missing`);
+  if (page.markdownPath) {
+    const twinFile = join(DIST, page.markdownPath.slice(1));
+    if (!existsSync(twinFile)) {
+      fail(`${page.path}: twin ${page.markdownPath} missing`);
+    } else {
+      const twinText = readFileSync(twinFile, "utf8");
+      if (!twinText.includes(`endpoint: "${SITE_ORIGIN}/.well-known/search?q={query}"`) && !twinText.includes(`endpoint: ${SITE_ORIGIN}/.well-known/search?q={query}`)) {
+        fail(`${page.path}: twin ${page.markdownPath} missing agent.endpoint=${SITE_ORIGIN}/.well-known/search?q={query}`);
+      }
+    }
   }
 }
 
@@ -108,7 +120,7 @@ for (const line of [`${DOCS_URL}/llms.txt`, `${SITE_ORIGIN}/SKILL.md`, `${SITE_O
 }
 if (Buffer.byteLength(llms, "utf8") > 2048) fail("llms.txt: over 2 KB");
 
-for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png"]) {
+for (const file of ["_pages.json", "favicon.svg", "site.webmanifest", "share.png", "chrome/webmcp.js"]) {
   if (!existsSync(join(DIST, file))) fail(`${file} missing`);
 }
 
@@ -224,6 +236,7 @@ for (const file of PUBLIC_PAGES.map((page) => page.htmlFile)) {
   const notFound = read("404.html");
   if (notFound.includes(PUBLIC_PAGES[0]!.description)) fail("404.html: still carries the home page's description");
   if (notFound.includes('rel="ard"')) fail("404.html: carries <link rel=\"ard\">");
+  if (notFound.includes("/chrome/webmcp.js")) fail("404.html: must not load /chrome/webmcp.js");
 }
 
 // THE PAYMENT NETWORK (website-spec §9): the manifest names the network the
