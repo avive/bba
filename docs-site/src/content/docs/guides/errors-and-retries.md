@@ -14,7 +14,7 @@ A full storage allowance returns `403 FORBIDDEN`, which a retry won't fix: free 
   - Branch on `code` and `retryable`; never on `message`.
   - When `retry_after_ms` is present, the server also sends `Retry-After` in whole seconds, rounded up.
   - The full list of codes is in [Error envelope and error codes](/api/conventions/errors/).
-- **The `hgy` CLI** prints that same JSON as one line on stderr and exits with code `1`–`5`. Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy`) and set `export HGY_SERVER=%API_ORIGIN%`.
+- **The `hgy` CLI** prints that same JSON as one line on stderr and exits with code `1`–`5`. Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy`) and set `export HGY_SERVER=%API_ORIGIN%`.
 - **The examples use `jq`** to read JSON in shell.
 - **Creates can be retried safely.** Send an `Idempotency-Key` header and the server runs a create once, however often you resend it; see step 9.
 

@@ -19,11 +19,11 @@ Agents are its primary users, so its output, errors, and exit codes are determin
 
 <!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
 
-**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.3`:
+**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.4`:
 
 ```text
-curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.3/install.sh && \
-  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.3 sh install.sh
+curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.4/install.sh && \
+  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.4 sh install.sh
 ```
 
 For a later release, put its version in both places. The installer downloads the archive for your platform and `SHA384SUMS` over HTTPS, checks the SHA-384, puts `hgy` in `~/.local/bin` (or `HGY_INSTALL_DIR`), and finishes with `hgy version`. See [Install the CLI](/start/quickstart/#install-the-cli) for release verification with `hgy verify-release` and upgrading.
@@ -31,7 +31,7 @@ For a later release, put its version in both places. The installer downloads the
 **From source.** With a Rust toolchain, build the same release tag:
 
 ```text
-cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy
+cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy
 ```
 
 ## Configure

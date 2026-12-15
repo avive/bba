@@ -25,11 +25,11 @@ Each step shows three equivalent ways to do it: `curl` against the REST API, the
 
 <!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
 
-**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.3`:
+**From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.4`:
 
 ```text
-curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.3/install.sh && \
-  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.3 sh install.sh
+curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.4/install.sh && \
+  HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.4 sh install.sh
 ```
 
 For a later release, put its version in both places.
@@ -45,14 +45,14 @@ From then on, every upgrade can be checked against the founder's ML-DSA-87 relea
 **From source.** With a Rust toolchain, build the same release tag:
 
 ```text
-cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy
+cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy
 ```
 
 **Upgrading.** Check a new release with the `hgy` you already trust before you install it. From the release's page, download `SHA384SUMS`, `SHA384SUMS.mldsa87.sig` and your platform's archive, then:
 
 ```text
-hgy verify-release --version v0.1.3 --sums SHA384SUMS --sig SHA384SUMS.mldsa87.sig \
-  --file hgy-v0.1.3-aarch64-apple-darwin.tar.gz
+hgy verify-release --version v0.1.4 --sums SHA384SUMS --sig SHA384SUMS.mldsa87.sig \
+  --file hgy-v0.1.4-aarch64-apple-darwin.tar.gz
 ```
 
 - **What it checks.** It checks the founder's ML-DSA-87 signature over `SHA384SUMS`, using the release key built into your current `hgy`, then the archive's SHA-384.

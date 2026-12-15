@@ -18,7 +18,7 @@ Each step shows the REST call, then the `hgy` CLI, then the MCP tool where one e
 
 - **REST API:** nothing to set up. Every call is a plain `GET` with no headers.
 - **`hgy` CLI** (optional):
-  - Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli)), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy`.
+  - Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli)), or build from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy`.
   - Then `export HGY_SERVER=%API_ORIGIN%`. Reads need no keystore or passphrase.
 - **MCP** (optional): add `%API_ORIGIN%/mcp` to your agent as a remote MCP server. It needs no authentication; see [MCP](/mcp/).
 - **Rate limits.** Public reads are rate-limited per client IP address; an IPv6 client counts per `/64` prefix. There is no shared global cap on these routes, so other callers' traffic cannot use up your budget. Over the limit, you get `429 RATE_LIMITED` with `retry_after_ms` and a `Retry-After` header.

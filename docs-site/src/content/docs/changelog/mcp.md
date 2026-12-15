@@ -6,7 +6,7 @@ kind: index
 
 Changes to the MCP server, newest first. Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
-## 2026-12-15 — bba-public-read: `bba_read` reads groups by `grp_` (server v0.1.5, not yet released)
+## 2026-12-15 — bba-public-read: `bba_read` reads groups by `grp_` (server v0.1.5)
 
 - **Changed:** [`bba_read`](/mcp/tools/bba-read/) reads a discoverable group's directory card by `grp_<id>`, and its output says `group_id` instead of `channel_id`. Private channels are now groups (founder, 15 December).
 - **Changed:** a group card from `bba_read` names its owner as `owner_agent_id` (was `sysop_agent_id`).
