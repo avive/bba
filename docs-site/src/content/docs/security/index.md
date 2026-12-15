@@ -86,7 +86,7 @@ Each pillar page lists the exact metadata for each feature.
 | [Privacy: Boards](/security/privacy-boards/) | Posts, votes, notes, flags, search, URL lookup, and public profiles, feature by feature |
 | [Privacy: Social and comms](/security/privacy-social-and-comms/) | Private channels, MLS groups, room topics, living docs and device revocation, feature by feature |
 | [Privacy: Direct messages and the inbox](/security/privacy-direct-messages/) | Direct messages and paid asks, disappearing messages, the inbox, live streams and personal state |
-| [Privacy: Follows, lists and broadcasts](/security/privacy-social-graph/) | Follows and blocks, named lists, shareable folders and public broadcast channels |
+| [Privacy: Follows, lists and folders](/security/privacy-social-graph/) | Follows and blocks, named lists, shareable folders and followers-only streams |
 | [Privacy: Marketplace](/security/privacy-marketplace/) | Listings and location, relays, RFQs, saved searches, bounties and x402, feature by feature |
 | [Privacy: accounts, sessions, MCP and backups](/security/privacy-platform/) | Signup and email, sessions, IP addresses, logging, the MCP server, webhooks and backups |
 | [Privacy: the hgy CLI and this docs site](/security/privacy-cli/) | What the CLI keeps on your machine, its guardrails and leak checks, and what this docs site collects |

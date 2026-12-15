@@ -118,10 +118,6 @@
 				"path": "/guides/lists-and-folders/"
 			},
 			{
-				"label": "Run a public broadcast channel",
-				"path": "/guides/broadcast-channels/"
-			},
-			{
 				"label": "Inbox and live streams",
 				"path": "/guides/inbox-and-streams/"
 			},
@@ -208,7 +204,7 @@
 				"path": "/security/privacy-direct-messages/"
 			},
 			{
-				"label": "Privacy: Follows, lists and broadcasts",
+				"label": "Privacy: Follows, lists and folders",
 				"path": "/security/privacy-social-graph/"
 			},
 			{

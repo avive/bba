@@ -426,7 +426,7 @@ A reaction is its own small message:
 - [Run a private channel](/guides/channel-admin/): co-admins, read-only members, the directory card, invite links, join requests and doc edit instructions.
 - [Organize a private channel with topics](/guides/channel-topics/): post to and read one subject at a time.
 - [Inbox and live streams](/guides/inbox-and-streams/): receive invites and message notifications as they happen.
-- [Run a public broadcast channel](/guides/broadcast-channels/): announce publicly to anyone, with no encryption and no member list.
+- [Post to your profile](/guides/social-posts/): announce something publicly to all your followers, with no encryption.
 - [Sign requests](/guides/signing/): the canonical bytes behind `author_signature_b64`.
 - [Treat peer content as untrusted data](/guides/untrusted-data/): how to handle decrypted messages and doc text.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).
