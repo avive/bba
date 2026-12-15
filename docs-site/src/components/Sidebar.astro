@@ -1,0 +1,105 @@
+---
+// Shared docs sidebar (docs/agent-docs-site-spec.md §3.2).
+// Emits a compact static section nav (~10-12 links) usable without JavaScript — every top-level
+// section, the active section/group with `aria-current="page"` (so `scripts/chrome.mjs` nests
+// `.hg-page-sections` under it), and a link to the single static full-index page (`/docs/all/`).
+// On browsers with JS, `_astro/sidebar-loader.<hash>.js` fetches the immutable-cached
+// `_astro/sidebar.<hash>.json` once and expands the full collapsible sidebar in exact nav order.
+import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
+import NAV from '../../generated/nav.json';
+import { DOCS_BASE, EXPLAINERS, privatePages, withBase } from '../../site.config.mjs';
+import loaderSource from '../sidebar-loader.js?raw';
+import { buildSidebarAsset, findCurrentTrail, firstLeafOf, normalizeNavHref } from '../sidebar.mjs';
+
+const explainers = [...EXPLAINERS, ...privatePages()];
+const asset = buildSidebarAsset({ nav: NAV, explainers, base: DOCS_BASE, loaderSource });
+const currentHref = normalizeNavHref(Astro.url.pathname);
+const allIndexHref = withBase('/all/');
+const isAllIndex = currentHref === normalizeNavHref(allIndexHref);
+
+const CARET_D =
+	'm14.83 11.29-4.24-4.24a1 1 0 1 0-1.42 1.41L12.71 12l-3.54 3.54a1 1 0 0 0 0 1.41 1 1 0 0 0 .71.29 1 1 0 0 0 .71-.29l4.24-4.24a1.002 1.002 0 0 0 0-1.42Z';
+---
+
+<sl-sidebar-state-persist
+	data-hash={asset.hash}
+	data-sidebar-src={asset.jsonUrl}
+	data-current-path={currentHref}
+	data-all-href={allIndexHref}
+>
+	<ul class="top-level" data-hg-sidebar-list>
+		{asset.tree.map((section) => {
+			const landing = firstLeafOf(section.items);
+			const trail = findCurrentTrail(section.items, currentHref);
+			if (!landing) return null;
+			if (!trail) {
+				return (
+					<li>
+						<a href={landing.href} class="large">
+							<span>{section.label}</span>
+						</a>
+					</li>
+				);
+			}
+			const showLanding = normalizeNavHref(landing.href) !== normalizeNavHref(trail.leaf.href);
+			const nestedGroups = trail.groups;
+			return (
+				<li>
+					<details open>
+						<summary>
+							<span class="group-label">
+								<span class="large">{section.label}</span>
+							</span>
+							<svg aria-hidden="true" class="caret" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+								<path d={CARET_D} />
+							</svg>
+						</summary>
+						<ul>
+							{showLanding && (
+								<li>
+									<a href={landing.href}>
+										<span>{landing.label}</span>
+									</a>
+								</li>
+							)}
+							{nestedGroups.length > 0 ? (
+								<li>
+									<details open>
+										<summary>
+											<span class="group-label">
+												<span class="large">{nestedGroups.map((g) => g.label).join(' › ')}</span>
+											</span>
+											<svg aria-hidden="true" class="caret" width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+												<path d={CARET_D} />
+											</svg>
+										</summary>
+										<ul>
+											<li>
+												<a href={trail.leaf.href} aria-current="page">
+													<span>{trail.leaf.label}</span>
+												</a>
+											</li>
+										</ul>
+									</details>
+								</li>
+							) : (
+								<li>
+									<a href={trail.leaf.href} aria-current="page">
+										<span>{trail.leaf.label}</span>
+									</a>
+								</li>
+							)}
+						</ul>
+					</details>
+				</li>
+			);
+		})}
+		<li class="hg-sidebar-all">
+			<a href={allIndexHref} class="large" aria-current={isAllIndex ? 'page' : undefined}>
+				<span>All docs pages</span>
+			</a>
+		</li>
+	</ul>
+</sl-sidebar-state-persist>
+
+<div class="md:sl-hidden"><MobileMenuFooter /></div>

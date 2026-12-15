@@ -118,3 +118,143 @@ button.sl-menu-button:has(~ :popover-open) {
 header.header {
 	z-index: calc(var(--sl-z-index-menu) + 2);
 }
+
+/* SHARED DOCS SIDEBAR (agent-docs-site-spec.md §3.2): unscoped equivalents of Starlight's
+   SidebarPersister + SidebarSublist rules so both the minimal no-JS section nav and the
+   JS-hydrated full tree (built from `_astro/sidebar.<hash>.json`) share exact styling without
+   Astro scoped-CSS attributes, while leaving nested `.hg-page-sections` to `chrome.css`. */
+@layer starlight.core {
+	sl-sidebar-state-persist {
+		display: contents;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list],
+	.sidebar-content ul[data-hg-sidebar-list] ul:not(.hg-page-sections):not(.hg-page-sections ul) {
+		--sl-sidebar-item-padding-inline: 0.5rem;
+		list-style: none;
+		padding: 0;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] li {
+		overflow-wrap: anywhere;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] ul:not(.hg-page-sections):not(.hg-page-sections ul) > li {
+		margin-inline-start: var(--sl-sidebar-item-padding-inline);
+		border-inline-start: 1px solid var(--sl-color-hairline-light);
+		padding-inline-start: var(--sl-sidebar-item-padding-inline);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] .large {
+		font-size: var(--sl-text-lg);
+		font-weight: 600;
+		color: var(--sl-color-white);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list].top-level > li + li {
+		margin-top: 0.75rem;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.2em var(--sl-sidebar-item-padding-inline);
+		line-height: 1.4;
+		cursor: pointer;
+		user-select: none;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] summary::marker,
+	.sidebar-content ul[data-hg-sidebar-list] summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] .caret {
+		transition: transform 0.2s ease-in-out;
+		flex-shrink: 0;
+	}
+
+	[dir='rtl'] .sidebar-content ul[data-hg-sidebar-list] .caret {
+		transform: rotateZ(180deg);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] [open] > summary .caret {
+		transform: rotateZ(90deg);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] a:not(.hg-page-sections a) {
+		display: block;
+		border-radius: 0.25rem;
+		text-decoration: none;
+		color: var(--sl-color-gray-2);
+		padding: 0.3em var(--sl-sidebar-item-padding-inline);
+		line-height: 1.4;
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] a:not(.hg-page-sections a):hover,
+	.sidebar-content ul[data-hg-sidebar-list] a:not(.hg-page-sections a):focus {
+		color: var(--sl-color-white);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] [aria-current='page'],
+	.sidebar-content ul[data-hg-sidebar-list] [aria-current='page']:hover,
+	.sidebar-content ul[data-hg-sidebar-list] [aria-current='page']:focus {
+		font-weight: 600;
+		color: var(--sl-color-text-invert);
+		background-color: var(--sl-color-text-accent);
+	}
+
+	.sidebar-content ul[data-hg-sidebar-list] a > *:not(:last-child),
+	.sidebar-content ul[data-hg-sidebar-list] .group-label > *:not(:last-child) {
+		margin-inline-end: 0.25em;
+	}
+
+	.sidebar-content li.hg-sidebar-all {
+		margin-top: 1rem;
+		padding-top: 0.75rem;
+		border-top: 1px solid var(--sl-color-hairline-light);
+	}
+
+	@media (min-width: 50rem) {
+		.sidebar-content ul[data-hg-sidebar-list].top-level > li + li {
+			margin-top: 0.5rem;
+		}
+
+		.sidebar-content ul[data-hg-sidebar-list] .large {
+			font-size: var(--sl-text-base);
+		}
+
+		.sidebar-content ul[data-hg-sidebar-list] a:not(.hg-page-sections a) {
+			font-size: var(--sl-text-sm);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.sidebar-content ul[data-hg-sidebar-list] .caret {
+			transition: none;
+		}
+	}
+}
+
+/* Single static full-index page (`/docs/all/`) layout. */
+.hg-all-pages-group {
+	margin-top: 1.5rem;
+}
+
+.hg-all-pages-list {
+	columns: 1;
+	column-gap: 2rem;
+	padding-inline-start: 1.25rem;
+}
+
+.hg-all-pages-list li {
+	break-inside: avoid;
+	margin-bottom: 0.25rem;
+}
+
+@media (min-width: 50rem) {
+	.hg-all-pages-list {
+		columns: 2;
+	}
+}

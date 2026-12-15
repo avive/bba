@@ -8,10 +8,18 @@
 import Default from '@astrojs/starlight/components/Head.astro';
 import { ICON_TAGS, drawPublicHeadTags } from '../../../design-system/chrome/draw-the-chrome.ts';
 import NAV from '../../generated/nav.json';
-import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, SITE_DESCRIPTION, twinPathOf, withBase } from '../../site.config.mjs';
+import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, SITE_DESCRIPTION, privatePages, twinPathOf, withBase } from '../../site.config.mjs';
 import { collectNavPaths, docsStructuredData, jsonInHtml } from '../../scripts/structured-data.mjs';
+import loaderSource from '../sidebar-loader.js?raw';
+import { buildSidebarAsset } from '../sidebar.mjs';
 
 const EXISTING_PATHS = collectNavPaths(NAV);
+const sidebarAsset = buildSidebarAsset({
+	nav: NAV,
+	explainers: [...EXPLAINERS, ...privatePages()],
+	base: DOCS_BASE,
+	loaderSource,
+});
 
 // The page's path without the docs base (spec §2.0), so the docs root's twin is /docs/index.md.
 const pagePath = Astro.url.pathname.slice(DOCS_BASE.length) || '/';
@@ -62,6 +70,8 @@ const jsonLd = !isNotFound
 <Fragment set:html={ICON_TAGS} />
 <link rel="stylesheet" href="/chrome/chrome.css" />
 <script is:inline src="/chrome/chrome.js" defer></script>
+{route.hasSidebar && <link rel="preload" as="fetch" href={sidebarAsset.jsonUrl} crossorigin="anonymous" />}
+{route.hasSidebar && <script is:inline src={sidebarAsset.scriptUrl} defer></script>}
 {!isNotFound && <script is:inline src="/chrome/webmcp.js" defer></script>}
 {isNotFound && <meta name="robots" content="noindex, nofollow" />}
 {!isNotFound && <link rel="alternate" type="text/markdown" href={twin} />}

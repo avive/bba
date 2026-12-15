@@ -16,8 +16,10 @@ const explainerGroup = {
 	items: [...EXPLAINERS, ...privatePages()].map((page) => ({ label: page.label, link: page.path })),
 };
 
-// Top-level sections render expanded; nested reference groups render collapsed. Collapsed
-// groups still emit every link into the static HTML (<details>), which the site check enforces.
+// Top-level sections render expanded; nested reference groups render collapsed. Starlight uses this
+// tree for previous/next pagination on every page, while `src/components/Sidebar.astro` replaces
+// the repeated per-page sidebar HTML with a minimal no-JS section nav plus one shared,
+// immutable-cached `_astro/sidebar.<hash>.json` asset loaded once in browsers (spec §3.2).
 const toSidebar = (items, depth) =>
 	items.map((item) =>
 		item.items
@@ -54,6 +56,7 @@ export default defineConfig({
 				Header: './src/components/Header.astro',
 				Footer: './src/components/Footer.astro',
 				PageFrame: './src/components/PageFrame.astro',
+				Sidebar: './src/components/Sidebar.astro',
 				ThemeSelect: './src/components/ThemeSelect.astro',
 				PageTitle: './src/components/PageTitle.astro',
 				SkipLink: './src/components/SkipLink.astro',

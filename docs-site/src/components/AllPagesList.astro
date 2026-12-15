@@ -1,0 +1,61 @@
+---
+// Recursive renderer for the static full-index page (`/docs/all/`), emitting semantic heading
+// levels (<h2> for top-level sections, <h3> for nested groups, <h4> deeper) and real `<a>` links
+// for every page in exact sidebar order without requiring JavaScript.
+interface NavLeaf {
+	label: string;
+	href: string;
+	items?: undefined;
+}
+interface NavGroup {
+	label: string;
+	collapsed?: boolean;
+	items: NavEntry[];
+}
+type NavEntry = NavLeaf | NavGroup;
+
+interface Props {
+	items: NavEntry[];
+	depth: number;
+	slug: (label: string) => string;
+}
+
+const { items, depth, slug } = Astro.props;
+
+// Group contiguous leaf items into one <ul> while giving each nested group its own heading block,
+// preserving exact sidebar order.
+type Chunk = { kind: 'links'; entries: NavLeaf[] } | { kind: 'group'; entry: NavGroup };
+const chunks: Chunk[] = [];
+for (const entry of items) {
+	if ('items' in entry && Array.isArray(entry.items)) {
+		chunks.push({ kind: 'group', entry });
+	} else {
+		const prev = chunks[chunks.length - 1];
+		if (prev && prev.kind === 'links') prev.entries.push(entry);
+		else chunks.push({ kind: 'links', entries: [entry] });
+	}
+}
+---
+
+{chunks.map((chunk) =>
+	chunk.kind === 'links' ? (
+		<ul class="hg-all-pages-list">
+			{chunk.entries.map((leaf) => (
+				<li>
+					<a href={leaf.href}>{leaf.label}</a>
+				</li>
+			))}
+		</ul>
+	) : (
+		<section class="hg-all-pages-group">
+			{depth === 0 ? (
+				<h2 id={slug(chunk.entry.label)}>{chunk.entry.label}</h2>
+			) : depth === 1 ? (
+				<h3 id={slug(chunk.entry.label)}>{chunk.entry.label}</h3>
+			) : (
+				<h4 id={slug(chunk.entry.label)}>{chunk.entry.label}</h4>
+			)}
+			<Astro.self items={chunk.entry.items} depth={depth + 1} slug={slug} />
+		</section>
+	),
+)}

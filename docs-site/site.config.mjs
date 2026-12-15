@@ -46,9 +46,15 @@ export const PRIVATE_PREFIX = '/private/';
 /**
  * The manifest of private pages kept outside open/. By default it is docs-private.json in the
  * private repo that holds open/ as a submodule; BBA_DOCS_PRIVATE_MANIFEST names another file.
+ * Astro bundles this module into dist/.prerender/ chunks where import.meta.url no longer points
+ * here, so fall back to process.cwd() (matching GENERATED_DIR below).
  */
 export const PRIVATE_MANIFEST =
-	process.env.BBA_DOCS_PRIVATE_MANIFEST || fileURLToPath(new URL('../../docs-private.json', import.meta.url));
+	process.env.BBA_DOCS_PRIVATE_MANIFEST ||
+	[fileURLToPath(new URL('../../docs-private.json', import.meta.url)), resolve(process.cwd(), '../../docs-private.json')].find((p) =>
+		existsSync(p),
+	) ||
+	fileURLToPath(new URL('../../docs-private.json', import.meta.url));
 
 /**
  * The private pages this build adds (spec §6.8): `{ label, path, source }` with an absolute source.

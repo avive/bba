@@ -1,0 +1,33 @@
+---
+// Single static HTML full-index page (`/docs/all/`, docs/agent-docs-site-spec.md §3.2).
+// Lists every documentation page in exact sidebar order with real `<a>` links so browsers without
+// JavaScript and HTML-only crawlers can reach every page in one hop without repeating the 850+ link
+// sidebar into every HTML page.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import NAV from '../../../generated/nav.json';
+import { DOCS_BASE, EXPLAINERS, privatePages, withBase } from '../../../site.config.mjs';
+import AllPagesList from '../../components/AllPagesList.astro';
+import { buildFullSidebarTree, createHeadingSlugger, flattenSidebarTree } from '../../sidebar.mjs';
+
+const explainers = [...EXPLAINERS, ...privatePages()];
+const tree = buildFullSidebarTree(NAV, explainers, DOCS_BASE);
+const totalLinks = flattenSidebarTree(tree).length;
+const slug = createHeadingSlugger();
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'All documentation pages',
+		description: 'Complete index of every Hyperground documentation page in sidebar order, usable without JavaScript.',
+		kind: 'index',
+	}}
+>
+	<div class="hg-all-pages">
+		<p>
+			Complete static index of all {totalLinks} Hyperground documentation pages in sidebar order.
+			For agents, the machine-readable Markdown index is at{' '}
+			<a href={withBase('/llms.txt')}>{withBase('/llms.txt')}</a>.
+		</p>
+		<AllPagesList items={tree} depth={0} slug={slug} />
+	</div>
+</StarlightPage>

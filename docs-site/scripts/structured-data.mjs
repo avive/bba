@@ -76,7 +76,7 @@ export function docsStructuredData({
 	};
 
 	const pageNode =
-		pagePath === '/'
+		pagePath === '/' || pagePath === '/all/'
 			? {
 					'@type': 'CollectionPage',
 					'@id': `${pageUrl}#webpage`,

@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
+import { buildSidebarAsset, firstLeafOf, flattenSidebarTree } from '../src/sidebar.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
 
 /** The header and footer every docs page must carry, byte for byte (Header.astro, Footer.astro). */
@@ -19,6 +20,15 @@ const fail = (msg) => errors.push(msg);
 const nav = loadNav();
 const pages = flattenNav(nav);
 const navPaths = pages.map((p) => p.path);
+const sidebarLoaderSource = readFileSync(join(ROOT, 'src', 'sidebar-loader.js'), 'utf8');
+const expectedSidebar = buildSidebarAsset({
+	nav,
+	explainers: [...EXPLAINERS, ...privatePages()],
+	base: DOCS_BASE,
+	loaderSource: sidebarLoaderSource,
+});
+const topSectionLandings = expectedSidebar.tree.map((section) => firstLeafOf(section.items)?.href).filter(Boolean);
+const MAX_MINIMAL_SIDEBAR_BYTES = 16_384;
 
 const htmlFileOf = (pagePath) => join(DIST_DIR, pagePath, 'index.html');
 const readIf = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null);
@@ -80,17 +90,85 @@ for (const pagePath of navPaths) {
 	if (!html.includes(`<meta name="agent:endpoint" content="${API_ORIGIN}/.well-known/search?q={query}" />`)) fail(`${pagePath}: HTML missing agent:endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
 	if (!html.includes('<script src="/chrome/webmcp.js" defer></script>')) fail(`${pagePath}: HTML missing /chrome/webmcp.js`);
 
-	// 3. Sidebar completeness in raw HTML (no JavaScript): every nav page linked from the sidebar,
-	//    and <main> precedes the full sidebar in DOM order so content starts early for raw-HTML readers.
+	// 3. Shared sidebar contract (spec §3.2): each page's raw HTML stays compact with a minimal
+	//    no-JS section nav (every top-level section, aria-current="page" on the current page, and
+	//    a link to the static full index `/docs/all/`), points at the shared fingerprinted
+	//    `_astro/sidebar.<hash>.json` + `_astro/sidebar-loader.<hash>.js`, and places `<main>`
+	//    before `<nav aria-label="Main">` in DOM order so raw-HTML readers reach content first.
 	const sidebarMatch = /<nav[^>]*aria-label="Main"[^>]*>([\s\S]*?)<\/nav>/.exec(html);
 	const sidebar = sidebarMatch?.[1] ?? '';
 	const links = new Set([...sidebar.matchAll(/<a[^>]*\shref="([^"]+)"/g)].map((m) => m[1]));
-	const missing = navPaths.filter((p) => !links.has(withBase(p)));
-	if (missing.length) fail(`${pagePath}: sidebar missing ${missing.length} link(s), e.g. ${missing.slice(0, 3).join(', ')}`);
+	const missingSections = topSectionLandings.filter((href) => !links.has(href));
+	if (missingSections.length) fail(`${pagePath}: minimal sidebar missing section landing link(s): ${missingSections.join(', ')}`);
+	if (!links.has(withBase(pagePath))) fail(`${pagePath}: minimal sidebar missing link to current page ${withBase(pagePath)}`);
+	if (!new RegExp(`<a[^>]*href="${withBase(pagePath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*aria-current="page"`).test(sidebar)) {
+		fail(`${pagePath}: minimal sidebar missing aria-current="page" on current page`);
+	}
+	if (!links.has(withBase('/all/'))) fail(`${pagePath}: minimal sidebar missing link to full index ${withBase('/all/')}`);
+	if (!sidebar.includes(`data-sidebar-src="${expectedSidebar.jsonUrl}"`) || !sidebar.includes(`data-hash="${expectedSidebar.hash}"`)) {
+		fail(`${pagePath}: sidebar missing data-sidebar-src="${expectedSidebar.jsonUrl}" or data-hash="${expectedSidebar.hash}"`);
+	}
+	if (!html.includes(`rel="preload" as="fetch" href="${expectedSidebar.jsonUrl}"`)) {
+		fail(`${pagePath}: HTML missing preload for shared sidebar asset ${expectedSidebar.jsonUrl}`);
+	}
+	if (!html.includes(`<script src="${expectedSidebar.scriptUrl}" defer></script>`)) {
+		fail(`${pagePath}: HTML missing shared sidebar loader ${expectedSidebar.scriptUrl}`);
+	}
+	const sidebarBytes = Buffer.byteLength(sidebar, 'utf8');
+	if (sidebarBytes > MAX_MINIMAL_SIDEBAR_BYTES) {
+		fail(`${pagePath}: minimal sidebar is ${sidebarBytes} bytes (max ${MAX_MINIMAL_SIDEBAR_BYTES}; full sidebar must not be duplicated into every page)`);
+	}
 	const mainIdx = html.search(/<main\b/);
 	if (sidebarMatch && (mainIdx === -1 || mainIdx > sidebarMatch.index)) {
 		fail(`${pagePath}: <main> must appear before the sidebar <nav aria-label="Main"> in DOM order`);
 	}
+}
+
+// 3b. Shared sidebar asset (`_astro/sidebar.<hash>.json`), loader script, and single static
+//     full-index page (`/docs/all/`): exact sidebar order and complete no-JS accessibility.
+const sidebarJsonFile = join(DIST_DIR, expectedSidebar.jsonRelPath);
+const sidebarJsonRaw = readIf(sidebarJsonFile);
+if (!sidebarJsonRaw) {
+	fail(`missing shared sidebar asset /${expectedSidebar.jsonRelPath}`);
+} else {
+	if ((!PRIVATE_PAGES_ALLOWED() || process.env.BBA_DOCS_PRIVATE === '0') && sidebarJsonRaw.includes(PRIVATE_PREFIX)) {
+		fail(`/${expectedSidebar.jsonRelPath}: contains private path in a public/private-disabled build`);
+	}
+	try {
+		const parsed = JSON.parse(sidebarJsonRaw);
+		if (parsed.hash !== expectedSidebar.hash) {
+			fail(`/${expectedSidebar.jsonRelPath}: hash mismatch (got ${parsed.hash}, expected ${expectedSidebar.hash})`);
+		}
+		const flatHrefs = flattenSidebarTree(parsed.items ?? []).map((item) => item.href);
+		const expectedFullHrefs = flattenSidebarTree(expectedSidebar.tree).map((item) => item.href);
+		if (flatHrefs.length !== expectedFullHrefs.length || flatHrefs.some((href, i) => href !== expectedFullHrefs[i])) {
+			fail(`/${expectedSidebar.jsonRelPath}: sidebar entries differ from generated/nav.json + Explainers order`);
+		}
+		for (const p of navPaths) {
+			if (!flatHrefs.includes(withBase(p))) fail(`/${expectedSidebar.jsonRelPath}: missing nav page ${p}`);
+		}
+	} catch (err) {
+		fail(`/${expectedSidebar.jsonRelPath}: invalid JSON (${err.message})`);
+	}
+}
+const sidebarScriptRaw = readIf(join(DIST_DIR, expectedSidebar.scriptRelPath));
+if (!sidebarScriptRaw) {
+	fail(`missing shared sidebar loader /${expectedSidebar.scriptRelPath}`);
+} else {
+	if (/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\s*\()/.test(sidebarScriptRaw)) {
+		fail(`/${expectedSidebar.scriptRelPath}: uses forbidden dangerous DOM sink`);
+	}
+	if (sidebarScriptRaw.includes('hyperground.net')) {
+		fail(`/${expectedSidebar.scriptRelPath}: hardcodes production domain`);
+	}
+}
+const extraSidebarAssets = listFiles(join(DIST_DIR, '_astro')).filter(
+	(f) =>
+		(/^sidebar\.[0-9a-f]+\.json$/.test(f) && f !== expectedSidebar.jsonFilename) ||
+		(/^sidebar-loader\.[0-9a-f]+\.js$/.test(f) && f !== expectedSidebar.scriptFilename),
+);
+if (extraSidebarAssets.length) {
+	fail(`stale sidebar asset(s) in dist/_astro/: ${extraSidebarAssets.join(', ')}`);
 }
 
 // 4. Internal links and anchors resolve (HTML and twins).
@@ -230,6 +308,62 @@ else {
 		const html = readIf(htmlFileOf(pagePath));
 		if (html) verifyPublicJsonLd(pagePath, html, pagePath === '/' ? 'CollectionPage' : 'TechArticle', policy);
 	}
+	// Verify the single static full-index page (`/all/`): complete no-JS links in exact sidebar
+	// order, shared chrome, CSP, CollectionPage JSON-LD, and compact Markdown twin (`/all.md`).
+	const allHtml = readIf(htmlFileOf('/all/'));
+	const allTwin = readIf(join(DIST_DIR, 'all.md'));
+	const allPolicy = csp[withBase('/all/')];
+	if (!allHtml) fail('/all/: missing static full-index page dist/all/index.html');
+	if (!allTwin) fail('/all/: missing Markdown twin dist/all.md');
+	if (!allPolicy) fail('/all/: no CSP entry');
+	else if (/https?:\/\/|'unsafe-inline'|'unsafe-eval'/.test(allPolicy)) {
+		fail('/all/: CSP allows an external origin or unsafe-inline/unsafe-eval');
+	}
+	if (allHtml) {
+		if (!allHtml.includes(SHARED_HEADER)) fail('/all/: HTML missing the shared header');
+		if (!allHtml.includes(SHARED_FOOTER)) fail('/all/: HTML missing the shared footer');
+		if (!allHtml.includes('<script src="/chrome/webmcp.js" defer></script>')) fail('/all/: HTML missing /chrome/webmcp.js');
+		if (!allHtml.includes(`rel="alternate" type="text/markdown" href="${withBase('/all.md')}"`)) {
+			fail('/all/: HTML missing <link rel=alternate type=text/markdown>');
+		}
+		if ((!PRIVATE_PAGES_ALLOWED() || process.env.BBA_DOCS_PRIVATE === '0') && allHtml.includes(PRIVATE_PREFIX)) {
+			fail('/all/: HTML links a private page in a public/private-disabled build');
+		}
+		verifyPublicJsonLd('/all/', allHtml, 'CollectionPage', allPolicy);
+		const allMain = /<main\b[\s\S]*<\/main>/.exec(allHtml)?.[0] ?? '';
+		const allMainHrefs = [...allMain.matchAll(/<a[^>]*\shref="([^"]+)"/g)].map((m) => m[1]);
+		const allMainSet = new Set(allMainHrefs);
+		const missingFromAll = navPaths.filter((p) => !allMainSet.has(withBase(p)));
+		if (missingFromAll.length) {
+			fail(`/all/: static full-index missing ${missingFromAll.length} nav link(s), e.g. ${missingFromAll.slice(0, 3).join(', ')}`);
+		}
+		let lastPos = -1;
+		for (const p of navPaths) {
+			const idx = allMainHrefs.indexOf(withBase(p), lastPos + 1);
+			if (idx === -1) {
+				fail(`/all/: nav page ${p} is out of sidebar order`);
+				break;
+			}
+			lastPos = idx;
+		}
+		for (const [, href] of allHtml.matchAll(/\shref="(\/[^"]*|#[^"]*)"/g)) {
+			if (href.startsWith('/_astro/') || href.startsWith('/favicon')) continue;
+			if (!resolves(href, '/all/')) fail(`/all/: broken internal link in HTML: ${href}`);
+		}
+	}
+	if (allTwin) {
+		if (!allTwin.includes(indexDirective('/all/'))) fail('/all/: twin missing the index directive');
+		if (!allTwin.includes(`endpoint: "${API_ORIGIN}/.well-known/search?q={query}"`)) {
+			fail(`/all/: twin missing agent.endpoint=${API_ORIGIN}/.well-known/search?q={query}`);
+		}
+		if (allTwin.includes(PRIVATE_PREFIX)) fail('/all/: twin must never link a private page');
+		const allTwinSize = allTwin.replace(/^---\n[\s\S]*?\n---\n/, '').length;
+		if (allTwinSize > MAX_PAGE_CHARS) fail(`/all/: twin is ${allTwinSize} chars (max ${MAX_PAGE_CHARS})`);
+		const allTwinNoFences = allTwin.replace(/```[\s\S]*?```/g, '');
+		for (const [, href] of allTwinNoFences.matchAll(/\]\((\/[^)\s]*)\)/g)) {
+			fail(`/all/: root-relative link in twin (must be absolute HTTP(S)): ${href}`);
+		}
+	}
 }
 const notFoundHtml = readIf(join(DIST_DIR, '404.html'));
 if (notFoundHtml && extractJsonLdBlocks(notFoundHtml).length > 0) {
@@ -341,9 +475,34 @@ for (const page of ['/guides/paying/', '/guides/bounties/']) {
 	if (!html.includes(`On this deployment that is ${X402_NETWORK_NAME} (<code dir="auto">${X402_NETWORK}</code>)`)) fail(`${page}: the HTML doesn't name ${X402_NETWORK_NAME} (${X402_NETWORK}), the network this build is for (stale content cache?)`);
 }
 
-// 8. Required machine files.
+// 8. Required machine files and section-directory redirect coverage.
 for (const required of ['/llms.txt', '/llms-versions.txt', '/sitemap.xml', '/robots.txt', '/SKILL.md', '/.well-known/agent-skills/index.json', '/.well-known/skills/index.json', '/.well-known/api-catalog', '/_redirects.json', '/_csp.json']) {
 	if (!distFiles.has(required)) fail(`missing machine file ${required}`);
+}
+const redirectsRaw = readIf(join(DIST_DIR, '_redirects.json'));
+if (redirectsRaw) {
+	const redirectsMap = JSON.parse(redirectsRaw);
+	const dirsSeen = new Set();
+	for (const file of distFiles) {
+		const segs = file.split('/').filter(Boolean);
+		for (let i = 1; i < segs.length; i += 1) {
+			if (segs[0].startsWith('.') || segs[0].startsWith('_') || segs[0] === 'private' || segs[0] === 'chrome') break;
+			dirsSeen.add(`/${segs.slice(0, i).join('/')}/`);
+		}
+	}
+	for (const dir of [...dirsSeen].sort()) {
+		if (existsSync(htmlFileOf(dir))) continue;
+		const withSlash = withBase(dir);
+		const withoutSlash = withBase(dir.slice(0, -1));
+		const targetSlash = redirectsMap[withSlash];
+		const targetNoSlash = redirectsMap[withoutSlash];
+		if (!targetSlash || !targetNoSlash) {
+			fail(`${dir}: directory has no index.html and no redirect in _redirects.json`);
+		} else {
+			if (!resolves(targetSlash, dir)) fail(`_redirects.json: ${withSlash} -> ${targetSlash} does not resolve`);
+			if (!resolves(targetNoSlash, dir)) fail(`_redirects.json: ${withoutSlash} -> ${targetNoSlash} does not resolve`);
+		}
+	}
 }
 if (!DOCS_BASE && !distFiles.has('/chrome/webmcp.js')) {
 	fail('missing standalone chrome file /chrome/webmcp.js');

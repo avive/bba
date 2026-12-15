@@ -17,11 +17,13 @@ import {
 	SECTIONS,
 	SITE_TITLE,
 	indexDirective,
+	privatePages,
 	replaceTokens,
 	sectionOf,
 	twinPathOf,
 	withBase,
 } from '../site.config.mjs';
+import { buildSidebarAsset } from '../src/sidebar.mjs';
 import { DIST_DIR, GENERATED_DIR, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 
 if (!existsSync(DIST_DIR)) {
@@ -305,6 +307,45 @@ for (const section of SECTIONS) {
 write('llms-versions.txt', `# hg docs — frozen versions\n\nNo frozen major versions yet. The current docs at ${DOCS_ORIGIN}/ describe API v1, CLI 0.x and MCP tool contract 0.x (spec §10.5).\n`);
 
 // ---------------------------------------------------------------------------------------------
+// Shared navigation asset (`_astro/sidebar.<hash>.json` + `_astro/sidebar-loader.<hash>.js`)
+// and compact Markdown twin for `/docs/all/` (spec §3.2)
+// ---------------------------------------------------------------------------------------------
+
+const sidebarLoaderSource = readFileSync(join(ROOT, 'src', 'sidebar-loader.js'), 'utf8');
+const sidebarAsset = buildSidebarAsset({
+	nav,
+	explainers: [...EXPLAINERS, ...privatePages()],
+	base: DOCS_BASE,
+	loaderSource: sidebarLoaderSource,
+});
+write(sidebarAsset.jsonRelPath, `${sidebarAsset.payload}\n`);
+write(sidebarAsset.scriptRelPath, sidebarLoaderSource);
+
+const allIndexTwin = [
+	'---',
+	'title: "All documentation pages"',
+	'description: "Complete index of every Hyperground documentation page in sidebar order, usable without JavaScript."',
+	'kind: index',
+	twinFrontmatterExtras('/all/'),
+	'---',
+	'',
+	indexDirective('/all/'),
+	'',
+	'# All documentation pages',
+	'',
+	`Complete HTML navigation index of every Hyperground documentation page in sidebar order: [All documentation pages](${DOCS_ORIGIN}/all/).`,
+	'',
+	'For agents, fetch the Markdown indexes below (each stays within agent fetch budgets):',
+	'',
+	`- [Root docs index (llms.txt)](${absDocUrl('llms.txt')}): Overview, agent instructions, Start here pages, and section links.`,
+	...SECTIONS.filter((s) => bySection.get(s).length).map(
+		(s) => `- [${SECTION_BLURBS[s][0]}](${absDocUrl(`${s}/llms.txt`)}): ${SECTION_BLURBS[s][1]}`,
+	),
+	'',
+].join('\n');
+write('all.md', allIndexTwin);
+
+// ---------------------------------------------------------------------------------------------
 // Machine files
 // ---------------------------------------------------------------------------------------------
 
@@ -347,7 +388,7 @@ if (existsSync(VECTORS_SRC)) {
 // time. One `git log` pass collects every file's latest commit date.
 const lastCommitDate = new Map();
 try {
-	const log = execFileSync('git', ['log', '--format=%x00%cs', '--name-only', '--', 'src/content/docs', 'public'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+	const log = execFileSync('git', ['log', '--format=%x00%cs', '--name-only', '--', 'src/content/docs', 'src/pages', 'public'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 	let date = '';
 	for (const line of log.split('\n')) {
 		if (line.startsWith('\0')) date = line.slice(1);
@@ -366,6 +407,7 @@ const sitemap = [
 	'<?xml version="1.0" encoding="UTF-8"?>',
 	'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
 	...pages.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(sourceFileOf(p.path))}</url>`),
+	`  <url><loc>${DOCS_ORIGIN}/all/</loc>${lastmodOf(join(ROOT, 'src', 'pages', 'all', 'index.astro'))}</url>`,
 	// The public explainers (§6.8); private pages are never listed.
 	...EXPLAINERS.map((p) => `  <url><loc>${DOCS_ORIGIN}${p.path}</loc>${lastmodOf(join(ROOT, 'public', p.path, 'index.html'))}</url>`),
 	'</urlset>',
@@ -429,7 +471,11 @@ const apiCatalog = {
 write('.well-known/api-catalog', `${JSON.stringify(apiCatalog, null, 2)}\n`);
 
 // ---------------------------------------------------------------------------------------------
-// Redirects: SCREAMING error-code URLs → canonical kebab URLs (spec §3.1 rule 6)
+// Redirects:
+//   - SCREAMING error-code URLs → canonical kebab URLs (spec §3.1 rule 6)
+//   - Bare section / group directories without their own index.html (e.g. /docs/start/,
+//     /docs/guides/, /docs/changelog/, /docs/api/boards/, /docs/cli/group/) → first page in
+//     sidebar order under that directory, so trimming a path segment never lands on a 404.
 // ---------------------------------------------------------------------------------------------
 
 const redirects = {};
@@ -440,6 +486,35 @@ for (const page of pages) {
 	redirects[withBase(`/errors/${screaming}/`)] = withBase(page.path);
 	redirects[withBase(`/errors/${screaming}`)] = withBase(page.path);
 	redirects[withBase(`/errors/${screaming}.md`)] = withBase(twinPathOf(page.path));
+}
+
+const firstPageInDir = new Map();
+for (const page of pages) {
+	const segs = page.path.split('/').filter(Boolean);
+	for (let i = 1; i < segs.length; i += 1) {
+		const dir = `/${segs.slice(0, i).join('/')}/`;
+		if (!firstPageInDir.has(dir)) firstPageInDir.set(dir, page.path);
+	}
+}
+for (const [dir, target] of firstPageInDir) {
+	if (existsSync(join(DIST_DIR, dir, 'index.html'))) continue;
+	const noSlash = dir.slice(0, -1);
+	redirects[withBase(dir)] = withBase(target);
+	redirects[withBase(noSlash)] = withBase(target);
+	if (!existsSync(join(DIST_DIR, `${noSlash}.md`))) {
+		redirects[withBase(`${noSlash}.md`)] = withBase(twinPathOf(target));
+	}
+}
+for (const [dir, target] of [
+	['/api/schemas/a-m/', '/api/schemas/'],
+	['/api/schemas/n-z/', '/api/schemas/'],
+	['/guides/signing/vectors/', '/guides/signing/'],
+]) {
+	if (existsSync(join(DIST_DIR, dir)) && !existsSync(join(DIST_DIR, dir, 'index.html'))) {
+		const noSlash = dir.slice(0, -1);
+		redirects[withBase(dir)] = withBase(target);
+		redirects[withBase(noSlash)] = withBase(target);
+	}
 }
 write('_redirects.json', `${JSON.stringify(redirects, null, 2)}\n`);
 
@@ -495,5 +570,5 @@ for (const file of listFiles(DIST_DIR).filter((f) => f.endsWith('.html'))) {
 write('_csp.json', `${JSON.stringify(csp, null, 2)}\n`);
 
 console.log(
-	`agent-layer.mjs: ${pages.length} twins, ${shortenedTitles} titles without the site suffix, ${[...bySection.values()].filter((p) => p.length).length} section indexes, ${Object.keys(csp).length} CSP entries, ${Object.keys(redirects).length} redirects`,
+	`agent-layer.mjs: ${pages.length} twins (+ /all.md), shared sidebar ${sidebarAsset.jsonRelPath} (${sidebarAsset.payload.length} B), ${shortenedTitles} titles without the site suffix, ${[...bySection.values()].filter((p) => p.length).length} section indexes, ${Object.keys(csp).length} CSP entries, ${Object.keys(redirects).length} redirects`,
 );

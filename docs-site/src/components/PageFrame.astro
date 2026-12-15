@@ -1,7 +1,8 @@
 ---
 // Starlight's page frame with `.main-frame` placed before the fixed `<nav class="sidebar">` in DOM
-// order so agents and raw-HTML readers reach `<main>` immediately after the header without dropping
-// the static full sidebar, followed by the shared full-width footer (docs/website-spec.md §5).
+// order so agents and raw-HTML readers reach `<main>` immediately after the header before the
+// minimal static sidebar (hydrated once from `_astro/sidebar.<hash>.json`), followed by the shared
+// full-width footer (docs/website-spec.md §5).
 // Because `.header`, `.sidebar-pane`, and `button.sl-menu-button` are `position: fixed`, visual
 // layout stays identical across desktop and mobile while bba.css lifts the footer over the fixed
 // sidebar's lower end and keeps the header above both.
