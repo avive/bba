@@ -49,8 +49,37 @@
 :root {
 	--sl-nav-height: var(--hg-header-height);
 	--sl-nav-pad-x: 1rem;
-	--sl-color-text-accent: var(--hg-primary);
+	--sl-color-text-accent: var(--hg-link);
 	--sl-color-text-invert: var(--hg-on-primary);
+}
+/* Starlight reuses --sl-color-text-accent for both links on the page surface
+   and the filled background behind white text on the current sidebar item and
+   skip link. Keep links on --hg-link (#0064d2 light, #0a84ff dark) and fill
+   white-on-blue pills with --hg-primary (#0068d6 in both themes, 5.31:1). */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus,
+a.sl-skip-link:focus {
+	color: var(--hg-on-primary);
+	background-color: var(--hg-primary);
+}
+/* Starlight's dark sidebar sits on #23262f (lighter than --hg-bg #17181c),
+   where #0a84ff drops to 4.14:1; lift the active nested-section link to
+   #3396ff (5.00:1 on #23262f) without changing links on #17181c. Likewise,
+   inline <code> inside links sits on #353841, where #60acff holds 4.93:1. */
+:root[data-theme='dark'] .hg-page-sections a[aria-current='true'] {
+	color: #3396ff;
+}
+:root[data-theme='dark'] .sl-markdown-content a code {
+	color: #60acff;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme]) .hg-page-sections a[aria-current='true'] {
+		color: #3396ff;
+	}
+	:root:not([data-theme]) .sl-markdown-content a code {
+		color: #60acff;
+	}
 }
 header.header,
 :root[data-has-sidebar] header.header {

@@ -72,7 +72,7 @@ function Inline({ text }: { text: string }) {
         }
         const href = part.includes("@") && !part.startsWith("http") ? `mailto:${part}` : part;
         return (
-          <a key={index} href={href} className="font-medium text-primary underline underline-offset-4">
+          <a key={index} href={href} className="font-medium text-link underline underline-offset-4">
             {part}
           </a>
         );

@@ -41,7 +41,7 @@ export function Toaster() {
           title: "font-medium",
           description: "text-small text-muted-foreground",
           // The icon's own box, which the pending toast's spinner fills.
-          icon: "relative size-4 shrink-0 text-primary",
+          icon: "relative size-4 shrink-0 text-link",
           // A SUCCESS'S CHECK MARK IS GREEN, the done colour of its wash.
           success: "[&_[data-icon]]:text-done",
         },

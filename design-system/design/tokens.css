@@ -271,10 +271,14 @@
 
   /* ---- The one accent ---- */
 
-  /* System blue. It says "this is the thing to press" and nothing else:
-     never decoration, never a gradient. */
-  --primary: var(--hue-blue);
+  /* Filled primary action ("this is the thing to press") and nothing else:
+     never decoration, never a gradient. Uses #0068d6 in both themes so white
+     text holds 5.31:1 contrast, while --hue-blue stays at Apple's system blue
+     (#007aff / #0a84ff) and --link carries blue text on surfaces via
+     --hue-blue-ink (#0064d2 light, #0a84ff dark). */
+  --primary: #0068d6;
   --primary-foreground: #ffffff;
+  --link: var(--hue-blue-ink);
 
   /* A quiet control: a second button beside the blue one. */
   --secondary: #f2f2f7;
@@ -357,7 +361,7 @@
      the pointer. */
   --wash-blue: color-mix(in srgb, var(--hue-blue) 10%, transparent);
   --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 18%, transparent);
-  --primary-pressed: #0071eb;
+  --primary-pressed: #005ec2;
 
   /* ---- The chart series ---- */
 
@@ -766,7 +770,8 @@
 
     --wash-blue: color-mix(in srgb, var(--hue-blue) 18%, transparent);
     --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 28%, transparent);
-    --primary-pressed: #2f94ff;
+    /* --primary (#0068d6) and --primary-pressed (#005ec2) stay at their root
+       values in dark so white text keeps 5.31:1 / 6.21:1 contrast. */
 
     /* The same six hues on the dark card, validated as a set against
        it: blue, purple and pink are the lifted hues themselves, and
@@ -895,7 +900,8 @@
 
   --wash-blue: color-mix(in srgb, var(--hue-blue) 18%, transparent);
   --wash-blue-strong: color-mix(in srgb, var(--hue-blue) 28%, transparent);
-  --primary-pressed: #2f94ff;
+  /* --primary (#0068d6) and --primary-pressed (#005ec2) stay at their root
+     values in dark so white text keeps 5.31:1 / 6.21:1 contrast. */
 
   --chart-1: var(--hue-blue);
   --chart-2: color-mix(in oklch, var(--hue-green) 85%, black);
@@ -967,6 +973,7 @@
   --color-sticky-fold: var(--sticky-fold);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-link: var(--link);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);

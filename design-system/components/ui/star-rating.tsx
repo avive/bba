@@ -70,7 +70,7 @@ export function StarRating({
                   "transition-[color,box-shadow] duration-150",
                   "focus-visible:ring-[3px] focus-visible:ring-ring",
                   "disabled:cursor-not-allowed disabled:opacity-50",
-                  star <= shown ? "text-primary" : "text-faint",
+                  star <= shown ? "text-link" : "text-faint",
                   "[&_svg]:pointer-events-none [&_svg]:size-5 [&_svg]:shrink-0",
                 )}
               >

@@ -38,10 +38,11 @@
   --hg-muted: #6b6b70;
   --hg-border: #e3e3df;
   --hg-hover: #f2f2f7;
-  --hg-primary: #007aff;
-  --hg-primary-pressed: #0071eb;
+  --hg-primary: #0068d6;
+  --hg-primary-pressed: #005ec2;
   --hg-on-primary: #ffffff;
-  --hg-ring: color-mix(in srgb, #007aff 45%, transparent);
+  --hg-link: #0064d2;
+  --hg-ring: color-mix(in srgb, var(--hg-link) 45%, transparent);
 }
 
 :root[data-theme="dark"] {
@@ -50,9 +51,10 @@
   --hg-muted: #9aa0ab;
   --hg-border: #2c2f37;
   --hg-hover: #2c2f37;
-  --hg-primary: #0a84ff;
-  --hg-primary-pressed: #2f94ff;
-  --hg-ring: color-mix(in srgb, #0a84ff 55%, transparent);
+  /* Filled primary controls keep #0068d6 / #005ec2 in dark so white text holds
+   * 5.31:1 / 6.21:1; --hg-link and --hg-ring lift to #0a84ff on dark surfaces. */
+  --hg-link: #0a84ff;
+  --hg-ring: color-mix(in srgb, var(--hg-link) 55%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -62,9 +64,8 @@
     --hg-muted: #9aa0ab;
     --hg-border: #2c2f37;
     --hg-hover: #2c2f37;
-    --hg-primary: #0a84ff;
-    --hg-primary-pressed: #2f94ff;
-    --hg-ring: color-mix(in srgb, #0a84ff 55%, transparent);
+    --hg-link: #0a84ff;
+    --hg-ring: color-mix(in srgb, var(--hg-link) 55%, transparent);
   }
 }
 
@@ -227,7 +228,7 @@
   box-shadow: 0 1px 3px #0002, 0 0 0 1px #0000000a;
 }
 .hg-theme-switch input:focus-visible + span {
-  outline: 2px solid var(--hg-primary);
+  outline: 2px solid var(--hg-link);
   outline-offset: 1px;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -492,7 +493,7 @@
 /* The section being read: the accent, as the page's own entry above it is
  * the filled pill. */
 .hg-page-sections a[aria-current="true"] {
-  color: var(--hg-primary);
+  color: var(--hg-link);
   font-weight: 600;
 }
 

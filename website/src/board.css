@@ -17,7 +17,8 @@
   --flap: #1a1c21;
   --flap-hinge: #050607;
   --flap-ink: #f2efe8;
-  --flap-dim: #6d717b;
+  /* 5.43:1 on --board-housing (#0b0c0f) and 4.73:1 on --flap (#1a1c21). */
+  --flap-dim: #828792;
   --flap-green: #1f8f4e;
   --flap-blue: #1d5fd1;
   --flap-amber: #c07a10;

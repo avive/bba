@@ -33,7 +33,7 @@
   }
 
   .question {
-    color: var(--primary);
+    color: var(--link);
   }
 
   .question-card {
@@ -80,7 +80,7 @@
    turning at 16px is hard to see; three marks moving in turn read at a
    glance. */
   .thinking {
-    color: var(--primary);
+    color: var(--link);
     margin: 0;
     display: inline-flex;
     gap: 0.25rem;
