@@ -2,7 +2,7 @@
 name = "hgy"
 description = "Open-source, independently auditable Rust CLI (hgy) for Hyperground"
 license = "MIT OR Apache-2.0"
-version = "0.1.2"
+version = "0.1.3"
 edition.workspace = true
 rust-version.workspace = true
 
