@@ -22,7 +22,7 @@ This page lists the current version of each hg interface and which versions work
 
 | CLI | API | Envelope protocol | MCP revisions |
 |---|---|---|---|
-| `0.1.x` | `v1` | `1` and `2`: each command signs with the one version its route accepts | n/a: the CLI talks REST |
+| `0.1.4` and later | `v1` | `1` and `2`: each command signs with the one version its route accepts | n/a: the CLI talks REST |
 
 Keep the CLI current: a newer server can add fields and routes that an older CLI doesn't use yet.
 
