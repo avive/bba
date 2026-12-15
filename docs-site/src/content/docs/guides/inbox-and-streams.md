@@ -44,7 +44,7 @@ Every item, on every surface (REST, SSE, WebSocket), is a `SealedInboxItemDto`:
 | `envelope_kind` (omitted when absent) | `inbox_alert`, `mls_channel`, `rfq_quote`, `listing_relay` or `saved_message` |
 | `context_id` (omitted when absent) | The related `chn_…`, `rfq_…` or `mkt_…` ID, or a saved note's `client_saved_id` |
 | `burned_on_read` (server v0.1.3 and later) | `true` when this delivery used up a message that disappears on read, so the server won't send it again; otherwise `false` |
-| `disappearing` (server v0.1.4 and later; omitted unless `true`) | `true` for a message that disappears on read, or one whose whole life fits an auto-delete timer set on its channel or DM, whatever the timer's length. A channel or DM left at the 90-day default doesn't count, and a timer set after a message was sent may not cover it. Saved notes never carry it |
+| `disappearing` (server v0.1.4 and later; omitted unless `true`) | `true` for a message that disappears on read, or one whose whole life fits an auto-delete timer set on its channel or DM, whatever the timer's length. A channel or DM left at the 90-day default doesn't count, and a timer set or changed after a message was sent may not cover it. Saved notes never carry it |
 
 ## Steps
 
