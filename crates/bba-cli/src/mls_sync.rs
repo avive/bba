@@ -754,21 +754,91 @@ impl MlsSession {
         Ok(grp)
     }
 
+    fn canonical_channel_key(channel_id: &str) -> String {
+        canonical_group_id(channel_id).unwrap_or_else(|_| channel_id.to_string())
+    }
+
+    pub(crate) fn pending_commit_header(&self, channel_id: &str) -> Option<&PendingLocalMlsCommit> {
+        let canon = Self::canonical_channel_key(channel_id);
+        self.state
+            .pending_commits
+            .get(&canon)
+            .or_else(|| self.state.pending_commits.get(channel_id))
+            .or_else(|| {
+                self.state
+                    .pending_commits
+                    .iter()
+                    .find(|(k, _)| Self::canonical_channel_key(k) == canon)
+                    .map(|(_, v)| v)
+            })
+    }
+
+    pub(crate) fn has_pending_commit(&self, channel_id: &str) -> bool {
+        self.pending_commit_header(channel_id).is_some()
+    }
+
+    fn remove_pending_commit_header(&mut self, channel_id: &str) -> bool {
+        let canon = Self::canonical_channel_key(channel_id);
+        let mut removed = self.state.pending_commits.remove(&canon).is_some();
+        if channel_id != canon {
+            removed |= self.state.pending_commits.remove(channel_id).is_some();
+        }
+        let matching_keys: Vec<String> = self
+            .state
+            .pending_commits
+            .keys()
+            .filter(|k| Self::canonical_channel_key(k) == canon)
+            .cloned()
+            .collect();
+        for key in matching_keys {
+            removed |= self.state.pending_commits.remove(&key).is_some();
+        }
+        removed
+    }
+
+    pub(crate) fn take_last_promoted_pending_commit(
+        &mut self,
+        channel_id: &str,
+    ) -> Option<PendingCommitReplayPayload> {
+        let canon = Self::canonical_channel_key(channel_id);
+        let mut found = self.last_promoted_pending_commits.remove(&canon);
+        if channel_id != canon {
+            let raw_found = self.last_promoted_pending_commits.remove(channel_id);
+            if found.is_none() {
+                found = raw_found;
+            }
+        }
+        let matching_keys: Vec<String> = self
+            .last_promoted_pending_commits
+            .keys()
+            .filter(|k| Self::canonical_channel_key(k) == canon)
+            .cloned()
+            .collect();
+        for key in matching_keys {
+            let variant = self.last_promoted_pending_commits.remove(&key);
+            if found.is_none() {
+                found = variant;
+            }
+        }
+        found
+    }
+
     /// Persist a staged commit's isolated replay payload (`.pending.enc`) FIRST, then save the
     /// updated `<grp>.enc` (holding OpenMLS's pending commit), `index.enc`, and `mls-state.enc`
     /// (`pending_commits[grp]` compact header) strictly BEFORE `POST /v1/groups/{id}/mls/commit`.
     pub(crate) fn stage_and_persist_pending_commit(
         &mut self,
         channel_id: &str,
-        pending: PendingLocalMlsCommit,
+        mut pending: PendingLocalMlsCommit,
         payload: PendingCommitReplayPayload,
         passphrase: &[u8],
     ) -> Result<(), CliError> {
+        let canon = Self::canonical_channel_key(channel_id);
+        pending.channel_id = canon.clone();
         self.group_store
-            .write_pending_commit(channel_id, &pending, &payload)?;
-        self.state
-            .pending_commits
-            .insert(channel_id.to_string(), pending);
+            .write_pending_commit(&canon, &pending, &payload)?;
+        let _ = self.remove_pending_commit_header(&canon);
+        self.state.pending_commits.insert(canon, pending);
         self.save(passphrase)
     }
 
@@ -778,12 +848,13 @@ impl MlsSession {
         &self,
         channel_id: &str,
     ) -> Option<PendingCommitReplayPayload> {
+        let canon = Self::canonical_channel_key(channel_id);
         let file = self
             .group_store
-            .read_pending_commit(channel_id)
+            .read_pending_commit(&canon)
             .ok()
             .flatten()?;
-        if let Some(header) = self.state.pending_commits.get(channel_id)
+        if let Some(header) = self.pending_commit_header(&canon)
             && file.commit_sha384 != header.commit_sha384
         {
             return None;
@@ -814,12 +885,14 @@ impl MlsSession {
         passphrase: &[u8],
         promoted_payload: Option<PendingCommitReplayPayload>,
     ) -> Result<(), CliError> {
+        let canon = Self::canonical_channel_key(channel_id);
+        let _ = self.take_last_promoted_pending_commit(&canon);
         if let Some(payload) = promoted_payload {
             self.last_promoted_pending_commits
-                .insert(channel_id.to_string(), payload);
+                .insert(canon.clone(), payload);
         }
-        self.state.pending_commits.remove(channel_id);
-        self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])
+        let _ = self.remove_pending_commit_header(&canon);
+        self.save_and_unlink_pending(passphrase, &[canon])
     }
 
     /// Return `true` iff `group` currently contains at least one active leaf whose
@@ -965,22 +1038,19 @@ impl MlsSession {
         &self,
         channel_id: &str,
     ) -> Option<(u64, u64, Option<PendingCommitReplayPayload>)> {
-        let header = self.state.pending_commits.get(channel_id);
+        let canon = Self::canonical_channel_key(channel_id);
+        let header = self.pending_commit_header(&canon);
         let loaded_group = self
             .channel_group_ids
-            .get(channel_id)
-            .or_else(|| {
-                canonical_group_id(channel_id)
-                    .ok()
-                    .and_then(|canon| self.channel_group_ids.get(&canon))
-            })
+            .get(&canon)
+            .or_else(|| self.channel_group_ids.get(channel_id))
             .filter(|gid| self.mls.has_loaded_group(gid))
             .and_then(|gid| self.mls.load_group(gid).ok().flatten());
         let staged_epochs = loaded_group.as_ref().and_then(|g| {
             g.pending_commit()
                 .map(|p| (g.epoch().as_u64(), p.epoch().as_u64()))
         });
-        let disk_read = self.group_store.read_pending_commit(channel_id);
+        let disk_read = self.group_store.read_pending_commit(&canon);
         let payload_carries_removal = |p: &PendingCommitReplayPayload| {
             !p.remove_agent_ids.is_empty() || p.remove_device_id.is_some()
         };
@@ -1080,7 +1150,7 @@ impl MlsSession {
         channel_id: &str,
         is_removal: bool,
     ) -> CliError {
-        let Some(pending) = self.state.pending_commits.get(channel_id) else {
+        let Some(pending) = self.pending_commit_header(channel_id) else {
             return err;
         };
         let note = if is_removal {
@@ -1134,7 +1204,8 @@ impl MlsSession {
         staged_payload: Option<&PendingCommitReplayPayload>,
     ) -> Result<bool, CliError> {
         // Step (a): clear `pending_commits[grp]` header in `mls-state.enc` FIRST.
-        if self.state.pending_commits.remove(channel_id).is_some() {
+        let canon = Self::canonical_channel_key(channel_id);
+        if self.remove_pending_commit_header(&canon) {
             save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
         }
         // Step (b): clear OpenMLS staged commit, rewrite `<grp>.enc` (`state_generation + 1`),
@@ -1142,7 +1213,7 @@ impl MlsSession {
         let _ = self.mls.clear_pending_commit(group);
         self.save(passphrase)?;
         // Step (c): unlink `.pending.enc` (+ dir `fsync`) THIRD.
-        let _ = self.group_store.unlink_pending_commit(channel_id)?;
+        let _ = self.group_store.unlink_pending_commit(&canon)?;
 
         if let Some(rem_desc) = describe_staged_removal(staged_payload) {
             let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload);
@@ -1310,13 +1381,12 @@ impl MlsSession {
         &mut self,
         channel_id: &str,
     ) -> Result<ValidatedLocalPendingState, CliError> {
-        let header = self.state.pending_commits.get(channel_id).cloned();
-        let disk_file = self.group_store.read_pending_commit(channel_id)?;
+        let canon = Self::canonical_channel_key(channel_id);
+        let header = self.pending_commit_header(&canon).cloned();
+        let disk_file = self.group_store.read_pending_commit(&canon)?;
 
-        let is_indexed = self.channel_group_ids.contains_key(channel_id)
-            || canonical_group_id(channel_id)
-                .ok()
-                .is_some_and(|canon| self.channel_group_ids.contains_key(&canon));
+        let is_indexed = self.channel_group_ids.contains_key(&canon)
+            || self.channel_group_ids.contains_key(channel_id);
         if header.is_none() && disk_file.is_none() && !is_indexed {
             return Ok(ValidatedLocalPendingState {
                 header: None,
@@ -1498,15 +1568,15 @@ impl MlsSession {
         channel_id: &str,
         options: PendingCommitReconcileOptions<'_>,
     ) -> Result<bool, CliError> {
+        let canon = Self::canonical_channel_key(channel_id);
         let ValidatedLocalPendingState {
             header,
             disk_file,
             group: group_opt,
-        } = self.validate_local_pending_commit_state(channel_id)?;
+        } = self.validate_local_pending_commit_state(&canon)?;
 
         let Some(mut group) = group_opt else {
-            if header.is_some() {
-                self.state.pending_commits.remove(channel_id);
+            if header.is_some() && self.remove_pending_commit_header(&canon) {
                 self.save(passphrase)?;
             }
             return Ok(false);
@@ -1535,9 +1605,9 @@ impl MlsSession {
                 let had_header = header.is_some();
                 let had_disk = disk_file.is_some();
                 if had_header {
-                    self.state.pending_commits.remove(channel_id);
+                    let _ = self.remove_pending_commit_header(&canon);
                     let unlink_list: Vec<String> = if had_disk {
-                        vec![channel_id.to_string()]
+                        vec![canon.clone()]
                     } else {
                         Vec::new()
                     };
@@ -1545,7 +1615,7 @@ impl MlsSession {
                     return Ok(true);
                 }
                 if had_disk {
-                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                    let _ = self.group_store.unlink_pending_commit(&canon)?;
                 }
                 return Ok(false);
             }
@@ -1554,7 +1624,7 @@ impl MlsSession {
                 if let Some(f) = disk_at_current {
                     (
                         PendingLocalMlsCommit {
-                            channel_id: channel_id.to_string(),
+                            channel_id: canon.clone(),
                             expected_epoch: f.expected_epoch,
                             target_epoch: f.target_epoch,
                             commit_sha384: f.commit_sha384.clone(),
@@ -1631,9 +1701,9 @@ impl MlsSession {
                     )
                 }
                 None => {
-                    self.state.pending_commits.remove(channel_id);
+                    let _ = self.remove_pending_commit_header(&canon);
                     let unlink_list: Vec<String> = if disk_file.is_some() {
-                        vec![channel_id.to_string()]
+                        vec![canon.clone()]
                     } else {
                         Vec::new()
                     };
@@ -1642,7 +1712,7 @@ impl MlsSession {
                         let mut err = CliError::local(
                             ErrorCode::ServiceUnavailable,
                             format!(
-                                "cleared stale pending MLS commit metadata for {channel_id} (local staged OpenMLS state was absent while target epoch {} is still empty on the server); retry the command to re-stage cleanly",
+                                "cleared stale pending MLS commit metadata for {canon} (local staged OpenMLS state was absent while target epoch {} is still empty on the server); retry the command to re-stage cleanly",
                                 pending_ref.target_epoch
                             ),
                         );
@@ -1650,7 +1720,7 @@ impl MlsSession {
                         Err(err)
                     } else {
                         if disk_file.is_some() {
-                            let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                            let _ = self.group_store.unlink_pending_commit(&canon)?;
                         }
                         Ok(false)
                     }
@@ -1794,15 +1864,20 @@ impl MlsSession {
         // targets `local_ep -> next_ep` with verified `sha384(commit_bytes) == commit_sha384`
         // and cryptographically verified `OwnPendingCommit` confirmation tag.
         let pending = PendingLocalMlsCommit {
-            channel_id: channel_id.to_string(),
+            channel_id: canon.clone(),
             expected_epoch: verified_file.expected_epoch,
             target_epoch: verified_file.target_epoch,
             commit_sha384: verified_file.commit_sha384.clone(),
         };
         let verified_payload = verified_file.payload.clone();
-        if header.as_ref() != Some(&pending) {
+        let header_matches_pending = header.as_ref().is_some_and(|h| {
+            h.expected_epoch == pending.expected_epoch
+                && h.target_epoch == pending.target_epoch
+                && h.commit_sha384 == pending.commit_sha384
+        });
+        if !header_matches_pending {
             eprintln!(
-                "hgy mls: warning: local mls-state.enc pending_commits header for {channel_id} is missing or stale relative to verified staged commit (epoch {} -> {}); reconciling the live staged commit against the server",
+                "hgy mls: warning: local mls-state.enc pending_commits header for {canon} is missing or stale relative to verified staged commit (epoch {} -> {}); reconciling the live staged commit against the server",
                 pending.expected_epoch, pending.target_epoch
             );
         }
@@ -2138,7 +2213,8 @@ impl MlsSession {
         channel_id: &str,
         group: &mut MlsGroup,
     ) -> Result<bool, CliError> {
-        let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
+        let canon = Self::canonical_channel_key(channel_id);
+        let Some(pending) = self.pending_commit_header(&canon).cloned() else {
             let _ = self.mls.clear_pending_commit(group);
             return Ok(false);
         };
@@ -2184,12 +2260,12 @@ impl MlsSession {
         // abort write order (clear `pending_commits` in `mls-state.enc` FIRST -> clear staged
         // commit + rewrite `<grp>.enc` + update `index.enc`/`mls-state.enc` SECOND -> unlink
         // `.pending.enc` THIRD).
-        if self.state.pending_commits.remove(channel_id).is_some() {
+        if self.remove_pending_commit_header(&canon) {
             save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
         }
         let _ = self.mls.clear_pending_commit(group);
         self.save(passphrase)?;
-        let _ = self.group_store.unlink_pending_commit(channel_id)?;
+        let _ = self.group_store.unlink_pending_commit(&canon)?;
         Ok(false)
     }
 
@@ -4073,7 +4149,7 @@ impl MlsSession {
                 && local_ep == 0
                 && c.epoch == 1
                 && group.members().count() == 1
-                && !self.state.pending_commits.contains_key(channel_id)
+                && !self.has_pending_commit(channel_id)
             {
                 let step = self
                     .catch_up_commits_bounded_with_epoch_hook_and_options(

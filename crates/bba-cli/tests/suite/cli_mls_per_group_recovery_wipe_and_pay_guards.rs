@@ -31,7 +31,7 @@ use bba_proto::{
     GroupPayMode, IdKind, LivingDocEditPolicy, MlsAppPayloadV1, MlsCommitRequestDto,
     MlsCommitViewDto, TerminalReceiptReason, ToFollowersAdmissionPolicy, ToFollowersStreamDto,
     WebhookPublicKeyDto, WebhookSigningKeysResponseDto, WipeLocalAccountResultDto, b64_decode,
-    b64_encode, encode_mls_app_payload_v1, format_typed_id,
+    b64_encode, encode_mls_app_payload_v1, format_typed_id, parse_typed_id,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1747,6 +1747,8 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
     // 1. Create group (epoch 0), stage Commit A (0 -> 1, Add Bob), and BACK UP ONLY `mls-state.enc`!
     let backup_core_with_a: Vec<u8>;
     let staged_b_commit_bytes: Vec<u8>;
+    let staged_b_canon_core: Vec<u8>;
+    let staged_b_mixed_core: Vec<u8>;
     let staged_b_dir_snapshot: Vec<(String, Vec<u8>)>;
     let staged_a_same_target_core: Vec<u8>;
     let staged_b_same_target_commit_bytes: Vec<u8>;
@@ -1754,6 +1756,18 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
     let mismatched_a_enc_bytes: Vec<u8>;
     let mismatched_b_pending_bytes: Vec<u8>;
     let commit_a_same_target_bytes: Vec<u8>;
+    let mixed_chn = format!(
+        "grp_{}",
+        chn_id
+            .strip_prefix("grp_")
+            .expect("canonical group prefix")
+            .to_ascii_uppercase()
+    );
+    assert_ne!(
+        mixed_chn, chn_id,
+        "test group ID must contain an alphabetic Crockford digit so mixed-case spelling differs"
+    );
+    assert_eq!(parse_typed_id(IdKind::Channel, &mixed_chn)?, chn_raw);
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
         let mut loaded = load_or_init_mls_state(
@@ -1902,8 +1916,9 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         loaded
             .state
             .pending_commits
-            .insert(chn_id.clone(), pending_b);
+            .insert(chn_id.clone(), pending_b.clone());
         loaded.persist_self_groups_locked(&gmap, pass, 10_300, &lock)?;
+        staged_b_canon_core = fs::read(&mls_path)?;
 
         mismatched_b_pending_bytes = fs::read(dev_dir.join(format!("{canon_chn}.pending.enc")))?;
         let mut snap = Vec::new();
@@ -1918,6 +1933,18 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         }
         staged_b_dir_snapshot = snap.clone();
         staged_b_same_target_dir = snap;
+
+        // Also snapshot `mls-state.enc` with the pending header keyed under a mixed-case Crockford
+        // spelling (`grp_...T`) so we can prove canonical commands match and remove variant keys.
+        loaded.state.pending_commits.clear();
+        let mut pending_b_mixed = pending_b;
+        pending_b_mixed.channel_id = mixed_chn.clone();
+        loaded
+            .state
+            .pending_commits
+            .insert(mixed_chn.clone(), pending_b_mixed);
+        save_mls_state_locked(&mls_path, pass, &mut loaded.state, &lock)?;
+        staged_b_mixed_core = fs::read(&mls_path)?;
     }
 
     let restore_dir_snapshot =
@@ -2258,6 +2285,178 @@ async fn stale_core_restore_reconciles_newer_staged_commit_accepted_undecided_an
         let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
         assert_eq!(g.epoch().as_u64(), 2);
         assert!(g.pending_commit().is_none());
+    }
+
+    // --- Subtest 6: Mixed-case Crockford group ID spellings never misclassify tracked commits ---
+    // 6a: Canonical `pending_commits[chn_id]` + mixed-case CLI arg (`mixed_chn`):
+    //     Observe-only `group read` MUST preserve the undecided stage (0 POSTs), and explicit
+    //     `group sync-mls` MUST replay exact commit B bytes, merge to epoch 2, and clean up.
+    restore_dir_snapshot(&dev_dir, &staged_b_dir_snapshot)?;
+    write_file_0600(&mls_path, &staged_b_canon_core);
+    let _ = commits_tx.send(Vec::new());
+    let _ = drain_posted(&mut posted_rx);
+    let out6a_read = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "read", &mixed_chn, "--json"],
+    )
+    .await?;
+    assert!(
+        out6a_read.status.success(),
+        "mixed-case ObserveOnly group read with tracked undecided commit failed: {}",
+        String::from_utf8_lossy(&out6a_read.stderr)
+    );
+    assert!(
+        drain_posted(&mut posted_rx).is_empty(),
+        "mixed-case ObserveOnly read must not POST /mls/commit"
+    );
+    assert!(
+        dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
+        "mixed-case ObserveOnly read must preserve tracked .pending.enc instead of discarding as headerless orphan"
+    );
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            10_750,
+            &lock,
+        )?;
+        let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(g.epoch().as_u64(), 1);
+        assert!(
+            g.pending_commit().is_some(),
+            "mixed-case ObserveOnly read must preserve OpenMLS staged pending commit"
+        );
+        assert!(
+            loaded.state.pending_commits.contains_key(&chn_id),
+            "mixed-case ObserveOnly read must preserve canonical pending_commits header"
+        );
+    }
+    let out6a_sync = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &mixed_chn, "--json"],
+    )
+    .await?;
+    assert!(
+        out6a_sync.status.success(),
+        "mixed-case sync-mls must replay and merge tracked undecided commit: {}",
+        String::from_utf8_lossy(&out6a_sync.stderr)
+    );
+    let posted_6a = drain_posted(&mut posted_rx);
+    assert_eq!(
+        posted_6a.len(),
+        1,
+        "mixed-case sync-mls must replay tracked commit B exactly once"
+    );
+    assert_eq!(
+        b64_decode(&posted_6a[0].commit_ciphertext_b64)?,
+        staged_b_commit_bytes
+    );
+    assert!(!dev_dir.join(format!("{canon_chn}.pending.enc")).exists());
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            10_800,
+            &lock,
+        )?;
+        let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(g.epoch().as_u64(), 2);
+        assert!(g.pending_commit().is_none());
+        assert!(loaded.state.pending_commits.is_empty());
+    }
+
+    // 6b: Reverse — persisted mixed-case `pending_commits[mixed_chn]` header + canonical CLI arg:
+    //     Observe-only `group read` MUST preserve the stage (0 POSTs), and explicit `group sync-mls`
+    //     MUST replay commit B, merge to epoch 2, and remove the mixed-case header key.
+    restore_dir_snapshot(&dev_dir, &staged_b_dir_snapshot)?;
+    write_file_0600(&mls_path, &staged_b_mixed_core);
+    let _ = commits_tx.send(Vec::new());
+    let _ = drain_posted(&mut posted_rx);
+    let out6b_read = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "read", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out6b_read.status.success(),
+        "canonical ObserveOnly read with mixed-case pending_commits header failed: {}",
+        String::from_utf8_lossy(&out6b_read.stderr)
+    );
+    assert!(drain_posted(&mut posted_rx).is_empty());
+    assert!(
+        dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
+        "canonical ObserveOnly read must match mixed-case pending_commits header and keep .pending.enc"
+    );
+    let out6b_sync = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        None,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out6b_sync.status.success(),
+        "canonical sync-mls must replay and clear mixed-case pending_commits header: {}",
+        String::from_utf8_lossy(&out6b_sync.stderr)
+    );
+    let posted_6b = drain_posted(&mut posted_rx);
+    assert_eq!(
+        posted_6b.len(),
+        1,
+        "canonical sync-mls must replay tracked commit B from mixed-case header exactly once"
+    );
+    assert_eq!(
+        b64_decode(&posted_6b[0].commit_ciphertext_b64)?,
+        staged_b_commit_bytes
+    );
+    assert!(!dev_dir.join(format!("{canon_chn}.pending.enc")).exists());
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            10_850,
+            &lock,
+        )?;
+        let g = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(g.epoch().as_u64(), 2);
+        assert!(g.pending_commit().is_none());
+        assert!(
+            loaded.state.pending_commits.is_empty(),
+            "merging commit B must remove any mixed-case pending_commits header key"
+        );
     }
 
     srv_tasks.abort_all();
@@ -3337,7 +3536,17 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
     }
 
     // --- Subtest A: Interrupted pure-Add abort (`header == None`, empty server epoch 2) ---
-    // Explicit `hgy group sync-mls` MUST clean up the orphan safely and NEVER re-POST!
+    // Explicit `hgy group sync-mls` (including with a mixed-case Crockford group ID) MUST clean up
+    // the orphan safely and NEVER re-POST!
+    let mixed_chn = format!(
+        "grp_{}",
+        chn_id
+            .strip_prefix("grp_")
+            .expect("canonical group prefix")
+            .to_ascii_uppercase()
+    );
+    assert_ne!(mixed_chn, chn_id);
+    assert_eq!(parse_typed_id(IdKind::Channel, &mixed_chn)?, chn_raw);
     restore_dir_snapshot(&dev_dir, &add_orphan_dir)?;
     write_file_0600(&mls_path, &add_orphan_core);
     let _ = drain_posts(&mut posted_rx);
@@ -3348,7 +3557,7 @@ async fn headerless_orphan_staged_commits_never_repost_preserve_removal_guard_an
         &mls_path,
         &pass_file,
         None,
-        &["group", "sync-mls", &chn_id, "--json"],
+        &["group", "sync-mls", &mixed_chn, "--json"],
     )
     .await?;
     assert!(

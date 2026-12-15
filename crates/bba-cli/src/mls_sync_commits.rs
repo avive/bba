@@ -1313,7 +1313,7 @@ impl MlsSession {
                             rewrapped,
                         });
                     }
-                    if self.state.pending_commits.contains_key(channel_id) {
+                    if self.has_pending_commit(channel_id) {
                         return Err(err);
                     }
                     let _ = self
@@ -1436,7 +1436,7 @@ impl MlsSession {
         dm_peer_mode: bool,
     ) -> Result<(CommitGroupResult, Vec<String>), CliError> {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
-        let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
+        let prior_promoted = self.take_last_promoted_pending_commit(channel_id);
         let pending_add_agents: Option<Vec<String>> = self
             .load_pending_commit_payload(channel_id)
             .map(|p| p.add_agent_ids)
@@ -1445,7 +1445,7 @@ impl MlsSession {
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
             .await?
             || prior_promoted.is_some();
-        let _ = self.last_promoted_pending_commits.remove(channel_id);
+        let _ = self.take_last_promoted_pending_commit(channel_id);
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let mut target_raws = Vec::with_capacity(target_agents.len());
@@ -1919,7 +1919,7 @@ impl MlsSession {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let chn_raw = parse_typed_id(IdKind::Channel, channel_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
+        let prior_promoted = self.take_last_promoted_pending_commit(channel_id);
         let pending_removed_agents: Option<Vec<String>> = self
             .load_pending_commit_payload(channel_id)
             .map(|p| p.remove_agent_ids)
@@ -1936,7 +1936,7 @@ impl MlsSession {
             .await
             .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?
             || prior_promoted.is_some();
-        let _ = self.last_promoted_pending_commits.remove(channel_id);
+        let _ = self.take_last_promoted_pending_commit(channel_id);
         let _ = self
             .catch_up_commits_with_options(
                 client,
@@ -2197,7 +2197,7 @@ impl MlsSession {
                             rewrap_error: rewrap_err,
                         });
                     }
-                    if self.state.pending_commits.contains_key(channel_id) {
+                    if self.has_pending_commit(channel_id) {
                         return Err(hook_breaker.attach_skipped_capture_hint(err));
                     }
                     let _ = self

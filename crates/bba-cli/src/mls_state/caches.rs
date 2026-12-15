@@ -941,10 +941,16 @@ impl LocalMlsStateV2 {
         channel_id: &str,
         cur_epoch: u64,
     ) -> usize {
-        if self.pending_commits.contains_key(channel_id) {
+        let canon = canonical_channel_cache_id(channel_id);
+        if self.pending_commits.contains_key(&canon)
+            || self.pending_commits.contains_key(channel_id)
+            || self
+                .pending_commits
+                .keys()
+                .any(|k| canonical_channel_cache_id(k) == canon)
+        {
             return 0;
         }
-        let canon = canonical_channel_cache_id(channel_id);
         let canon_prefix = format!("{canon}/");
         let raw_prefix = format!("{channel_id}/");
         let stale: Vec<String> = self
@@ -1509,8 +1515,8 @@ impl LocalMlsStateV2 {
     /// Living Doc snapshots/policies untouched.
     pub fn clear_ephemeral_group_caches(&mut self, channel_id: &str) {
         let canon = canonical_channel_cache_id(channel_id);
-        let _ = self.pending_commits.remove(channel_id);
-        let _ = self.pending_commits.remove(&canon);
+        self.pending_commits
+            .retain(|k, _| canonical_channel_cache_id(k) != canon);
         let _ = self.pending_undecrypted_messages.remove(channel_id);
         let _ = self.pending_undecrypted_messages.remove(&canon);
         self.prune_stale_forward_distance_ids();

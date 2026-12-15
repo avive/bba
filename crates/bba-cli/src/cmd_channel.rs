@@ -84,7 +84,11 @@ pub(crate) fn set_channel_arg(slot: &mut Option<String>, val: String) -> Result<
             "group ID specified more than once; pass either <grp_id> or --group <grp_id>, not both",
         ));
     }
-    *slot = Some(val);
+    let normalized = match parse_typed_id(IdKind::Channel, &val) {
+        Ok(raw) => format_typed_id(IdKind::Channel, raw),
+        Err(_) => val,
+    };
+    *slot = Some(normalized);
     Ok(())
 }
 
