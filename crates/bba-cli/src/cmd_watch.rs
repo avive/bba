@@ -490,7 +490,7 @@ async fn run_replay_dlq(
     }
     if skipped_clock_withheld > 0 {
         eprintln!(
-            "hgy watch --replay-dlq: withheld {} expiring disappearing callback record(s) because local clock predates their recorded failure time and server HTTP Date could not be resolved",
+            "hgy watch --replay-dlq: withheld {} timed disappearing callback record(s): expiry could not be verified (offline or pre_send refused); they will be dropped at their deadline unless replayed online",
             skipped_clock_withheld
         );
     }

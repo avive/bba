@@ -1290,6 +1290,13 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
             probes_before,
             "denying [pre_send] must prevent any HEAD /v1 probe from hitting the server"
         );
+        let denied_stderr = String::from_utf8_lossy(&replay_denied.stderr);
+        assert!(
+            denied_stderr.contains("expiry could not be verified")
+                && denied_stderr.contains("replayed online")
+                && !denied_stderr.contains("predates"),
+            "withheld stderr warning should report unverifiable expiry rather than blaming local clock: {denied_stderr}"
+        );
         let denied_json: Value = serde_json::from_slice(&replay_denied.stdout)?;
         assert_eq!(denied_json["replayed"].as_u64(), Some(1), "{denied_json}");
         assert_eq!(
