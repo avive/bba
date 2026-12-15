@@ -14,7 +14,7 @@ source: generated
 
 Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy account delete`](/cli/account/delete/), [`hgy webhook verify-key`](/cli/webhook/verify-key/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy account delete`](/cli/account/delete/) *(planned · hgy 0.1.4)*, [`hgy webhook verify-key`](/cli/webhook/verify-key/)
 
 ## Request
 

@@ -12442,7 +12442,7 @@
           "default": null,
           "env": null,
           "example": "watch",
-          "description": "Hook kind to emulate and classify; defaults to the matching hooks.toml section."
+          "description": "Hook kind to emulate and classify (`pre_delete` is planned · hgy 0.1.4); defaults to the matching hooks.toml section."
         },
         {
           "name": "--body",
