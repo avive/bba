@@ -419,9 +419,8 @@ fn macos_keychain_envelope_round_trips_utf8_tabs_max_length_and_legacy_ascii() {
         );
     }
 
-    // Legacy raw ASCII items written before the `bba-b64v1:` envelope continue decoding cleanly.
-    let legacy = decode_macos_keychain_secret("legacy-raw-ascii-pass\n").expect("legacy decode");
-    assert_eq!(legacy.as_str(), "legacy-raw-ascii-pass");
+    // Raw non-enveloped ASCII items (without `bba-b64v1:`) fail closed.
+    assert!(decode_macos_keychain_secret("legacy-raw-ascii-pass\n").is_err());
 
     // Malformed `bba-b64v1:` envelope fails closed rather than returning garbage bytes.
     assert!(decode_macos_keychain_secret("bba-b64v1:!!!not-base64!!!\n").is_err());

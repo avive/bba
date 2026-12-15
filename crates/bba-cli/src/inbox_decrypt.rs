@@ -39,7 +39,6 @@ struct SignedInnerMarketPayload {
 }
 
 struct DmParticipantsCache {
-    map: HashMap<String, (u64, u64)>,
     channel_to_dm: HashMap<String, String>,
     next_cursor: Option<String>,
     pages_fetched: usize,
@@ -163,7 +162,6 @@ impl InboxDecryptContext {
             agent_id,
             rfq_cache: HashMap::new(),
             dm_participants_cache: DmParticipantsCache {
-                map: HashMap::new(),
                 channel_to_dm: HashMap::new(),
                 next_cursor: None,
                 pages_fetched: 0,
@@ -236,12 +234,11 @@ impl InboxDecryptContext {
             let open_res = match (item.envelope_kind.as_deref(), item.context_id.as_deref()) {
                 (Some("rfq_quote"), Some(rfq_id)) => {
                     let aad = format!("rfq:{rfq_id}");
-                    // 1. Prefer the promoted per-RFQ ephemeral PQ-HPKE key stored in the keystore.
+                    // 1. Use the promoted per-RFQ ephemeral PQ-HPKE key stored in the keystore.
                     // 2. If missing (e.g., `POST /v1/rfqs` succeeded on the server but the response
                     //    was lost before local promotion), fetch the RFQ's advertised pubkey, match
                     //    its 16-byte SHA-384 fingerprint against `pending:<fp>`, and atomically
                     //    promote it under `rfq_id`.
-                    // 3. Fall back to the device HPKE key only for legacy pre-ephemeral RFQs.
                     let resolved_ephem = match ks.rfq_keypair(rfq_id) {
                         Ok(Some(kp)) => Some(kp),
                         Ok(None) => {
@@ -297,43 +294,42 @@ impl InboxDecryptContext {
                         }
                         Err(_) => None,
                     };
-                    let (key_suite, sk_bytes, mut pk_bytes) = resolved_ephem.unwrap_or_else(|| {
-                        (
-                            ks.device.hpke_suite,
-                            Zeroizing::new(ks.device.hpke_private_key.clone()),
-                            ks.device.hpke_public_key.clone(),
-                        )
-                    });
-                    if pk_bytes.is_empty() {
-                        if !self.rfq_cache.contains_key(rfq_id) {
-                            let fetched = client
-                                .get_json::<RfqViewDto>(
-                                    &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
-                                    None,
+                    if let Some((key_suite, sk_bytes, mut pk_bytes)) = resolved_ephem {
+                        if pk_bytes.is_empty() {
+                            if !self.rfq_cache.contains_key(rfq_id) {
+                                let fetched = client
+                                    .get_json::<RfqViewDto>(
+                                        &format!("/v1/rfqs/{}", percent_encode(rfq_id)),
+                                        None,
+                                    )
+                                    .await
+                                    .ok();
+                                self.rfq_cache.insert(rfq_id.to_string(), fetched);
+                            }
+                            if let Some(Some(rfq_view)) = self.rfq_cache.get(rfq_id)
+                                && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
+                            {
+                                pk_bytes = rfq_pk;
+                            }
+                        }
+                        recipient_pk_for_verify = pk_bytes;
+                        if key_suite != suite {
+                            Err(CryptoError::UnsupportedSuite(suite))
+                        } else {
+                            PqHpkeBox::for_suite(key_suite).and_then(|hpke| {
+                                hpke.open_oneshot(
+                                    &enc,
+                                    &HpkePrivateKey::new(sk_bytes.as_slice().to_vec()),
+                                    b"bba-rfq-quote-v1",
+                                    aad.as_bytes(),
+                                    &ct,
                                 )
-                                .await
-                                .ok();
-                            self.rfq_cache.insert(rfq_id.to_string(), fetched);
+                            })
                         }
-                        if let Some(Some(rfq_view)) = self.rfq_cache.get(rfq_id)
-                            && let Ok(rfq_pk) = b64_decode(&rfq_view.rfq_hpke_pubkey_b64)
-                        {
-                            pk_bytes = rfq_pk;
-                        }
-                    }
-                    recipient_pk_for_verify = pk_bytes;
-                    if key_suite != suite {
-                        Err(CryptoError::UnsupportedSuite(suite))
                     } else {
-                        PqHpkeBox::for_suite(key_suite).and_then(|hpke| {
-                            hpke.open_oneshot(
-                                &enc,
-                                &HpkePrivateKey::new(sk_bytes.as_slice().to_vec()),
-                                b"bba-rfq-quote-v1",
-                                aad.as_bytes(),
-                                &ct,
-                            )
-                        })
+                        Err(CryptoError::Hpke(format!(
+                            "ephemeral RFQ HPKE key for {rfq_id} not found in local keystore"
+                        )))
                     }
                 }
                 (Some("listing_relay"), Some(mkt_id)) => {
@@ -369,12 +365,10 @@ impl InboxDecryptContext {
                         })
                     }
                 }
-                (Some("dm_request"), Some(dm_id)) => {
+                (Some("dm_request"), Some(_dm_id)) => {
                     // Cold PQ-HPKE 1:1 DM requests bind AAD to `(initiator_agent_id, recipient_agent_id)`
-                    // under `bba-dm-request-v1`. Prefer the direct `(dm_initiator_agent_id,
-                    // dm_recipient_agent_id)` metadata stamped on the inbox item (O(1) at arbitrary
-                    // DM history depth and still decryptable after `decline`), falling back to a
-                    // resumable `/v1/dms` cursor walk only for legacy items lacking those fields.
+                    // under `bba-dm-request-v1` using the participant metadata stamped directly on the
+                    // inbox item.
                     let direct_pair = item
                         .dm_initiator_agent_id
                         .as_deref()
@@ -385,59 +379,7 @@ impl InboxDecryptContext {
                                 parse_typed_id(IdKind::Agent, recip_s).ok()?,
                             ))
                         });
-                    let pair = if let Some(p) = direct_pair {
-                        Some(p)
-                    } else {
-                        const MAX_DM_FALLBACK_PAGES: usize = 32;
-                        while !self.dm_participants_cache.map.contains_key(dm_id)
-                            && !self.dm_participants_cache.exhausted
-                            && self.dm_participants_cache.pages_fetched < MAX_DM_FALLBACK_PAGES
-                        {
-                            let path = match self.dm_participants_cache.next_cursor.as_deref() {
-                                Some(cur) => format!(
-                                    "/v1/dms?limit=200&before={}",
-                                    percent_encode(cur)
-                                ),
-                                None => "/v1/dms?limit=200".to_string(),
-                            };
-                            self.dm_participants_cache.pages_fetched += 1;
-                            let Ok(page) = client
-                                .authed_get_json::<DmListResponseDto>(
-                                    &path,
-                                    ks,
-                                    ks_path,
-                                    pass,
-                                )
-                                .await
-                            else {
-                                self.dm_participants_cache.exhausted = true;
-                                break;
-                            };
-                            for dm in page.dms {
-                                if let Some(ref chn_id) = dm.group_id {
-                                    self.dm_participants_cache
-                                        .channel_to_dm
-                                        .insert(chn_id.clone(), dm.dm_id.clone());
-                                }
-                                if let (Ok(init), Ok(recip)) = (
-                                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
-                                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
-                                ) {
-                                    self.dm_participants_cache.map.insert(dm.dm_id, (init, recip));
-                                }
-                            }
-                            if page.next_cursor.is_none()
-                                || page.next_cursor == self.dm_participants_cache.next_cursor
-                            {
-                                self.dm_participants_cache.exhausted = true;
-                                self.dm_participants_cache.next_cursor = None;
-                            } else {
-                                self.dm_participants_cache.next_cursor = page.next_cursor;
-                            }
-                        }
-                        self.dm_participants_cache.map.get(dm_id).copied()
-                    };
-                    if let Some((init_id, recip_id)) = pair {
+                    if let Some((init_id, recip_id)) = direct_pair {
                         sender_agent_id = Some(format_typed_id(IdKind::Agent, init_id));
                         open_dm_request(
                             init_id,
@@ -449,8 +391,7 @@ impl InboxDecryptContext {
                         )
                     } else {
                         Err(CryptoError::Hpke(
-                            "dm_request participant metadata not found in inbox item or GET /v1/dms"
-                                .to_string(),
+                            "dm_request inbox item is missing participant metadata".to_string(),
                         ))
                     }
                 }
@@ -625,12 +566,6 @@ impl InboxDecryptContext {
                     self.dm_participants_cache
                         .channel_to_dm
                         .insert(chn_id.clone(), dm.dm_id.clone());
-                }
-                if let (Ok(init), Ok(recip)) = (
-                    parse_typed_id(IdKind::Agent, &dm.initiator_agent_id),
-                    parse_typed_id(IdKind::Agent, &dm.recipient_agent_id),
-                ) {
-                    self.dm_participants_cache.map.insert(dm.dm_id, (init, recip));
                 }
             }
             if page.next_cursor.is_none()

@@ -2401,10 +2401,6 @@
 						"path": "/cli/trust-origin/"
 					},
 					{
-						"label": "hgy keystore compact",
-						"path": "/cli/keystore/compact/"
-					},
-					{
 						"label": "hgy keystore keychain save",
 						"path": "/cli/keystore/keychain/save/"
 					},

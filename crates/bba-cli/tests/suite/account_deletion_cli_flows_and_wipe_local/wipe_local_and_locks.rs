@@ -24,17 +24,20 @@ fn make_session_origin_only_keystore(
         serde_json::Value::String(session_origin.to_string()),
     );
     let ks: LocalKeystoreState = serde_json::from_value(val)?;
-    assert_eq!(ks.effective_trusted_origin(), Some(session_origin));
+    assert_eq!(
+        ks.effective_trusted_origin(),
+        None,
+        "session_origin alone without trusted_origin must not be treated as a bound origin"
+    );
     Ok(ks)
 }
 
-/// An enrolled legacy keystore with NO effective origin
-/// (`trusted_origin: None`, `session_origin: None`) must fail closed in BOTH `verified_receipt`
-/// and `--force-unverified` modes with the `hgy trust-origin` remedy before touching any state
-/// file, AND under the keystore lock inside `wipe_keystore_if_owned`. A legacy keystore carrying
-/// only `session_origin` (persisted before `trusted_origin` existed) must still succeed.
+/// An enrolled keystore without `trusted_origin` (both fully unbound and `session_origin`-only)
+/// must fail closed in BOTH `verified_receipt` and `--force-unverified` modes with the
+/// `hgy trust-origin` remedy before touching any state file, AND under the keystore lock inside
+/// `wipe_keystore_if_owned`. Once `trusted_origin` is bound, wipe succeeds cleanly.
 #[tokio::test]
-async fn wipe_local_rejects_unbound_legacy_keystore_and_accepts_session_origin_only()
+async fn wipe_local_rejects_unbound_keystore_including_session_origin_only()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("wipe-legacy-origin")?;
     let pass = b"wipe-legacy-passphrase";
@@ -160,12 +163,13 @@ async fn wipe_local_rejects_unbound_legacy_keystore_and_accepts_session_origin_o
     assert_eq!(locked_outcome, LocalFileWipeOutcome::SkippedForeign);
     assert_eq!(fs::read(&ks_path)?, ks_bytes_before);
 
-    // 2. Legacy `session_origin`-only positive case (`trusted_origin: None`,
-    //    `session_origin: Some(server_url)`) succeeds cleanly in verified_receipt mode.
+    // 2. `session_origin`-only keystore (`trusted_origin: None`, `session_origin: Some(server_url)`)
+    //    must ALSO fail closed (exit 3) without touching any local file.
     let sess_only_ks = make_session_origin_only_keystore(&unbound_ks, &server_url)?;
     save_keystore(&ks_path, pass, &sess_only_ks).map_err(|e| e.to_string())?;
+    let sess_ks_bytes = fs::read(&ks_path)?;
 
-    let out_sess_verified = run_hgy_with_stdin(
+    let out_sess_rejected = run_hgy_with_stdin(
         &dir,
         &server_url,
         Some(&ks_path),
@@ -176,12 +180,38 @@ async fn wipe_local_rejects_unbound_legacy_keystore_and_accepts_session_origin_o
     )
     .await?;
     assert_eq!(
-        out_sess_verified.status.code(),
-        Some(0),
-        "session_origin-only verified_receipt wipe must succeed: {}",
-        String::from_utf8_lossy(&out_sess_verified.stderr)
+        out_sess_rejected.status.code(),
+        Some(3),
+        "session_origin-only verified_receipt wipe must fail closed exit 3: {}",
+        String::from_utf8_lossy(&out_sess_rejected.stderr)
     );
-    let wiped: WipeLocalAccountResultDto = serde_json::from_slice(&out_sess_verified.stdout)?;
+    assert_eq!(fs::read(&ks_path)?, sess_ks_bytes);
+    assert_eq!(fs::read(&mls_path)?, mls_bytes_before);
+
+    // 3. Explicitly bound `trusted_origin` succeeds cleanly in verified_receipt mode.
+    let mut bound_ks = unbound_ks.clone();
+    bound_ks
+        .bind_trusted_origin(&server_url, true)
+        .map_err(|e| e.to_string())?;
+    save_keystore(&ks_path, pass, &bound_ks).map_err(|e| e.to_string())?;
+
+    let out_bound_verified = run_hgy_with_stdin(
+        &dir,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[],
+        &["account", "delete", "--wipe-local", "--json"],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        out_bound_verified.status.code(),
+        Some(0),
+        "trusted_origin-bound verified_receipt wipe must succeed: {}",
+        String::from_utf8_lossy(&out_bound_verified.stderr)
+    );
+    let wiped: WipeLocalAccountResultDto = serde_json::from_slice(&out_bound_verified.stdout)?;
     assert_eq!(wiped.mode, WipeLocalAccountMode::VerifiedReceipt);
     assert!(!ks_path.exists(), "owned keystore removed");
     assert!(!mls_path.exists(), "owned mls-state removed");
@@ -196,7 +226,7 @@ async fn wipe_local_rejects_unbound_legacy_keystore_and_accepts_session_origin_o
 
 #[cfg(feature = "test-doubles")]
 #[tokio::test]
-async fn wipe_local_force_unverified_rejects_unbound_legacy_keystore_and_accepts_session_origin_only()
+async fn wipe_local_force_unverified_rejects_unbound_keystore_including_session_origin_only()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("wipe-force-legacy-origin")?;
     let pass = b"wipe-force-legacy-pass";
@@ -292,12 +322,13 @@ async fn wipe_local_force_unverified_rejects_unbound_legacy_keystore_and_accepts
     assert_eq!(fs::read(&mls_path)?, mls_bytes_before);
     assert_eq!(fs::read(&cursor_path)?, cursor_bytes_before);
 
-    // 2. Legacy `session_origin`-only keystore (`trusted_origin: None`,
-    //    `session_origin: Some(server_url)`) succeeds cleanly with `--force-unverified`.
+    // 2. `session_origin`-only keystore (`trusted_origin: None`, `session_origin: Some(server_url)`)
+    //    must ALSO fail closed (exit 3) under `--force-unverified` without touching any file.
     let sess_only_ks = make_session_origin_only_keystore(&unbound_ks, &server_url)?;
     save_keystore(&ks_path, pass, &sess_only_ks).map_err(|e| e.to_string())?;
+    let sess_ks_bytes = fs::read(&ks_path)?;
 
-    let out_sess = run_hgy_with_stdin(
+    let out_sess_rejected = run_hgy_with_stdin(
         &dir,
         &server_url,
         Some(&ks_path),
@@ -316,12 +347,46 @@ async fn wipe_local_force_unverified_rejects_unbound_legacy_keystore_and_accepts
     )
     .await?;
     assert_eq!(
-        out_sess.status.code(),
-        Some(0),
-        "session_origin-only force-unverified wipe must succeed: {}",
-        String::from_utf8_lossy(&out_sess.stderr)
+        out_sess_rejected.status.code(),
+        Some(3),
+        "session_origin-only force-unverified wipe must fail closed exit 3: {}",
+        String::from_utf8_lossy(&out_sess_rejected.stderr)
     );
-    let wiped: WipeLocalAccountResultDto = serde_json::from_slice(&out_sess.stdout)?;
+    assert_eq!(fs::read(&ks_path)?, sess_ks_bytes);
+    assert_eq!(fs::read(&mls_path)?, mls_bytes_before);
+
+    // 3. Explicitly bound `trusted_origin` succeeds cleanly with `--force-unverified`.
+    let mut bound_ks = unbound_ks.clone();
+    bound_ks
+        .bind_trusted_origin(&server_url, true)
+        .map_err(|e| e.to_string())?;
+    save_keystore(&ks_path, pass, &bound_ks).map_err(|e| e.to_string())?;
+
+    let out_bound = run_hgy_with_stdin(
+        &dir,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &floor_env,
+        &[
+            "account",
+            "delete",
+            "--wipe-local",
+            "--force-unverified",
+            "--confirm-username",
+            "legacy_bob",
+            "--json",
+        ],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        out_bound.status.code(),
+        Some(0),
+        "trusted_origin-bound force-unverified wipe must succeed: {}",
+        String::from_utf8_lossy(&out_bound.stderr)
+    );
+    let wiped: WipeLocalAccountResultDto = serde_json::from_slice(&out_bound.stdout)?;
     assert_eq!(wiped.mode, WipeLocalAccountMode::ForceUnverified);
     assert!(!ks_path.exists());
     assert!(!mls_path.exists());

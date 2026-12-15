@@ -417,19 +417,6 @@
     {
       "path": [
         "keystore",
-        "compact"
-      ],
-      "summary": "Rewrite a legacy byte-array keystore into the compact format.",
-      "account": "keystore",
-      "args": [],
-      "flags": [],
-      "api": [],
-      "status": "stable",
-      "since": "0.1.0"
-    },
-    {
-      "path": [
-        "keystore",
         "keychain",
         "save"
       ],
@@ -570,7 +557,7 @@
           "default": null,
           "env": null,
           "example": "tok123",
-          "description": "The signup token from hgy signup (alias: --signup-token)."
+          "description": "The signup token from hgy signup."
         },
         {
           "name": "--code",
@@ -1609,7 +1596,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml)."
+          "description": "Owner-verified local cleanup of selected keystore, mls-state.enc, owned per-group files under <mls-state>.groups/<dev_id>/ (index.enc, core-tx.enc, <grp>.enc, <grp>.secrets.enc, <grp>.pending.enc, <grp>.reset.enc — preserving *.foreign-* and unrecognized files), inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml)."
         },
         {
           "name": "--force-unverified",

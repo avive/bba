@@ -12,7 +12,7 @@
 //!    a 4.5-second delayed JSON body does not stretch the cached scheduled-DM local expiry cutoff.
 
 use bba_cli::hooks_state::{
-    WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_at_server_time,
+    WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_for_item_at_server_time,
     claim_watch_dlq_batch_at_server_time, commit_watch_dlq_replay_at_server_time,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
@@ -600,10 +600,11 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
 
     // 1. Expired disappearing callback: 10-min TTL at `old_server` -> expired 10 min ago on server,
     //    yet `local_retain_until_ms` is still ~2h 10m in the future!
-    let (exp_local_dl, exp_srv_dl) = callback_failure_retain_deadlines_at_server_time(
+    let (exp_local_dl, exp_srv_dl) = callback_failure_retain_deadlines_for_item_at_server_time(
         old_server,
         old_server + 10 * 60_000,
         Some(false),
+        Some(true),
         old_local,
         Some(old_server),
     );
@@ -613,10 +614,11 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
     // 2. Live disappearing control: saved 5 min ago at `old_server_live = now - 5m` with 10-min
     //    server TTL -> still has ~5 min remaining on server!
     let old_server_live = now - 5 * 60_000;
-    let (live_local_dl, live_srv_dl) = callback_failure_retain_deadlines_at_server_time(
+    let (live_local_dl, live_srv_dl) = callback_failure_retain_deadlines_for_item_at_server_time(
         old_server_live,
         old_server_live + 10 * 60_000,
         Some(false),
+        Some(true),
         old_local,
         Some(old_server_live),
     );
@@ -857,17 +859,19 @@ async fn watch_dlq_replay_and_connect_prune_enforce_server_cutoff_after_fast_clo
         let t_1210 = t_1200 + 10 * 60_000;
         let t_1211 = t_1200 + 11 * 60_000;
         let t_1215 = t_1200 + 15 * 60_000;
-        let (exp_loc, exp_srv) = callback_failure_retain_deadlines_at_server_time(
+        let (exp_loc, exp_srv) = callback_failure_retain_deadlines_for_item_at_server_time(
             t_1200,
             t_1202,
             Some(false),
+            Some(true),
             t_1210,
             Some(t_1200),
         );
-        let (live_loc, live_srv) = callback_failure_retain_deadlines_at_server_time(
+        let (live_loc, live_srv) = callback_failure_retain_deadlines_for_item_at_server_time(
             t_1200,
             t_1215,
             Some(false),
+            Some(true),
             t_1210,
             Some(t_1200),
         );

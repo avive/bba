@@ -682,35 +682,8 @@ pub(crate) async fn run_mls_read(
         }
         None => false,
     };
-    let capacity_exhausted_pre = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
-    // Allow a bounded unfiltered recovery probe (`limit <= 8`) ONLY when this channel itself has
-    // already saturated its per-channel irreplaceable cap (e.g., an upgraded pre-watermark state
-    // holding 256 rows or ~8 MiB) with zero locally drainable rows, has NOT already spilled into
-    // temporary probe headroom, and the +3 MiB probe headroom still fits strictly within the
-    // 24 MiB global budget (every pre-watermark state was capped at <= 16 MiB globally, so
-    // upgraded states always fit while preventing probes from pushing global bytes past 24 MiB).
-    let legacy_unwatermarked_probe = capacity_exhausted_pre
-        && !topic_filtered_pre
-        && !has_drainable_local_pending
-        && !local_pending_pre.is_empty()
-        && (pending_usage_pre.avail_channel_slots == 0
-            || pending_usage_pre.avail_channel_bytes
-                < crate::mls_state::WORST_CASE_PENDING_MSG_JSON_BYTES)
-        && pending_usage_pre.used_channel_slots
-            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL
-        && pending_usage_pre.used_channel_bytes
-            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES
-        && pending_usage_pre
-            .used_global_bytes
-            .saturating_add(crate::mls_state::LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES)
-            <= crate::mls_state::MAX_PENDING_UNDECRYPTED_TOTAL_BYTES;
-    let drain_local_pending_only = capacity_exhausted_pre && !legacy_unwatermarked_probe;
-    if legacy_unwatermarked_probe {
-        eprintln!(
-            "hgy mls: local pending_undecrypted cache on {channel_id} is at per-channel irreplaceable capacity ({} retained) with no locally drainable watermark; issuing bounded unfiltered recovery probe to establish cursor and drain safely",
-            local_pending_pre.len()
-        );
-    } else if drain_local_pending_only {
+    let drain_local_pending_only = eff_slots == 0 || max_safe_msgs_for_bytes == 0;
+    if drain_local_pending_only {
         if topic_filtered_pre {
             // Forward-distance rows are already excluded from `irreplaceable_pending_usage`; also
             // evict any lingering forward-distance rows on this channel before refusing a topic
@@ -797,10 +770,6 @@ pub(crate) async fn run_mls_read(
 
     let limit = if drain_local_pending_only {
         1
-    } else if legacy_unwatermarked_probe {
-        requested_limit
-            .clamp(1, crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT)
-            .max(1)
     } else {
         requested_limit
             .min(eff_slots)
@@ -1059,12 +1028,9 @@ pub(crate) async fn run_mls_read(
                     (Some(a), None) => Some(a),
                     (None, None) => None,
                 };
-                let needs_anchor = server_now_at_fetch.is_some()
-                    && pf.unanchored_timed_ids.contains(&srv.msg_id);
                 if merged_exp != stored_exp
                     || merged_exp_in != stored_exp_in
                     || merged_dar != stored_dar
-                    || needs_anchor
                 {
                     observed_mls_tightenings.push((
                         srv.msg_id.clone(),
@@ -1450,7 +1416,7 @@ pub(crate) async fn run_mls_read(
             let solo_ep0 = local_group.is_active()
                 && ep == 0
                 && local_group.members().count() == 1
-                && !session.state.pending_commits.contains_key(channel_id);
+                && !session.has_pending_commit(channel_id);
             if let Some(ref topic_slug) = args.topic {
                 // On a `--topic`-filtered read, `wire_msgs` is a subset of same-epoch channel
                 // traffic. Decrypt against a bounded, advancing per-topic receive-ratchet snapshot
@@ -1929,15 +1895,6 @@ pub(crate) async fn run_mls_read(
         }
     }
     to_retain_priority.sort_by_key(|(rank, _, _)| *rank);
-    let (retain_extra_slots, retain_extra_bytes) =
-        if legacy_unwatermarked_probe || drain_local_pending_only {
-            (
-                crate::mls_state::LEGACY_UNWATERMARKED_PROBE_LIMIT,
-                crate::mls_state::LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES,
-            )
-        } else {
-            (0, 0)
-        };
     for (_, is_forward_distance, wire) in to_retain_priority {
         if is_forward_distance {
             session
@@ -1947,8 +1904,8 @@ pub(crate) async fn run_mls_read(
                     wire,
                     now,
                     server_now_at_fetch,
-                    retain_extra_slots,
-                    retain_extra_bytes,
+                    0,
+                    0,
                 );
         } else {
             session
@@ -1958,8 +1915,8 @@ pub(crate) async fn run_mls_read(
                     wire,
                     now,
                     server_now_at_fetch,
-                    retain_extra_slots,
-                    retain_extra_bytes,
+                    0,
+                    0,
                 );
         }
         state_mutated = true;

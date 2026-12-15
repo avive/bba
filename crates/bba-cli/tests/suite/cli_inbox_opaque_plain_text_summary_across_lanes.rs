@@ -288,8 +288,11 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     };
     let mut hpke = PqHpkeBox::for_suite(ks_loaded.device.hpke_suite)?;
     let self_hpke_pk = HpkePublicKey::new(ks_loaded.device.hpke_public_key.clone());
+    let rfq_key_seed = [0x42u8; 64];
+    let (_, rfq_hpke_pk) = hpke.derive_keypair(&rfq_key_seed)?;
 
     let seal_signed_market = |hpke: &mut PqHpkeBox,
+                              recipient_pk: &HpkePublicKey,
                               context_kind: &str,
                               target_raw: u64,
                               aad: &str,
@@ -299,7 +302,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
         let sign_bytes = canonical_inner_market_payload_bytes(
             context_kind,
             target_raw,
-            &ks_loaded.device.hpke_public_key,
+            recipient_pk.as_slice(),
             810_002,
             910_002,
             body,
@@ -313,7 +316,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             "inner_sig_b64": b64_encode(&sig),
         });
         let (enc, ct) = hpke.seal_oneshot(
-            &self_hpke_pk,
+            recipient_pk,
             info,
             aad.as_bytes(),
             &serde_json::to_vec(&inner)?,
@@ -322,6 +325,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     };
     let (relay_ver_enc, relay_ver_ct) = seal_signed_market(
         &mut hpke,
+        &self_hpke_pk,
         "listing_relay",
         710_006,
         &format!("mkt:{market_id}"),
@@ -336,6 +340,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
     )?;
     let (quote_ver_enc, quote_ver_ct) = seal_signed_market(
         &mut hpke,
+        &rfq_hpke_pk,
         "rfq_quote",
         710_007,
         &format!("rfq:{rfq_id}"),
@@ -576,6 +581,14 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             &server_url,
             "mock_inbox_summary_session".to_string(),
             now.saturating_add(3_600_000),
+        );
+        let _ = ks.promote_pending_rfq_key(
+            "test_rfq_fp",
+            rfq_id.clone(),
+            ks.device.hpke_suite,
+            rfq_key_seed.to_vec(),
+            future_exp,
+            now,
         );
         Ok(())
     })

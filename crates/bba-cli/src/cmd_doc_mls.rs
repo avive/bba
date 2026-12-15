@@ -256,9 +256,8 @@ pub(crate) async fn execute_doc_rollback(
     };
 
     // 2. Accept a locally cached forward-secret snapshot ONLY when both `mls_epoch` AND the
-    //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision and
-    //    the cached body is not a pre-upgrade pure-text quarantine placeholder.
-    let matched_snap = resolved
+    //    exact `(nonce_b64, ciphertext_b64)` SHA-384 digest match the live server revision.
+    let cached_plain: Option<String> = resolved
         .session
         .as_ref()
         .and_then(|s| {
@@ -268,11 +267,7 @@ pub(crate) async fn execute_doc_rollback(
         .filter(|snap| {
             snap.mls_epoch == found.mls_epoch
                 && snap.matches_envelope_b64(&found.nonce_b64, &found.ciphertext_b64)
-        });
-    let matched_quarantined = matched_snap
-        .is_some_and(|snap| crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown));
-    let cached_plain: Option<String> = matched_snap
-        .filter(|snap| !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown))
+        })
         .map(|snap| snap.body_markdown.clone());
 
     // 3. Otherwise decrypt the live server revision directly if same-epoch, or fail closed.
@@ -280,18 +275,13 @@ pub(crate) async fn execute_doc_rollback(
         Some(p) => p,
         None => {
             if found.mls_epoch != resolved.mls_epoch {
-                let msg = if matched_quarantined {
-                    format!(
-                        "version {target_version} from historical epoch {} (current epoch {}) is cached locally only as a quarantined placeholder for an unreadable or untrusted payload and cannot be rolled back; write clean content instead",
-                        found.mls_epoch, resolved.mls_epoch
-                    )
-                } else {
+                return Err(CliError::local(
+                    ErrorCode::NotFound,
                     format!(
                         "version {target_version} was encrypted at historical epoch {} (current epoch {}) and does not match any digest-verified snapshot in local mls-state.enc; historical MLS epoch keys are never retained",
                         found.mls_epoch, resolved.mls_epoch
-                    )
-                };
-                return Err(CliError::local(ErrorCode::NotFound, msg));
+                    ),
+                ));
             }
             let nonce_vec = b64_decode(&found.nonce_b64)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;

@@ -24,7 +24,7 @@
 //!    dropped on disk once `now_ms > min(retain_until_ms, failed_at_ms + INBOX_RECOVERY_TTL_MS)`.
 
 use bba_cli::hooks_state::{
-    WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_at_server_time,
+    WatchDlqEntry, WatchDlqEntryKind, callback_failure_retain_deadlines_for_item_at_server_time,
     claim_watch_dlq_batch_at_server_time, dlq_entry_effective_retain_until_ms,
     prune_expired_watch_dlq_recovery_entries_at_server_time,
 };
@@ -238,9 +238,10 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
     // -------------------------------------------------------------------------
     let srv_burn_old = now.saturating_sub(122 * 60_000);
     let fast_failed_at = now.saturating_sub(2 * 60_000);
-    let (exp_burn_loc, exp_burn_srv) = callback_failure_retain_deadlines_at_server_time(
+    let (exp_burn_loc, exp_burn_srv) = callback_failure_retain_deadlines_for_item_at_server_time(
         srv_burn_old.saturating_sub(3_600_000),
         srv_burn_old,
+        Some(true),
         Some(true),
         fast_failed_at,
         None,
@@ -251,34 +252,50 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
         Some(srv_burn_old + INBOX_RECOVERY_TTL_MS),
         "burn-on-read without Date must derive server_retain_until_ms from expires_at_ms + 15 min"
     );
-    // Legacy pre-v0.1.2 server omitting `burned_on_read` with NO Date MUST leave
-    // `server_retain_until_ms = None` (fail-closed) rather than deriving `expires_at_ms + 15m`:
-    let (legacy_absent_loc, legacy_absent_srv) = callback_failure_retain_deadlines_at_server_time(
-        srv_burn_old.saturating_sub(3_600_000),
-        srv_burn_old,
-        None,
-        fast_failed_at,
-        None,
-    );
-    assert_eq!(legacy_absent_loc, Some(fast_failed_at + INBOX_RECOVERY_TTL_MS));
+    // Absent `burned_on_read` no longer receives the retired pre-v0.1.3 5-second burn-on-read
+    // extension: a 1h past-expiry item clamps strictly to `expires_at_ms` (already expired) and
+    // `min(expires_at_ms, created_at_ms + 15 min)` instead of `failed_at_ms + 15 min`.
     assert_eq!(
-        legacy_absent_srv, None,
-        "absent-burned_on_read fallback without Date must leave server_retain_until_ms unresolved (withheld fail-closed)"
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            srv_burn_old.saturating_sub(3_600_000),
+            srv_burn_old,
+            None,
+            None,
+            fast_failed_at,
+            None,
+        ),
+        (
+            Some(srv_burn_old),
+            Some(
+                srv_burn_old
+                    .saturating_sub(3_600_000)
+                    .saturating_add(INBOX_RECOVERY_TTL_MS),
+            ),
+        ),
+        "absent burned_on_read must clamp to expires_at_ms rather than extending failed_at_ms + 15m"
     );
 
     let srv_burn_live = now.saturating_sub(5 * 60_000);
-    let (live_burn_loc, live_burn_srv) = callback_failure_retain_deadlines_at_server_time(
+    let (live_burn_loc, live_burn_srv) = callback_failure_retain_deadlines_for_item_at_server_time(
         srv_burn_live.saturating_sub(3_600_000),
         srv_burn_live,
+        Some(true),
         Some(true),
         fast_failed_at,
         None,
     );
     assert_eq!(live_burn_srv, Some(srv_burn_live + INBOX_RECOVERY_TTL_MS));
     // Synthetic zero-expiry burn-on-read with no Date leaves server_retain_until_ms = None and
-    // is withheld fail-closed by the legacy no-server-deadline guard below:
+    // is withheld fail-closed by the no-server-deadline guard below:
     assert_eq!(
-        callback_failure_retain_deadlines_at_server_time(0, 0, Some(true), fast_failed_at, None),
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            0,
+            0,
+            Some(true),
+            Some(true),
+            fast_failed_at,
+            None,
+        ),
         (Some(fast_failed_at + INBOX_RECOVERY_TTL_MS), None)
     );
 
@@ -415,10 +432,11 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
     let now_1b = now_unix_ms();
     let srv_20m_ago = now_1b.saturating_sub(20 * 60_000);
     let fast_10m_ahead_failed_at = srv_20m_ago + 10 * 60_000; // = now_1b - 10m; local + 15m = now_1b + 5m!
-    let (nodate_1h_loc, nodate_1h_srv) = callback_failure_retain_deadlines_at_server_time(
+    let (nodate_1h_loc, nodate_1h_srv) = callback_failure_retain_deadlines_for_item_at_server_time(
         srv_20m_ago,
         srv_20m_ago + 60 * 60_000,
         Some(false),
+        Some(true),
         fast_10m_ahead_failed_at,
         None,
     );
@@ -433,44 +451,32 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
         "no-Date 1h timed item must cap server_retain_until_ms at min(expires_at_ms, created_at_ms + 15m)"
     );
     // Missing `created_at_ms == 0` with no Date has no provable 15m bound -> None (withheld):
-    assert_eq!(
-        callback_failure_retain_deadlines_at_server_time(
+    let (nodate_unanchored_loc, nodate_unanchored_srv) =
+        callback_failure_retain_deadlines_for_item_at_server_time(
             0,
-            fast_10m_ahead_failed_at + 5 * 60_000,
+            now_1b + 5 * 60_000,
             Some(false),
-            fast_10m_ahead_failed_at,
-            None,
-        )
-        .1,
-        None
-    );
-
-    let (nodate_absent_8m_loc, nodate_absent_8m_srv) =
-        callback_failure_retain_deadlines_at_server_time(
-            srv_20m_ago,
-            srv_20m_ago + 8 * 60_000,
-            None,
+            Some(true),
             fast_10m_ahead_failed_at,
             None,
         );
     assert_eq!(
-        nodate_absent_8m_loc,
+        nodate_unanchored_loc,
         Some(fast_10m_ahead_failed_at + INBOX_RECOVERY_TTL_MS)
     );
-    assert_eq!(
-        nodate_absent_8m_srv, None,
-        "absent-burned_on_read 8m item under +10m fast clock without Date must NOT synthesize exp + 15m"
-    );
+    assert_eq!(nodate_unanchored_srv, None);
 
     // Live 5m-old 1h non-burn item without Date (provable bound created + 15m = now + 10m > now):
     let srv_5m_ago = now_1b.saturating_sub(5 * 60_000);
-    let (nodate_1h_live_loc, nodate_1h_live_srv) = callback_failure_retain_deadlines_at_server_time(
-        srv_5m_ago,
-        srv_5m_ago + 60 * 60_000,
-        Some(false),
-        fast_10m_ahead_failed_at,
-        None,
-    );
+    let (nodate_1h_live_loc, nodate_1h_live_srv) =
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            srv_5m_ago,
+            srv_5m_ago + 60 * 60_000,
+            Some(false),
+            Some(true),
+            fast_10m_ahead_failed_at,
+            None,
+        );
     assert_eq!(nodate_1h_live_srv, Some(srv_5m_ago + INBOX_RECOVERY_TTL_MS));
 
     let row_nodate_1h_past_15m = WatchDlqEntry {
@@ -484,11 +490,11 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
         ..row_nodate_burn_expired.clone()
     };
     let row_nodate_absent_8m = WatchDlqEntry {
-        entry_id: "dlq_nodate_absent_8m_expired".to_string(),
+        entry_id: "dlq_nodate_unanchored_disappearing".to_string(),
         event_id: format_typed_id(IdKind::Event, 98_912),
         fenced_body: "NODATE_ABSENT_8M_PAST_EXPIRY_MUST_NOT_DELIVER".to_string(),
-        retain_until_ms: nodate_absent_8m_loc,
-        server_retain_until_ms: nodate_absent_8m_srv,
+        retain_until_ms: nodate_unanchored_loc,
+        server_retain_until_ms: nodate_unanchored_srv,
         clock_step_withheld: false,
         failed_at_ms: fast_10m_ahead_failed_at,
         ..row_nodate_burn_expired.clone()

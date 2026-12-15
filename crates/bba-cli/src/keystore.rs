@@ -23,9 +23,6 @@ use zeroize::{Zeroize as _, Zeroizing};
 const MAX_PASSPHRASE_FILE_BYTES: u64 = 4096;
 const MAX_KEY_FILE_BYTES: u64 = 512;
 const MAX_KEYSTORE_FILE_BYTES: u64 = 4 * 1024 * 1024;
-/// Bounded maximum file size accepted strictly by `hgy keystore compact` when migrating
-/// legacy JSON byte-array keystores that grew past the 4 MiB runtime ceiling.
-const MAX_LEGACY_KEYSTORE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum wall-clock wait when acquiring the sibling keystore advisory OS lock.
 const KEYSTORE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 /// Maximum retained active per-RFQ ephemeral PQ-HPKE keys after pruning expired entries.
@@ -52,9 +49,9 @@ fn canonicalize_rfq_key_id(rfq_id: &str) -> String {
 /// and `hgy inbox` decrypts incoming masked quotes by `context_id` (`rfq_...`).
 ///
 /// New entries persist only a compact base64 `key_seed` (64 bytes -> 88 chars) from which
-/// both the PQ-HPKE private and public keys are deterministically derived offline via
-/// RFC 9180 `DeriveKeyPair`, eliminating multi-kilobyte public/private key bloat while
-/// preserving full backward compatibility with legacy keystores storing raw key bytes.
+/// Per-RFQ ephemeral PQ-HPKE key material stored strictly as a compact 64-byte deterministic
+/// `key_seed` from which both the PQ-HPKE private and public keys are deterministically derived
+/// offline via RFC 9180 `DeriveKeyPair`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct EphemeralRfqKey {
     pub cipher_suite: CipherSuiteId,
@@ -64,18 +61,6 @@ pub struct EphemeralRfqKey {
         with = "serde_b64_or_bytes"
     )]
     pub key_seed: Vec<u8>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        with = "serde_b64_or_bytes"
-    )]
-    pub private_key: Vec<u8>,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        with = "serde_b64_or_bytes"
-    )]
-    pub public_key: Vec<u8>,
     pub expires_at_ms: u64,
 }
 
@@ -83,31 +68,25 @@ pub struct EphemeralRfqKey {
 pub type ResolvedRfqKeypair = (CipherSuiteId, Zeroizing<Vec<u8>>, Vec<u8>);
 
 impl EphemeralRfqKey {
-    /// Returns `true` when this entry carries usable private key material (either a compact
-    /// deterministic seed or legacy raw private key bytes).
+    /// Returns `true` when this entry carries a non-empty deterministic key seed.
     #[must_use]
     pub fn has_usable_key_material(&self) -> bool {
-        !self.key_seed.is_empty() || !self.private_key.is_empty()
+        !self.key_seed.is_empty()
     }
 
-    /// Resolve `(cipher_suite, private_key, public_key)` from either a compact `key_seed`
-    /// or legacy stored raw key bytes.
+    /// Derive `(cipher_suite, private_key, public_key)` from `key_seed` via RFC 9180 `DeriveKeyPair`.
     pub fn resolve_keypair(&self) -> Result<ResolvedRfqKeypair, String> {
-        if !self.key_seed.is_empty() {
-            let hpke = PqHpkeBox::for_suite(self.cipher_suite).map_err(|e| e.to_string())?;
-            let (sk, pk) = hpke
-                .derive_keypair(&self.key_seed)
-                .map_err(|e| e.to_string())?;
-            return Ok((
-                self.cipher_suite,
-                Zeroizing::new(sk.as_slice().to_vec()),
-                pk.as_slice().to_vec(),
-            ));
+        if self.key_seed.is_empty() {
+            return Err("ephemeral RFQ key entry is missing key_seed".into());
         }
+        let hpke = PqHpkeBox::for_suite(self.cipher_suite).map_err(|e| e.to_string())?;
+        let (sk, pk) = hpke
+            .derive_keypair(&self.key_seed)
+            .map_err(|e| e.to_string())?;
         Ok((
             self.cipher_suite,
-            Zeroizing::new(self.private_key.clone()),
-            self.public_key.clone(),
+            Zeroizing::new(sk.as_slice().to_vec()),
+            pk.as_slice().to_vec(),
         ))
     }
 }
@@ -115,7 +94,6 @@ impl EphemeralRfqKey {
 impl Drop for EphemeralRfqKey {
     fn drop(&mut self) {
         self.key_seed.zeroize();
-        self.private_key.zeroize();
     }
 }
 
@@ -124,7 +102,6 @@ impl std::fmt::Debug for EphemeralRfqKey {
         f.debug_struct("EphemeralRfqKey")
             .field("cipher_suite", &self.cipher_suite)
             .field("has_key_seed", &!self.key_seed.is_empty())
-            .field("private_key", &"<redacted>")
             .field("expires_at_ms", &self.expires_at_ms)
             .finish()
     }
@@ -253,8 +230,6 @@ impl LocalKeystoreState {
             EphemeralRfqKey {
                 cipher_suite,
                 key_seed,
-                private_key: Vec::new(),
-                public_key: Vec::new(),
                 expires_at_ms: provisional_expires_at_ms,
             },
         );
@@ -316,8 +291,6 @@ impl LocalKeystoreState {
             EphemeralRfqKey {
                 cipher_suite,
                 key_seed: fallback_seed,
-                private_key: Vec::new(),
-                public_key: Vec::new(),
                 expires_at_ms,
             },
         );
@@ -343,23 +316,19 @@ impl LocalKeystoreState {
             .retain(|_, v| v.expires_at_ms > now_ms);
     }
 
-    /// Look up the ephemeral PQ-HPKE keypair for a specific `rfq_...` context ID,
-    /// checking canonical Crockford casing first and raw string second for legacy entries.
+    /// Look up the ephemeral PQ-HPKE keypair for a specific `rfq_...` context ID using canonical
+    /// Crockford casing.
     pub fn rfq_keypair(&self, rfq_id: &str) -> Result<Option<ResolvedRfqKeypair>, String> {
         let canonical = canonicalize_rfq_key_id(rfq_id);
         self.rfq_ephemeral_keys
             .get(&canonical)
-            .or_else(|| self.rfq_ephemeral_keys.get(rfq_id))
             .map(EphemeralRfqKey::resolve_keypair)
             .transpose()
     }
 
-    /// Return the keystore's bound server origin, falling back to `session_origin` for
-    /// keystores persisted before `trusted_origin` was stored separately.
+    /// Return the keystore's persistently bound server origin (`trusted_origin`).
     pub fn effective_trusted_origin(&self) -> Option<&str> {
-        self.trusted_origin
-            .as_deref()
-            .or(self.session_origin.as_deref())
+        self.trusted_origin.as_deref()
     }
 
     /// Fail closed unless this keystore is explicitly bound to `server_url`'s normalized
@@ -369,7 +338,7 @@ impl LocalKeystoreState {
         let target = normalize_server_origin(server_url);
         let Some(bound) = self.effective_trusted_origin() else {
             return Err(
-                "legacy keystore has no bound server origin; run `hgy trust-origin --server <url>` to bind it explicitly"
+                "keystore has no bound server origin; run `hgy trust-origin --server <url>` to bind it explicitly"
                     .into(),
             );
         };
@@ -494,11 +463,7 @@ impl LocalKeystoreState {
     /// Clear and zeroize any cached Bearer session token while preserving agent/device
     /// identity and the persistent `trusted_origin` server binding.
     pub fn clear_session(&mut self) {
-        if self.trusted_origin.is_none() {
-            self.trusted_origin = self.session_origin.take();
-        } else {
-            self.session_origin = None;
-        }
+        self.session_origin = None;
         if let Some(old) = self.session_token.as_mut() {
             old.zeroize();
         }
@@ -636,7 +601,6 @@ fn apply_safe_secret_open_flags(opts: &mut OpenOptions) {
 
 struct ReadSecretError {
     not_found: bool,
-    oversized: bool,
     message: String,
 }
 
@@ -644,15 +608,6 @@ impl ReadSecretError {
     fn other(message: String) -> Self {
         Self {
             not_found: false,
-            oversized: false,
-            message,
-        }
-    }
-
-    fn oversized(message: String) -> Self {
-        Self {
-            not_found: false,
-            oversized: true,
             message,
         }
     }
@@ -668,7 +623,6 @@ fn read_regular_secret_bytes_typed(
 ) -> Result<Zeroizing<Vec<u8>>, ReadSecretError> {
     let link_meta = std::fs::symlink_metadata(path).map_err(|e| ReadSecretError {
         not_found: e.kind() == std::io::ErrorKind::NotFound,
-        oversized: false,
         message: format!("stat {label} {}: {e}", path.display()),
     })?;
     if link_meta.file_type().is_symlink() {
@@ -689,7 +643,6 @@ fn read_regular_secret_bytes_typed(
     apply_safe_secret_open_flags(&mut open_opts);
     let file = open_opts.open(path).map_err(|e| ReadSecretError {
         not_found: e.kind() == std::io::ErrorKind::NotFound,
-        oversized: false,
         message: format!("open {label} {}: {e}", path.display()),
     })?;
     let meta = file
@@ -720,7 +673,7 @@ fn read_regular_secret_bytes_typed(
         }
     }
     if meta.len() > max_bytes {
-        return Err(ReadSecretError::oversized(format!(
+        return Err(ReadSecretError::other(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         )));
@@ -730,7 +683,7 @@ fn read_regular_secret_bytes_typed(
         .read_to_end(&mut buf)
         .map_err(|e| ReadSecretError::other(format!("read {label} {}: {e}", path.display())))?;
     if buf.len() as u64 > max_bytes {
-        return Err(ReadSecretError::oversized(format!(
+        return Err(ReadSecretError::other(format!(
             "{label} {} exceeds maximum size ({max_bytes} bytes)",
             path.display()
         )));
@@ -1161,110 +1114,20 @@ fn create_keystore_new_unlocked(
     }
 }
 
-fn load_keystore_unlocked_with_cap(
-    path: &Path,
-    passphrase: &[u8],
-    max_bytes: u64,
-) -> Result<LocalKeystoreState, String> {
-    let raw = read_regular_secret_bytes_typed(path, max_bytes, "keystore").map_err(|e| {
-        if e.not_found {
-            format!("{} (run `hgy init` first)", e.message)
-        } else if e.oversized && max_bytes == MAX_KEYSTORE_FILE_BYTES {
-            format!(
-                "{} (if created by an older CLI version, run `hgy keystore compact` to safely migrate and compact it)",
+fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
+    let raw = read_regular_secret_bytes_typed(path, MAX_KEYSTORE_FILE_BYTES, "keystore").map_err(
+        |e| {
+            if e.not_found {
+                format!("{} (run `hgy init` first)", e.message)
+            } else {
                 e.message
-            )
-        } else {
-            e.message
-        }
-    })?;
+            }
+        },
+    )?;
     let sealed: SealedKeystore =
         serde_json::from_slice(&raw).map_err(|e| format!("parse sealed keystore: {e}"))?;
     let plain = Zeroizing::new(open_keystore(passphrase, &sealed).map_err(|e| e.to_string())?);
     serde_json::from_slice(&plain).map_err(|e| format!("parse keystore payload: {e}"))
-}
-
-fn load_keystore_unlocked(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreState, String> {
-    load_keystore_unlocked_with_cap(path, passphrase, MAX_KEYSTORE_FILE_BYTES)
-}
-
-/// Summary returned by [`compact_legacy_keystore`] after verifying and replacing an oversized
-/// legacy keystore file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompactKeystoreReport {
-    pub original_bytes: u64,
-    pub compacted_bytes: u64,
-    pub pruned_expired_rfq_keys: usize,
-    pub retained_rfq_keys: usize,
-}
-
-/// Explicitly recover and compact an oversized legacy keystore (up to 64 MiB) written before
-/// compact base64 encoding was introduced.
-///
-/// Decodes and decrypts the original under the exclusive keystore lock, prunes expired RFQ
-/// keys, writes the compacted keystore to an unpredictable `0o600` temp file, decrypts and
-/// verifies the temp file matches the original identity and active RFQ keys, and only then
-/// atomically replaces the original file.
-pub fn compact_legacy_keystore(
-    path: &Path,
-    passphrase: &[u8],
-    now_ms: u64,
-) -> Result<CompactKeystoreReport, String> {
-    let _lock = acquire_keystore_lock(path)?;
-    let original_bytes = std::fs::symlink_metadata(path)
-        .map_err(|e| format!("stat keystore {}: {e}", path.display()))?
-        .len();
-    let mut state =
-        load_keystore_unlocked_with_cap(path, passphrase, MAX_LEGACY_KEYSTORE_FILE_BYTES)?;
-    let before_rfq = state.rfq_ephemeral_keys.len();
-    state.prune_expired_rfq_keys(now_ms);
-    let after_rfq = state.rfq_ephemeral_keys.len();
-    let pruned = before_rfq.saturating_sub(after_rfq);
-
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let tmp_path = write_temp_keystore(parent, passphrase, &state)?;
-    let compacted_bytes = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
-
-    // Verify the freshly sealed temp file decrypts cleanly and preserves identity + active RFQ keys
-    // BEFORE replacing the original file.
-    let verified = match load_keystore_unlocked(&tmp_path, passphrase) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp_path);
-            return Err(format!(
-                "compacted keystore failed read-back verification (original left untouched): {e}"
-            ));
-        }
-    };
-    if verified.root_seed != state.root_seed
-        || verified.agent_id != state.agent_id
-        || verified.device_id != state.device_id
-        || verified.device.signing_seed != state.device.signing_seed
-        || verified.device.hpke_public_key != state.device.hpke_public_key
-        || verified.rfq_ephemeral_keys.len() != state.rfq_ephemeral_keys.len()
-        || !verified
-            .rfq_ephemeral_keys
-            .keys()
-            .eq(state.rfq_ephemeral_keys.keys())
-    {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err("compacted keystore verification mismatch (original left untouched)".into());
-    }
-
-    std::fs::rename(&tmp_path, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_path);
-        format!("rename compacted keystore into place: {e}")
-    })?;
-    sync_parent_dir(parent);
-    Ok(CompactKeystoreReport {
-        original_bytes,
-        compacted_bytes,
-        pruned_expired_rfq_keys: pruned,
-        retained_rfq_keys: after_rfq,
-    })
 }
 
 fn save_keystore_unlocked(

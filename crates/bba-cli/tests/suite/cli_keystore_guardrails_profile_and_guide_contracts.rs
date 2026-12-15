@@ -151,63 +151,8 @@ fn cli_keystore_compact_encoding_safe_hints_profile_validation_and_guide_fence()
         "expected size error: {big_err}"
     );
     assert!(
-        big_err.contains("hgy keystore compact"),
-        "oversize keystore error should mention bba keystore compact recovery path: {big_err}"
-    );
-    assert!(
-        !big_err.contains("hgy init"),
-        "oversize keystore error must NEVER tell user to run bba init: {big_err}"
-    );
-
-    // 5b. A valid >4 MiB legacy keystore (e.g., expanded JSON array/whitespace from an older CLI)
-    //     can be safely verified and compacted in place via `hgy keystore compact` and then loaded.
-    let legacy_ks = dir.join("legacy-oversize.json");
-    let mut legacy_bytes = raw_ks.as_bytes().to_vec();
-    legacy_bytes.extend(std::iter::repeat_n(b' ', 4 * 1024 * 1024 + 128));
-    fs::write(&legacy_ks, &legacy_bytes).expect("write legacy oversize keystore");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&legacy_ks, fs::Permissions::from_mode(0o600)).expect("chmod 0600");
-    }
-    let compact_out = Command::new(bin)
-        .args([
-            "--keystore",
-            legacy_ks.to_str().unwrap(),
-            "--passphrase-file",
-            pass_file.to_str().unwrap(),
-            "--json",
-            "keystore",
-            "compact",
-        ])
-        .output()
-        .expect("run bba keystore compact");
-    assert!(
-        compact_out.status.success(),
-        "bba keystore compact failed: {}",
-        String::from_utf8_lossy(&compact_out.stderr)
-    );
-    let compacted_len = fs::metadata(&legacy_ks).expect("stat compacted keystore").len();
-    assert!(
-        compacted_len < 4 * 1024 * 1024,
-        "compacted keystore must fit well under 4 MiB, got {compacted_len} bytes"
-    );
-    let after_compact_bind = Command::new(bin)
-        .args([
-            "--keystore",
-            legacy_ks.to_str().unwrap(),
-            "--passphrase-file",
-            pass_file.to_str().unwrap(),
-            "trust-origin",
-            "--server",
-            "http://127.0.0.1:8080",
-        ])
-        .output()
-        .expect("trust-origin after compact");
-    assert!(
-        after_compact_bind.status.success(),
-        "compacted keystore must load and authenticate cleanly: {}",
-        String::from_utf8_lossy(&after_compact_bind.stderr)
+        !big_err.contains("hgy keystore compact") && !big_err.contains("hgy init"),
+        "oversize keystore error must neither mention retired compact command nor tell user to run hgy init: {big_err}"
     );
 
     // 5c. Symlink `.bba-keystore.lock` MUST be rejected rather than followed.

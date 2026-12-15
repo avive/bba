@@ -11,7 +11,7 @@ use crate::mls_chat::{
 use crate::mls_sync::{
     CommitCatchUpMode, InlinePayOpts, JoinCommitProbeOutcome, MlsSession,
     PendingCommitReconcileMode, SyncChannelFailure, SyncMlsReport,
-    format_external_commit_resync_failure, is_client_upgrade_required_error,
+    format_external_commit_resync_failure,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -601,14 +601,12 @@ pub(crate) async fn cmd_channel_join(
                     if adopted == 0
                         && err.parsed_from_api_error
                         && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                        && !is_client_upgrade_required_error(&err)
                         && !crate::mls_sync_commits::is_settlement_pending_conflict(&err) =>
                 {
                     // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
-                    // channel; capture any live docs at the outgoing epoch first, then rejoin cleanly
-                    // at the latest epoch via External Commit. Never mask an explicit
-                    // `client_upgrade_required=` gate with an External Commit resync! (Outer signature
-                    // failures or unsupported signing_domain also remain fail-closed.)
+                    // group; capture any live docs at the outgoing epoch first, then rejoin cleanly
+                    // at the latest epoch via External Commit. (Outer signature failures or
+                    // unsupported signing_domain remain fail-closed.)
                     let staged_doc_marks = session
                         .capture_docs_before_external_commit(&client, &mut ks, opts, pass, &channel_id)
                         .await?;

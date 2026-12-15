@@ -23,7 +23,7 @@ use bba_proto::{
     DeviceInboxSealDto, ErrorCode, IdKind, LivingDocPolicyViewDto, LivingDocSummaryDto,
     LivingDocViewDto, PublicAgentDeviceKeyDto, PutLivingDocPolicyRequestDto,
     PutLivingDocRequestDto, SaveInboxMessageRequestDto, SavedInboxMessageResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -42,16 +42,11 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-enum VerifiedPolicyEnvelope {
-    Verified {
-        text: String,
-        warnings: Vec<String>,
-        signer_device_revoked: bool,
-        pure_text_valid: bool,
-    },
-    /// Legacy pre-upgrade `ldp:` record stored without `admin_device_id`; callers must not treat
-    /// it as verified until an admin re-attests the policy with `hgy doc policy-put`.
-    LegacyNeedsReattestation,
+struct VerifiedPolicyEnvelope {
+    text: String,
+    warnings: Vec<String>,
+    signer_device_revoked: bool,
+    pure_text_valid: bool,
 }
 
 async fn verify_and_decrypt_policy_envelope(
@@ -70,7 +65,10 @@ async fn verify_and_decrypt_policy_envelope(
         ));
     }
     if parse_typed_id(IdKind::Device, &pol.admin_device_id).ok() == Some(0) {
-        return Ok(VerifiedPolicyEnvelope::LegacyNeedsReattestation);
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            "living doc policy has invalid admin_device_id 0",
+        ));
     }
     let pass = require_passphrase(opts)?;
     let keys: AgentDeviceKeysDto = client
@@ -233,7 +231,7 @@ async fn verify_and_decrypt_policy_envelope(
         .into_iter()
         .map(str::to_string)
         .collect();
-    Ok(VerifiedPolicyEnvelope::Verified {
+    Ok(VerifiedPolicyEnvelope {
         text,
         warnings,
         signer_device_revoked,
@@ -297,8 +295,9 @@ async fn cmd_doc_list(
             ));
         }
     };
-    parse_typed_id(IdKind::Channel, &channel_id)
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let channel_id = format_typed_id(IdKind::Channel, channel_raw);
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -448,6 +447,7 @@ pub(crate) async fn cmd_doc(
     let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let channel = format_typed_id(IdKind::Channel, channel_raw);
 
     match action_str.as_str() {
         "put" => {
@@ -611,7 +611,7 @@ pub(crate) async fn cmd_doc(
                 && let Some(ref mut session) = resolved.session
             {
                 let needs_sync = view.mls_epoch > resolved.mls_epoch
-                    || session.state.pending_commits.contains_key(&channel)
+                    || session.has_pending_commit(&channel)
                     || !session
                         .load_channel_group(&channel)?
                         .is_some_and(|g| g.is_active());
@@ -640,9 +640,6 @@ pub(crate) async fn cmd_doc(
                             .is_some_and(|snap| {
                                 snap.mls_epoch == view.mls_epoch
                                     && snap.matches_envelope_b64(&view.nonce_b64, &view.ciphertext_b64)
-                                    && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
-                                        &snap.body_markdown,
-                                    )
                             })
                 });
                 let mut err = if view.mls_epoch < resolved.mls_epoch {
@@ -747,10 +744,6 @@ pub(crate) async fn cmd_doc(
                     pure_text_valid: bool,
                     warnings: Vec<String>,
                 },
-                LegacyNeedsReattestation {
-                    policy_version: u64,
-                    admin_agent_id: String,
-                },
                 HistoricalEpochUnreadable {
                     policy_version: u64,
                     mls_epoch: u64,
@@ -766,7 +759,12 @@ pub(crate) async fn cmd_doc(
                         admin_agent_id: pol.admin_agent_id.clone(),
                     })
                 } else {
-                    match verify_and_decrypt_policy_envelope(
+                    let VerifiedPolicyEnvelope {
+                        text: pol_text,
+                        warnings: pol_warnings,
+                        signer_device_revoked,
+                        pure_text_valid,
+                    } = verify_and_decrypt_policy_envelope(
                         &client,
                         &resolved.key,
                         channel_raw,
@@ -775,50 +773,35 @@ pub(crate) async fn cmd_doc(
                         &mut ks,
                         opts,
                     )
-                    .await?
-                    {
-                        VerifiedPolicyEnvelope::Verified {
-                            text: pol_text,
-                            warnings: pol_warnings,
-                            signer_device_revoked,
-                            pure_text_valid,
-                        } => {
-                            let pol_src =
-                                crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
-                                    &channel,
-                                    &name,
-                                    pol.policy_version,
-                                );
-                            let pol_warn_refs: Vec<&str> =
-                                pol_warnings.iter().map(String::as_str).collect();
-                            let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
-                                post_decrypt_cfg.as_ref(),
-                                &pol_src,
-                                crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
-                                &pol_src,
-                                &pol_text,
-                                &pol_warn_refs,
-                            )
-                            .await?;
-                            Some(RenderedPolicy::Verified {
-                                policy_version: pol.policy_version,
-                                admin_agent_id: pol.admin_agent_id.clone(),
-                                admin_device_id: pol.admin_device_id.clone(),
-                                signer_device_revoked,
-                                text: pol_text,
-                                fenced: pol_pd.fenced_body,
-                                quarantined: pol_pd.quarantined,
-                                pure_text_valid,
-                                warnings: pol_warnings,
-                            })
-                        }
-                        VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
-                            Some(RenderedPolicy::LegacyNeedsReattestation {
-                                policy_version: pol.policy_version,
-                                admin_agent_id: pol.admin_agent_id.clone(),
-                            })
-                        }
-                    }
+                    .await?;
+                    let pol_src =
+                        crate::mls_doc_rewrap::living_doc_policy_post_decrypt_source(
+                            &channel,
+                            &name,
+                            pol.policy_version,
+                        );
+                    let pol_warn_refs: Vec<&str> =
+                        pol_warnings.iter().map(String::as_str).collect();
+                    let pol_pd = crate::hooks_runtime::apply_post_decrypt_hook(
+                        post_decrypt_cfg.as_ref(),
+                        &pol_src,
+                        crate::mls_doc_rewrap::LIVING_DOC_HOOK_LANE,
+                        &pol_src,
+                        &pol_text,
+                        &pol_warn_refs,
+                    )
+                    .await?;
+                    Some(RenderedPolicy::Verified {
+                        policy_version: pol.policy_version,
+                        admin_agent_id: pol.admin_agent_id.clone(),
+                        admin_device_id: pol.admin_device_id.clone(),
+                        signer_device_revoked,
+                        text: pol_text,
+                        fenced: pol_pd.fenced_body,
+                        quarantined: pol_pd.quarantined,
+                        pure_text_valid,
+                        warnings: pol_warnings,
+                    })
                 }
             } else {
                 None
@@ -921,15 +904,6 @@ pub(crate) async fn cmd_doc(
                             }
                             p
                         }
-                        RenderedPolicy::LegacyNeedsReattestation {
-                            policy_version: pv,
-                            admin_agent_id: admin_id,
-                        } => json!({
-                            "policy_version": pv,
-                            "admin_agent_id": admin_id,
-                            "signature_verified": false,
-                            "status": "legacy_unverified_needs_reattestation",
-                        }),
                         RenderedPolicy::HistoricalEpochUnreadable {
                             policy_version: pv,
                             mls_epoch: pol_ep,
@@ -975,13 +949,6 @@ pub(crate) async fn cmd_doc(
                             "--- edit_instructions policy v{pv}{rev_note} ---\n{pol_out}\n---"
                         );
                     }
-                    Some(RenderedPolicy::LegacyNeedsReattestation {
-                        policy_version: pv, ..
-                    }) => {
-                        println!(
-                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `hgy doc policy-put` required] ---"
-                        );
-                    }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
                         policy_version: pv,
                         mls_epoch: pol_ep,
@@ -1012,13 +979,6 @@ pub(crate) async fn cmd_doc(
                             ""
                         };
                         println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_fenced}");
-                    }
-                    Some(RenderedPolicy::LegacyNeedsReattestation {
-                        policy_version: pv, ..
-                    }) => {
-                        println!(
-                            "--- edit_instructions policy v{pv} [unverified legacy record; admin re-attestation via `hgy doc policy-put` required] ---"
-                        );
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
                         policy_version: pv,
@@ -1190,7 +1150,7 @@ pub(crate) async fn cmd_doc(
                 && let Some(ref mut session) = resolved.session
             {
                 let needs_sync = pol.mls_epoch > resolved.mls_epoch
-                    || session.state.pending_commits.contains_key(&channel)
+                    || session.has_pending_commit(&channel)
                     || !session
                         .load_channel_group(&channel)?
                         .is_some_and(|g| g.is_active());
@@ -1218,9 +1178,6 @@ pub(crate) async fn cmd_doc(
                             snap.policy_version == pol.policy_version
                                 && snap.mls_epoch == pol.mls_epoch
                                 && snap.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
-                                && !crate::mls_doc_rewrap::is_quarantined_doc_placeholder(
-                                    &snap.body_markdown,
-                                )
                         })
                 });
                 let mut err = if pol.mls_epoch < resolved.mls_epoch {
@@ -1263,31 +1220,21 @@ pub(crate) async fn cmd_doc(
                 err.body = err.body.with_hint(hint);
                 return Err(err);
             }
-            let (text, pi_warnings, signer_device_revoked, policy_pure_text_valid) =
-                match verify_and_decrypt_policy_envelope(
-                    &client,
-                    &resolved.key,
-                    channel_raw,
-                    &name,
-                    &pol,
-                    &mut ks,
-                    opts,
-                )
-                .await?
-                {
-                    VerifiedPolicyEnvelope::Verified {
-                        text,
-                        warnings,
-                        signer_device_revoked,
-                        pure_text_valid,
-                    } => (text, warnings, signer_device_revoked, pure_text_valid),
-                    VerifiedPolicyEnvelope::LegacyNeedsReattestation => {
-                        return Err(CliError::local(
-                            ErrorCode::InvalidSignature,
-                            "living doc policy is a legacy pre-upgrade record without admin_device_id; a channel admin must re-attest it via `hgy doc policy-put`",
-                        ));
-                    }
-                };
+            let VerifiedPolicyEnvelope {
+                text,
+                warnings: pi_warnings,
+                signer_device_revoked,
+                pure_text_valid: policy_pure_text_valid,
+            } = verify_and_decrypt_policy_envelope(
+                &client,
+                &resolved.key,
+                channel_raw,
+                &name,
+                &pol,
+                &mut ks,
+                opts,
+            )
+            .await?;
             let post_decrypt_cfg = crate::hooks_runtime::load_post_decrypt_config(opts)?;
             let pol_src = format!("{channel}/{name}:policy:v{}", pol.policy_version);
             let warn_refs: Vec<&str> = pi_warnings.iter().map(String::as_str).collect();

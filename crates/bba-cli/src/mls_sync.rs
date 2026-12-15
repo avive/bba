@@ -140,16 +140,6 @@ pub(crate) struct InlinePayOpts {
     pub expected_period_days: Option<u32>,
 }
 
-/// Returns `true` when a server error carries a `client_upgrade_required=` upgrade-gate hint so
-/// join/resync fallback branches never mask an explicit client-upgrade refusal by issuing a
-/// message-losing External Commit resync.
-pub(crate) fn is_client_upgrade_required_error(err: &CliError) -> bool {
-    err.body
-        .hint
-        .as_deref()
-        .is_some_and(|h| h.contains("client_upgrade_required="))
-}
-
 /// Read-only probe result used by `hgy group join` when a local MLS group already exists (or
 /// was just adopted from a Welcome), distinguishing healthy tip state, valid contiguous commits
 /// that must be deferred to protect unread messages, and broken/pruned state requiring External
@@ -4834,11 +4824,6 @@ impl MlsSession {
                                 ));
                             }
                         }
-                        Err(err)
-                            if err.parsed_from_api_error && err.body.code == ErrorCode::NotFound =>
-                        {
-                            // Minimal/legacy endpoints without `/v1/mls/welcomes` fall through.
-                        }
                         Err(err) => return Err(err),
                     }
                     if !allow_external_commit {
@@ -5109,6 +5094,8 @@ impl MlsSession {
         catch_up_mode: CommitCatchUpMode,
         breaker: Option<&mut crate::mls_doc_rewrap::HookPassBreaker>,
     ) -> Result<(MlsGroup, SyncMlsReport), CliError> {
+        let canon = Self::canonical_channel_key(channel_id);
+        let channel_id = canon.as_str();
         let dm_peer_raw = match dm_peer_agent_id {
             Some(s) => Some(
                 parse_typed_id(IdKind::Agent, s)

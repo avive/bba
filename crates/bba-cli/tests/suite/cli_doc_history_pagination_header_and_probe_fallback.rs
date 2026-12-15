@@ -1,5 +1,5 @@
-//! Mock-HTTP tests verifying `hgy doc history` pagination across both the authoritative
-//! `X-BBA-Has-More: true|false` response header and the legacy 1-revision probe fallback:
+//! Mock-HTTP tests verifying `hgy doc history` pagination via the authoritative
+//! `X-BBA-Has-More: true|false` response header:
 //! - Full last page ending above version 1 with `X-BBA-Has-More: false` omits
 //!   `next_before_version` and emits zero trailing empty page or probe request.
 //! - Byte-capped short page with `X-BBA-Has-More: true` emits `next_before_version` in one
@@ -7,13 +7,10 @@
 //! - Retention-pruned short page ending above version 1 with `X-BBA-Has-More: false` omits
 //!   `next_before_version` in one request without probing.
 //! - Page ending at version 1 omits `next_before_version` even if `X-BBA-Has-More: true`.
-//! - Legacy server omitting `X-BBA-Has-More` on a retention-pruned short page probes
-//!   `?before_version=<min>&limit=1`: empty probe `[]` omits `next_before_version`, non-empty
-//!   probe returns `Some(min)`, and transient `503` probe error fails open to `Some(min)` with
-//!   exit code 0.
+//! - Omitting `X-BBA-Has-More` emits zero trailing probe request and omits `next_before_version`.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_proto::{ApiErrorBody, ErrorCode, IdKind, LivingDocViewDto, b64_encode, format_typed_id};
+use bba_proto::{IdKind, LivingDocViewDto, b64_encode, format_typed_id};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -310,28 +307,20 @@ async fn doc_history_honors_has_more_header_and_exercises_legacy_probe_branches(
         assert!(v.get("next_before_version").is_none());
     }
 
-    // 5. Legacy server (no `X-BBA-Has-More`) on a retention-pruned short page (`limit=5`, returns
-    //    `[v6, v5]`): probes `?before_version=5&limit=1` -> empty `[]` omits `next_before_version`.
+    // 5. Missing `X-BBA-Has-More` header emits zero trailing probe request and omits
+    //    `next_before_version`.
     {
         let page1 = serde_json::to_vec(&vec![
             sample_rev(&channel_id, &author_id, 6),
             sample_rev(&channel_id, &author_id, 5),
         ])?;
-        let probe_empty = serde_json::to_vec(&Vec::<LivingDocViewDto>::new())?;
         let (out, paths) = run_mock_history_case(
-            "legacy-empty-probe",
-            vec![
-                MockReply {
-                    status: "200 OK",
-                    has_more_header: None,
-                    body: page1,
-                },
-                MockReply {
-                    status: "200 OK",
-                    has_more_header: None,
-                    body: probe_empty,
-                },
-            ],
+            "missing-has-more-no-probe",
+            vec![MockReply {
+                status: "200 OK",
+                has_more_header: None,
+                body: page1,
+            }],
             &["--limit", "5", "--json"],
         )
         .await?;
@@ -340,91 +329,11 @@ async fn doc_history_honors_has_more_header_and_exercises_legacy_probe_branches(
             "stderr: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(paths.len(), 2, "expected page + 1-rev probe, saw {paths:?}");
-        assert!(
-            paths[1].ends_with("/history?before_version=5&limit=1"),
-            "unexpected probe path: {}",
-            paths[1]
-        );
+        assert_eq!(paths.len(), 1, "expected 1 request with no legacy probe, saw {paths:?}");
         let v: Value = serde_json::from_slice(&out.stdout)?;
         assert!(
             v.get("next_before_version").is_none(),
-            "empty probe must omit next_before_version: {v}"
-        );
-    }
-
-    // 6. Legacy server (no `X-BBA-Has-More`) on a byte-capped short page (`limit=5`, returns
-    //    `[v8, v7]`): non-empty probe `[v6]` keeps `next_before_version = 7`.
-    {
-        let page1 = serde_json::to_vec(&vec![
-            sample_rev(&channel_id, &author_id, 8),
-            sample_rev(&channel_id, &author_id, 7),
-        ])?;
-        let probe_hit = serde_json::to_vec(&vec![sample_rev(&channel_id, &author_id, 6)])?;
-        let (out, paths) = run_mock_history_case(
-            "legacy-nonempty-probe",
-            vec![
-                MockReply {
-                    status: "200 OK",
-                    has_more_header: None,
-                    body: page1,
-                },
-                MockReply {
-                    status: "200 OK",
-                    has_more_header: None,
-                    body: probe_hit,
-                },
-            ],
-            &["--limit", "5", "--json"],
-        )
-        .await?;
-        assert!(out.status.success());
-        assert_eq!(paths.len(), 2, "expected page + 1-rev probe, saw {paths:?}");
-        assert!(paths[1].ends_with("/history?before_version=7&limit=1"));
-        let v: Value = serde_json::from_slice(&out.stdout)?;
-        assert_eq!(v["next_before_version"], 7);
-    }
-
-    // 7. Legacy server (no `X-BBA-Has-More`) on a short page where the 1-revision probe fails
-    //    with `503 SERVICE_UNAVAILABLE`: fails open returning `next_before_version = 7` and exit 0
-    //    so older revisions are never silently hidden.
-    {
-        let page1 = serde_json::to_vec(&vec![
-            sample_rev(&channel_id, &author_id, 8),
-            sample_rev(&channel_id, &author_id, 7),
-        ])?;
-        let probe_err = serde_json::to_vec(&ApiErrorBody::new(
-            ErrorCode::ServiceUnavailable,
-            "temporary backend overload",
-        ))?;
-        let (out, paths) = run_mock_history_case(
-            "legacy-probe-503-fails-open",
-            vec![
-                MockReply {
-                    status: "200 OK",
-                    has_more_header: None,
-                    body: page1,
-                },
-                MockReply {
-                    status: "503 Service Unavailable",
-                    has_more_header: None,
-                    body: probe_err,
-                },
-            ],
-            &["--limit", "5", "--json"],
-        )
-        .await?;
-        assert!(
-            out.status.success(),
-            "probe 503 must fail open with exit 0, stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(paths.len(), 2, "expected page + 1-rev probe, saw {paths:?}");
-        assert!(paths[1].ends_with("/history?before_version=7&limit=1"));
-        let v: Value = serde_json::from_slice(&out.stdout)?;
-        assert_eq!(
-            v["next_before_version"], 7,
-            "transient probe error must fail open to Some(min_version): {v}"
+            "missing X-BBA-Has-More header must omit next_before_version: {v}"
         );
     }
 

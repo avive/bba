@@ -1308,21 +1308,8 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         fs::set_permissions(&hooks_toml_path, fs::Permissions::from_mode(0o600))
             .expect("chmod hooks.toml");
 
-        let legacy_untyped_json = serde_json::json!({
-            "entry_id": "dlq_legacy_untyped_recovery",
-            "server_url": "http://127.0.0.1:9",
-            "agent_id": agent,
-            "device_id": device,
-            "event_id": format_typed_id(IdKind::Event, 40_004),
-            "route": "default",
-            "lane": "dm",
-            "prompt_injection_warnings": [],
-            "fenced_body": "LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN",
-            "error": "suppressed disappearing item recovery save failed: ENOSPC",
-            "failed_at_ms": now_real_ms
-        });
         let live_lines = format!(
-            "{}\n{}\n{}\n{}\n",
+            "{}\n{}\n{}\n",
             serde_json::to_string(&bba_cli::hooks_state::WatchDlqEntry {
                 entry_id: "dlq_cb_sub".to_string(),
                 entry_kind: bba_cli::hooks_state::WatchDlqEntryKind::CallbackFailure,
@@ -1380,7 +1367,6 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
                 failed_at_ms: now_real_ms.saturating_sub(60_000),
             })
             .expect("ser rec exp sub"),
-            serde_json::to_string(&legacy_untyped_json).expect("ser legacy untyped"),
         );
         fs::write(&sub_dlq, live_lines.as_bytes()).expect("write sub dlq");
         fs::set_permissions(&sub_dlq, fs::Permissions::from_mode(0o600)).expect("chmod sub dlq");
@@ -1415,24 +1401,21 @@ fn inbox_filtered_recovery_clamps_timed_expiry_prunes_backups_and_preflights_unw
         assert_eq!(replay_json["skipped_recovery_only"].as_u64(), Some(1));
         assert_eq!(
             replay_json["pruned_expired_recovery_only"].as_u64(),
-            Some(2),
-            "both expired SuppressedRecoveryOnly AND legacy untyped plaintext row must be pruned"
+            Some(1),
+            "expired SuppressedRecoveryOnly row must be pruned"
         );
 
         let cb_seen = fs::read_to_string(&cb_log).expect("read callback log");
         assert!(
             cb_seen.contains("CALLBACK_SHOULD_RECEIVE_ONLY_THIS")
                 && !cb_seen.contains("MUST_NEVER_DISPATCH_LIVE_MUTED")
-                && !cb_seen.contains("MUST_NEVER_DISPATCH_EXPIRED_MUTED")
-                && !cb_seen.contains("LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN"),
-            "callback MUST receive ONLY CallbackFailure, NEVER SuppressedRecoveryOnly or legacy rows:\n{cb_seen}"
+                && !cb_seen.contains("MUST_NEVER_DISPATCH_EXPIRED_MUTED"),
+            "callback MUST receive ONLY CallbackFailure, NEVER SuppressedRecoveryOnly:\n{cb_seen}"
         );
         let remaining_dlq = fs::read_to_string(&sub_dlq).expect("read sub dlq after replay");
         assert!(
             remaining_dlq.contains("dlq_rec_sub_live")
                 && !remaining_dlq.contains("dlq_rec_sub_expired")
-                && !remaining_dlq.contains("dlq_legacy_untyped_recovery")
-                && !remaining_dlq.contains("LEGACY_PLAINTEXT_MUST_NEVER_DISPATCH_OR_REMAIN")
                 && !remaining_dlq.contains("dlq_cb_sub"),
             "only unexpired typed SuppressedRecoveryOnly may remain on disk:\n{remaining_dlq}"
         );
@@ -1811,9 +1794,8 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
             );
         }
 
-        // 3. Ordinary idle `hgy watch --once` startup prunes expired `SuppressedRecoveryOnly` AND
-        //    scrubs legacy untyped plaintext recovery-failure rows under lock (without appending
-        //    or running `--replay-dlq`)!
+        // 3. Ordinary idle `hgy watch --once` startup prunes expired `SuppressedRecoveryOnly` rows
+        //    under lock (without appending or running `--replay-dlq`) and unlinks empty DLQ!
         let expired_typed = bba_cli::hooks_state::WatchDlqEntry {
             entry_id: "dlq_idle_exp".to_string(),
             entry_kind: bba_cli::hooks_state::WatchDlqEntryKind::SuppressedRecoveryOnly,
@@ -1832,27 +1814,7 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
             error: "recovery save failed".to_string(),
             failed_at_ms: now_ms.saturating_sub(60_000),
         };
-        let legacy_plain = serde_json::json!({
-            "entry_id": "dlq_idle_legacy",
-            "server_url": base_url,
-            "agent_id": agent,
-            "device_id": device,
-            "event_id": format_typed_id(IdKind::Event, 95_002),
-            "route": "default",
-            "lane": "dm",
-            "prompt_injection_warnings": [],
-            "fenced_body": "LEGACY_IDLE_PLAINTEXT",
-            "error": "suppressed disappearing item recovery save failed: ENOSPC",
-            "failed_at_ms": now_ms
-        });
-        fs::write(
-            &dlq_path,
-            format!(
-                "{}\n{}\n",
-                serde_json::to_string(&expired_typed)?,
-                serde_json::to_string(&legacy_plain)?,
-            ),
-        )?;
+        fs::write(&dlq_path, format!("{}\n", serde_json::to_string(&expired_typed)?))?;
         fs::set_permissions(&dlq_path, fs::Permissions::from_mode(0o600))?;
 
         let idle_watch = Command::new(env!("CARGO_BIN_EXE_hgy"))

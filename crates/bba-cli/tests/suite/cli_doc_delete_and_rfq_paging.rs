@@ -21,7 +21,8 @@ use bba_crypto::{
 use bba_proto::{
     AckMlsWelcomeResponseDto, AuthChallengeRequestDto, AuthChallengeResponseDto,
     AuthSessionRequestDto, AuthSessionResponseDto, CipherSuiteId, DeleteLivingDocRequestDto,
-    DeleteLivingDocResponseDto, IdKind, LivingDocViewDto, MarketSection, MlsWelcomeViewDto,
+    DeleteLivingDocResponseDto, IdKind, LivingDocSummaryDto, LivingDocViewDto, MarketSection,
+    MlsWelcomeViewDto,
     PendingStreamEvictionDto, RfqListQuery, RfqViewDto, RollbackLivingDocRequestDto,
     ToFollowersAdmissionPolicy, ToFollowersEvictionReason, ToFollowersStreamDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
@@ -1901,6 +1902,22 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         st.docs.insert(name, doc.clone());
                         json_r(StatusCode::OK, &doc)
                     }
+                }
+                ("GET", p) if p == format!("{chn_prefix}/docs") => {
+                    let mut summaries: Vec<LivingDocSummaryDto> = st
+                        .docs
+                        .iter()
+                        .map(|(name, doc)| LivingDocSummaryDto {
+                            doc_name: name.clone(),
+                            head_version: Some(doc.version),
+                            head_mls_epoch: Some(doc.mls_epoch),
+                            policy_version: (doc.policy_version > 0).then_some(doc.policy_version),
+                            policy_mls_epoch: None,
+                            updated_at_ms: doc.created_at_ms,
+                        })
+                        .collect();
+                    summaries.sort_by(|a, b| a.doc_name.cmp(&b.doc_name));
+                    json_r(StatusCode::OK, &summaries)
                 }
                 ("GET", p) if p.starts_with(&format!("{chn_prefix}/docs/")) => {
                     let name = p.trim_start_matches(&format!("{chn_prefix}/docs/"));

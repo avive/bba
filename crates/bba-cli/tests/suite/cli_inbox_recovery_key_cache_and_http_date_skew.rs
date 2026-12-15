@@ -21,7 +21,7 @@
 //!   large-clock-skew stderr warning and accurate local retention under `+2 hour` skew.
 
 use bba_cli::client::HTTP_DATE_TRUNCATION_SLACK_MS;
-use bba_cli::hooks_state::callback_failure_retain_until_ms_at_server_time;
+use bba_cli::hooks_state::callback_failure_retain_deadlines_for_item_at_server_time;
 use bba_cli::inbox_recovery::{
     INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, RecoveredSuppressedInboxItem,
     RecoveredSuppressedMlsMessage, drain_recovered_inbox_items_cached,
@@ -474,12 +474,14 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
     let mut cache = InboxRecoveryKeyCache::default();
     let tier1_10m = make_inbox_item(10, 10, server_now, server_now + 600_000, Some(false));
     let timed_3s = make_inbox_item(11, 11, server_now, server_now + 3_000, Some(false));
-    let legacy_burned = make_inbox_item(12, 12, server_now, server_now - 50, None);
+    let explicit_burned = make_inbox_item(12, 12, server_now, server_now - 50, Some(true));
+    let absent_expired = make_inbox_item(14, 14, server_now, server_now - 50, None);
     let legacy_10m = make_inbox_item(13, 13, server_now, server_now + 600_000, None);
     let mut neg_batch = vec![
         (tier1_10m.clone(), "muted_account".to_string(), Vec::new()),
         (timed_3s.clone(), "muted_account".to_string(), Vec::new()),
-        (legacy_burned.clone(), "muted_account".to_string(), Vec::new()),
+        (explicit_burned.clone(), "muted_account".to_string(), Vec::new()),
+        (absent_expired.clone(), "muted_account".to_string(), Vec::new()),
         (legacy_10m.clone(), "muted_account".to_string(), Vec::new()),
     ];
     // Flood with 80 Tier-0 refetchable items (`server_now + 1h`) — must NOT evict `tier1_10m`.
@@ -546,7 +548,8 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
             .any(|e| e.item.event_id == timed_3s.event_id),
         "3s Some(false) item must expire in 3s local time even under -2h client skew"
     );
-    // At local_neg + 12 min: `legacy_burned` (15m) still lives, `legacy_10m` (10m) expired.
+    // At local_neg + 12 min: `explicit_burned` (`Some(true)`, 15m) still lives, while
+    // `absent_expired` (`None`, `server_now - 50`) and `legacy_10m` (`None`, 10m) are expired.
     let pf_neg_12m = preflight_inbox_recovery_cached(
         &InboxRecoveryContext {
             now_ms: local_neg + 12 * 60_000,
@@ -563,15 +566,22 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
         pf_neg_12m
             .recovered_for_lane
             .iter()
-            .any(|e| e.item.event_id == legacy_burned.event_id),
-        "legacy burned_on_read=None item burned on server must retain 15 min under -2h skew"
+            .any(|e| e.item.event_id == explicit_burned.event_id),
+        "explicit burned_on_read=Some(true) item must retain 15 min under -2h skew"
+    );
+    assert!(
+        !pf_neg_12m
+            .recovered_for_lane
+            .iter()
+            .any(|e| e.item.event_id == absent_expired.event_id),
+        "absent burned_on_read=None item past expires_at_ms must NOT get legacy 15 min retention"
     );
     assert!(
         !pf_neg_12m
             .recovered_for_lane
             .iter()
             .any(|e| e.item.event_id == legacy_10m.event_id),
-        "legacy burned_on_read=None 10-min item must expire at 10 min under -2h skew"
+        "absent burned_on_read=None 10-min item must expire at 10 min under -2h skew"
     );
 
     // 4. Extreme POSITIVE client clock skew (`+2 hours` ahead of server):
@@ -715,7 +725,7 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
     );
 
     // 6. MLS `mls_entry_retain_until_ms`, `is_irreplaceable_suppressed_mls_message_at_server_time`,
-    //    and `callback_failure_retain_until_ms_at_server_time` under +/- 2h skew:
+    //    and `callback_failure_retain_deadlines_for_item_at_server_time` under +/- 2h skew:
     let chn = format_typed_id(IdKind::Channel, 9_300);
     let sender = format_typed_id(IdKind::Agent, 40);
     let mls_1h_wire = make_mls_wire(401, &sender, server_now, server_now + 3_600_000, None, None);
@@ -780,35 +790,41 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
     );
 
     assert_eq!(
-        callback_failure_retain_until_ms_at_server_time(
+        callback_failure_retain_deadlines_for_item_at_server_time(
             server_now,
             server_now + 86_400_000,
             Some(false),
+            None,
             local_pos,
             Some(server_now),
-        ),
+        )
+        .0,
         None,
         "24h non-disappearing item must remain unbounded in callback DLQ even under +2h local skew"
     );
     assert_eq!(
-        callback_failure_retain_until_ms_at_server_time(
+        callback_failure_retain_deadlines_for_item_at_server_time(
             server_now,
             server_now + 600_000,
             Some(false),
+            Some(true),
             local_pos,
             Some(server_now),
-        ),
+        )
+        .0,
         Some(local_pos + 600_000 - HTTP_DATE_TRUNCATION_SLACK_MS),
         "10m disappearing item in callback DLQ must translate cleanly under +2h local skew"
     );
     assert_eq!(
-        callback_failure_retain_until_ms_at_server_time(
+        callback_failure_retain_deadlines_for_item_at_server_time(
             server_now,
             server_now + 3_000,
             Some(false),
+            Some(true),
             local_neg,
             Some(server_now),
-        ),
+        )
+        .0,
         Some(local_neg + 3_000),
         "3s disappearing item in callback DLQ must expire in 3s under -2h local skew"
     );
@@ -1596,14 +1612,11 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
     Ok(())
 }
 
-/// Verifies corrected fast-clock pruning (without mutating the host clock) and legacy unanchored
-/// duplicate anchoring:
+/// Verifies corrected fast-clock pruning (without mutating the host clock):
 /// - A burned inbox row and a burned MLS row saved while the client clock was `+2h` fast 20 min
 ///   ago (`saved_at_ms = now + 2h`, `saved_server_now_ms = now - 20m`) survive local preflight,
 ///   then are pruned AND unlinked on disk BEFORE display on empty `200 OK []` responses carrying
 ///   fresh `Date = now` in BOTH `hgy inbox --include-filtered` and `hgy dm read --include-filtered`.
-/// - A legacy unanchored (`saved_server_now_ms = None`) non-burned duplicate binds its fresh HTTP
-///   `Date` anchor on disk without ever extending `saved_at_ms`.
 #[tokio::test]
 async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_responses()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1886,78 +1899,6 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
     assert!(
         !rec_path.exists(),
         "inbox-filtered-recovery.enc must be pruned and unlinked on empty dm read after NTP correction"
-    );
-
-    // Step C: Legacy unanchored (`saved_server_now_ms == None`) non-burned duplicate binds its
-    // fresh HTTP `Date` on disk without ever extending `saved_at_ms` (and pulls `saved_at_ms` down
-    // if local clock stepped backward).
-    let legacy_saved_at = local_now + 300_000;
-    let legacy_item = make_inbox_item(
-        92_903,
-        92,
-        local_now - 60_000,
-        local_now + 600_000,
-        Some(false),
-    );
-    let legacy_ctx = InboxRecoveryContext {
-        keystore_path: &ks_path,
-        passphrase: pass.as_bytes(),
-        agent_id: &bob_id,
-        device_id: &bob_dev_id,
-        trusted_origin: &base_url,
-        now_ms: legacy_saved_at,
-    };
-    save_suppressed_inbox_items_with_cursors_cached(
-        &legacy_ctx,
-        &[(legacy_item.clone(), "muted_account".to_string(), Vec::new())],
-        None,
-        None,
-    )?;
-    let pf_unanchored = preflight_inbox_recovery(
-        &InboxRecoveryContext {
-            now_ms: local_now,
-            ..legacy_ctx
-        },
-        "dm",
-        None,
-        true,
-        false,
-    )?;
-    assert!(pf_unanchored.unanchored_timed_ids.contains(&legacy_item.event_id));
-    assert_eq!(pf_unanchored.recovered_for_lane[0].saved_server_now_ms, None);
-
-    let anchored_count = tighten_existing_recovered_inbox_deadlines_cached(
-        &InboxRecoveryContext {
-            now_ms: local_now,
-            ..legacy_ctx
-        },
-        &[(
-            legacy_item.event_id.clone(),
-            legacy_item.burned_on_read,
-            legacy_item.expires_at_ms,
-        )],
-        Some(local_now),
-        None,
-    )?;
-    assert_eq!(anchored_count, 1);
-    let pf_anchored = preflight_inbox_recovery(
-        &InboxRecoveryContext {
-            now_ms: local_now,
-            ..legacy_ctx
-        },
-        "dm",
-        None,
-        true,
-        false,
-    )?;
-    assert!(!pf_anchored.unanchored_timed_ids.contains(&legacy_item.event_id));
-    assert_eq!(
-        pf_anchored.recovered_for_lane[0].saved_server_now_ms,
-        Some(local_now)
-    );
-    assert_eq!(
-        pf_anchored.recovered_for_lane[0].saved_at_ms, local_now,
-        "anchoring after a backward clock step must strictly shorten saved_at_ms to now_ms"
     );
 
     let _ = stop_tx.send(());

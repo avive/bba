@@ -235,9 +235,6 @@ pub struct InboxRecoveryPreflight {
     /// to trigger an eager on-disk prune whenever a fresh HTTP `Date` advances past it (e.g.
     /// after an NTP fast-clock correction, even on empty `200 OK []` responses).
     pub earliest_server_deadline_ms: Option<u64>,
-    /// Event IDs of retained non-burned inbox entries lacking `saved_server_now_ms` (pre-upgrade
-    /// or Date-less saves) so learning a fresh HTTP `Date` on a live duplicate anchors them cleanly.
-    pub unanchored_timed_ids: std::collections::HashSet<String>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -257,9 +254,6 @@ pub struct MlsRecoveryPreflight {
     pub retained_mls_deadlines: HashMap<String, (u64, Option<u64>, Option<u64>)>,
     /// Earliest server-clock retention deadline across ALL retained inbox and MLS recovery entries.
     pub earliest_server_deadline_ms: Option<u64>,
-    /// Message IDs of retained non-burned MLS entries lacking `saved_server_now_ms` so learning a
-    /// fresh HTTP `Date` on a live duplicate anchors them cleanly.
-    pub unanchored_timed_ids: std::collections::HashSet<String>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -524,11 +518,6 @@ struct BoundMetrics {
     evicted_mls_fingerprints: usize,
 }
 
-/// Legacy fallback skew allowance (5 seconds) used **strictly** when `burned_on_read` is absent
-/// (`None`, i.e., pre-`v0.1.3` servers or pre-upgrade recovery files). Authoritative `Some(true)`
-/// and `Some(false)` from `v0.1.3+` servers never consult this constant.
-const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
-
 /// Translate a server-stamped Unix millisecond deadline (`server_deadline_ms`) into local
 /// wall-clock Unix milliseconds using a paired `(server_now_ms, local_now_ms)` observation
 /// captured from an HTTP `Date` response header.
@@ -562,14 +551,11 @@ pub fn translate_server_deadline_to_local(
 /// - Authoritative zero-delay burn-on-read (`item.burned_on_read == Some(true)`):
 ///   `saved_at_ms + 15 min` (explicit zero-delay recovery exception, never comparing
 ///   `expires_at_ms` against the client clock).
-/// - Authoritative non-burned (`item.burned_on_read == Some(false)`): strictly clamped to
+/// - Non-burned (`item.burned_on_read == Some(false) | None`): strictly clamped to
 ///   `min(saved_at_ms + 15 min, translated_server_expires_at_ms)` so positive timers (including
 ///   short `+3 s` timers) expire at their server deadline (within the HTTP `Date` header's
 ///   1-second truncation when the client clock lags behind the server), while a hostile `Date`
 ///   header can never extend local retention past `saved_at_ms + 15 min`.
-/// - Absent field (`item.burned_on_read == None`, pre-`v0.1.3` servers or pre-upgrade entries):
-///   falls back to the legacy 5-second heuristic (evaluated against `saved_server_now_ms + 999 ms
-///   + 5 s` when `saved_server_now_ms` is present, or `saved_at_ms + 5 s` when absent).
 #[must_use]
 pub fn inbox_entry_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> u64 {
     let max_window = entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS);
@@ -583,22 +569,7 @@ pub fn inbox_entry_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> u64 
     };
     match entry.item.burned_on_read {
         Some(true) => max_window,
-        Some(false) => max_window.min(translated_exp),
-        None => {
-            let legacy_burn_cutoff = match entry.saved_server_now_ms {
-                Some(server_now_ms) => server_now_ms
-                    .saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
-                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
-                None => entry
-                    .saved_at_ms
-                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
-            };
-            if entry.item.expires_at_ms <= legacy_burn_cutoff {
-                max_window
-            } else {
-                max_window.min(translated_exp)
-            }
-        }
+        Some(false) | None => max_window.min(translated_exp),
     }
 }
 
@@ -613,26 +584,9 @@ pub fn inbox_entry_server_retain_until_ms(entry: &RecoveredSuppressedInboxItem) 
     });
     match entry.item.burned_on_read {
         Some(true) => server_max,
-        Some(false) => Some(server_max.map_or(entry.item.expires_at_ms, |m| {
+        Some(false) | None => Some(server_max.map_or(entry.item.expires_at_ms, |m| {
             m.min(entry.item.expires_at_ms)
         })),
-        None => {
-            let legacy_burn_cutoff = match entry.saved_server_now_ms {
-                Some(server_now_ms) => server_now_ms
-                    .saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
-                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
-                None => entry
-                    .saved_at_ms
-                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
-            };
-            if entry.item.expires_at_ms <= legacy_burn_cutoff {
-                server_max
-            } else {
-                Some(server_max.map_or(entry.item.expires_at_ms, |m| {
-                    m.min(entry.item.expires_at_ms)
-                }))
-            }
-        }
     }
 }
 
@@ -1073,8 +1027,7 @@ fn probe_recovery_dir_writable(parent: &Path, recovery_path: &Path) -> Result<Op
 
 /// Eagerly prune any expired `<recovery_file>.pre-recovery-<dev>-exp<retain_until_ms>-<hex>.bak`
 /// backups left aside by an earlier in-place `hgy device recover` once their recorded retention
-/// deadline has passed (or any legacy `.bak` whose creation timestamp is older than
-/// `INBOX_RECOVERY_TTL_MS`). Never follows symlinks or touches unrelated files.
+/// deadline has passed. Never follows symlinks or touches unrelated files.
 fn prune_expired_recovery_backups(recovery_path: &Path, now_ms: u64) {
     let Some(parent) = recovery_path
         .parent()
@@ -1101,20 +1054,15 @@ fn prune_expired_recovery_backups(recovery_path: &Path, now_ms: u64) {
         let Some(stem) = rest.strip_suffix(".bak") else {
             continue;
         };
-        // Format: `<old_dev>-exp<retain_until_ms>-<hex>` (current) or legacy
-        // `<old_dev>-<created_ms>-<hex>`.
+        // Format: `<old_dev>-exp<retain_until_ms>-<hex>`.
         let parts: Vec<&str> = stem.rsplitn(3, '-').collect();
         if parts.len() < 3 {
             continue;
         }
-        let ts_field = parts[1];
-        let expired = if let Some(exp_str) = ts_field.strip_prefix("exp") {
-            exp_str.parse::<u64>().is_ok_and(|exp_ms| now_ms > exp_ms)
-        } else {
-            ts_field
-                .parse::<u64>()
-                .is_ok_and(|created_ms| now_ms.saturating_sub(created_ms) > INBOX_RECOVERY_TTL_MS)
+        let Some(exp_str) = parts[1].strip_prefix("exp") else {
+            continue;
         };
+        let expired = exp_str.parse::<u64>().is_ok_and(|exp_ms| now_ms > exp_ms);
         if !expired {
             continue;
         }
@@ -1473,7 +1421,7 @@ fn load_recovery_locked(
             )
         })?,
     );
-    let mut state: LocalInboxRecoveryV1 = serde_json::from_slice(&plain).map_err(|e| {
+    let state: LocalInboxRecoveryV1 = serde_json::from_slice(&plain).map_err(|e| {
         with_recovery_hint(
             CliError::local(
                 ErrorCode::InvalidInput,
@@ -1518,20 +1466,6 @@ fn load_recovery_locked(
                 path.display()
             ),
         ));
-    }
-    // Re-classify legacy pre-upgrade entries accurately against their original `saved_at_ms`
-    // (using `saved_server_now_ms` whenever present so positive client clock skew never falsely
-    // promotes a saved Tier-0 refetchable item into Tier 1 on reload).
-    for entry in &mut state.entries {
-        if !entry.irreplaceable
-            && is_irreplaceable_suppressed_item_at_server_time(
-                &entry.item,
-                entry.saved_at_ms,
-                entry.saved_server_now_ms,
-            )
-        {
-            entry.irreplaceable = true;
-        }
     }
     Ok(Some(state))
 }
@@ -1673,15 +1607,6 @@ fn prune_and_bound_at_server_time(
 
     let mut by_event: HashMap<String, RecoveredSuppressedInboxItem> = HashMap::new();
     for mut entry in state.entries.drain(..) {
-        if !entry.irreplaceable
-            && is_irreplaceable_suppressed_item_at_server_time(
-                &entry.item,
-                entry.saved_at_ms,
-                entry.saved_server_now_ms,
-            )
-        {
-            entry.irreplaceable = true;
-        }
         let sz = serialized_json_bytes(&entry);
         if sz > MAX_INBOX_RECOVERY_ITEM_BYTES {
             continue;
@@ -2164,17 +2089,6 @@ pub fn preflight_inbox_recovery_cached(
         .unwrap_or_default();
 
     let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
-    let unanchored_timed_ids: std::collections::HashSet<String> = state_opt
-        .as_ref()
-        .map(|state| {
-            state
-                .entries
-                .iter()
-                .filter(|e| e.saved_server_now_ms.is_none() && e.item.burned_on_read != Some(true))
-                .map(|e| e.item.event_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
 
     let recovered_for_lane = if load_items
         && let Some(state) = state_opt
@@ -2203,7 +2117,6 @@ pub fn preflight_inbox_recovery_cached(
         retained_inbox_deadlines,
         suppressed_mls_fingerprints,
         earliest_server_deadline_ms,
-        unanchored_timed_ids,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
@@ -2271,19 +2184,6 @@ pub fn preflight_mls_recovery_cached(
         .unwrap_or_default();
 
     let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
-    let unanchored_timed_ids: std::collections::HashSet<String> = state_opt
-        .as_ref()
-        .map(|state| {
-            state
-                .mls_entries
-                .iter()
-                .filter(|e| {
-                    e.saved_server_now_ms.is_none() && e.wire.delete_after_read_ms != Some(0)
-                })
-                .map(|e| e.wire.msg_id.clone())
-                .collect()
-        })
-        .unwrap_or_default();
 
     let recovered_for_channel = if load_items
         && let Some(state) = state_opt
@@ -2310,7 +2210,6 @@ pub fn preflight_mls_recovery_cached(
         recovered_for_channel,
         retained_mls_deadlines,
         earliest_server_deadline_ms,
-        unanchored_timed_ids,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
@@ -2990,12 +2889,10 @@ pub fn tighten_existing_recovered_inbox_deadlines(
 
 /// Cached, server-clock-aware variant of [`tighten_existing_recovered_inbox_deadlines`].
 ///
-/// When `current_server_now_ms` is `Some(cur_srv)`:
-/// - Anchors legacy unanchored (`saved_server_now_ms == None`) non-burned duplicates cleanly
-///   (never extending `saved_at_ms`), AND
-/// - Prunes any retained inbox or MLS row whose server-side remaining lifetime elapsed (even when
-///   `observed` is empty, e.g. on an empty `200 OK []` response after a fast host clock is
-///   corrected via NTP), unlinking `inbox-filtered-recovery.enc` if it empties.
+/// When `current_server_now_ms` is `Some(cur_srv)`, also prunes any retained inbox or MLS row
+/// whose server-side remaining lifetime elapsed (even when `observed` is empty, e.g. on an empty
+/// `200 OK []` response after a fast host clock is corrected via NTP), unlinking
+/// `inbox-filtered-recovery.enc` if it empties.
 pub fn tighten_existing_recovered_inbox_deadlines_cached(
     ctx: &InboxRecoveryContext<'_>,
     observed: &[(String, Option<bool>, u64)],
@@ -3052,32 +2949,9 @@ pub fn tighten_existing_recovered_inbox_deadlines_cached(
             (None, None) => None,
         };
         let merged_exp = entry.item.expires_at_ms.min(obs_exp);
-        let mut entry_changed = false;
         if merged_burned != entry.item.burned_on_read || merged_exp != entry.item.expires_at_ms {
             entry.item.burned_on_read = merged_burned;
             entry.item.expires_at_ms = merged_exp;
-            entry_changed = true;
-        }
-        // When a fresh HTTP `Date` is learned for a legacy unanchored (`saved_server_now_ms ==
-        // None`) non-burned duplicate, bind `(saved_at_ms, saved_server_now_ms)` without ever
-        // extending `saved_at_ms` so subsequent offline preflights translate `expires_at_ms`
-        // accurately too.
-        if let Some(cur_srv) = current_server_now_ms
-            && entry.saved_server_now_ms.is_none()
-            && entry.item.burned_on_read != Some(true)
-        {
-            if entry.saved_at_ms <= ctx.now_ms {
-                let elapsed = ctx.now_ms - entry.saved_at_ms;
-                entry.saved_server_now_ms = Some(cur_srv.saturating_sub(elapsed));
-            } else {
-                // Local clock stepped backward below `saved_at_ms`: strictly shorten `saved_at_ms`
-                // to `ctx.now_ms` paired with `cur_srv`.
-                entry.saved_at_ms = ctx.now_ms;
-                entry.saved_server_now_ms = Some(cur_srv);
-            }
-            entry_changed = true;
-        }
-        if entry_changed {
             updated += 1;
         }
     }
@@ -3202,7 +3076,6 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
             (Some(a), None) => Some(a),
             (None, None) => None,
         };
-        let mut entry_changed = false;
         if merged_exp != entry.wire.expires_at_ms
             || merged_exp_in != entry.wire.expires_in_ms
             || merged_dar != entry.wire.delete_after_read_ms
@@ -3210,22 +3083,6 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
             entry.wire.expires_at_ms = merged_exp;
             entry.wire.expires_in_ms = merged_exp_in;
             entry.wire.delete_after_read_ms = merged_dar;
-            entry_changed = true;
-        }
-        if let Some(cur_srv) = current_server_now_ms
-            && entry.saved_server_now_ms.is_none()
-            && entry.wire.delete_after_read_ms != Some(0)
-        {
-            if entry.saved_at_ms <= ctx.now_ms {
-                let elapsed = ctx.now_ms - entry.saved_at_ms;
-                entry.saved_server_now_ms = Some(cur_srv.saturating_sub(elapsed));
-            } else {
-                entry.saved_at_ms = ctx.now_ms;
-                entry.saved_server_now_ms = Some(cur_srv);
-            }
-            entry_changed = true;
-        }
-        if entry_changed {
             updated += 1;
         }
     }

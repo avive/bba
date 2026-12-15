@@ -39,10 +39,10 @@ use crate::keychain::{
     validate_keychain_passphrase,
 };
 use crate::keystore::{
-    CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore,
-    create_keystore_new_and_save_keychain, default_keystore_path, load_keystore, read_key_hex_file,
-    read_passphrase_fd, read_passphrase_file, replace_keystore_force_and_save_keychain,
-    update_keystore, verify_existing_keystore_for_force_replace, verify_keystore_and_save_keychain,
+    CreateKeystoreError, LocalKeystoreState, create_keystore_new_and_save_keychain,
+    default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
+    read_passphrase_file, replace_keystore_force_and_save_keychain, update_keystore,
+    verify_existing_keystore_for_force_replace, verify_keystore_and_save_keychain,
     write_root_backup_file,
 };
 use crate::{
@@ -1330,56 +1330,9 @@ fn cmd_keystore(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<()
         }
     }
     match subcmd.as_deref() {
-        Some("compact") => cmd_keystore_compact(opts, parser),
         Some("keychain") => cmd_keystore_keychain(opts, parser),
-        _ => Err(bad_input(
-            "usage: hgy keystore <compact|keychain <save|check|delete>>",
-        )),
+        _ => Err(bad_input("usage: hgy keystore keychain <save|check|delete>")),
     }
-}
-
-fn cmd_keystore_compact(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        return Err(unexpected_arg_err("keystore compact", arg));
-    }
-    let pass = require_passphrase(opts)?;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let report =
-        compact_legacy_keystore(&opts.keystore_path, pass, now_ms).map_err(keystore_err)?;
-    if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                "keystore": opts.keystore_path.display().to_string(),
-                "original_bytes": report.original_bytes,
-                "compacted_bytes": report.compacted_bytes,
-                "pruned_expired_rfq_keys": report.pruned_expired_rfq_keys,
-                "retained_rfq_keys": report.retained_rfq_keys,
-            }))
-            .unwrap_or_default()
-        );
-    } else {
-        println!(
-            "Compacted keystore {} ({} -> {} bytes; retained {} active RFQ keys, pruned {} expired)",
-            opts.keystore_path.display(),
-            report.original_bytes,
-            report.compacted_bytes,
-            report.retained_rfq_keys,
-            report.pruned_expired_rfq_keys,
-        );
-    }
-    Ok(())
 }
 
 fn cmd_keystore_keychain(
@@ -2444,7 +2397,6 @@ async fn cmd_signup(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
 
 async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut token: Option<String> = None;
-    let mut signup_token_alias: Option<String> = None;
     let mut code: Option<String> = None;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -2454,28 +2406,16 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         match arg {
             Long("token") => token = Some(next_str(parser)?),
-            Long("signup-token") => signup_token_alias = Some(next_str(parser)?),
             Long("code") => code = Some(next_str(parser)?),
             other => return Err(unexpected_arg_err("verify", other)),
         }
     }
-    let raw_token = match (token, signup_token_alias) {
-        (Some(t), Some(a)) if t != a => {
-            return Err(bad_input(
-                "pass either --token or --signup-token, not both with different values",
-            ));
-        }
-        (Some(t), _) | (None, Some(t)) => t,
-        (None, None) => {
-            return Err(bad_input(
-                "usage: hgy verify --token <tok> --code <8-char-code> (alias: --signup-token)",
-            ));
-        }
-    };
+    let raw_token =
+        token.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?;
     let signup_token = validate_signup_token(&raw_token)?;
-    let verification_code = validate_verification_code(&code.ok_or_else(|| {
-        bad_input("usage: hgy verify --token <tok> --code <8-char-code> (alias: --signup-token)")
-    })?)?;
+    let verification_code = validate_verification_code(
+        &code.ok_or_else(|| bad_input("usage: hgy verify --token <tok> --code <8-char-code>"))?,
+    )?;
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
     let pass = require_passphrase(opts)?;
@@ -3632,12 +3572,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             })
         });
 
-        // Tighten any already-retained recovery entry whose ID appears in the fetched server page
-        // (or whose legacy unanchored entry can now bind a fresh HTTP `Date`), and eagerly prune
-        // any retained row whose server-side remaining lifetime elapsed (even on empty `200 OK []`
-        // responses after an NTP clock correction) — completely independent of `--include-filtered`,
-        // `--no-filter`, `--lane`, or `--since`. Uses the metadata-only preflight index so the
-        // encrypted recovery file is never reopened when no retained row needs tightening or pruning.
+        // Tighten any already-retained recovery entry whose ID appears in the fetched server page,
+        // and eagerly prune any retained row whose server-side remaining lifetime elapsed (even on
+        // empty `200 OK []` responses after an NTP clock correction) — completely independent of
+        // `--include-filtered`, `--no-filter`, `--lane`, or `--since`. Uses the metadata-only
+        // preflight index so the encrypted recovery file is never reopened when no retained row
+        // needs tightening or pruning.
         if (!pf.retained_inbox_deadlines.is_empty() || needs_server_clock_prune)
             && !self_device_id.is_empty()
         {
@@ -3654,9 +3594,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     (None, None) => None,
                 };
                 let merged_exp = stored_exp.min(srv.expires_at_ms);
-                let needs_anchor =
-                    cur_srv_now.is_some() && pf.unanchored_timed_ids.contains(&srv.event_id);
-                if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
+                if merged_burned != stored_burned || merged_exp < stored_exp {
                     observed_tightenings.push((
                         srv.event_id.clone(),
                         srv.burned_on_read,

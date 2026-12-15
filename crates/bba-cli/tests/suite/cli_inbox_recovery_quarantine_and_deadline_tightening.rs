@@ -10,7 +10,8 @@
 //!   messages.
 
 use bba_cli::hooks_state::{
-    WatchDlqEntry, WatchDlqEntryKind, append_watch_dlq_entry, callback_failure_retain_until_ms,
+    WatchDlqEntry, WatchDlqEntryKind, append_watch_dlq_entry,
+    callback_failure_retain_deadlines_for_item_at_server_time,
     claim_watch_dlq_batch_at, prune_expired_watch_dlq_recovery_entries_at,
 };
 use bba_cli::inbox_recovery::{
@@ -1103,35 +1104,71 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
 #[tokio::test]
 async fn watch_dlq_callback_failure_clamps_disappearing_and_prunes_on_start_and_replay()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Unit contract across burned, timed (short + 1h), and non-disappearing (24h + 90d).
+    // 1. Unit contract across burned, timed disappearing (short + 1h), and non-disappearing
+    //    (24h + 90d, including absent `disappearing` = false with zero heuristic fallback).
     let t0 = 1_797_500_000_000u64;
     assert_eq!(
-        callback_failure_retain_until_ms(t0, t0, Some(true), t0),
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            t0,
+            Some(true),
+            Some(true),
+            t0,
+            None,
+        )
+        .0,
         Some(t0 + INBOX_RECOVERY_TTL_MS),
         "burned item must get exactly 15 min from failure"
     );
     assert_eq!(
-        callback_failure_retain_until_ms(t0, t0 + 3_000, Some(false), t0),
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            t0 + 3_000,
+            Some(false),
+            Some(true),
+            t0,
+            None,
+        )
+        .0,
         Some(t0 + 3_000),
         "short timed disappearing item must clamp to its own expiry"
     );
     assert_eq!(
-        callback_failure_retain_until_ms(t0, t0 + 3_600_000, Some(false), t0),
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            t0 + 3_600_000,
+            Some(false),
+            Some(true),
+            t0,
+            None,
+        )
+        .0,
         Some(t0 + INBOX_RECOVERY_TTL_MS),
         "1-hour timed disappearing item must clamp to min(failure + 15 min, expiry)"
     );
     assert_eq!(
-        callback_failure_retain_until_ms(
+        callback_failure_retain_deadlines_for_item_at_server_time(
             t0,
             t0 + InboxRetentionTier::Hours24.retention_ms(),
             Some(false),
-            t0
-        ),
+            None,
+            t0,
+            None,
+        )
+        .0,
         None,
         "24h non-disappearing inbox retention item must keep retain_until_ms = None"
     );
     assert_eq!(
-        callback_failure_retain_until_ms(t0, t0 + DEFAULT_RELAY_RETENTION_MS, Some(false), t0),
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            t0 + DEFAULT_RELAY_RETENTION_MS,
+            Some(false),
+            None,
+            t0,
+            None,
+        )
+        .0,
         None,
         "90d non-disappearing item must keep retain_until_ms = None"
     );

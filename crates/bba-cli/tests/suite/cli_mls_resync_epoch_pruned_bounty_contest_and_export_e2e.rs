@@ -35,7 +35,8 @@ use bba_proto::{
     BountyViewDto, GroupMemberKeyEntryDto, GroupMemberKeysPageDto, CipherSuiteId,
     DeleteLivingDocResponseDto, DeviceInboxSealDto, DmListResponseDto,
     DmStatus, DmViewDto, EncryptedGroupMessageViewDto, ExportSection, ExternalCommitRequestDto,
-    GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocViewDto,
+    GroupInfoViewDto, HEADER_EPOCH_PRUNED, IdKind, LivingDocEditPolicy, LivingDocSummaryDto,
+    LivingDocViewDto,
     MarketListingStatus, MarketListingViewDto, MarketSection, MlsCommitViewDto, MlsWelcomeViewDto,
     GroupDto, PublicAgentDeviceKeyDto, PublicDeviceKeyDto, ResolveFlagDto,
     ResolveFlagResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
@@ -698,6 +699,30 @@ fn handle_mock(
             let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
             let msgs = st.channel_messages.get(&chn_raw).cloned().unwrap_or_default();
             json_resp(StatusCode::OK, Vec::new(), &msgs)
+        }
+        ("GET", p) if p.starts_with("/v1/groups/") && p.ends_with("/docs") => {
+            if !authed {
+                return err_resp(StatusCode::UNAUTHORIZED, "UNAUTHORIZED", "missing session");
+            }
+            let chn_str = p
+                .trim_start_matches("/v1/groups/")
+                .trim_end_matches("/docs");
+            let chn_raw = parse_typed_id(IdKind::Channel, chn_str).unwrap_or(0);
+            let mut summaries: Vec<LivingDocSummaryDto> = st
+                .docs
+                .iter()
+                .filter(|((cid, _), _)| *cid == chn_raw)
+                .map(|((_, name), doc)| LivingDocSummaryDto {
+                    doc_name: name.clone(),
+                    head_version: Some(doc.version),
+                    head_mls_epoch: Some(doc.mls_epoch),
+                    policy_version: (doc.policy_version > 0).then_some(doc.policy_version),
+                    policy_mls_epoch: None,
+                    updated_at_ms: doc.created_at_ms,
+                })
+                .collect();
+            summaries.sort_by(|a, b| a.doc_name.cmp(&b.doc_name));
+            json_resp(StatusCode::OK, Vec::new(), &summaries)
         }
         ("GET", p) if p.starts_with("/v1/groups/") && p.contains("/docs/") => {
             if !authed {

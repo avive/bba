@@ -18,7 +18,9 @@ use crate::{
     keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{aes256_gcm_open, living_doc_aead_aad, living_doc_head_digest_sha384};
-use bba_proto::{ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, parse_typed_id};
+use bba_proto::{
+    ErrorCode, IdKind, LivingDocViewDto, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+};
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use lexopt::prelude::*;
 use serde::Serialize;
@@ -258,6 +260,7 @@ pub(crate) async fn cmd_doc_history(
 
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let channel = format_typed_id(IdKind::Channel, channel_raw);
     scan_outbound_dlp(&raw_name)?;
     let clean_name = sanitize_pure_text(&raw_name)?;
     scan_outbound_dlp(&clean_name)?;
@@ -320,7 +323,6 @@ pub(crate) async fn cmd_doc_history(
         None
     };
 
-    let effective_limit = limit.unwrap_or(MAX_DOC_HISTORY_LIMIT);
     let fetched_len = revs.len();
     let mut entries = Vec::with_capacity(fetched_len);
     let mut min_version: Option<u64> = None;
@@ -362,17 +364,13 @@ pub(crate) async fn cmd_doc_history(
             let recovered: Result<(&'static str, String, bool), &'static str> = if let Some(snap) =
                 matched_snap
             {
-                if crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown) {
-                    Err("quarantined_cache")
-                } else {
-                    match sanitize_pure_text(&snap.body_markdown) {
-                        Ok(clean) => Ok(("local_cache", clean, true)),
-                        Err(_) => Ok((
-                            "local_cache",
-                            "[quarantined: living doc failed pure-text validation]".to_string(),
-                            false,
-                        )),
-                    }
+                match sanitize_pure_text(&snap.body_markdown) {
+                    Ok(clean) => Ok(("local_cache", clean, true)),
+                    Err(_) => Ok((
+                        "local_cache",
+                        "[quarantined: living doc failed pure-text validation]".to_string(),
+                        false,
+                    )),
                 }
             } else if let Some(ref key) = ctx.key
                 && (ctx.is_explicit_key || ctx.local_epoch == Some(rev.mls_epoch))
@@ -467,38 +465,8 @@ pub(crate) async fn cmd_doc_history(
     }
 
     let next_before_version = match (min_version, server_has_more) {
-        // Authoritative server pagination header (`X-BBA-Has-More: true|false`): avoids a
-        // trailing empty page when a full last page ends above version 1, and skips the extra
-        // 1-revision probe request on byte-capped or retention-pruned short pages.
+        // Authoritative server pagination header (`X-BBA-Has-More: true|false`).
         (Some(m), Some(true)) if m > 1 => Some(m),
-        (_, Some(true)) => None,
-        (_, Some(false)) => None,
-        // Backwards-compatible fallback for older servers that do not emit `X-BBA-Has-More`:
-        (Some(m), None) if m > 1 && fetched_len >= effective_limit => Some(m),
-        (Some(m), None) if m > 1 && fetched_len > 0 => {
-            // The server caps every history response at `MAX_PRIVATE_HISTORY_JSON_BYTES` (3 MiB),
-            // so a page with fewer than `effective_limit` revisions can still have older revisions
-            // (including a retained pre-window admin checkpoint). Probe one older revision to
-            // distinguish byte-cap truncation from true end-of-history, failing open to `Some(m)`
-            // on transient probe errors so older revisions are never silently hidden.
-            let probe_path = format!(
-                "/v1/groups/{}/docs/{}/history?before_version={m}&limit=1",
-                percent_encode(&channel),
-                percent_encode(&clean_name)
-            );
-            match client
-                .authed_get_json::<Vec<LivingDocViewDto>>(
-                    &probe_path,
-                    &mut ks,
-                    &opts.keystore_path,
-                    pass,
-                )
-                .await
-            {
-                Ok(older) if older.is_empty() => None,
-                Ok(_) | Err(_) => Some(m),
-            }
-        }
         _ => None,
     };
     let resp = LivingDocHistoryResponseOut {

@@ -401,14 +401,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         &[],
     ),
     cmd(
-        &["keystore", "compact"],
-        "Rewrite a legacy byte-array keystore into the compact format.",
-        AccountNeed::Keystore,
-        &[],
-        &[],
-        &[],
-    ),
-    cmd(
         &["keystore", "keychain", "save"],
         "Verify the keystore passphrase against --keystore and save it to the OS keychain.",
         AccountNeed::Keystore,
@@ -501,7 +493,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<signup-token>"),
                 true,
                 Some("tok123"),
-                "The signup token from hgy signup (alias: --signup-token).",
+                "The signup token from hgy signup.",
             ),
             flag(
                 "--code",
@@ -1155,7 +1147,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--wipe-local",
-                    "Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).",
+                    "Owner-verified local cleanup of selected keystore, mls-state.enc, owned per-group files under <mls-state>.groups/<dev_id>/ (index.enc, core-tx.enc, <grp>.enc, <grp>.secrets.enc, <grp>.pending.enc, <grp>.reset.enc — preserving *.foreign-* and unrecognized files), inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).",
                 ),
                 switch(
                     "--force-unverified",

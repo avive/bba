@@ -770,9 +770,8 @@ async fn cmd_watch_inner(
     let client = BbaHttpClient::from_opts(opts);
     client.validate_transport_policy()?;
 
-    // Prune any expired recovery-only DLQ records (and scrub legacy untyped plaintext recovery
-    // rows) under the DLQ lock on every ordinary `hgy watch` startup — including idle watches
-    // that never append or run `--replay-dlq`.
+    // Prune any expired recovery-only DLQ records under the DLQ lock on every ordinary
+    // `hgy watch` startup — including idle watches that never append or run `--replay-dlq`.
     if let Err(err) =
         crate::hooks_state::prune_expired_watch_dlq_recovery_entries(&watch_cfg.dead_letter_path)
     {
@@ -795,7 +794,7 @@ async fn cmd_watch_inner(
     // preflights, deadline tightening, and suppressed-item saves, moving it by value into each
     // `spawn_blocking` job and back with zero locks.
     let mut recovery_key_cache = bba_crypto::InboxRecoveryKeyCache::default();
-    let (mut retained_inbox_deadlines, mut earliest_server_deadline_ms, mut unanchored_timed_ids) = {
+    let (mut retained_inbox_deadlines, mut earliest_server_deadline_ms) = {
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: &pass,
@@ -816,11 +815,7 @@ async fn cmd_watch_inner(
             !no_filter,
             Some(&mut recovery_key_cache),
         )?;
-        (
-            pf.retained_inbox_deadlines,
-            pf.earliest_server_deadline_ms,
-            pf.unanchored_timed_ids,
-        )
+        (pf.retained_inbox_deadlines, pf.earliest_server_deadline_ms)
     };
 
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
@@ -979,7 +974,6 @@ async fn cmd_watch_inner(
                 Ok(pf) => {
                     retained_inbox_deadlines = pf.retained_inbox_deadlines;
                     earliest_server_deadline_ms = pf.earliest_server_deadline_ms;
-                    unanchored_timed_ids = pf.unanchored_timed_ids;
                 }
                 Err(err) => {
                     let _ = stop_tx.send(true);
@@ -1383,9 +1377,7 @@ async fn cmd_watch_inner(
                             let w = wall_now_ms();
                             (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
                         });
-                    let needs_anchor =
-                        cur_srv.is_some() && unanchored_timed_ids.contains(&item.event_id);
-                    if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
+                    if merged_burned != stored_burned || merged_exp < stored_exp {
                         let ks_path = opts.keystore_path.clone();
                         let pass_z = Zeroizing::new(pass.clone());
                         let agt = agent_id.clone();
@@ -1422,9 +1414,6 @@ async fn cmd_watch_inner(
                                 recovery_key_cache = returned_cache;
                                 retained_inbox_deadlines
                                     .insert(item.event_id.clone(), (merged_burned, merged_exp));
-                                if cur_srv.is_some() {
-                                    unanchored_timed_ids.remove(&item.event_id);
-                                }
                             }
                             Ok((Err(err), returned_cache)) => {
                                 recovery_key_cache = returned_cache;

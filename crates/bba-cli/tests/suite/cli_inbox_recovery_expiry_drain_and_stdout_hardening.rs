@@ -216,15 +216,14 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         disappearing: None,
     };
 
-    // 1. Fresh three-way `burned_on_read` check:
-    //    - `None` with `expires_at_ms = base_now - 50` (burned on pre-v0.1.3 server): MUST stay
-    //      inspectable for 15 min under the legacy absent-field 5-second fallback!
-    //    - `None` with `expires_at_ms = base_now + 3_000`: legacy fallback keeps 15 min.
-    //    - `Some(false)` with `expires_at_ms = base_now + 3_000`: MUST expire strictly at +3 s!
-    //    - `Some(true)` with `expires_at_ms = base_now - 120_000` (client 2 min off): MUST stay
-    //      inspectable for the full 15 min independent of client clock skew!
-    let legacy_burned = make_item(1, base_now - 50, None);
-    let legacy_3s = make_item(2, base_now + 3_000, None);
+    // 1. Strict `burned_on_read` retention check:
+    //    - `None` with `expires_at_ms = base_now - 50`: already expired at save time (pruned).
+    //    - `None` with `expires_at_ms = base_now + 3_000`: clamps strictly to +3 s (identical to `Some(false)`).
+    //    - `Some(false)` with `expires_at_ms = base_now + 3_000`: expires strictly at +3 s.
+    //    - `Some(true)` with `expires_at_ms = base_now - 120_000` (client 2 min off): stays
+    //      inspectable for the full 15 min independent of client clock skew.
+    let absent_expired = make_item(1, base_now - 50, None);
+    let absent_3s = make_item(2, base_now + 3_000, None);
     let explicit_false_3s = make_item(3, base_now + 3_000, Some(false));
     let explicit_true_skewed = make_item(4, base_now - 120_000, Some(true));
 
@@ -239,16 +238,31 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
     let saved = save_suppressed_inbox_items(
         &ctx_save,
         &[
-            (legacy_burned.clone(), "muted_dm".to_string()),
-            (legacy_3s.clone(), "muted_dm".to_string()),
+            (absent_expired.clone(), "muted_dm".to_string()),
+            (absent_3s.clone(), "muted_dm".to_string()),
             (explicit_false_3s.clone(), "muted_dm".to_string()),
             (explicit_true_skewed.clone(), "muted_dm".to_string()),
         ],
     )?;
-    assert_eq!(saved.retained_total, 4);
+    assert_eq!(saved.retained_total, 3);
 
-    // At +4 seconds: `explicit_false_3s` MUST be expired, while `legacy_burned`, `legacy_3s`,
-    // and `explicit_true_skewed` MUST all remain inspectable.
+    // At +1 second: `absent_3s`, `explicit_false_3s`, and `explicit_true_skewed` are retained.
+    let ctx_1s = InboxRecoveryContext {
+        now_ms: base_now + 1_000,
+        ..ctx_save
+    };
+    let loaded_1s = load_recovered_inbox_items_for_lane(&ctx_1s, "dm", None)?;
+    let ids_1s: Vec<&str> = loaded_1s
+        .iter()
+        .map(|e| e.item.event_id.as_str())
+        .collect();
+    assert!(!ids_1s.contains(&absent_expired.event_id.as_str()));
+    assert!(ids_1s.contains(&absent_3s.event_id.as_str()));
+    assert!(ids_1s.contains(&explicit_false_3s.event_id.as_str()));
+    assert!(ids_1s.contains(&explicit_true_skewed.event_id.as_str()));
+
+    // At +4 seconds: both `absent_3s` and `explicit_false_3s` MUST be expired, while
+    // `explicit_true_skewed` MUST remain inspectable.
     let ctx_4s = InboxRecoveryContext {
         now_ms: base_now + 4_000,
         ..ctx_save
@@ -259,12 +273,8 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         .map(|e| e.item.event_id.as_str())
         .collect();
     assert!(
-        ids_4s.contains(&legacy_burned.event_id.as_str()),
-        "absent burned_on_read with expires_at_ms = now - 50 must remain inspectable: {ids_4s:?}"
-    );
-    assert!(
-        ids_4s.contains(&legacy_3s.event_id.as_str()),
-        "absent burned_on_read within 5 s must remain inspectable under legacy fallback: {ids_4s:?}"
+        !ids_4s.contains(&absent_3s.event_id.as_str()),
+        "absent burned_on_read +3 s item MUST expire strictly at +3 s: {ids_4s:?}"
     );
     assert!(
         !ids_4s.contains(&explicit_false_3s.event_id.as_str()),
@@ -275,7 +285,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         "explicit burned_on_read=true item must stay inspectable even when expires_at_ms << saved_at: {ids_4s:?}"
     );
 
-    // At +15 min + 1 ms: even `legacy_burned` and `explicit_true_skewed` MUST expire!
+    // At +15 min + 1 ms: even `explicit_true_skewed` MUST expire!
     let ctx_past_15m = InboxRecoveryContext {
         now_ms: base_now + INBOX_RECOVERY_TTL_MS + 1,
         ..ctx_save

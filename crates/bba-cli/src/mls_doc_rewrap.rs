@@ -226,32 +226,6 @@ impl HookPassBreaker {
     }
 }
 
-/// Return `true` strictly when `GET /v1/groups/{id}/docs` failed because an older server does
-/// not implement the route (`405` or structured route-missing `404` carrying `"endpoint not found"`,
-/// `"no route for"`, `"route not found"`, or `"unexpected route"`), as distinct from a live
-/// server's uniform `404 "group not found"` for an outsider or removed member.
-fn is_route_missing_docs_list_error(err: &CliError) -> bool {
-    if !err.parsed_from_api_error {
-        return false;
-    }
-    if err.server_http_status == Some(405) {
-        return true;
-    }
-    if err.server_http_status == Some(404) {
-        let hint_matches = err
-            .body
-            .hint
-            .as_deref()
-            .is_some_and(|h| h.to_ascii_lowercase().contains("no route for"));
-        let msg_lower = err.body.message.to_ascii_lowercase();
-        let msg_matches = msg_lower.contains("endpoint not found")
-            || msg_lower.contains("route not found")
-            || msg_lower.contains("unexpected route");
-        return hint_matches || msg_matches;
-    }
-    false
-}
-
 /// Return `true` for non-retryable structured `4xx` authorization/entitlement/not-found errors
 /// (such as `402 PaymentRequired`, `403 Forbidden`, or `404 "group not found"`) where doc
 /// capture should be skipped cleanly without blocking commit catch-up or evicting local caches.
@@ -297,7 +271,6 @@ pub(crate) fn is_doc_or_policy_not_found(err: &CliError) -> bool {
 /// `RATE_LIMITED` stalls during multi-commit catch-up.
 pub(crate) enum DocsListPageCache {
     Summaries(Vec<LivingDocSummaryDto>),
-    RouteMissingFallback,
     SkippedNonRetryableClientError,
 }
 
@@ -321,8 +294,7 @@ enum LiveDocVerifyOutcome {
 impl MlsSession {
     /// Discover authoritative Living Doc names in `channel_id` via `GET /v1/groups/{id}/docs`,
     /// merging with locally cached names so newly created docs authored solely by another (or
-    /// departing) member are never missed. Gracefully falls back to locally cached names when an
-    /// older server returns structured `404`/`405`.
+    /// departing) member are never missed.
     async fn discover_channel_doc_names(
         &self,
         client: &BbaHttpClient,
@@ -332,35 +304,22 @@ impl MlsSession {
         channel_id: &str,
     ) -> Result<Vec<String>, CliError> {
         let cached = self.state.cached_doc_names_for_channel(channel_id);
-        match client
+        let summaries = client
             .authed_get_json::<Vec<LivingDocSummaryDto>>(
                 &format!("/v1/groups/{}/docs", percent_encode(channel_id)),
                 ks,
                 &opts.keystore_path,
                 passphrase,
             )
-            .await
-        {
-            Ok(summaries) => {
-                let mut merged = std::collections::BTreeSet::new();
-                for name in cached {
-                    merged.insert(name);
-                }
-                for s in summaries {
-                    merged.insert(s.doc_name);
-                }
-                Ok(merged.into_iter().collect())
-            }
-            Err(err) if is_route_missing_docs_list_error(&err) => {
-                eprintln!(
-                    "hgy doc: warning: server does not expose GET /v1/groups/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
-                    err.body.code.wire_name(),
-                    err.body.message
-                );
-                Ok(cached)
-            }
-            Err(err) => Err(err),
+            .await?;
+        let mut merged = std::collections::BTreeSet::new();
+        for name in cached {
+            merged.insert(name);
         }
+        for s in summaries {
+            merged.insert(s.doc_name);
+        }
+        Ok(merged.into_iter().collect())
     }
 
     /// Apply staged `(doc_name, is_policy)` awaiting-rewrap marks onto `channel_id` strictly AFTER
@@ -426,14 +385,6 @@ impl MlsSession {
                 .await
             {
                 Ok(summaries) => DocsListPageCache::Summaries(summaries),
-                Err(err) if is_route_missing_docs_list_error(&err) => {
-                    eprintln!(
-                        "hgy doc: warning: server does not expose GET /v1/groups/{channel_id}/docs ({}: {}); falling back to locally cached doc names",
-                        err.body.code.wire_name(),
-                        err.body.message
-                    );
-                    DocsListPageCache::RouteMissingFallback
-                }
                 Err(err) if is_non_retryable_structured_client_skip(&err) => {
                     if matches!(err.server_http_status, Some(402..=404))
                         && self.state.clear_channel_pending_doc_rewraps(channel_id)
@@ -451,13 +402,8 @@ impl MlsSession {
             };
             *cache_slot = Some(fetched);
         }
-        let fallback_mode = matches!(
-            cache_slot.as_ref(),
-            Some(DocsListPageCache::RouteMissingFallback)
-        );
-        let summaries_slice: Option<&[LivingDocSummaryDto]> = match cache_slot.as_ref() {
-            Some(DocsListPageCache::Summaries(summaries)) => Some(summaries.as_slice()),
-            Some(DocsListPageCache::RouteMissingFallback) => None,
+        let summaries: &[LivingDocSummaryDto] = match cache_slot.as_ref() {
+            Some(DocsListPageCache::Summaries(summaries)) => summaries.as_slice(),
             Some(DocsListPageCache::SkippedNonRetryableClientError) | None => {
                 return Ok(Vec::new());
             }
@@ -471,76 +417,63 @@ impl MlsSession {
         let mut preserved_older_policies: Vec<(String, u64, u64, Vec<u8>)> = Vec::new();
         let mut cache_updated = false;
 
-        if let Some(summaries) = summaries_slice {
-            for s in summaries {
-                let doc_needs = s.head_mls_epoch == Some(cur_epoch) && s.head_version.is_some();
-                let pol_needs =
-                    s.policy_mls_epoch == Some(cur_epoch) && s.policy_version.is_some();
-                if doc_needs || pol_needs {
-                    pinned_doc_names.insert(s.doc_name.clone());
-                    pending.push((s.doc_name.clone(), doc_needs, pol_needs));
-                }
-                // Touch and pin already-cached live docs/policies strictly from OLDER epochs
-                // (`ep < cur_epoch`, never heads already re-sealed at `ep > cur_epoch`) that are
-                // still unsettled at `cur_epoch` so capturing a new doc in `cur_epoch` cannot
-                // evict them — while NEVER re-marking entries already settled/unpinned due to a
-                // local policy refusal (DLP, pure-text, hook deny/quarantine) or 403!
-                if !doc_needs
-                    && let (Some(ver), Some(ep)) = (s.head_version, s.head_mls_epoch)
-                    && ep < cur_epoch
-                    && !self.state.is_doc_rewrap_settled_at_epoch(
-                        channel_id,
-                        &s.doc_name,
-                        false,
-                        cur_epoch,
-                    )
-                    && let Some(c) = self.state.get_doc_snapshot(channel_id, &s.doc_name, ver)
-                    && c.mls_epoch == ep
-                    && let Some(dig) = c.ciphertext_sha384.clone()
-                {
-                    pinned_doc_names.insert(s.doc_name.clone());
-                    cache_updated |=
-                        self.state
-                            .touch_doc_snapshot_saved_at(channel_id, &s.doc_name, ver, now);
-                    cache_updated |=
-                        self.state
-                            .mark_doc_pending_rewrap(channel_id, &s.doc_name, false);
-                    preserved_older_docs.push((s.doc_name.clone(), ver, ep, dig));
-                }
-                if !pol_needs
-                    && let (Some(pv), Some(ep)) = (s.policy_version, s.policy_mls_epoch)
-                    && ep < cur_epoch
-                    && !self.state.is_doc_rewrap_settled_at_epoch(
-                        channel_id,
-                        &s.doc_name,
-                        true,
-                        cur_epoch,
-                    )
-                    && let Some(c) = self.state.get_doc_policy(channel_id, &s.doc_name)
-                    && c.policy_version == pv
-                    && c.mls_epoch == ep
-                    && let Some(dig) = c.ciphertext_sha384.clone()
-                {
-                    pinned_doc_names.insert(s.doc_name.clone());
-                    cache_updated |=
-                        self.state
-                            .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
-                    cache_updated |=
-                        self.state
-                            .mark_doc_pending_rewrap(channel_id, &s.doc_name, true);
-                    preserved_older_policies.push((s.doc_name.clone(), pv, ep, dig));
-                }
+        for s in summaries {
+            let doc_needs = s.head_mls_epoch == Some(cur_epoch) && s.head_version.is_some();
+            let pol_needs =
+                s.policy_mls_epoch == Some(cur_epoch) && s.policy_version.is_some();
+            if doc_needs || pol_needs {
+                pinned_doc_names.insert(s.doc_name.clone());
+                pending.push((s.doc_name.clone(), doc_needs, pol_needs));
             }
-        } else {
-            for name in self.state.cached_doc_names_for_channel(channel_id) {
-                pinned_doc_names.insert(name.clone());
-                let has_snapshot = self
-                    .state
-                    .has_doc_snapshot_below_epoch(channel_id, &name, u64::MAX);
-                // On route-missing fallback, avoid doubling GETs with separate `/policy` probes
-                // when the doc has a head (`GET /docs/{name}` already embeds `doc.policy`); only
-                // issue a standalone `/policy` GET for policy-only cached docs.
-                pending.push((name, true, !has_snapshot));
+            // Touch and pin already-cached live docs/policies strictly from OLDER epochs
+            // (`ep < cur_epoch`, never heads already re-sealed at `ep > cur_epoch`) that are
+            // still unsettled at `cur_epoch` so capturing a new doc in `cur_epoch` cannot
+            // evict them — while NEVER re-marking entries already settled/unpinned due to a
+            // local policy refusal (DLP, pure-text, hook deny/quarantine) or 403!
+            if !doc_needs
+                && let (Some(ver), Some(ep)) = (s.head_version, s.head_mls_epoch)
+                && ep < cur_epoch
+                && !self.state.is_doc_rewrap_settled_at_epoch(
+                    channel_id,
+                    &s.doc_name,
+                    false,
+                    cur_epoch,
+                )
+                && let Some(c) = self.state.get_doc_snapshot(channel_id, &s.doc_name, ver)
+                && c.mls_epoch == ep
+                && let Some(dig) = c.ciphertext_sha384.clone()
+            {
+                pinned_doc_names.insert(s.doc_name.clone());
+                cache_updated |=
+                    self.state
+                        .touch_doc_snapshot_saved_at(channel_id, &s.doc_name, ver, now);
+                cache_updated |=
+                    self.state
+                        .mark_doc_pending_rewrap(channel_id, &s.doc_name, false);
+                preserved_older_docs.push((s.doc_name.clone(), ver, ep, dig));
+            }
+            if !pol_needs
+                && let (Some(pv), Some(ep)) = (s.policy_version, s.policy_mls_epoch)
+                && ep < cur_epoch
+                && !self.state.is_doc_rewrap_settled_at_epoch(
+                    channel_id,
+                    &s.doc_name,
+                    true,
+                    cur_epoch,
+                )
+                && let Some(c) = self.state.get_doc_policy(channel_id, &s.doc_name)
+                && c.policy_version == pv
+                && c.mls_epoch == ep
+                && let Some(dig) = c.ciphertext_sha384.clone()
+            {
+                pinned_doc_names.insert(s.doc_name.clone());
+                cache_updated |=
+                    self.state
+                        .touch_doc_policy_saved_at(channel_id, &s.doc_name, now);
+                cache_updated |=
+                    self.state
+                        .mark_doc_pending_rewrap(channel_id, &s.doc_name, true);
+                preserved_older_policies.push((s.doc_name.clone(), pv, ep, dig));
             }
         }
 
@@ -596,7 +529,6 @@ impl MlsSession {
                                 c.policy_version == pol.policy_version
                                     && c.mls_epoch == cur_epoch
                                     && c.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64)
-                                    && !is_quarantined_doc_placeholder(&c.body_markdown)
                             });
                         if already_matched {
                             cache_updated |=
@@ -748,7 +680,7 @@ impl MlsSession {
                         }
                     }
                     Ok(_) => {}
-                    Err(err) if !fallback_mode && is_doc_or_policy_not_found(&err) => {
+                    Err(err) if is_doc_or_policy_not_found(&err) => {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
@@ -781,174 +713,6 @@ impl MlsSession {
                     .await
                 {
                     Ok(doc) => {
-                        if fallback_mode
-                            && !pol_needs
-                            && let Some(pol) = doc.policy.as_ref()
-                            && pol.mls_epoch == cur_epoch
-                        {
-                            let live_pol_digest =
-                                living_doc_envelope_b64_sha384(&pol.nonce_b64, &pol.ciphertext_b64);
-                            let pol_matched = self
-                                .state
-                                .get_doc_policy(channel_id, &doc_name)
-                                .is_some_and(|c| {
-                                    c.policy_version == pol.policy_version
-                                        && c.mls_epoch == cur_epoch
-                                        && c.matches_envelope_b64(
-                                            &pol.nonce_b64,
-                                            &pol.ciphertext_b64,
-                                        )
-                                        && !is_quarantined_doc_placeholder(&c.body_markdown)
-                                });
-                            if pol_matched {
-                                cache_updated |= self.state.touch_doc_policy_saved_at(
-                                    channel_id, &doc_name, now,
-                                );
-                                staged_cur_epoch_pending_marks.push((doc_name.clone(), true));
-                                if let Some(dig) = live_pol_digest {
-                                    required_policy_digests.push((
-                                        doc_name.clone(),
-                                        pol.policy_version,
-                                        dig,
-                                    ));
-                                }
-                            } else {
-                                match self
-                                    .verify_and_decrypt_live_policy(
-                                        client,
-                                        ks,
-                                        opts,
-                                        passphrase,
-                                        channel_id,
-                                        chn_raw,
-                                        &doc_name,
-                                        &cur_key,
-                                        pol,
-                                        post_decrypt_cfg.as_ref(),
-                                        Some(active_breaker),
-                                    )
-                                    .await
-                                {
-                                    Ok(LiveDocVerifyOutcome::Approved { clean, digest }) => {
-                                        match self.state.record_doc_policy_pinned_checked(
-                                            channel_id,
-                                            &doc_name,
-                                            pol.policy_version,
-                                            pol.mls_epoch,
-                                            clean,
-                                            now,
-                                            Some(digest.clone()),
-                                            &pinned_doc_names,
-                                        ) {
-                                            Ok(()) => {
-                                                staged_cur_epoch_pending_marks
-                                                    .push((doc_name.clone(), true));
-                                                required_policy_digests.push((
-                                                    doc_name.clone(),
-                                                    pol.policy_version,
-                                                    digest,
-                                                ));
-                                                cache_updated = true;
-                                            }
-                                            Err(reason) => {
-                                                match reason {
-                                                    DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        overflow_hit_per_channel_limit = true;
-                                                    }
-                                                    DocCacheOverflowReason::TotalByteLimit => {
-                                                        overflow_hit_total_byte_limit = true;
-                                                    }
-                                                }
-                                                uncached_overflow_docs.insert(doc_name.clone());
-                                                let limit_label = match reason {
-                                                    DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        "local 64-doc-per-channel rollback cache cap"
-                                                    }
-                                                    DocCacheOverflowReason::TotalByteLimit => {
-                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
-                                                    }
-                                                };
-                                                eprintln!(
-                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
-                                                    pol.policy_version
-                                                );
-                                            }
-                                        }
-                                    }
-                                    Ok(LiveDocVerifyOutcome::HookRuntimeFailure {
-                                        clean,
-                                        digest,
-                                        err,
-                                    }) => {
-                                        if err.hook_hang_failure {
-                                            active_breaker.record_post_decrypt_hang();
-                                        }
-                                        match self.state.record_doc_policy_pinned_checked(
-                                            channel_id,
-                                            &doc_name,
-                                            pol.policy_version,
-                                            pol.mls_epoch,
-                                            clean,
-                                            now,
-                                            Some(digest.clone()),
-                                            &pinned_doc_names,
-                                        ) {
-                                            Ok(()) => {
-                                                staged_cur_epoch_pending_marks
-                                                    .push((doc_name.clone(), true));
-                                                required_policy_digests.push((
-                                                    doc_name.clone(),
-                                                    pol.policy_version,
-                                                    digest,
-                                                ));
-                                                cache_updated = true;
-                                            }
-                                            Err(reason) => {
-                                                match reason {
-                                                    DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        overflow_hit_per_channel_limit = true;
-                                                    }
-                                                    DocCacheOverflowReason::TotalByteLimit => {
-                                                        overflow_hit_total_byte_limit = true;
-                                                    }
-                                                }
-                                                uncached_overflow_docs.insert(doc_name.clone());
-                                                let limit_label = match reason {
-                                                    DocCacheOverflowReason::PerChannelDocLimit => {
-                                                        "local 64-doc-per-channel rollback cache cap"
-                                                    }
-                                                    DocCacheOverflowReason::TotalByteLimit => {
-                                                        "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
-                                                    }
-                                                };
-                                                eprintln!(
-                                                    "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
-                                                    pol.policy_version
-                                                );
-                                            }
-                                        }
-                                    }
-                                    Err(err)
-                                        if is_doc_content_or_policy_refusal(&err)
-                                            || (err.parsed_from_api_error
-                                                && err.server_http_status == Some(404)) =>
-                                    {
-                                        eprintln!(
-                                            "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
-                                            pol.policy_version,
-                                            err.body.code.wire_name(),
-                                            err.body.message
-                                        );
-                                    }
-                                    Err(err) => {
-                                        if cache_updated && self.state.doc_cache_within_bounds() {
-                                            let _ = self.save(passphrase);
-                                        }
-                                        return Err(err);
-                                    }
-                                }
-                            }
-                        }
                         if doc.mls_epoch == cur_epoch {
                             let live_digest = living_doc_envelope_b64_sha384(
                                 &doc.nonce_b64,
@@ -963,7 +727,6 @@ impl MlsSession {
                                             &doc.nonce_b64,
                                             &doc.ciphertext_b64,
                                         )
-                                        && !is_quarantined_doc_placeholder(&c.body_markdown)
                                 });
                             if already_matched {
                                 cache_updated |= self.state.touch_doc_snapshot_saved_at(
@@ -1114,7 +877,7 @@ impl MlsSession {
                             }
                         }
                     }
-                    Err(err) if !fallback_mode && is_doc_or_policy_not_found(&err) => {
+                    Err(err) if is_doc_or_policy_not_found(&err) => {
                         cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
@@ -1863,83 +1626,75 @@ impl MlsSession {
                             && cached.mls_epoch == pol.mls_epoch
                         {
                             if cached.matches_envelope_b64(&pol.nonce_b64, &pol.ciphertext_b64) {
-                                if is_quarantined_doc_placeholder(&cached.body_markdown) {
-                                    policy_skipped = true;
-                                    eprintln!(
-                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `hgy doc policy-put`",
-                                        pol.policy_version, pol.mls_epoch
-                                    );
+                                let pd_decision = if best_effort_for_remove && has_pd_hook {
+                                    active_breaker.check_post_decrypt()
                                 } else {
-                                    let pd_decision = if best_effort_for_remove && has_pd_hook {
-                                        active_breaker.check_post_decrypt()
-                                    } else {
-                                        HookCircuitDecision::Run(None)
-                                    };
-                                    match pd_decision {
-                                        HookCircuitDecision::SkipHangs
-                                        | HookCircuitDecision::SkipBudgetExhausted => {
-                                            policy_skipped = true;
-                                            let reason = pd_decision.skip_reason("post_decrypt");
-                                            eprintln!(
-                                                "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
-                                                pol.policy_version
-                                            );
+                                    HookCircuitDecision::Run(None)
+                                };
+                                match pd_decision {
+                                    HookCircuitDecision::SkipHangs
+                                    | HookCircuitDecision::SkipBudgetExhausted => {
+                                        policy_skipped = true;
+                                        let reason = pd_decision.skip_reason("post_decrypt");
+                                        eprintln!(
+                                            "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
+                                            pol.policy_version
+                                        );
+                                    }
+                                    HookCircuitDecision::Run(timeout_cap) => {
+                                        // Strictly verified exact version+epoch match in local cache — still
+                                        // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                        let pol_src = living_doc_policy_post_decrypt_source(
+                                            channel_id,
+                                            &doc_name,
+                                            pol.policy_version,
+                                        );
+                                        let (res, hook_elapsed) =
+                                            screen_cached_rewrap_post_decrypt_with_timeout_cap_timed(
+                                                post_decrypt_cfg.as_ref(),
+                                                &pol_src,
+                                                &cached.body_markdown,
+                                                &format!(
+                                                    "cached policy on `{doc_name}` pv{}",
+                                                    pol.policy_version
+                                                ),
+                                                timeout_cap,
+                                            )
+                                            .await;
+                                        if best_effort_for_remove && has_pd_hook {
+                                            active_breaker.record_hook_elapsed(hook_elapsed);
                                         }
-                                        HookCircuitDecision::Run(timeout_cap) => {
-                                            // Strictly verified exact version+epoch match in local cache — still
-                                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                                            let pol_src = living_doc_policy_post_decrypt_source(
-                                                channel_id,
-                                                &doc_name,
-                                                pol.policy_version,
-                                            );
-                                            let (res, hook_elapsed) =
-                                                screen_cached_rewrap_post_decrypt_with_timeout_cap_timed(
-                                                    post_decrypt_cfg.as_ref(),
-                                                    &pol_src,
-                                                    &cached.body_markdown,
-                                                    &format!(
-                                                        "cached policy on `{doc_name}` pv{}",
-                                                        pol.policy_version
-                                                    ),
-                                                    timeout_cap,
-                                                )
-                                                .await;
-                                            if best_effort_for_remove && has_pd_hook {
-                                                active_breaker.record_hook_elapsed(hook_elapsed);
+                                        match res {
+                                            Ok(()) => {
+                                                planned_pol = Some((
+                                                    pol.policy_version,
+                                                    cached.body_markdown.clone(),
+                                                ));
                                             }
-                                            match res {
-                                                Ok(()) => {
-                                                    planned_pol = Some((
-                                                        pol.policy_version,
-                                                        cached.body_markdown.clone(),
-                                                    ));
+                                            Err(err)
+                                                if best_effort_for_remove
+                                                    && (is_doc_content_or_policy_refusal(&err)
+                                                        || err.hook_runtime_failure) =>
+                                            {
+                                                if err.hook_hang_failure {
+                                                    active_breaker.record_post_decrypt_hang();
                                                 }
-                                                Err(err)
-                                                    if best_effort_for_remove
-                                                        && (is_doc_content_or_policy_refusal(&err)
-                                                            || err.hook_runtime_failure) =>
-                                                {
-                                                    if err.hook_hang_failure {
-                                                        active_breaker.record_post_decrypt_hang();
-                                                    }
-                                                    policy_skipped = true;
-                                                    eprintln!(
-                                                        "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}` or `hgy doc policy-put`",
-                                                        pol.policy_version,
-                                                        err.body.code.wire_name(),
-                                                        err.body.message
-                                                    );
+                                                policy_skipped = true;
+                                                eprintln!(
+                                                    "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}` or `hgy doc policy-put`",
+                                                    pol.policy_version,
+                                                    err.body.code.wire_name(),
+                                                    err.body.message
+                                                );
+                                            }
+                                            Err(mut err) => {
+                                                if cache_updated {
+                                                    let _ = self.save(passphrase);
                                                 }
-                                                Err(mut err) => {
-                                                    if cache_updated {
-                                                        let _ = self.save(passphrase);
-                                                    }
-                                                    err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --group {channel_id} --name {doc_name}` before retrying"
-                                                    ));
-                                                    return Err(err);
-                                                }
+                                                err.body = err.body.with_hint(format!(
+                                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace the policy via `hgy doc policy-put --group {channel_id} --name {doc_name}` before retrying"
+                                                ));
+                                                return Err(err);
                                             }
                                         }
                                     }
@@ -2117,81 +1872,73 @@ impl MlsSession {
                             && cached.mls_epoch == doc.mls_epoch
                         {
                             if cached.matches_envelope_b64(&doc.nonce_b64, &doc.ciphertext_b64) {
-                                if is_quarantined_doc_placeholder(&cached.body_markdown) {
-                                    doc_skipped = true;
-                                    eprintln!(
-                                        "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `hgy doc put`",
-                                        doc.version, doc.mls_epoch
-                                    );
+                                let pd_decision = if best_effort_for_remove && has_pd_hook {
+                                    active_breaker.check_post_decrypt()
                                 } else {
-                                    let pd_decision = if best_effort_for_remove && has_pd_hook {
-                                        active_breaker.check_post_decrypt()
-                                    } else {
-                                        HookCircuitDecision::Run(None)
-                                    };
-                                    match pd_decision {
-                                        HookCircuitDecision::SkipHangs
-                                        | HookCircuitDecision::SkipBudgetExhausted => {
-                                            doc_skipped = true;
-                                            let reason = pd_decision.skip_reason("post_decrypt");
-                                            eprintln!(
-                                                "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
-                                                doc.version
-                                            );
+                                    HookCircuitDecision::Run(None)
+                                };
+                                match pd_decision {
+                                    HookCircuitDecision::SkipHangs
+                                    | HookCircuitDecision::SkipBudgetExhausted => {
+                                        doc_skipped = true;
+                                        let reason = pd_decision.skip_reason("post_decrypt");
+                                        eprintln!(
+                                            "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
+                                            doc.version
+                                        );
+                                    }
+                                    HookCircuitDecision::Run(timeout_cap) => {
+                                        // Strictly verified exact version+epoch match in local cache — still
+                                        // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
+                                        let doc_src = living_doc_post_decrypt_source(
+                                            channel_id,
+                                            &doc_name,
+                                            doc.version,
+                                        );
+                                        let (res, hook_elapsed) =
+                                            screen_cached_rewrap_post_decrypt_with_timeout_cap_timed(
+                                                post_decrypt_cfg.as_ref(),
+                                                &doc_src,
+                                                &cached.body_markdown,
+                                                &format!("cached doc `{doc_name}` v{}", doc.version),
+                                                timeout_cap,
+                                            )
+                                            .await;
+                                        if best_effort_for_remove && has_pd_hook {
+                                            active_breaker.record_hook_elapsed(hook_elapsed);
                                         }
-                                        HookCircuitDecision::Run(timeout_cap) => {
-                                            // Strictly verified exact version+epoch match in local cache — still
-                                            // re-check current `[post_decrypt]` quarantine policy before re-wrapping.
-                                            let doc_src = living_doc_post_decrypt_source(
-                                                channel_id,
-                                                &doc_name,
-                                                doc.version,
-                                            );
-                                            let (res, hook_elapsed) =
-                                                screen_cached_rewrap_post_decrypt_with_timeout_cap_timed(
-                                                    post_decrypt_cfg.as_ref(),
-                                                    &doc_src,
-                                                    &cached.body_markdown,
-                                                    &format!("cached doc `{doc_name}` v{}", doc.version),
-                                                    timeout_cap,
-                                                )
-                                                .await;
-                                            if best_effort_for_remove && has_pd_hook {
-                                                active_breaker.record_hook_elapsed(hook_elapsed);
+                                        match res {
+                                            Ok(()) => {
+                                                planned_doc = Some((
+                                                    doc.version,
+                                                    doc_pol_ver,
+                                                    cached.body_markdown.clone(),
+                                                ));
                                             }
-                                            match res {
-                                                Ok(()) => {
-                                                    planned_doc = Some((
-                                                        doc.version,
-                                                        doc_pol_ver,
-                                                        cached.body_markdown.clone(),
-                                                    ));
+                                            Err(err)
+                                                if best_effort_for_remove
+                                                    && (is_doc_content_or_policy_refusal(&err)
+                                                        || err.hook_runtime_failure) =>
+                                            {
+                                                if err.hook_hang_failure {
+                                                    active_breaker.record_post_decrypt_hang();
                                                 }
-                                                Err(err)
-                                                    if best_effort_for_remove
-                                                        && (is_doc_content_or_policy_refusal(&err)
-                                                            || err.hook_runtime_failure) =>
-                                                {
-                                                    if err.hook_hang_failure {
-                                                        active_breaker.record_post_decrypt_hang();
-                                                    }
-                                                    doc_skipped = true;
-                                                    eprintln!(
-                                                        "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
-                                                        doc.version,
-                                                        err.body.code.wire_name(),
-                                                        err.body.message
-                                                    );
+                                                doc_skipped = true;
+                                                eprintln!(
+                                                    "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
+                                                    doc.version,
+                                                    err.body.code.wire_name(),
+                                                    err.body.message
+                                                );
+                                            }
+                                            Err(mut err) => {
+                                                if cache_updated {
+                                                    let _ = self.save(passphrase);
                                                 }
-                                                Err(mut err) => {
-                                                    if cache_updated {
-                                                        let _ = self.save(passphrase);
-                                                    }
-                                                    err.body = err.body.with_hint(format!(
-                                                        "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --group {channel_id} --name {doc_name}` / `hgy doc delete --group {channel_id} --name {doc_name}` before retrying"
-                                                    ));
-                                                    return Err(err);
-                                                }
+                                                err.body = err.body.with_hint(format!(
+                                                    "fix the [post_decrypt] hook or raise timeout_ms in hooks.toml, or replace/remove the doc via `hgy doc put --group {channel_id} --name {doc_name}` / `hgy doc delete --group {channel_id} --name {doc_name}` before retrying"
+                                                ));
+                                                return Err(err);
                                             }
                                         }
                                     }
@@ -2798,20 +2545,10 @@ impl MlsSession {
                         } else if cached_pol
                             .matches_envelope_b64(&live_pol.nonce_b64, &live_pol.ciphertext_b64)
                         {
-                            if is_quarantined_doc_placeholder(&cached_pol.body_markdown) {
-                                eprintln!(
-                                    "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry holds a pre-upgrade quarantine placeholder; policy remains on epoch {} until re-published via `hgy doc policy-put`",
-                                    live_pol.policy_version, live_pol.mls_epoch
-                                );
-                                cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
-                                    channel_id, &doc_name, true, cur_epoch,
-                                );
-                            } else {
-                                planned_pol = Some((
-                                    live_pol.policy_version,
-                                    cached_pol.body_markdown.clone(),
-                                ));
-                            }
+                            planned_pol = Some((
+                                live_pol.policy_version,
+                                cached_pol.body_markdown.clone(),
+                            ));
                         } else if cached_pol.ciphertext_sha384.is_none() {
                             eprintln!(
                                 "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc policy-put` / `hgy doc delete`",
@@ -2830,8 +2567,7 @@ impl MlsSession {
                             && matches!(
                                 err.body.code,
                                 ErrorCode::Forbidden | ErrorCode::Conflict
-                            )
-                            && !crate::mls_sync::is_client_upgrade_required_error(&err) =>
+                            ) =>
                     {
                         if err.body.code == ErrorCode::Forbidden {
                             cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -2908,26 +2644,16 @@ impl MlsSession {
                             if cached_doc
                                 .matches_envelope_b64(&live_doc.nonce_b64, &live_doc.ciphertext_b64)
                             {
-                                if is_quarantined_doc_placeholder(&cached_doc.body_markdown) {
-                                    eprintln!(
-                                        "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry holds a pre-upgrade quarantine placeholder; doc remains on epoch {} until re-published via `hgy doc put`",
-                                        live_doc.version, live_doc.mls_epoch
-                                    );
-                                    cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
-                                        channel_id, &doc_name, false, cur_epoch,
-                                    );
-                                } else {
-                                    let pol_v = live_doc
-                                        .policy
-                                        .as_ref()
-                                        .map(|p| p.policy_version)
-                                        .unwrap_or(live_pol_ver);
-                                    planned_doc = Some((
-                                        live_doc.version,
-                                        pol_v,
-                                        cached_doc.body_markdown.clone(),
-                                    ));
-                                }
+                                let pol_v = live_doc
+                                    .policy
+                                    .as_ref()
+                                    .map(|p| p.policy_version)
+                                    .unwrap_or(live_pol_ver);
+                                planned_doc = Some((
+                                    live_doc.version,
+                                    pol_v,
+                                    cached_doc.body_markdown.clone(),
+                                ));
                             } else if cached_doc.ciphertext_sha384.is_none() {
                                 eprintln!(
                                     "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc put` / `hgy doc delete`",
@@ -2953,8 +2679,7 @@ impl MlsSession {
                             && matches!(
                                 err.body.code,
                                 ErrorCode::Forbidden | ErrorCode::Conflict
-                            )
-                            && !crate::mls_sync::is_client_upgrade_required_error(&err) =>
+                            ) =>
                     {
                         if err.body.code == ErrorCode::Forbidden {
                             cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
@@ -3289,16 +3014,6 @@ fn is_doc_content_or_policy_refusal(err: &CliError) -> bool {
                     | ErrorCode::LocalPolicyBlocked
                     | ErrorCode::PayloadTooLarge
             ))
-}
-
-/// Returns `true` if `body` is a pure-text quarantine placeholder string so pre-upgrade caches
-/// containing quarantined placeholders are never republished as authoritative doc or policy heads.
-pub(crate) fn is_quarantined_doc_placeholder(body: &str) -> bool {
-    matches!(
-        body.trim(),
-        "[quarantined: living doc failed pure-text validation]"
-            | "[quarantined: living doc policy failed pure-text validation]"
-    )
 }
 
 /// Shared `[post_decrypt]` hook lane for both Living Doc heads and admin `edit_instructions`

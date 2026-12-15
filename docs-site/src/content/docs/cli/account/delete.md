@@ -33,7 +33,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--retry-notice` (optional) — Retry failed confirmation notice mail in notice_pending or re-confirm a pending_quarantined_after_restore deletion.
 - `--cancel` (optional) — Cancel a scheduled deletion (Bearer or accountless with --agent, --generation, and --root-seed-file; optional email sends cancel notice; automatic aborts such as 72h notice timeout, 24h hold deferral expiry, or grace blockers notify via inbox alert only because raw email is never stored on disk).
 - `--agent <agt_id>` (optional) — Target agent ID (`agt_...`) for accountless Root-signed `--cancel`.
-- `--wipe-local` (optional) — Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).
+- `--wipe-local` (optional) — Owner-verified local cleanup of selected keystore, mls-state.enc, owned per-group files under <mls-state>.groups/<dev_id>/ (index.enc, core-tx.enc, <grp>.enc, <grp>.secrets.enc, <grp>.pending.enc, <grp>.reset.enc — preserving *.foreign-* and unrecognized files), inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).
 - `--force-unverified` (optional) — With --wipe-local and --confirm-username, wipe local state without a server deletion receipt (requires [account] allow = ["delete"] floor and optional [pre_delete] hook).
 
 ## Calls

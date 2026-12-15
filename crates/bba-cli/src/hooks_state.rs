@@ -496,30 +496,6 @@ fn effective_monthly_spent_cents(
     confirmed.saturating_add(reserved)
 }
 
-fn check_no_ambiguous_legacy_entries(
-    ledger: &SpendLedgerFile,
-    month_key: &str,
-) -> Result<(), String> {
-    let Some(settled_map) = ledger.settled_auth_keys.get(month_key) else {
-        return Ok(());
-    };
-    let mut entry_ref_counts: HashMap<&str, usize> = HashMap::new();
-    for entry_key in settled_map.values() {
-        *entry_ref_counts.entry(entry_key.as_str()).or_insert(0) += 1;
-    }
-    let mut ambiguous: Vec<(&str, usize)> = entry_ref_counts
-        .into_iter()
-        .filter(|(_, count)| *count >= 2)
-        .collect();
-    ambiguous.sort_unstable_by_key(|(k, _)| *k);
-    if let Some((entry_key, count)) = ambiguous.first() {
-        return Err(format!(
-            "spend-ledger.json contains ambiguous legacy batched tx entry `{entry_key}` referenced by {count} authorizations in {month_key}; reconcile spend-ledger.json before authorizing new payments"
-        ));
-    }
-    Ok(())
-}
-
 fn find_settled_auth_across_months<'a>(
     ledger: &'a SpendLedgerFile,
     auth_key: &str,
@@ -578,13 +554,9 @@ pub fn inspect_monthly_spend_locked(
 ) -> Result<SpendLedgerPrecheck, CliError> {
     let res = with_private_file_lock(ledger_path, || {
         let ledger = load_spend_ledger_unlocked(ledger_path)?;
-        check_no_ambiguous_legacy_entries(&ledger, month_key)?;
         if let Some((orig_month, _entry_key, recorded_amount)) =
             find_settled_auth_across_months(&ledger, auth_key)
         {
-            if orig_month != month_key {
-                check_no_ambiguous_legacy_entries(&ledger, orig_month)?;
-            }
             if recorded_amount != Some(amount_cents) {
                 return Err(format!(
                     "payment authorization `{auth_key}` was previously settled in {orig_month} for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
@@ -604,9 +576,6 @@ pub fn inspect_monthly_spend_locked(
                     "payment authorization already has a pending reservation in {pending_month} for {}c (attempted {}c)",
                     existing.amount_cents, amount_cents
                 ));
-            }
-            if pending_month != month_key {
-                check_no_ambiguous_legacy_entries(&ledger, pending_month)?;
             }
             pending_month
         } else {
@@ -652,13 +621,9 @@ pub fn reserve_monthly_spend_locked(
 ) -> Result<PrePayLedgerReceipt, CliError> {
     let res = with_private_file_lock(ledger_path, || {
         let mut ledger = load_spend_ledger_unlocked(ledger_path)?;
-        check_no_ambiguous_legacy_entries(&ledger, month_key)?;
         let settled_orig_month = if let Some((orig_month, _entry_key, recorded_amount)) =
             find_settled_auth_across_months(&ledger, auth_key)
         {
-            if orig_month != month_key {
-                check_no_ambiguous_legacy_entries(&ledger, orig_month)?;
-            }
             if recorded_amount != Some(amount_cents) {
                 return Err(format!(
                     "payment authorization `{auth_key}` was previously settled in {orig_month} for {recorded_amount:?}c (attempted {amount_cents}c); reconcile spend-ledger.json"
@@ -681,9 +646,6 @@ pub fn reserve_monthly_spend_locked(
                         existing.amount_cents, amount_cents
                     ));
                 }
-                if pending_month != month_key {
-                    check_no_ambiguous_legacy_entries(&ledger, pending_month)?;
-                }
                 pending_month.to_string()
             } else {
                 month_key.to_string()
@@ -699,8 +661,8 @@ pub fn reserve_monthly_spend_locked(
             if amount_cents > 0 {
                 let month_pending = ledger.pending.entry(target_month.clone()).or_default();
                 if let Some(existing) = month_pending.get_mut(auth_key) {
-                    // Legacy pending records or prior uncertain holds with no active attempts stay
-                    // permanently latched as uncertain until promoted by `200 OK`.
+                    // Prior uncertain holds with no active attempts stay permanently latched as
+                    // uncertain until promoted by `200 OK`.
                     if existing.active_attempts.is_empty() {
                         existing.uncertain_dispatched = true;
                     }
@@ -965,12 +927,6 @@ const fn is_false(v: &bool) -> bool {
     !*v
 }
 
-/// Error prefix emitted by pre-upgrade `hgy watch` builds when writing untyped local recovery
-/// save failure fallbacks to `watch-dlq.jsonl`. Used during decode normalization so legacy rows
-/// are never dispatched to callbacks and legacy decrypted plaintext is scrubbed immediately.
-pub const LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX: &str =
-    "suppressed disappearing item recovery save failed";
-
 fn dlq_now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -978,137 +934,31 @@ fn dlq_now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-impl WatchDlqEntry {
-    /// Return `true` when this DLQ record is a legacy untyped recovery-save fallback written by
-    /// an earlier CLI build carrying decrypted `fenced_body` rather than a wire-only envelope.
-    #[must_use]
-    pub fn is_legacy_untyped_recovery_fallback(&self) -> bool {
-        self.entry_kind == WatchDlqEntryKind::CallbackFailure
-            && self
-                .error
-                .contains(LEGACY_WATCH_RECOVERY_FAILURE_ERROR_PREFIX)
-    }
-
-    /// Normalize legacy recovery-only markers at decode time before expiry or replay matching.
-    /// Returns `true` if the row was a legacy untyped plaintext fallback that must be scrubbed
-    /// immediately rather than dispatched or carried forward on disk.
-    pub fn normalize_legacy_recovery_row(&mut self) -> bool {
-        if self.is_legacy_untyped_recovery_fallback() {
-            self.entry_kind = WatchDlqEntryKind::SuppressedRecoveryOnly;
-            self.fenced_body.clear();
-            if self.retain_until_ms.is_none() {
-                self.retain_until_ms = Some(
-                    self.failed_at_ms
-                        .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
-                );
-            }
-            return true;
-        }
-        if self.route == "suppressed_recovery_only" {
-            self.entry_kind = WatchDlqEntryKind::SuppressedRecoveryOnly;
-        }
-        false
-    }
-}
-
-/// Compute the optional `retain_until_ms` deadline for a `CallbackFailure` watch DLQ entry using
-/// the same clamp policy as local encrypted inbox recovery:
-/// - Authoritative zero-delay burn-on-read (`burned_on_read == Some(true)`): `failed_at_ms + 15 min`.
-/// - Legacy pre-`v0.1.3` absent-flag fallback (`burned_on_read == None` and
-///   `expires_at_ms <= server_or_local_now + 5 s`): `failed_at_ms + 15 min`.
-/// - Timed disappearing items (expiring within `15 min` of failure, or total lifetime strictly
-///   shorter than the minimum 24-hour `InboxRetentionTier::Hours24`):
-///   `min(failed_at_ms + 15 min, translated_expires_at_ms)`.
-/// - Non-disappearing items (`24h`/`7d`/`30d`/`90d` retention with `> 15 min` remaining, or unset
-///   `expires_at_ms == 0`): `None` (unchanged; retained across outages until replayed).
-#[must_use]
-pub fn callback_failure_retain_until_ms(
-    created_at_ms: u64,
-    expires_at_ms: u64,
-    burned_on_read: Option<bool>,
-    failed_at_ms: u64,
-) -> Option<u64> {
-    callback_failure_retain_until_ms_at_server_time(
-        created_at_ms,
-        expires_at_ms,
-        burned_on_read,
-        failed_at_ms,
-        None,
-    )
-}
-
-/// Server-clock-aware variant of [`callback_failure_retain_until_ms`], using an HTTP
-/// `Date`-anchored `server_now_ms` (+ `999 ms` IMF-fixdate truncation slack on the keep side)
-/// whenever available so client clock skew never misclassifies or prematurely expires/extends
-/// disappearing callback-failure DLQ entries.
-#[must_use]
-pub fn callback_failure_retain_until_ms_at_server_time(
-    created_at_ms: u64,
-    expires_at_ms: u64,
-    burned_on_read: Option<bool>,
-    failed_at_ms: u64,
-    server_now_ms: Option<u64>,
-) -> Option<u64> {
-    callback_failure_retain_deadlines_at_server_time(
-        created_at_ms,
-        expires_at_ms,
-        burned_on_read,
-        failed_at_ms,
-        server_now_ms,
-    )
-    .0
-}
-
 /// Compute BOTH `(local_retain_until_ms, server_retain_until_ms)` for a `CallbackFailure` watch
-/// DLQ entry when `disappearing` is absent (`None`), delegating to
-/// [`callback_failure_retain_deadlines_for_item_at_server_time`].
-#[must_use]
-pub fn callback_failure_retain_deadlines_at_server_time(
-    created_at_ms: u64,
-    expires_at_ms: u64,
-    burned_on_read: Option<bool>,
-    failed_at_ms: u64,
-    server_now_ms: Option<u64>,
-) -> (Option<u64>, Option<u64>) {
-    callback_failure_retain_deadlines_for_item_at_server_time(
-        created_at_ms,
-        expires_at_ms,
-        burned_on_read,
-        None,
-        failed_at_ms,
-        server_now_ms,
-    )
-}
-
-/// Compute BOTH `(local_retain_until_ms, server_retain_until_ms)` for a `CallbackFailure` watch
-/// DLQ entry — honoring the authoritative `v0.1.4+` wire-only `disappearing == Some(true)` flag
-/// regardless of timer length (e.g. `48h`/`7d` `delete_after_read_ms` or channel/DM
-/// `auto_delete_ttl_ms`) — so later replays and startup/connect prunes can also enforce the
-/// server-side cutoff after a fast host clock is corrected backward via NTP.
+/// DLQ entry — honoring the authoritative `disappearing == Some(true)` flag regardless of timer
+/// length (e.g. `48h`/`7d` `delete_after_read_ms` or group/DM `auto_delete_ttl_ms`) as well as
+/// short-lived or soon-expiring items — so later replays and startup/connect prunes enforce both
+/// local and server-side cutoffs even after a fast host clock is corrected backward via NTP.
 ///
 /// - Explicit burn-on-read items (`burned_on_read == Some(true)`): when no HTTP `Date` anchor
 ///   (`server_now_ms`) was available on the response, `server_retain_until_ms` falls back to
 ///   `expires_at_ms + INBOX_RECOVERY_TTL_MS` whenever `expires_at_ms > 0` because the server sets
 ///   `expires_at_ms <= burn_server_now` at delivery time.
-/// - Legacy absent-flag burn-on-read heuristic (`burned_on_read == None` and
-///   `expires_at_ms <= tier_now_ms + 5s`): ONLY uses `server_max` when HTTP `Date` was present;
-///   without `Date`, leaves `server_retain_until_ms = None` (withheld fail-closed) because a fast
-///   local clock can misclassify a still-future timed message into the 5-second heuristic.
 /// - Authoritative disappearing items (`disappearing == Some(true)`) with `expires_at_ms == 0`:
 ///   fail closed to `(Some(failed_at_ms + INBOX_RECOVERY_TTL_MS), server_max)` (leaving
 ///   `server_retain_until_ms = None` / withheld fail-closed when HTTP `Date` was absent because
 ///   the message's true server expiry is unknown).
 /// - Timed non-burn items (`burned_on_read == Some(false) | None` with `expires_at_ms > 0`) that
 ///   either carry `disappearing == Some(true)`, expire within `15 min` of `tier_now_ms`, or have
-///   total lifetime strictly shorter than the minimum 24-hour `InboxRetentionTier::Hours24`: uses
-///   `min(server_max, expires_at_ms)` when HTTP `Date` was present, or the provable server bound
-///   `min(expires_at_ms, created_at_ms + INBOX_RECOVERY_TTL_MS)` when `Date` was absent and
+///   total lifetime strictly shorter than the minimum 24-hour `InboxRetentionTier::Hours24`:
+///   uses `min(server_max, expires_at_ms)` when HTTP `Date` was present, or the provable server
+///   bound `min(expires_at_ms, created_at_ms + INBOX_RECOVERY_TTL_MS)` when `Date` was absent and
 ///   `created_at_ms > 0` (leaving `None` / withheld fail-closed if `created_at_ms == 0`), so a
 ///   fast-clock failure on a longer disappearing TTL (e.g. 1h, 48h, or 7d) can never replay past
 ///   the 15-minute callback failure window.
 ///
-/// Ordinary non-disappearing (`24h+` / untimed without `disappearing == Some(true)`) rows return
-/// `(None, None)` unchanged.
+/// Ordinary non-disappearing (`24h+` / untimed without `disappearing == Some(true)`) rows with
+/// `> 15 min` remaining return `(None, None)` unchanged.
 #[must_use]
 pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     created_at_ms: u64,
@@ -1118,7 +968,6 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     failed_at_ms: u64,
     server_now_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
-    const LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS: u64 = 5_000;
     let max_window = failed_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
     let server_max = server_now_ms.map(|s| {
         s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
@@ -1128,9 +977,7 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
         (expires_at_ms > 0)
             .then(|| expires_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
     });
-    let tier_now_ms = server_now_ms
-        .map(|s| s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS))
-        .unwrap_or(failed_at_ms);
+    let tier_now_ms = server_now_ms.unwrap_or(failed_at_ms);
     let translated_exp = match server_now_ms {
         Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
             expires_at_ms,
@@ -1139,21 +986,12 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
         ),
         None => expires_at_ms,
     };
-    let is_authoritative_disappearing = disappearing == Some(true);
+    let is_disappearing = disappearing == Some(true);
     match burned_on_read {
         Some(true) => (Some(max_window), explicit_burn_server_deadline),
-        None if expires_at_ms > 0
-            && expires_at_ms <= tier_now_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
-        {
-            // Never synthesize `expires_at_ms + 15 min` when both `burned_on_read` and HTTP `Date`
-            // are absent: under a fast local clock, `tier_now_ms == failed_at_ms` can misclassify
-            // a still-future timed item (e.g. 8m TTL under +10m skew) as burned and otherwise
-            // stretch `server_retain_until_ms` past the message's true expiry.
-            (Some(max_window), server_max)
-        }
         Some(false) | None => {
             if expires_at_ms == 0 {
-                return if is_authoritative_disappearing {
+                return if is_disappearing {
                     (Some(max_window), server_max)
                 } else {
                     (None, None)
@@ -1161,13 +999,9 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
             }
             let expires_within_recovery_window = expires_at_ms
                 <= tier_now_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
-            let short_disappearing_ttl = created_at_ms > 0
-                && expires_at_ms.saturating_sub(created_at_ms)
-                    < bba_proto::InboxRetentionTier::Hours24.retention_ms();
-            if is_authoritative_disappearing
-                || expires_within_recovery_window
-                || short_disappearing_ttl
-            {
+            let short_disappearing_ttl = expires_at_ms.saturating_sub(created_at_ms)
+                < bba_proto::InboxRetentionTier::Hours24.retention_ms();
+            if is_disappearing || expires_within_recovery_window || short_disappearing_ttl {
                 let local_dl = max_window.min(translated_exp);
                 let server_dl = match server_max {
                     Some(m) => Some(m.min(expires_at_ms)),
@@ -1268,29 +1102,23 @@ fn is_expired_dlq_entry(entry: &WatchDlqEntry, now_ms: u64) -> bool {
     is_expired_dlq_entry_at_server_time(entry, now_ms, None)
 }
 
-fn read_watch_dlq_unlocked(path: &Path) -> Result<(Vec<WatchDlqEntry>, usize), String> {
+fn read_watch_dlq_unlocked(path: &Path) -> Result<Vec<WatchDlqEntry>, String> {
     let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
-        return Ok((Vec::new(), 0));
+        return Ok(Vec::new());
     };
     let text = String::from_utf8(raw)
         .map_err(|e| format!("decode DLQ file {} as UTF-8: {e}", path.display()))?;
     let mut out = Vec::new();
-    let mut scrubbed_legacy = 0usize;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(mut entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
-            if entry.normalize_legacy_recovery_row() {
-                // Never dispatch or carry forward pre-upgrade plaintext recovery rows.
-                scrubbed_legacy += 1;
-                continue;
-            }
+        if let Ok(entry) = serde_json::from_str::<WatchDlqEntry>(trimmed) {
             out.push(entry);
         }
     }
-    Ok((out, scrubbed_legacy))
+    Ok(out)
 }
 
 /// Remove one oldest `SuppressedRecoveryOnly` entry if any exist; otherwise remove index 0
@@ -1382,7 +1210,7 @@ pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
     }
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
-        let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
+        let all_raw = read_watch_dlq_unlocked(path)?;
         let before = all_raw.len();
         let kept: Vec<WatchDlqEntry> = all_raw
             .into_iter()
@@ -1396,11 +1224,10 @@ pub fn prune_expired_watch_dlq_recovery_entries_at_server_time(
             })
             .collect();
         let pruned_expired = before.saturating_sub(kept.len());
-        let total_removed = pruned_expired.saturating_add(scrubbed_legacy);
-        if total_removed > 0 {
+        if pruned_expired > 0 {
             write_watch_dlq_bounded_unlocked(path, kept, &[])?;
         }
-        Ok(total_removed)
+        Ok(pruned_expired)
     })
 }
 
@@ -1420,7 +1247,7 @@ pub fn watch_dlq_has_server_expiring_entries(
     }
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
-        let (all_raw, _) = read_watch_dlq_unlocked(path)?;
+        let all_raw = read_watch_dlq_unlocked(path)?;
         Ok(all_raw.iter().any(|e| {
             e.server_retain_until_ms.is_some()
                 && normalize_origin_key(&e.server_url) == norm_origin
@@ -1462,13 +1289,13 @@ pub fn append_watch_dlq_entries(
     }
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
-        let (existing_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
+        let existing_raw = read_watch_dlq_unlocked(path)?;
         let before_existing = existing_raw.len();
         let mut existing: Vec<WatchDlqEntry> = existing_raw
             .into_iter()
             .filter(|e| !is_expired_dlq_entry(e, now_ms))
             .collect();
-        let pruned_existing = existing.len() != before_existing || scrubbed_legacy > 0;
+        let pruned_existing = existing.len() != before_existing;
         let mut appended_ids = Vec::with_capacity(new_entries.len());
         let mut skipped_expired = 0usize;
         for entry in new_entries {
@@ -1547,7 +1374,7 @@ pub fn claim_watch_dlq_batch_at_server_time(
 ) -> Result<WatchDlqReplayClaim, String> {
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
-        let (all_raw, scrubbed_legacy) = read_watch_dlq_unlocked(path)?;
+        let all_raw = read_watch_dlq_unlocked(path)?;
         let mut kept = Vec::with_capacity(all_raw.len());
         let mut matched = Vec::new();
         let mut skipped_foreign = 0usize;
@@ -1556,9 +1383,9 @@ pub fn claim_watch_dlq_batch_at_server_time(
         let mut skipped_clock_withheld = 0usize;
         let mut skipped_clock_withheld_server_cutoff = 0usize;
         let mut skipped_clock_withheld_legacy_no_server_cutoff = 0usize;
-        let mut pruned_expired_recovery_only = scrubbed_legacy;
+        let mut pruned_expired_recovery_only = 0usize;
         let mut pruned_expired_callback_failures = 0usize;
-        let mut needs_rewrite = scrubbed_legacy > 0;
+        let mut needs_rewrite = false;
         for mut entry in all_raw {
             // Apply `current_server_now_ms` strictly to rows whose normalized origin matches
             // `server_url` so another origin sharing the same `watch-dlq.jsonl` with a different
@@ -1665,7 +1492,7 @@ pub fn commit_watch_dlq_replay_at_server_time(
     let norm_origin = normalize_origin_key(server_url);
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
-        let (existing, _scrubbed) = read_watch_dlq_unlocked(path)?;
+        let existing = read_watch_dlq_unlocked(path)?;
         let mut merged = Vec::with_capacity(existing.len());
         for mut entry in existing {
             if !entry.entry_id.is_empty() && succeeded_ids.contains(&entry.entry_id) {

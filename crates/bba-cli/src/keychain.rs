@@ -34,7 +34,7 @@ const MAX_KEYCHAIN_PASSPHRASE_BYTES: usize = 4096;
 const MACOS_KEYCHAIN_B64_PREFIX: &str = "bba-b64v1:";
 
 /// Maximum stdout bytes read from an OS keychain helper subprocess (accommodates `bba-b64v1:`
-/// base64 expansion of a 4 KiB passphrase plus any legacy hex output).
+/// base64 expansion of a 4 KiB passphrase).
 const MAX_KEYCHAIN_STDOUT_BYTES: usize = MAX_KEYCHAIN_PASSPHRASE_BYTES * 2 + 256;
 
 /// Typed errors emitted by OS Keychain operations and passphrase resolution.
@@ -175,26 +175,27 @@ fn encode_macos_keychain_secret(passphrase: &str) -> Result<Zeroizing<String>, K
 
 /// Decode a passphrase returned by `/usr/bin/security find-generic-password -w` on macOS.
 ///
-/// Unwraps the printable-ASCII `bba-b64v1:<base64>` envelope written by newer versions while
-/// falling back cleanly to raw ASCII strings for backward compatibility with legacy entries.
+/// Requires the printable-ASCII `bba-b64v1:<base64>` envelope and rejects raw unprefixed values.
 pub fn decode_macos_keychain_secret(raw_stdout: &str) -> Result<Zeroizing<String>, KeychainError> {
     let trimmed = raw_stdout.trim_end_matches(['\r', '\n']);
     if trimmed.is_empty() {
         return Err(KeychainError::NotFound);
     }
-    if let Some(b64) = trimmed.strip_prefix(MACOS_KEYCHAIN_B64_PREFIX) {
-        let bytes = Zeroizing::new(b64_decode(b64).map_err(|_| {
-            KeychainError::CommandFailed(
-                "OS keychain entry has a malformed base64 passphrase envelope".into(),
-            )
-        })?);
-        let decoded = Zeroizing::new(String::from_utf8(bytes.to_vec()).map_err(|_| {
-            KeychainError::CommandFailed("OS keychain entry decoded to non-UTF-8 bytes".into())
-        })?);
-        validate_keychain_passphrase(&decoded)?;
-        return Ok(decoded);
-    }
-    Ok(Zeroizing::new(trimmed.to_string()))
+    let Some(b64) = trimmed.strip_prefix(MACOS_KEYCHAIN_B64_PREFIX) else {
+        return Err(KeychainError::CommandFailed(
+            "OS keychain entry is missing required bba-b64v1: passphrase envelope".into(),
+        ));
+    };
+    let bytes = Zeroizing::new(b64_decode(b64).map_err(|_| {
+        KeychainError::CommandFailed(
+            "OS keychain entry has a malformed base64 passphrase envelope".into(),
+        )
+    })?);
+    let decoded = Zeroizing::new(String::from_utf8(bytes.to_vec()).map_err(|_| {
+        KeychainError::CommandFailed("OS keychain entry decoded to non-UTF-8 bytes".into())
+    })?);
+    validate_keychain_passphrase(&decoded)?;
+    Ok(decoded)
 }
 
 /// Build the stdin batch script fed to `/usr/bin/security -i` on macOS.

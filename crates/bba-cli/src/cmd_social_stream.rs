@@ -7,8 +7,7 @@ use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::keystore::load_keystore;
 use crate::mls_chat::{MlsChatTarget, MlsReadArgs, MlsSendArgs, run_mls_read, run_mls_send};
 use crate::mls_sync::{
-    InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce,
-    is_client_upgrade_required_error, now_unix_ms,
+    InlinePayOpts, JoinCommitProbeOutcome, MlsSession, fresh_v2_nonce, now_unix_ms,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
@@ -744,7 +743,6 @@ async fn cmd_stream_join(
                     if adopted == 0
                         && err.parsed_from_api_error
                         && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                        && !is_client_upgrade_required_error(&err)
                         && !crate::mls_sync_commits::is_settlement_pending_conflict(&err) =>
                 {
                     let staged_doc_marks = session

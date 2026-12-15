@@ -116,16 +116,6 @@ pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum aggregate JSON bytes across all retained undecrypted encrypted wire envelopes (24 MiB —
 /// `3x` the per-channel ceiling, fitting comfortably with all other caches inside 64 MiB).
 pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 24 * 1024 * 1024;
-/// Bounded unfiltered recovery probe page size (`<= 8` messages) used strictly when an upgraded
-/// pre-watermark channel already saturated its per-channel `pending_undecrypted` capacity with no
-/// locally drainable rows so unfiltered `hgy group read` can establish an authoritative server
-/// cursor without guessing from filtered rows or deadlocking.
-pub const LEGACY_UNWATERMARKED_PROBE_LIMIT: usize = 8;
-/// Temporary per-channel and global byte headroom (`3 MiB = 8 * WORST_CASE_PENDING_MSG_JSON_BYTES`)
-/// granted strictly during a bounded legacy recovery probe or its subsequent local drain-only
-/// retry so transient `/mls/commits` or key-lookup errors during the probe can never evict any
-/// previously retained burn-on-read rows.
-pub const LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES: usize = 3 * 1024 * 1024;
 /// Conservative worst-case serialized JSON size of one `EncryptedGroupMessageViewDto` carrying
 /// the maximum server ciphertext (256 KiB raw -> ~350 KiB Base64 + ML-DSA-87 signature + metadata).
 pub const WORST_CASE_PENDING_MSG_JSON_BYTES: usize = 384 * 1024;

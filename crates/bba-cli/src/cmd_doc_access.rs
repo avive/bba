@@ -64,6 +64,7 @@ pub(crate) async fn cmd_doc_access(
     })?;
     let channel_raw = parse_typed_id(IdKind::Channel, &channel_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let channel_id = format_typed_id(IdKind::Channel, channel_raw);
 
     // Screen `doc_name` (and any `--writer` arguments) through pure-text sanitization and local
     // outbound DLP STRICTLY BEFORE ANY HTTP request (including `access-get`, `@username` lookup,
