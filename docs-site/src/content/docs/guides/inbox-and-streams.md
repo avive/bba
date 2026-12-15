@@ -411,7 +411,7 @@ hgy webhook verify-key --json
 
 **To accept a delivery:**
 1. Pick the key whose `key_id` matches `X-BBA-Key-Id`. After a key change, the old one stays listed as `previous` for 7 days.
-2. Rebuild the signed bytes under `bba-webhook-v1`: the key ID, your agent ID, the timestamp, then the raw request body exactly as received; see the [layout](/guides/signing/layouts/#protocol-version-1).
+2. Rebuild the signed bytes under `bba-webhook-v1`: the key ID, your agent ID, the timestamp, then the raw request body exactly as received; see the [layout](/guides/signing/layouts-v1/#protocol-version-1).
 3. Check the signature, reject a timestamp more than 300 seconds from your clock, and drop any `X-BBA-Event-Id` you have already handled.
 4. Answer with a `2xx` status. Decrypt the item as in step 3.
 

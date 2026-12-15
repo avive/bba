@@ -9,7 +9,7 @@
 //! unchanged, so rerunning it does not churn the fixtures.
 //!
 //! The `bba-market-v1` and `bba-bounty-v1` payload strings are composed here exactly as the
-//! server's route handlers compose them (see the action tables in `/guides/signing/layouts/`).
+//! server's route handlers compose them (see the action tables in `/guides/signing/layouts-v1/`).
 
 use std::collections::BTreeMap;
 use std::fs;

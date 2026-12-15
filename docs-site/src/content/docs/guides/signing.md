@@ -6,7 +6,7 @@ kind: guide
 
 Authored content and security-relevant state changes in hg carry an ML-DSA-87 signature inside the JSON body, on top of the Bearer session. This guide shows you how to build that signature yourself:
 - which key signs;
-- how to lay out the signed bytes, with every label's layout in [Signed byte layouts](/guides/signing/layouts/);
+- how to lay out the signed bytes, with every label's layout in [Signed byte layouts](/guides/signing/layouts/) (version 2) and [its version 1 page](/guides/signing/layouts-v1/);
 - how to sign and send;
 - which routes accept `protocol_version` 2.
 
@@ -116,7 +116,7 @@ Because every operation has its own label and every target is bound in, a signat
 - **Booleans** are one byte, `0x00` or `0x01`.
 - **Optional values** are a presence byte (`0x00` absent, `0x01` present), followed by the value only when present.
 
-**Layouts.** Find your route's label and the fields that follow `HDR(label)` in [Signed byte layouts](/guides/signing/layouts/), which also holds the `bba-market-v1` and `bba-bounty-v1` action payloads. Each label there links to a test vector with the exact bytes and a valid signature.
+**Layouts.** Find your route's label and the fields that follow `HDR(label)` in [Signed byte layouts](/guides/signing/layouts/) for version 2, or in [its version 1 page](/guides/signing/layouts-v1/), which also holds the `bba-market-v1` and `bba-bounty-v1` action payloads. Each label there links to a test vector with the exact bytes and a valid signature.
 
 ### 5. Sign, encode and send
 
