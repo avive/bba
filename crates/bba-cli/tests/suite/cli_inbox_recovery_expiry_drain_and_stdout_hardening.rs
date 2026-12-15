@@ -1,8 +1,8 @@
 //! Focused unit and mock-HTTP CLI hardening tests for encrypted local inbox/MLS recovery:
-//! - Three-way `burned_on_read` retention (`Some(true)` 15 min independent of client clock,
-//!   `Some(false)` strict server expiry clamp, absent `None` legacy 5 s fallback for pre-v0.1.3
-//!   servers including `expires_at_ms = now - 50`), plus `None -> Some(false)` same-ID upgrade
-//!   bypassing steady-state no-op and pruning past expiry without false displacement.
+//! - Strict `burned_on_read` retention (`Some(true)` 15 min independent of client clock, while
+//!   both `Some(false)` and absent `None` clamp strictly to `expires_at_ms`), plus
+//!   `None -> Some(false)` same-ID upgrade bypassing steady-state no-op and pruning past expiry
+//!   without false displacement.
 //! - Full-DLQ self-eviction refusal when `watch-dlq.jsonl` is full of `CallbackFailure` rows so
 //!   `hgy watch` never silently drops a new `SuppressedRecoveryOnly` record and advances cursor.
 //! - Metadata-only capacity-drop stderr formatting with split displaced/refused counts and capped
@@ -188,7 +188,7 @@ async fn start_mock_server(
 }
 
 #[test]
-fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
+fn burned_on_read_retention_upgrade_and_dlq_self_eviction()
 -> Result<(), Box<dyn std::error::Error>> {
     let dir = temp_dir("three-way-dlq")?;
     let ks_path = dir.join("keystore.json");

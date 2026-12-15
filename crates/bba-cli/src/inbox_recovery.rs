@@ -1615,9 +1615,8 @@ fn prune_and_bound_at_server_time(
         match by_event.get_mut(&eid) {
             Some(existing) => {
                 // Authoritative `burned_on_read` merge rule: `Some(true)` wins if present;
-                // otherwise `Some(false)` overrides absent `None` so an upgraded server's
-                // explicit `false` immediately replaces a pre-v0.1.3 5-second fallback even on a
-                // same-ms or same-expiry poll.
+                // otherwise `Some(false)` overrides absent `None` so an explicit `false` is
+                // preserved consistently across merges.
                 let merged_burned = match (existing.item.burned_on_read, entry.item.burned_on_read)
                 {
                     (Some(true), _) | (_, Some(true)) => Some(true),
@@ -2949,9 +2948,32 @@ pub fn tighten_existing_recovered_inbox_deadlines_cached(
             (None, None) => None,
         };
         let merged_exp = entry.item.expires_at_ms.min(obs_exp);
-        if merged_burned != entry.item.burned_on_read || merged_exp != entry.item.expires_at_ms {
+        let fields_changed =
+            merged_burned != entry.item.burned_on_read || merged_exp != entry.item.expires_at_ms;
+        if fields_changed {
             entry.item.burned_on_read = merged_burned;
             entry.item.expires_at_ms = merged_exp;
+        }
+        // Monotonically promote `irreplaceable` when tightened burn/expiry metadata brings a
+        // previously refetchable entry into the irreplaceable recovery window, so subsequent
+        // saves cannot evict it as Tier-0 refetchable before its shortened deadline.
+        let promoted_irreplaceable = !entry.irreplaceable
+            && (is_irreplaceable_suppressed_item_at_server_time(
+                &entry.item,
+                ctx.now_ms,
+                current_server_now_ms,
+            ) || (current_server_now_ms.is_none()
+                && entry.saved_server_now_ms.is_some_and(|saved_srv| {
+                    is_irreplaceable_suppressed_item_at_server_time(
+                        &entry.item,
+                        entry.saved_at_ms,
+                        Some(saved_srv),
+                    )
+                })));
+        if promoted_irreplaceable {
+            entry.irreplaceable = true;
+        }
+        if fields_changed || promoted_irreplaceable {
             updated += 1;
         }
     }

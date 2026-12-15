@@ -1842,7 +1842,7 @@ async fn inbox_filtered_recovery_full_256_fetches_page1_live_inspection_drains_a
         );
         assert!(
             !dlq_path.exists(),
-            "ordinary idle watch startup must prune expired recovery-only and legacy plaintext DLQ rows and unlink empty DLQ"
+            "ordinary idle watch startup must prune expired recovery-only DLQ rows and unlink empty DLQ"
         );
     }
 

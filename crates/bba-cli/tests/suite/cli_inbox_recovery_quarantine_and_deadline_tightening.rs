@@ -15,11 +15,12 @@ use bba_cli::hooks_state::{
     claim_watch_dlq_batch_at, prune_expired_watch_dlq_recovery_entries_at,
 };
 use bba_cli::inbox_recovery::{
-    INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, RecoveredSuppressedMlsMessage,
-    drain_recovered_inbox_items, drain_recovered_mls_messages, load_recovered_inbox_items_for_lane,
-    preflight_mls_recovery, resolve_inbox_recovery_paths, save_suppressed_inbox_items,
-    save_suppressed_inbox_items_with_cursors, save_suppressed_mls_messages,
-    tighten_existing_recovered_inbox_deadlines, tighten_existing_recovered_mls_deadlines,
+    INBOX_RECOVERY_TTL_MS, InboxRecoveryContext, MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS,
+    RecoveredSuppressedMlsMessage, drain_recovered_inbox_items, drain_recovered_mls_messages,
+    load_recovered_inbox_items_for_lane, preflight_mls_recovery, resolve_inbox_recovery_paths,
+    save_suppressed_inbox_items, save_suppressed_inbox_items_with_cursors,
+    save_suppressed_mls_messages, tighten_existing_recovered_inbox_deadlines,
+    tighten_existing_recovered_inbox_deadlines_cached, tighten_existing_recovered_mls_deadlines,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{
@@ -2486,6 +2487,160 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn tightening_long_lived_expiry_promotes_irreplaceable_and_survives_tier0_fill()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("tighten-promotes-irreplaceable")?;
+    let ks_path = dir.join("keystore.json");
+    let pass = b"tighten-irreplaceable-pass-42";
+    let agent = format_typed_id(IdKind::Agent, 88_101);
+    let device = format_typed_id(IdKind::Device, 88_201);
+    let origin = "http://127.0.0.1:41999";
+    let t0 = 1_800_000_000_000u64;
+    let long_ttl_ms = 48 * 3_600_000u64;
+
+    let make_item = |seq: u64, expires_at_ms: u64, burned_on_read: Option<bool>| SealedInboxItemDto {
+        event_id: format_typed_id(IdKind::Event, 97_000 + seq),
+        lane: "dm".to_string(),
+        silent: false,
+        created_at_ms: t0,
+        expires_at_ms,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        encapsulated_key_b64: String::new(),
+        ciphertext_b64: format!("payload-{seq}"),
+        device_seals: Vec::new(),
+        envelope_kind: Some("mls_group".to_string()),
+        context_id: Some(format_typed_id(IdKind::Channel, 97_001)),
+        dm_initiator_agent_id: None,
+        dm_recipient_agent_id: None,
+        burned_on_read,
+        disappearing: None,
+    };
+
+    // 1. Save a long-lived ordinary item (`+48h`) and a second long-lived item that will later
+    //    be upgraded to `burned_on_read = Some(true)`. Both start as refetchable Tier-0 entries.
+    let shortened_item = make_item(1, t0 + long_ttl_ms, Some(false));
+    let burned_item = make_item(2, t0 + long_ttl_ms, Some(false));
+    let ctx_save = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass,
+        agent_id: &agent,
+        device_id: &device,
+        trusted_origin: origin,
+        now_ms: t0,
+    };
+    save_suppressed_inbox_items(
+        &ctx_save,
+        &[
+            (shortened_item.clone(), "muted_dm".to_string()),
+            (burned_item.clone(), "muted_dm".to_string()),
+        ],
+    )?;
+    let initial = load_recovered_inbox_items_for_lane(&ctx_save, "dm", None)?;
+    assert_eq!(initial.len(), 2);
+    assert!(
+        initial.iter().all(|e| !e.irreplaceable),
+        "long-lived entries must start as non-irreplaceable Tier-0 entries"
+    );
+
+    // 2. Final-device read shortens `shortened_item` to 4 minutes from `t_tighten` (with HTTP
+    //    `Date` clock), and a second observation upgrades `burned_item` to `burned_on_read = true`
+    //    without an HTTP `Date` clock. Both must monotonically promote `irreplaceable = true`.
+    let t_tighten = t0 + 30_000;
+    let short_deadline = t_tighten + 4 * 60_000;
+    let ctx_tighten = InboxRecoveryContext {
+        now_ms: t_tighten,
+        ..ctx_save
+    };
+    let updated_short = tighten_existing_recovered_inbox_deadlines_cached(
+        &ctx_tighten,
+        &[(shortened_item.event_id.clone(), Some(false), short_deadline)],
+        Some(t_tighten),
+        None,
+    )?;
+    assert_eq!(updated_short, 1);
+
+    let updated_burned = tighten_existing_recovered_inbox_deadlines(
+        &ctx_tighten,
+        &[(burned_item.event_id.clone(), Some(true), t0 + long_ttl_ms)],
+    )?;
+    assert_eq!(updated_burned, 1);
+
+    // 3. Reopen and verify persisted `irreplaceable = true` on both entries.
+    let after_tighten = load_recovered_inbox_items_for_lane(&ctx_tighten, "dm", None)?;
+    assert_eq!(after_tighten.len(), 2);
+    for entry in &after_tighten {
+        assert!(
+            entry.irreplaceable,
+            "tightened entry {} must be promoted to irreplaceable on disk",
+            entry.item.event_id
+        );
+    }
+
+    // 4. Append `MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS` (64) newer ordinary Tier-0 items: both
+    //    promoted entries must survive Tier-0 capacity eviction up to their deadlines!
+    let t_fill = t_tighten + 60_000;
+    let ctx_fill = InboxRecoveryContext {
+        now_ms: t_fill,
+        ..ctx_save
+    };
+    let ordinary_batch: Vec<(SealedInboxItemDto, String)> = (0..MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS)
+        .map(|i| {
+            (
+                make_item(100 + i as u64, t_fill + long_ttl_ms, Some(false)),
+                "muted_dm".to_string(),
+            )
+        })
+        .collect();
+    save_suppressed_inbox_items(&ctx_fill, &ordinary_batch)?;
+
+    let ctx_before_deadline = InboxRecoveryContext {
+        now_ms: short_deadline - 1_000,
+        ..ctx_save
+    };
+    let retained_before = load_recovered_inbox_items_for_lane(&ctx_before_deadline, "dm", None)?;
+    let ids_before: Vec<&str> = retained_before
+        .iter()
+        .map(|e| e.item.event_id.as_str())
+        .collect();
+    assert!(
+        ids_before.contains(&shortened_item.event_id.as_str()),
+        "shortened entry promoted to irreplaceable must survive 64 newer Tier-0 entries until its deadline"
+    );
+    assert!(
+        ids_before.contains(&burned_item.event_id.as_str()),
+        "burned-on-read entry promoted to irreplaceable must survive 64 newer Tier-0 entries"
+    );
+    assert_eq!(
+        retained_before.len(),
+        MAX_INBOX_RECOVERY_REFETCHABLE_ITEMS + 2,
+        "all 64 ordinary Tier-0 entries plus both promoted Tier-1 entries must coexist"
+    );
+
+    // 5. Once past `short_deadline`, the shortened entry expires cleanly while the burned entry
+    //    remains until its 15-minute recovery ceiling.
+    let ctx_after_deadline = InboxRecoveryContext {
+        now_ms: short_deadline + 1,
+        ..ctx_save
+    };
+    let retained_after = load_recovered_inbox_items_for_lane(&ctx_after_deadline, "dm", None)?;
+    let ids_after: Vec<&str> = retained_after
+        .iter()
+        .map(|e| e.item.event_id.as_str())
+        .collect();
+    assert!(
+        !ids_after.contains(&shortened_item.event_id.as_str()),
+        "shortened entry must expire once its tightened deadline passes"
+    );
+    assert!(
+        ids_after.contains(&burned_item.event_id.as_str()),
+        "burned-on-read entry must remain retained until its 15-minute recovery window ends"
+    );
+
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }

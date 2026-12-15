@@ -977,7 +977,9 @@ pub fn callback_failure_retain_deadlines_for_item_at_server_time(
         (expires_at_ms > 0)
             .then(|| expires_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
     });
-    let tier_now_ms = server_now_ms.unwrap_or(failed_at_ms);
+    let tier_now_ms = server_now_ms
+        .map(|s| s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS))
+        .unwrap_or(failed_at_ms);
     let translated_exp = match server_now_ms {
         Some(s) => crate::inbox_recovery::translate_server_deadline_to_local(
             expires_at_ms,

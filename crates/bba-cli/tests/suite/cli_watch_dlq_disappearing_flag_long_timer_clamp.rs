@@ -346,6 +346,53 @@ fn disappearing_flag_deadline_matrix_clamps_long_timers_and_preserves_fallback()
             (Some(exp_90d), Some(exp_90d))
         );
     }
+
+    // 9. HTTP `Date` truncation slack (+999 ms) applies to `expires_within_recovery_window` on
+    //    ordinary >= 24h items (`burned_on_read = Some(false)`, `disappearing = None`):
+    //    when `Date = T`, `failed_at = T + 800`, and `expires_at = T + 900_500`, only 899_700 ms
+    //    remain at true wall time, so the callback failure MUST clamp; an expiry at `T + 901_000`
+    //    (past `T + 999 + 900_000`) stays `(None, None)`.
+    let date_t = t0 + 48 * HOUR_MS;
+    let failed_at_subsec = date_t + 800;
+    let boundary_exp = date_t + INBOX_RECOVERY_TTL_MS + 500;
+    assert_eq!(
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            boundary_exp,
+            Some(false),
+            None,
+            failed_at_subsec,
+            Some(date_t),
+        ),
+        (Some(boundary_exp), Some(boundary_exp))
+    );
+    let exact_slack_edge_exp = date_t + INBOX_RECOVERY_TTL_MS + HTTP_DATE_TRUNCATION_SLACK_MS;
+    assert_eq!(
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            exact_slack_edge_exp,
+            Some(false),
+            None,
+            failed_at_subsec,
+            Some(date_t),
+        ),
+        (
+            Some(failed_at_subsec + INBOX_RECOVERY_TTL_MS),
+            Some(exact_slack_edge_exp),
+        )
+    );
+    let outside_window_exp = exact_slack_edge_exp + 1;
+    assert_eq!(
+        callback_failure_retain_deadlines_for_item_at_server_time(
+            t0,
+            outside_window_exp,
+            Some(false),
+            None,
+            failed_at_subsec,
+            Some(date_t),
+        ),
+        (None, None)
+    );
 }
 
 #[cfg(unix)]
