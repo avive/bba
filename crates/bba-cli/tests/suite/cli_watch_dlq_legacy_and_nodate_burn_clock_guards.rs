@@ -1,11 +1,23 @@
 //! Tests for fail-closed handling of watch DLQ rows without an HTTP `Date` header or without a
 //! persisted `server_retain_until_ms` deadline after a fast host clock is corrected:
-//! 1. Burn-on-read `CallbackFailure` rows written when HTTP `Date` is absent (`server_now_ms = None`)
-//!    derive `server_retain_until_ms = Some(expires_at_ms + INBOX_RECOVERY_TTL_MS)` from the server's
+//! 1. Explicit burn-on-read (`burned_on_read == Some(true)`) `CallbackFailure` rows written when
+//!    HTTP `Date` is absent (`server_now_ms = None`) derive
+//!    `server_retain_until_ms = Some(expires_at_ms + INBOX_RECOVERY_TTL_MS)` from the server's
 //!    burn timestamp, so after a fast-clock NTP correction and clock catch-up past `failed_at_ms`,
 //!    an online `hgy watch --replay-dlq` prunes the expired burn-on-read row with zero delivery
 //!    while still replaying a genuinely live burn-on-read control and withholding offline.
-//! 2. Legacy timed `CallbackFailure` rows lacking `server_retain_until_ms` (e.g. written by `hgy`
+//! 2. Non-burn timed (`burned_on_read == Some(false)`) and legacy absent-flag
+//!    (`burned_on_read == None`) rows written WITHOUT HTTP `Date` under a fast local clock (+10m):
+//!    - A 1h `burned_on_read = Some(false)` item caps `server_retain_until_ms` to the provable
+//!      bound `min(expires_at_ms, created_at_ms + INBOX_RECOVERY_TTL_MS)` (or `None` when
+//!      `created_at_ms == 0`), so online replay 20m later (5m past the 15m failure window, 40m
+//!      before message expiry) prunes it with zero delivery while a genuinely live 5m-old 1h
+//!      control replays cleanly.
+//!    - A legacy absent-flag `burned_on_read = None` 8m item misclassified by the 5s local-clock
+//!      heuristic leaves `server_retain_until_ms = None` (never deriving `expires_at_ms + 15m`),
+//!      so corrected-clock online replay 20m later (12m past actual 8m expiry) withholds it
+//!      fail-closed with zero delivery.
+//! 3. Legacy timed `CallbackFailure` rows lacking `server_retain_until_ms` (e.g. written by `hgy`
 //!    v0.1.2) NEVER replay even once — even on a first-time online or offline `--replay-dlq` after
 //!    a corrected clock has caught up past `failed_at_ms` (`clock_step_withheld == false`) — issue
 //!    zero `HEAD /v1` clock probes on their own, leave ordinary untimed rows unaffected, and are
@@ -239,7 +251,8 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
         Some(srv_burn_old + INBOX_RECOVERY_TTL_MS),
         "burn-on-read without Date must derive server_retain_until_ms from expires_at_ms + 15 min"
     );
-    // Same check for legacy pre-v0.1.2 server omitting `burned_on_read`:
+    // Legacy pre-v0.1.2 server omitting `burned_on_read` with NO Date MUST leave
+    // `server_retain_until_ms = None` (fail-closed) rather than deriving `expires_at_ms + 15m`:
     let (legacy_absent_loc, legacy_absent_srv) = callback_failure_retain_deadlines_at_server_time(
         srv_burn_old.saturating_sub(3_600_000),
         srv_burn_old,
@@ -249,9 +262,8 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
     );
     assert_eq!(legacy_absent_loc, Some(fast_failed_at + INBOX_RECOVERY_TTL_MS));
     assert_eq!(
-        legacy_absent_srv,
-        Some(srv_burn_old + INBOX_RECOVERY_TTL_MS),
-        "absent-burned_on_read fallback without Date must also derive server_retain_until_ms"
+        legacy_absent_srv, None,
+        "absent-burned_on_read fallback without Date must leave server_retain_until_ms unresolved (withheld fail-closed)"
     );
 
     let srv_burn_live = now.saturating_sub(5 * 60_000);
@@ -380,6 +392,199 @@ async fn watch_dlq_legacy_no_server_deadline_and_nodate_burn_on_read_never_repla
         "online replay must deliver live no-Date burn row and prune expired no-Date burn row: {burn_cb}"
     );
     assert!(!dlq_path.exists());
+
+    // -------------------------------------------------------------------------
+    // 1b. Non-burn timed (`burned_on_read = Some(false)`) AND legacy absent-flag
+    //     (`burned_on_read = None`) items enqueued WITHOUT HTTP `Date` under a +10m fast clock:
+    //     - 1h non-burn item created 20m ago (`srv = now - 20m`, `exp = now + 40m`, fast local
+    //       `failed_at = now - 10m`, stale local deadline `now + 5m`) MUST cap
+    //       `server_retain_until_ms` to `min(exp, created + 15m) = now - 5m` -> corrected-clock
+    //       online `--replay-dlq` at `now` PRUNES it (ZERO delivery 5m past the 15m window!).
+    //     - Missing-`created_at_ms == 0` no-Date timed item leaves `server_retain_until_ms = None`
+    //       (withheld fail-closed!).
+    //     - Legacy absent-flag 8m item created 20m ago (`srv = now - 20m`, `exp = now - 12m`,
+    //       fast local `failed_at = now - 10m`, hits 5s heuristic!) MUST leave
+    //       `server_retain_until_ms = None` (NEVER synthesizing `exp + 15m = now + 3m`!) ->
+    //       corrected-clock online `--replay-dlq` at `now` WITHHOLDS it fail-closed (ZERO
+    //       delivery 12m past actual message expiry!).
+    //     - Live controls in the SAME online replay: 5m-old no-Date 1h timed item, 5m-old
+    //       explicit `burned_on_read = Some(true)` item, and ordinary untimed 90d item ALL
+    //       replay cleanly!
+    // -------------------------------------------------------------------------
+    let _ = fs::remove_file(&cb_log);
+    let now_1b = now_unix_ms();
+    let srv_20m_ago = now_1b.saturating_sub(20 * 60_000);
+    let fast_10m_ahead_failed_at = srv_20m_ago + 10 * 60_000; // = now_1b - 10m; local + 15m = now_1b + 5m!
+    let (nodate_1h_loc, nodate_1h_srv) = callback_failure_retain_deadlines_at_server_time(
+        srv_20m_ago,
+        srv_20m_ago + 60 * 60_000,
+        Some(false),
+        fast_10m_ahead_failed_at,
+        None,
+    );
+    assert_eq!(
+        nodate_1h_loc,
+        Some(fast_10m_ahead_failed_at + INBOX_RECOVERY_TTL_MS),
+        "stale local deadline is still +5m in the future after +10m fast-clock correction"
+    );
+    assert_eq!(
+        nodate_1h_srv,
+        Some(srv_20m_ago + INBOX_RECOVERY_TTL_MS),
+        "no-Date 1h timed item must cap server_retain_until_ms at min(expires_at_ms, created_at_ms + 15m)"
+    );
+    // Missing `created_at_ms == 0` with no Date has no provable 15m bound -> None (withheld):
+    assert_eq!(
+        callback_failure_retain_deadlines_at_server_time(
+            0,
+            fast_10m_ahead_failed_at + 5 * 60_000,
+            Some(false),
+            fast_10m_ahead_failed_at,
+            None,
+        )
+        .1,
+        None
+    );
+
+    let (nodate_absent_8m_loc, nodate_absent_8m_srv) =
+        callback_failure_retain_deadlines_at_server_time(
+            srv_20m_ago,
+            srv_20m_ago + 8 * 60_000,
+            None,
+            fast_10m_ahead_failed_at,
+            None,
+        );
+    assert_eq!(
+        nodate_absent_8m_loc,
+        Some(fast_10m_ahead_failed_at + INBOX_RECOVERY_TTL_MS)
+    );
+    assert_eq!(
+        nodate_absent_8m_srv, None,
+        "absent-burned_on_read 8m item under +10m fast clock without Date must NOT synthesize exp + 15m"
+    );
+
+    // Live 5m-old 1h non-burn item without Date (provable bound created + 15m = now + 10m > now):
+    let srv_5m_ago = now_1b.saturating_sub(5 * 60_000);
+    let (nodate_1h_live_loc, nodate_1h_live_srv) = callback_failure_retain_deadlines_at_server_time(
+        srv_5m_ago,
+        srv_5m_ago + 60 * 60_000,
+        Some(false),
+        fast_10m_ahead_failed_at,
+        None,
+    );
+    assert_eq!(nodate_1h_live_srv, Some(srv_5m_ago + INBOX_RECOVERY_TTL_MS));
+
+    let row_nodate_1h_past_15m = WatchDlqEntry {
+        entry_id: "dlq_nodate_1h_past_15m".to_string(),
+        event_id: format_typed_id(IdKind::Event, 98_911),
+        fenced_body: "NODATE_1H_PAST_15M_MUST_NOT_DELIVER".to_string(),
+        retain_until_ms: nodate_1h_loc,
+        server_retain_until_ms: nodate_1h_srv,
+        clock_step_withheld: false,
+        failed_at_ms: fast_10m_ahead_failed_at,
+        ..row_nodate_burn_expired.clone()
+    };
+    let row_nodate_absent_8m = WatchDlqEntry {
+        entry_id: "dlq_nodate_absent_8m_expired".to_string(),
+        event_id: format_typed_id(IdKind::Event, 98_912),
+        fenced_body: "NODATE_ABSENT_8M_PAST_EXPIRY_MUST_NOT_DELIVER".to_string(),
+        retain_until_ms: nodate_absent_8m_loc,
+        server_retain_until_ms: nodate_absent_8m_srv,
+        clock_step_withheld: false,
+        failed_at_ms: fast_10m_ahead_failed_at,
+        ..row_nodate_burn_expired.clone()
+    };
+    let row_nodate_1h_live = WatchDlqEntry {
+        entry_id: "dlq_nodate_1h_live".to_string(),
+        event_id: format_typed_id(IdKind::Event, 98_913),
+        fenced_body: "NODATE_1H_LIVE_CONTROL_DELIVERS".to_string(),
+        retain_until_ms: nodate_1h_live_loc,
+        server_retain_until_ms: nodate_1h_live_srv,
+        clock_step_withheld: false,
+        failed_at_ms: fast_10m_ahead_failed_at,
+        ..row_nodate_burn_expired.clone()
+    };
+    let row_burn_true_live_1b = WatchDlqEntry {
+        entry_id: "dlq_nodate_burn_true_live_1b".to_string(),
+        event_id: format_typed_id(IdKind::Event, 98_914),
+        fenced_body: "NODATE_BURN_TRUE_LIVE_1B_DELIVERS".to_string(),
+        retain_until_ms: live_burn_loc,
+        server_retain_until_ms: live_burn_srv,
+        clock_step_withheld: false,
+        failed_at_ms: fast_10m_ahead_failed_at,
+        ..row_nodate_burn_expired.clone()
+    };
+    let row_untimed_1b = WatchDlqEntry {
+        entry_id: "dlq_untimed_1b".to_string(),
+        event_id: format_typed_id(IdKind::Event, 98_915),
+        fenced_body: "ORDINARY_UNTIMED_1B_DELIVERS".to_string(),
+        retain_until_ms: None,
+        server_retain_until_ms: None,
+        clock_step_withheld: false,
+        failed_at_ms: fast_10m_ahead_failed_at,
+        ..row_nodate_burn_expired.clone()
+    };
+    write_mode(
+        &dlq_path,
+        format!(
+            "{}\n{}\n{}\n{}\n{}\n",
+            serde_json::to_string(&row_nodate_1h_past_15m)?,
+            serde_json::to_string(&row_nodate_absent_8m)?,
+            serde_json::to_string(&row_nodate_1h_live)?,
+            serde_json::to_string(&row_burn_true_live_1b)?,
+            serde_json::to_string(&row_untimed_1b)?,
+        )
+        .as_bytes(),
+        0o600,
+    )?;
+
+    let replay_1b = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--replay-dlq",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        replay_1b.status.code(),
+        Some(0),
+        "no-Date 1h + absent-flag corrected-clock replay failed: {}",
+        String::from_utf8_lossy(&replay_1b.stderr)
+    );
+    let json_1b: Value = serde_json::from_slice(&replay_1b.stdout)?;
+    assert_eq!(json_1b["replayed"].as_u64(), Some(3), "{json_1b}");
+    assert_eq!(json_1b["succeeded"].as_u64(), Some(3), "{json_1b}");
+    assert_eq!(
+        json_1b["pruned_expired_callback_failures"].as_u64(),
+        Some(1),
+        "no-Date 1h row past 15m failure window must be pruned on online replay: {json_1b}"
+    );
+    assert_eq!(
+        json_1b["skipped_clock_withheld"].as_u64(),
+        Some(1),
+        "no-Date legacy absent-flag 8m row must stay withheld fail-closed on online replay: {json_1b}"
+    );
+    let cb_1b = fs::read_to_string(&cb_log)?;
+    assert!(
+        cb_1b.contains("NODATE_1H_LIVE_CONTROL_DELIVERS")
+            && cb_1b.contains("NODATE_BURN_TRUE_LIVE_1B_DELIVERS")
+            && cb_1b.contains("ORDINARY_UNTIMED_1B_DELIVERS"),
+        "live no-Date 1h, genuine burn-on-read, and ordinary untimed controls must all deliver: {cb_1b}"
+    );
+    assert!(
+        !cb_1b.contains("NODATE_1H_PAST_15M_MUST_NOT_DELIVER")
+            && !cb_1b.contains("NODATE_ABSENT_8M_PAST_EXPIRY_MUST_NOT_DELIVER"),
+        "no-Date 1h past-15m and absent-flag 8m past-expiry rows MUST NOT deliver: {cb_1b}"
+    );
 
     // -------------------------------------------------------------------------
     // 2. Legacy v0.1.2 timed row (`server_retain_until_ms = None`, `clock_step_withheld = false`)

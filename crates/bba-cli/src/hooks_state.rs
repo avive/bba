@@ -998,11 +998,20 @@ pub fn callback_failure_retain_until_ms_at_server_time(
 /// DLQ entry so later replays and startup/connect prunes can also enforce the server-side cutoff
 /// after a fast host clock is corrected backward via NTP.
 ///
-/// For burn-on-read items (`burned_on_read == Some(true)` or legacy absent-flag burn-on-read
-/// items with `expires_at_ms <= tier_now_ms + 5s`), when no HTTP `Date` anchor (`server_now_ms`)
-/// was available on the response, `server_retain_until_ms` falls back to
-/// `expires_at_ms + INBOX_RECOVERY_TTL_MS` whenever `expires_at_ms > 0` because the server sets
-/// `expires_at_ms <= burn_server_now` at delivery time.
+/// - Explicit burn-on-read items (`burned_on_read == Some(true)`): when no HTTP `Date` anchor
+///   (`server_now_ms`) was available on the response, `server_retain_until_ms` falls back to
+///   `expires_at_ms + INBOX_RECOVERY_TTL_MS` whenever `expires_at_ms > 0` because the server sets
+///   `expires_at_ms <= burn_server_now` at delivery time.
+/// - Legacy absent-flag burn-on-read heuristic (`burned_on_read == None` and
+///   `expires_at_ms <= tier_now_ms + 5s`): ONLY uses `server_max` when HTTP `Date` was present;
+///   without `Date`, leaves `server_retain_until_ms = None` (withheld fail-closed) because a fast
+///   local clock can misclassify a still-future timed message into the 5-second heuristic.
+/// - Timed non-burn items (`burned_on_read == Some(false) | None`): uses
+///   `min(server_max, expires_at_ms)` when HTTP `Date` was present, or the provable server bound
+///   `min(expires_at_ms, created_at_ms + INBOX_RECOVERY_TTL_MS)` when `Date` was absent and
+///   `created_at_ms > 0` (leaving `None` / withheld fail-closed if `created_at_ms == 0`), so a
+///   fast-clock failure on a longer disappearing TTL (e.g. 1h) can never replay past the 15-minute
+///   callback failure window.
 ///
 /// Ordinary non-disappearing (`24h+` / untimed) rows return `(None, None)` unchanged.
 #[must_use]
@@ -1019,7 +1028,7 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         s.saturating_add(crate::client::HTTP_DATE_TRUNCATION_SLACK_MS)
             .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS)
     });
-    let burn_server_deadline = server_max.or_else(|| {
+    let explicit_burn_server_deadline = server_max.or_else(|| {
         (expires_at_ms > 0)
             .then(|| expires_at_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS))
     });
@@ -1035,11 +1044,15 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         None => expires_at_ms,
     };
     match burned_on_read {
-        Some(true) => (Some(max_window), burn_server_deadline),
+        Some(true) => (Some(max_window), explicit_burn_server_deadline),
         None if expires_at_ms > 0
             && expires_at_ms <= tier_now_ms.saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS) =>
         {
-            (Some(max_window), burn_server_deadline)
+            // Never synthesize `expires_at_ms + 15 min` when both `burned_on_read` and HTTP `Date`
+            // are absent: under a fast local clock, `tier_now_ms == failed_at_ms` can misclassify
+            // a still-future timed item (e.g. 8m TTL under +10m skew) as burned and otherwise
+            // stretch `server_retain_until_ms` past the message's true expiry.
+            (Some(max_window), server_max)
         }
         Some(false) | None => {
             if expires_at_ms == 0 {
@@ -1052,8 +1065,17 @@ pub fn callback_failure_retain_deadlines_at_server_time(
                     < bba_proto::InboxRetentionTier::Hours24.retention_ms();
             if expires_within_recovery_window || short_disappearing_ttl {
                 let local_dl = max_window.min(translated_exp);
-                let server_dl = server_max.map_or(expires_at_ms, |m| m.min(expires_at_ms));
-                (Some(local_dl), Some(server_dl))
+                let server_dl = match server_max {
+                    Some(m) => Some(m.min(expires_at_ms)),
+                    None if created_at_ms > 0 => Some(
+                        expires_at_ms.min(
+                            created_at_ms
+                                .saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS),
+                        ),
+                    ),
+                    None => None,
+                };
+                (Some(local_dl), server_dl)
             } else {
                 (None, None)
             }
