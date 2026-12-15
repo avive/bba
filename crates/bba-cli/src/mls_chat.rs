@@ -2080,24 +2080,28 @@ pub(crate) async fn run_mls_read(
             }
         }
         if let Some(matched) = matched_discreet_mute
-            && entry.wire.delete_after_read_ms != Some(0)
             && let Ok(ct_bytes) = b64_decode(&entry.wire.ciphertext_b64)
             && !ct_bytes.is_empty()
-            && !ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1)
         {
-            let fp = crate::inbox_filter::mls_ciphertext_fingerprint_hex(channel_id, &ct_bytes);
-            let mut fp_exp = if entry.wire.expires_at_ms > 0 {
+            // Use the server's authoritative effective `expires_at_ms` for zero-content tombstones
+            // (without prematurely clamping positive delays to `now + dar_ms`, since the server
+            // starts the disappearing countdown only after all surviving recipients have read):
+            // - True final burns (`delete_after_read_ms == Some(0)` once all surviving recipients
+            //   have read) carry `expires_at_ms <= now` and are excluded so burned-only recovery
+            //   drains still unlink cleanly.
+            // - Still-live messages (including `dar = 0` or positive `dar` while another surviving
+            //   recipient/device remains unread) carry a future `expires_at_ms > now` and persist
+            //   a tombstone so follow-up `hgy inbox --json --run-hooks` polls keep suppressing the
+            //   still-live inbox copy after local OpenMLS ratchet advancement.
+            let fp_exp = if entry.wire.expires_at_ms > 0 {
                 entry.wire.expires_at_ms
+            } else if entry.wire.delete_after_read_ms == Some(0) {
+                0
             } else {
                 now.saturating_add(90 * 86_400_000)
             };
-            if let Some(dar_ms) = entry.wire.delete_after_read_ms {
-                fp_exp = fp_exp.min(now.saturating_add(dar_ms));
-            }
-            if let Some(exp_in) = entry.wire.expires_in_ms {
-                fp_exp = fp_exp.min(now.saturating_add(exp_in));
-            }
             if fp_exp > now {
+                let fp = crate::inbox_filter::mls_ciphertext_fingerprint_hex(channel_id, &ct_bytes);
                 newly_suppressed_mls_fps.push((
                     fp,
                     crate::inbox_recovery::SuppressedMlsFingerprintRecord {
@@ -2105,6 +2109,7 @@ pub(crate) async fn run_mls_read(
                         // delivered on the `dm` (`direct_private`) inbox lane.
                         lane: "dm".to_string(),
                         rule_hashes_hex: matched.rule_hashes_hex,
+                        rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
                         expires_at_ms: fp_exp,
                     },
                 ));

@@ -23,10 +23,10 @@ use bba_proto::{
 };
 use bba_safety::normalize_single_tag;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 const MAX_FOLLOWING_PAGES: usize = 50;
 const MAX_FOLLOWING_ENTRIES: usize = 5_000;
@@ -51,8 +51,12 @@ const MAX_MATCHED_MLS_RULE_HASHES: usize = 16;
 pub struct MatchedMlsMute {
     /// Highest-priority matched mute category: `"muted_account" | "muted_tag" | "muted_keyword"`.
     pub reason: &'static str,
-    /// Domain-separated 64-char lowercase hex hashes of every active mute rule that matched.
+    /// Domain-separated 64-char lowercase hex hashes of up to 16 matching active rules,
+    /// prioritizing permanent (`None`) and latest-expiring rules first.
     pub rule_hashes_hex: Vec<String>,
+    /// Rule expiry timestamps (`None` for permanent rules, `Some(unix_ms)` for temporary rules)
+    /// keyed by hash so merging tombstones across reads preserves permanent/latest-expiring rules.
+    pub rule_hash_expiries_ms: BTreeMap<String, Option<u64>>,
 }
 
 fn hex_encode_32(bytes: &[u8; 32]) -> String {
@@ -1197,20 +1201,27 @@ impl InboxFilterEngine {
             return None;
         }
         let mut reason: Option<&'static str> = None;
-        let mut rule_hashes_hex: Vec<String> = Vec::new();
-        let mut push_hash = |h: String| {
-            if rule_hashes_hex.len() < MAX_MATCHED_MLS_RULE_HASHES
-                && !rule_hashes_hex.iter().any(|existing| existing == &h)
-            {
-                rule_hashes_hex.push(h);
-            }
+        let mut matched_hashes: HashMap<String, Option<u64>> = HashMap::new();
+        let mut record_hash = |h: String, exp: Option<u64>| {
+            matched_hashes
+                .entry(h)
+                .and_modify(|cur| {
+                    *cur = match (*cur, exp) {
+                        (None, _) | (_, None) => None,
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                    };
+                })
+                .or_insert(exp);
         };
 
         if let Some(sender) = sender_agent_id {
             for entry in &self.state.muted_accounts {
                 if entry.agent_id == sender && entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
                     reason.get_or_insert("muted_account");
-                    push_hash(mls_account_rule_hash_hex(&entry.agent_id));
+                    record_hash(
+                        mls_account_rule_hash_hex(&entry.agent_id),
+                        entry.expires_at_ms,
+                    );
                 }
             }
         }
@@ -1225,12 +1236,28 @@ impl InboxFilterEngine {
                         && item_tags.contains(&entry.tag)
                     {
                         reason.get_or_insert("muted_tag");
-                        push_hash(mls_tag_rule_hash_hex(&entry.tag));
+                        record_hash(mls_tag_rule_hash_hex(&entry.tag), entry.expires_at_ms);
                     }
                 }
             }
+            for mut tag in item_tags {
+                tag.zeroize();
+            }
         }
         if !self.state.muted_keywords.is_empty() {
+            let lowered_parts: Vec<Zeroizing<String>> = if self
+                .state
+                .muted_keywords
+                .iter()
+                .any(|e| !e.case_sensitive && e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+            {
+                text_fields
+                    .iter()
+                    .map(|h| Zeroizing::new(h.to_lowercase()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             for entry in &self.state.muted_keywords {
                 if !entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
                     continue;
@@ -1238,23 +1265,42 @@ impl InboxFilterEngine {
                 let matched = if entry.case_sensitive {
                     text_fields.iter().any(|h| h.contains(&entry.phrase))
                 } else {
-                    let needle_lower = entry.phrase.to_lowercase();
-                    text_fields
+                    let needle_lower = Zeroizing::new(entry.phrase.to_lowercase());
+                    lowered_parts
                         .iter()
-                        .any(|h| h.to_lowercase().contains(&needle_lower))
+                        .any(|h| h.as_str().contains(needle_lower.as_str()))
                 };
                 if matched {
                     reason.get_or_insert("muted_keyword");
-                    push_hash(mls_keyword_rule_hash_hex(
-                        &entry.phrase,
-                        entry.case_sensitive,
-                    ));
+                    record_hash(
+                        mls_keyword_rule_hash_hex(&entry.phrase, entry.case_sensitive),
+                        entry.expires_at_ms,
+                    );
                 }
             }
         }
-        reason.map(|r| MatchedMlsMute {
-            reason: r,
-            rule_hashes_hex,
+        reason.map(|r| {
+            // Prioritize permanent (`None`) and latest-expiring rules first within the bounded
+            // rule-hash cap so a burst of short-lived temporary matches cannot evict a permanent
+            // or longer-lived rule from post-ratchet tombstones.
+            let mut ranked: Vec<(String, Option<u64>)> = matched_hashes.into_iter().collect();
+            ranked.sort_by(|(ha, ea), (hb, eb)| {
+                eb.unwrap_or(u64::MAX)
+                    .cmp(&ea.unwrap_or(u64::MAX))
+                    .then_with(|| ha.cmp(hb))
+            });
+            ranked.truncate(MAX_MATCHED_MLS_RULE_HASHES);
+            let mut rule_hashes_hex = Vec::with_capacity(ranked.len());
+            let mut rule_hash_expiries_ms = BTreeMap::new();
+            for (h, exp) in ranked {
+                rule_hash_expiries_ms.insert(h.clone(), exp);
+                rule_hashes_hex.push(h);
+            }
+            MatchedMlsMute {
+                reason: r,
+                rule_hashes_hex,
+                rule_hash_expiries_ms,
+            }
         })
     }
 

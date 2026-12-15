@@ -16,6 +16,7 @@ use bba_crypto::{
     canonical_inner_market_payload_bytes, id_hash32, inspect_private_application_message_header,
     open_dm_request, open_sealed_inbox_alert, saved_message_aead_aad, verify_ml_dsa_87,
     CryptoError, HpkePrivateKey, MlsGroup, PqHpkeBox, SCHEDULED_DM_EXPORTER_MAGIC_V1,
+    SCHEDULED_DM_EXPORTER_MAGIC_V2,
 };
 use bba_proto::{
     b64_decode, format_typed_id, parse_typed_id, AgentDeviceKeysDto, CipherSuiteId,
@@ -142,8 +143,7 @@ pub enum MlsJsonMuteEval {
 }
 
 /// Compute the zero-content channel-bound ciphertext fingerprint for an `mls_channel` inbox item
-/// when `context_id` is a valid channel ID and `ciphertext_b64` decodes to a non-empty MLS
-/// application ciphertext.
+/// when `context_id` is a valid channel ID and `ciphertext_b64` decodes to a non-empty ciphertext.
 #[must_use]
 pub fn mls_item_ciphertext_fingerprint_hex(item: &SealedInboxItemDto) -> Option<String> {
     let chn_id = item.context_id.as_deref()?;
@@ -151,7 +151,7 @@ pub fn mls_item_ciphertext_fingerprint_hex(item: &SealedInboxItemDto) -> Option<
         return None;
     }
     let ct_bytes = b64_decode(&item.ciphertext_b64).ok()?;
-    if ct_bytes.is_empty() || ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
+    if ct_bytes.is_empty() {
         return None;
     }
     Some(mls_ciphertext_fingerprint_hex(chn_id, &ct_bytes))
@@ -1052,6 +1052,7 @@ impl InboxDecryptContext {
                     }
                 }
             }
+            ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => {}
             ReadOnlyMlsDecryptOutcome::Unavailable => {}
         }
 
@@ -1115,7 +1116,8 @@ impl InboxDecryptContext {
                 }
             }
             ReadOnlyMlsDecryptOutcome::PriorEpoch(_)
-            | ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally => MlsJsonMuteEval::RatchetPassed {
+            | ReadOnlyMlsDecryptOutcome::AlreadyDecryptedLocally
+            | ReadOnlyMlsDecryptOutcome::ScheduledDmExporter => MlsJsonMuteEval::RatchetPassed {
                 fingerprint_hex: fallback_fp,
             },
             ReadOnlyMlsDecryptOutcome::Unavailable => MlsJsonMuteEval::StateUnavailable {
@@ -1133,6 +1135,9 @@ enum ReadOnlyMlsDecryptOutcome {
     },
     PriorEpoch(u64),
     AlreadyDecryptedLocally,
+    /// Scheduled-DM exporter envelope (`BBASDM01`/`BBASDM02`), which `hgy inbox` intentionally
+    /// leaves to `hgy dm read` rather than treating as unavailable MLS state.
+    ScheduledDmExporter,
     Unavailable,
 }
 
@@ -1268,8 +1273,13 @@ fn try_decrypt_mls_channel_read_only(
     let Ok(ct_bytes) = b64_decode(&item.ciphertext_b64) else {
         return ReadOnlyMlsDecryptOutcome::Unavailable;
     };
-    if ct_bytes.is_empty() || ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1) {
+    if ct_bytes.is_empty() {
         return ReadOnlyMlsDecryptOutcome::Unavailable;
+    }
+    if ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1)
+        || ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V2)
+    {
+        return ReadOnlyMlsDecryptOutcome::ScheduledDmExporter;
     }
     // Under RFC 9420 `max_past_epochs(0)` forward secrecy, once this device's local
     // `mls-state.enc` group has moved past `msg_epoch`, the prior epoch keys are

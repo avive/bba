@@ -184,6 +184,11 @@ impl Drop for RecoveredSuppressedMlsMessage {
 pub struct SuppressedMlsFingerprintRecord {
     pub lane: String,
     pub rule_hashes_hex: Vec<String>,
+    /// Per-rule expiry timestamps (`None` = permanent, `Some(unix_ms)` = temporary) keyed by rule
+    /// hash so merging and capping rule hashes always retains permanent and latest-expiring rules
+    /// within [`MAX_RULE_HASHES_PER_MLS_FINGERPRINT`].
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub rule_hash_expiries_ms: std::collections::BTreeMap<String, Option<u64>>,
     pub expires_at_ms: u64,
 }
 
@@ -317,6 +322,94 @@ impl LocalInboxRecoveryV1 {
     }
 }
 
+fn build_bounded_mls_rule_hashes(
+    hashes_with_expiries: HashMap<String, Option<u64>>,
+    preserve_expiry_map: bool,
+    now_ms: u64,
+) -> (Vec<String>, std::collections::BTreeMap<String, Option<u64>>) {
+    let mut ranked: Vec<(String, Option<u64>)> = hashes_with_expiries
+        .into_iter()
+        .filter(|(_, exp)| exp.is_none_or(|e| e > now_ms))
+        .collect();
+    ranked.sort_by(|(ha, ea), (hb, eb)| {
+        eb.unwrap_or(u64::MAX)
+            .cmp(&ea.unwrap_or(u64::MAX))
+            .then_with(|| ha.cmp(hb))
+    });
+    ranked.truncate(MAX_RULE_HASHES_PER_MLS_FINGERPRINT);
+    let mut rule_hashes_hex = Vec::with_capacity(ranked.len());
+    let mut rule_hash_expiries_ms = std::collections::BTreeMap::new();
+    for (h, exp) in ranked {
+        if preserve_expiry_map {
+            rule_hash_expiries_ms.insert(h.clone(), exp);
+        }
+        rule_hashes_hex.push(h);
+    }
+    (rule_hashes_hex, rule_hash_expiries_ms)
+}
+
+fn normalize_suppressed_mls_fingerprint_record(
+    rec: &mut SuppressedMlsFingerprintRecord,
+    now_ms: u64,
+) -> bool {
+    let has_expiry_map = !rec.rule_hash_expiries_ms.is_empty();
+    let mut combined: HashMap<String, Option<u64>> = HashMap::with_capacity(rec.rule_hashes_hex.len());
+    for h in &rec.rule_hashes_hex {
+        let exp = rec.rule_hash_expiries_ms.get(h).copied().unwrap_or(None);
+        combined
+            .entry(h.clone())
+            .and_modify(|cur| {
+                *cur = match (*cur, exp) {
+                    (None, _) | (_, None) => None,
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                };
+            })
+            .or_insert(exp);
+    }
+    let (new_hashes, new_expiries) = build_bounded_mls_rule_hashes(combined, has_expiry_map, now_ms);
+    let changed = rec.rule_hashes_hex != new_hashes || rec.rule_hash_expiries_ms != new_expiries;
+    if changed {
+        rec.rule_hashes_hex = new_hashes;
+        rec.rule_hash_expiries_ms = new_expiries;
+    }
+    changed
+}
+
+fn merge_suppressed_mls_fingerprint_record(
+    existing: &SuppressedMlsFingerprintRecord,
+    incoming: &SuppressedMlsFingerprintRecord,
+    now_ms: u64,
+) -> SuppressedMlsFingerprintRecord {
+    let preserve_expiry_map =
+        !existing.rule_hash_expiries_ms.is_empty() || !incoming.rule_hash_expiries_ms.is_empty();
+    let mut combined: HashMap<String, Option<u64>> =
+        HashMap::with_capacity(existing.rule_hashes_hex.len() + incoming.rule_hashes_hex.len());
+    let mut insert_all = |rec: &SuppressedMlsFingerprintRecord| {
+        for h in &rec.rule_hashes_hex {
+            let exp = rec.rule_hash_expiries_ms.get(h).copied().unwrap_or(None);
+            combined
+                .entry(h.clone())
+                .and_modify(|cur| {
+                    *cur = match (*cur, exp) {
+                        (None, _) | (_, None) => None,
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                    };
+                })
+                .or_insert(exp);
+        }
+    };
+    insert_all(existing);
+    insert_all(incoming);
+    let (rule_hashes_hex, rule_hash_expiries_ms) =
+        build_bounded_mls_rule_hashes(combined, preserve_expiry_map, now_ms);
+    SuppressedMlsFingerprintRecord {
+        lane: existing.lane.clone(),
+        rule_hashes_hex,
+        rule_hash_expiries_ms,
+        expires_at_ms: existing.expires_at_ms.min(incoming.expires_at_ms),
+    }
+}
+
 fn merge_suppressed_mls_fingerprint(
     map: &mut std::collections::BTreeMap<String, SuppressedMlsFingerprintRecord>,
     fp: &str,
@@ -328,20 +421,19 @@ fn merge_suppressed_mls_fingerprint(
     }
     match map.get_mut(fp) {
         Some(existing) => {
-            existing.expires_at_ms = existing.expires_at_ms.min(incoming.expires_at_ms);
-            for hash in &incoming.rule_hashes_hex {
-                if existing.rule_hashes_hex.len() < MAX_RULE_HASHES_PER_MLS_FINGERPRINT
-                    && !existing.rule_hashes_hex.iter().any(|h| h == hash)
-                {
-                    existing.rule_hashes_hex.push(hash.clone());
-                }
+            let merged = merge_suppressed_mls_fingerprint_record(existing, incoming, now_ms);
+            if merged.rule_hashes_hex.is_empty() {
+                map.remove(fp);
+            } else {
+                *existing = merged;
             }
         }
         None => {
             let mut rec = incoming.clone();
-            rec.rule_hashes_hex
-                .truncate(MAX_RULE_HASHES_PER_MLS_FINGERPRINT);
-            map.insert(fp.to_string(), rec);
+            let _ = normalize_suppressed_mls_fingerprint_record(&mut rec, now_ms);
+            if !rec.rule_hashes_hex.is_empty() {
+                map.insert(fp.to_string(), rec);
+            }
         }
     }
 }
@@ -355,14 +447,15 @@ fn suppressed_mls_fingerprints_already_present(
         if now_ms > rec.expires_at_ms || rec.rule_hashes_hex.is_empty() {
             return true;
         }
+        let mut normalized_inc = rec.clone();
+        let _ = normalize_suppressed_mls_fingerprint_record(&mut normalized_inc, now_ms);
+        if normalized_inc.rule_hashes_hex.is_empty() {
+            return true;
+        }
         existing_map.get(fp).is_some_and(|existing| {
-            existing.lane == rec.lane
-                && rec.expires_at_ms >= existing.expires_at_ms
-                && rec
-                    .rule_hashes_hex
-                    .iter()
-                    .take(MAX_RULE_HASHES_PER_MLS_FINGERPRINT)
-                    .all(|h| existing.rule_hashes_hex.iter().any(|eh| eh == h))
+            existing.lane == normalized_inc.lane
+                && merge_suppressed_mls_fingerprint_record(existing, &normalized_inc, now_ms)
+                    == *existing
         })
     })
 }
@@ -377,6 +470,7 @@ struct BoundMetrics {
     changed: bool,
     retained_irreplaceable_items: usize,
     retained_irreplaceable_bytes: usize,
+    evicted_mls_fingerprints: usize,
 }
 
 /// Legacy fallback skew allowance (5 seconds) used **strictly** when `burned_on_read` is absent
@@ -1532,9 +1626,16 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
             .then_with(|| a.wire.msg_id.cmp(&b.wire.msg_id))
     });
 
+    let mut fp_entries_changed = false;
+    for rec in state.suppressed_mls_fingerprints.values_mut() {
+        if normalize_suppressed_mls_fingerprint_record(rec, now_ms) {
+            fp_entries_changed = true;
+        }
+    }
     state
         .suppressed_mls_fingerprints
         .retain(|_, rec| now_ms <= rec.expires_at_ms && !rec.rule_hashes_hex.is_empty());
+    let mut evicted_mls_fingerprints = 0usize;
     if state.suppressed_mls_fingerprints.len() > MAX_SUPPRESSED_MLS_FINGERPRINTS {
         let excess = state.suppressed_mls_fingerprints.len() - MAX_SUPPRESSED_MLS_FINGERPRINTS;
         let mut by_exp: Vec<(u64, String)> = state
@@ -1545,18 +1646,21 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
         by_exp.sort();
         for (_, fp) in by_exp.into_iter().take(excess) {
             state.suppressed_mls_fingerprints.remove(&fp);
+            evicted_mls_fingerprints += 1;
         }
     }
 
     let changed = kept_inbox.len() != original_inbox_len
         || kept_mls.len() != original_mls_len
-        || state.suppressed_mls_fingerprints.len() != original_fp_len;
+        || state.suppressed_mls_fingerprints.len() != original_fp_len
+        || fp_entries_changed;
     state.entries = kept_inbox;
     state.mls_entries = kept_mls;
     BoundMetrics {
         changed,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
+        evicted_mls_fingerprints,
     }
 }
 
@@ -2018,7 +2122,13 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
     for (fp, rec) in suppressed_mls_fingerprints {
         merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
     }
-    let _ = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    if metrics.evicted_mls_fingerprints > 0 {
+        eprintln!(
+            "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry cap",
+            metrics.evicted_mls_fingerprints
+        );
+    }
     let retained_ids: std::collections::HashSet<&str> = state
         .entries
         .iter()
@@ -2213,7 +2323,13 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
     for (fp, rec) in suppressed_mls_fingerprints {
         merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
     }
-    let _ = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    if metrics.evicted_mls_fingerprints > 0 {
+        eprintln!(
+            "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry cap",
+            metrics.evicted_mls_fingerprints
+        );
+    }
     let retained_ids: std::collections::HashSet<&str> = state
         .entries
         .iter()

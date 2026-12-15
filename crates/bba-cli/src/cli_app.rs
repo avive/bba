@@ -3650,6 +3650,52 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
             let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
 
+            fn resolve_mls_tombstone_fallback(
+                item: &SealedInboxItemDto,
+                eval_now_ms: u64,
+                fingerprint_hex: Option<String>,
+                filter_ref: Option<&inbox_filter::InboxFilterEngine>,
+                seen_mls_mutes_by_fp: &std::collections::HashMap<
+                    String,
+                    inbox_filter::MatchedMlsMute,
+                >,
+                persisted_suppressed_mls_fps: &std::collections::HashMap<
+                    String,
+                    inbox_recovery::SuppressedMlsFingerprintRecord,
+                >,
+                newly_suppressed_mls_fps: &mut Vec<(
+                    String,
+                    inbox_recovery::SuppressedMlsFingerprintRecord,
+                )>,
+            ) -> Option<&'static str> {
+                let fp = fingerprint_hex?;
+                if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
+                    return Some(seen.reason);
+                }
+                let eng = filter_ref?;
+                let rec = persisted_suppressed_mls_fps.get(&fp)?;
+                if eval_now_ms > rec.expires_at_ms {
+                    return None;
+                }
+                let active_reason = eng.active_mls_mute_reason_for_hashes(
+                    &item.lane,
+                    &rec.rule_hashes_hex,
+                    eval_now_ms,
+                )?;
+                if item.burned_on_read != Some(true) && item.expires_at_ms > eval_now_ms {
+                    newly_suppressed_mls_fps.push((
+                        fp,
+                        inbox_recovery::SuppressedMlsFingerprintRecord {
+                            lane: item.lane.clone(),
+                            rule_hashes_hex: rec.rule_hashes_hex.clone(),
+                            rule_hash_expiries_ms: rec.rule_hash_expiries_ms.clone(),
+                            expires_at_ms: item.expires_at_ms,
+                        },
+                    ));
+                }
+                Some(active_reason)
+            }
+
             // Build plain-text display representation only when emitting non-JSON stdout:
             // - Non-MLS opaque envelopes collapse to a concise 1-line summary.
             // - MLS envelopes (`mls_channel` / `MlsPqCnsa2Level5`) decrypt read-only in memory when
@@ -3697,9 +3743,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                 mls_mute_reason = Some(matched.reason);
                                 seen_mls_mutes_by_fp
                                     .insert(fingerprint_hex.clone(), matched.clone());
-                                if !include_filtered
-                                    && !no_filter
-                                    && item.burned_on_read != Some(true)
+                                // Persist matched non-burned zero-content tombstones independently
+                                // of envelope saving (including on `--include-filtered` and
+                                // `--no-filter --run-hooks` where the active mute rule was
+                                // evaluated) so a later epoch advance or direct read cannot cause
+                                // subsequent `hgy inbox --json --run-hooks` polls to leak the item.
+                                if item.burned_on_read != Some(true)
                                     && item.expires_at_ms > eval_now_ms
                                 {
                                     newly_suppressed_mls_fps.push((
@@ -3707,6 +3756,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                         inbox_recovery::SuppressedMlsFingerprintRecord {
                                             lane: item.lane.clone(),
                                             rule_hashes_hex: matched.rule_hashes_hex,
+                                            rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
                                             expires_at_ms: item.expires_at_ms,
                                         },
                                     ));
@@ -3715,60 +3765,29 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             crate::inbox_decrypt::MlsJsonMuteEval::RatchetPassed {
                                 fingerprint_hex,
                             } => {
-                                if let Some(fp) = fingerprint_hex {
-                                    if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
-                                        mls_mute_reason = Some(seen.reason);
-                                    } else if let Some(eng) = filter_ref
-                                        && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
-                                        && eval_now_ms <= rec.expires_at_ms
-                                        && let Some(active_reason) = eng
-                                            .active_mls_mute_reason_for_hashes(
-                                                &item.lane,
-                                                &rec.rule_hashes_hex,
-                                                eval_now_ms,
-                                            )
-                                    {
-                                        mls_mute_reason = Some(active_reason);
-                                        if !include_filtered
-                                            && !no_filter
-                                            && item.burned_on_read != Some(true)
-                                            && item.expires_at_ms > eval_now_ms
-                                        {
-                                            newly_suppressed_mls_fps.push((
-                                                fp,
-                                                inbox_recovery::SuppressedMlsFingerprintRecord {
-                                                    lane: item.lane.clone(),
-                                                    rule_hashes_hex: rec.rule_hashes_hex.clone(),
-                                                    expires_at_ms: item.expires_at_ms,
-                                                },
-                                            ));
-                                        }
-                                    }
-                                }
+                                mls_mute_reason = resolve_mls_tombstone_fallback(
+                                    item,
+                                    eval_now_ms,
+                                    fingerprint_hex,
+                                    filter_ref,
+                                    &seen_mls_mutes_by_fp,
+                                    &persisted_suppressed_mls_fps,
+                                    &mut newly_suppressed_mls_fps,
+                                );
                             }
                             crate::inbox_decrypt::MlsJsonMuteEval::StateUnavailable {
                                 fingerprint_hex,
                             } => {
-                                let mut resolved = false;
-                                if let Some(fp) = fingerprint_hex {
-                                    if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
-                                        mls_mute_reason = Some(seen.reason);
-                                        resolved = true;
-                                    } else if let Some(eng) = filter_ref
-                                        && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
-                                        && eval_now_ms <= rec.expires_at_ms
-                                        && let Some(active_reason) = eng
-                                            .active_mls_mute_reason_for_hashes(
-                                                &item.lane,
-                                                &rec.rule_hashes_hex,
-                                                eval_now_ms,
-                                            )
-                                    {
-                                        mls_mute_reason = Some(active_reason);
-                                        resolved = true;
-                                    }
-                                }
-                                if !resolved
+                                mls_mute_reason = resolve_mls_tombstone_fallback(
+                                    item,
+                                    eval_now_ms,
+                                    fingerprint_hex,
+                                    filter_ref,
+                                    &seen_mls_mutes_by_fp,
+                                    &persisted_suppressed_mls_fps,
+                                    &mut newly_suppressed_mls_fps,
+                                );
+                                if mls_mute_reason.is_none()
                                     && recovered_reason.is_none()
                                     && !no_filter
                                     && filter_ref.is_some_and(|e| {
@@ -3806,51 +3825,29 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     let mut mls_mute_reason = rendered.mute_reason;
                     if let Some((matched, fp)) = rendered.matched_mute {
                         seen_mls_mutes_by_fp.insert(fp.clone(), matched.clone());
-                        if !include_filtered
-                            && !no_filter
-                            && item.burned_on_read != Some(true)
-                            && item.expires_at_ms > eval_now_ms
-                        {
+                        if item.burned_on_read != Some(true) && item.expires_at_ms > eval_now_ms {
                             newly_suppressed_mls_fps.push((
                                 fp,
                                 inbox_recovery::SuppressedMlsFingerprintRecord {
                                     lane: item.lane.clone(),
                                     rule_hashes_hex: matched.rule_hashes_hex,
+                                    rule_hash_expiries_ms: matched.rule_hash_expiries_ms,
                                     expires_at_ms: item.expires_at_ms,
                                 },
                             ));
                         }
                     } else if mls_mute_reason.is_none()
                         && (rendered.ratchet_passed || rendered.state_unavailable)
-                        && let Some(fp) = rendered.fingerprint_hex
                     {
-                        if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
-                            mls_mute_reason = Some(seen.reason);
-                        } else if let Some(eng) = filter_ref
-                            && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
-                            && eval_now_ms <= rec.expires_at_ms
-                            && let Some(active_reason) = eng.active_mls_mute_reason_for_hashes(
-                                &item.lane,
-                                &rec.rule_hashes_hex,
-                                eval_now_ms,
-                            )
-                        {
-                            mls_mute_reason = Some(active_reason);
-                            if !include_filtered
-                                && !no_filter
-                                && item.burned_on_read != Some(true)
-                                && item.expires_at_ms > eval_now_ms
-                            {
-                                newly_suppressed_mls_fps.push((
-                                    fp,
-                                    inbox_recovery::SuppressedMlsFingerprintRecord {
-                                        lane: item.lane.clone(),
-                                        rule_hashes_hex: rec.rule_hashes_hex.clone(),
-                                        expires_at_ms: item.expires_at_ms,
-                                    },
-                                ));
-                            }
-                        }
+                        mls_mute_reason = resolve_mls_tombstone_fallback(
+                            item,
+                            eval_now_ms,
+                            rendered.fingerprint_hex,
+                            filter_ref,
+                            &seen_mls_mutes_by_fp,
+                            &persisted_suppressed_mls_fps,
+                            &mut newly_suppressed_mls_fps,
+                        );
                     }
                     Ok((
                         rendered.text,
@@ -4031,15 +4028,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     let mut recovery_save_err: Option<CliError> = None;
-    if !include_filtered
-        && !no_filter
-        && (!newly_suppressed.is_empty() || !newly_suppressed_mls_fps.is_empty())
-        && !self_device_id.is_empty()
-    {
+    let save_envelopes = !include_filtered && !no_filter && !newly_suppressed.is_empty();
+    let save_mls_fps = !newly_suppressed_mls_fps.is_empty();
+    if (save_envelopes || save_mls_fps) && !self_device_id.is_empty() {
         let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
-        let any_irreplaceable = newly_suppressed.iter().any(|(item, _)| {
-            inbox_recovery::is_irreplaceable_suppressed_item(item, save_now_ms)
-        });
+        let any_irreplaceable = save_envelopes
+            && newly_suppressed.iter().any(|(item, _)| {
+                inbox_recovery::is_irreplaceable_suppressed_item(item, save_now_ms)
+            });
         let rec_ctx = inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: pass,
@@ -4049,16 +4045,20 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             now_ms: save_now_ms,
         };
         let suppressed_with_cursors: Vec<(SealedInboxItemDto, String, Vec<String>)> =
-            newly_suppressed
-                .iter()
-                .map(|(item, reason)| {
-                    let cursors = item_source_cursors
-                        .get(&item.event_id)
-                        .cloned()
-                        .unwrap_or_default();
-                    (item.clone(), reason.clone(), cursors)
-                })
-                .collect();
+            if save_envelopes {
+                newly_suppressed
+                    .iter()
+                    .map(|(item, reason)| {
+                        let cursors = item_source_cursors
+                            .get(&item.event_id)
+                            .cloned()
+                            .unwrap_or_default();
+                        (item.clone(), reason.clone(), cursors)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
         match inbox_recovery::save_suppressed_inbox_items_with_mls_fingerprints(
             &rec_ctx,
             &suppressed_with_cursors,
@@ -4091,9 +4091,14 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         _ => hint.to_string(),
                     });
                     recovery_save_err = Some(err);
-                } else {
+                } else if save_envelopes {
                     eprintln!(
                         "warning: could not save suppressed refetchable inbox item(s) to encrypted local recovery ({}); server copies remain fetchable with --include-filtered",
+                        err.body.message
+                    );
+                } else {
+                    eprintln!(
+                        "warning: could not save muted MLS tombstone(s) to encrypted local recovery ({})",
                         err.body.message
                     );
                 }

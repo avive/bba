@@ -24,20 +24,24 @@
 //!   async item loop so concurrent MLS writers (`hgy dm send` / `hgy channel read`) are not starved.
 
 use bba_cli::inbox_recovery::{
-    InboxRecoveryContext, SuppressedMlsFingerprintRecord, preflight_inbox_recovery,
-    resolve_inbox_recovery_paths, save_suppressed_mls_messages_with_fingerprints,
+    InboxRecoveryContext, MAX_SUPPRESSED_MLS_FINGERPRINTS, SuppressedMlsFingerprintRecord,
+    drain_recovered_inbox_items, preflight_inbox_recovery, resolve_inbox_recovery_paths,
+    save_suppressed_inbox_items_with_mls_fingerprints,
+    save_suppressed_mls_messages_with_fingerprints,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, MlsAgentClient, PersonalStateDeviceKey, RootIdentity,
-    WelcomeJoinOutcome, id_hash32, seal_multi_device_personal_state,
+    SCHEDULED_DM_EXPORTER_MAGIC_V2, WelcomeJoinOutcome, id_hash32,
+    seal_multi_device_personal_state,
 };
 use bba_proto::{
-    ApiErrorBody, CipherSuiteId, DmListResponseDto, DmMuteEntry, ErrorCode, IdKind,
-    MlsAppPayloadV1, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1,
-    PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2,
-    b64_encode, encode_mls_app_payload_v1, format_typed_id,
+    ApiErrorBody, CipherSuiteId, DmListResponseDto, DmMuteEntry, DmStatus, DmViewDto,
+    EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1, PersonalMutesStateV1,
+    PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    encode_mls_app_payload_v1, format_typed_id,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -207,6 +211,10 @@ struct MockInboxServerConfig {
     /// inside its `/v1/dms` handler (which runs during `hgy inbox`'s async item loop) and records
     /// whether the lock was already released.
     probe_mls_lock_on_dms_get: Option<PathBuf>,
+    /// Optional active DM threads returned by `GET /v1/dms` (used when exercising `hgy dm read`).
+    dms_list: Vec<DmViewDto>,
+    /// Optional direct DM messages returned by `GET /v1/dms/{id}/messages`.
+    dm_messages: Vec<EncryptedChannelMessageViewDto>,
 }
 
 struct MockInboxServerReport {
@@ -231,11 +239,14 @@ async fn start_mock_inbox_server(
             "not found in mock inbox server",
         ))
         .unwrap_or_default();
-        let dms_empty_body = serde_json::to_vec(&DmListResponseDto {
-            dms: Vec::new(),
+        let dms_list_body = serde_json::to_vec(&DmListResponseDto {
+            dms: cfg.dms_list,
             next_cursor: None,
         })
         .unwrap_or_default();
+        let dm_messages_body =
+            serde_json::to_vec(&cfg.dm_messages).unwrap_or_else(|_| b"[]".to_vec());
+        let empty_array_body = b"[]".to_vec();
         let mutes_body = cfg
             .mutes_view
             .as_ref()
@@ -294,6 +305,12 @@ async fn start_mock_inbox_server(
                     }
                     ("200 OK", &inbox_reply_buf)
                 }
+            } else if target.starts_with("/v1/dms/") && target.contains("/messages") {
+                ("200 OK", &dm_messages_body)
+            } else if target.starts_with("/v1/mls/welcomes")
+                || (target.starts_with("/v1/channels/") && target.contains("/mls/commits"))
+            {
+                ("200 OK", &empty_array_body)
             } else if target.starts_with("/v1/dms") {
                 if let Some(ref lp) = probe_lock_path {
                     let lock_free = fs::OpenOptions::new()
@@ -310,7 +327,7 @@ async fn start_mock_inbox_server(
                         });
                     dms_lock_probes.push(lock_free);
                 }
-                ("200 OK", &dms_empty_body)
+                ("200 OK", &dms_list_body)
             } else {
                 ("404 Not Found", &not_found_body)
             };
@@ -537,6 +554,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: dm_items.clone(),
             burn_on_read_on_first_get: true,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks_path, &mls_path)?;
@@ -703,6 +722,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             )],
             burn_on_read_on_first_get: true,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks1c, &mls1c)?;
@@ -754,6 +775,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: dm_items.clone(),
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks2, &mls2)?;
@@ -800,12 +823,25 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         assert_eq!(nf_arr.len(), 3);
         assert!(nf_arr.iter().all(|v| v.get("filtered").is_none()));
 
-        // Missing `mls-state.enc` fails open cleanly without dropping ciphertext items.
+        // Missing `mls-state.enc` on a fresh keystore (with zero prior tombstones) fails open
+        // cleanly without dropping ciphertext items and emits an explicit stderr warning.
+        let ks2_fresh = sub.join("keystore-fresh.json");
+        let mut ks2_fresh_state = bob_ks.clone();
+        ks2_fresh_state
+            .bind_trusted_origin(&server_url, true)
+            .map_err(std::io::Error::other)?;
+        ks2_fresh_state.set_session(
+            &server_url,
+            format!("bba_sess_{}", "7".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks2_fresh, pass.as_bytes(), &ks2_fresh_state)
+            .map_err(std::io::Error::other)?;
         let missing_mls = sub.join("does-not-exist-mls-state.enc");
         let out_missing = run_hgy_inbox(
             &sub,
             &server_url,
-            &ks2,
+            &ks2_fresh,
             &missing_mls,
             &pass_file,
             &["--json", "inbox", "--lane", "dm"],
@@ -872,6 +908,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: vec![chn_item],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks3, &mls3)?;
@@ -977,6 +1015,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: vec![nb_item.clone()],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks4, &mls4)?;
@@ -1168,6 +1208,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: vec![nb_item.clone()],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         // Write keystore + ALREADY-ADVANCED `mls4d` (ratchet already stepped past `ct_2` as if
@@ -1218,6 +1260,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![kw_hash.clone()],
+                    rule_hash_expiries_ms: BTreeMap::new(),
                     expires_at_ms: far_exp,
                 },
             )],
@@ -1259,6 +1302,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: vec![nb_item.clone()],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         let mut ks4u_state = bob_ks.clone();
@@ -1304,6 +1349,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 SuppressedMlsFingerprintRecord {
                     lane: "dm".to_string(),
                     rule_hashes_hex: vec![kw_hash],
+                    rule_hash_expiries_ms: BTreeMap::new(),
                     expires_at_ms: far_exp,
                 },
             )],
@@ -1362,6 +1408,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             inbox_items: vec![dup_1, dup_2],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&srv_dup, &ks_dup, &mls_dup)?;
@@ -1431,6 +1479,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             )],
             burn_on_read_on_first_get: false,
             probe_mls_lock_on_dms_get: Some(mls5_lock),
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
         })
         .await?;
         bind_bob_state(&server_url, &ks5, &mls5)?;
@@ -1468,6 +1518,942 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             ".bba-mls-state.lock must be released BEFORE hgy inbox enters its async item loop: {:?}",
             report5.dms_lock_probes
         );
+    }
+
+    // 6. Real `hgy dm read <dm_id>` producer followed by `hgy inbox --json --run-hooks` and
+    //    plain-text `hgy inbox` with another surviving recipient still unread:
+    //    - Zero-delay (`delete_after_read_ms: Some(0)`) with future `expires_at_ms` (partial read
+    //      while another recipient/device has not yet read) AND positive-delay (`dar = 1 ms`) with
+    //      future `expires_at_ms` BOTH record zero-content tombstones with the server's effective
+    //      `expires_at_ms` (never prematurely clamped to `now + dar_ms`).
+    //    - After waiting past the 1 ms delay, follow-up `hgy inbox --json --run-hooks` and
+    //      plain-text `hgy inbox` both suppress the still-live inbox copies without firing hooks.
+    //    - A true final burn (`delete_after_read_ms: Some(0)`, `expires_at_ms <= now`) records NO
+    //      tombstone so `hgy dm read --include-filtered` drains and unlinks recovery cleanly.
+    {
+        let sub = dir.join("case6-real-dm-read");
+        fs::create_dir_all(&sub)?;
+        let ks6 = sub.join("keystore.json");
+        let mls6 = sub.join("mls-state.enc");
+        let watch_log = sub.join("watch-hook.log");
+        let watch_script = sub.join("watch-hook.sh");
+        let cursor_path = sub.join("watch-cursor.json");
+        let dlq_path = sub.join("watch-dlq.jsonl");
+        let hooks_cfg = sub.join("hooks.toml");
+        write_mode(
+            &watch_script,
+            format!("#!/bin/sh\necho fired >> \"{}\"\n", watch_log.display()).as_bytes(),
+            0o700,
+        )?;
+        write_mode(
+            &hooks_cfg,
+            format!(
+                "[watch]\ndebounce_ms = 0\nmax_concurrent_callbacks = 4\nmax_callbacks_per_min = 60\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\nsuppress_silent = true\n\n[watch.routes.default]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+                cursor_path.display(),
+                dlq_path.display(),
+                watch_script.display(),
+                watch_script.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+
+        let dm_id_6 = format_typed_id(IdKind::Dm, 960_001);
+        let msg_dar0_id = format_typed_id(IdKind::Event, 960_101);
+        let msg_dar1_id = format_typed_id(IdKind::Event, 960_102);
+        let inb_dar0_id = format_typed_id(IdKind::Event, 960_201);
+        let inb_dar1_id = format_typed_id(IdKind::Event, 960_202);
+        // Encrypt fresh epoch-1 messages for this DM from a fresh Alice+Bob pair so epoch matches
+        // `bob_mls` (`epoch == 1`).
+        let mut alice_mls_6 = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_6 = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_6 = bob_mls_6.create_key_package_bytes(false)?;
+        let mut alice_grp_6 = alice_mls_6.create_group_for_ds()?;
+        let staged_6 = alice_mls_6.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_6,
+            &[(bob_kp_6.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_6.merge_pending_commit(&mut alice_grp_6)?;
+        let gid_6 = match bob_mls_6.join_from_welcome_bytes(
+            &staged_6.welcome_bytes,
+            Some(&staged_6.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+        };
+        let p_dar0 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+            body: "Spoiler-Alpha zero-delay multi-recipient unread".to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
+        let p_dar1 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+            body: "Spoiler-Alpha short-delay multi-recipient unread".to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
+        let ct_dar0 = alice_mls_6.encrypt_application_bytes(&mut alice_grp_6, &p_dar0)?;
+        let ct_dar1 = alice_mls_6.encrypt_application_bytes(&mut alice_grp_6, &p_dar1)?;
+
+        let dm_view_6 = DmViewDto {
+            dm_id: dm_id_6.clone(),
+            initiator_agent_id: alice_id.clone(),
+            recipient_agent_id: bob_id.clone(),
+            status: DmStatus::Active,
+            channel_id: Some(chn_id.clone()),
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            accepted_pay_to: None,
+            payment_deadline_ms: None,
+            payment_tx_hash: None,
+            refund_tx_hash: None,
+            auto_delete_ttl_ms: None,
+            cipher_suite: None,
+            encapsulated_key_b64: None,
+            ciphertext_b64: None,
+            device_seals: Vec::new(),
+            created_at_ms: ts,
+            updated_at_ms: ts,
+            expires_at_ms: far_exp,
+        };
+        let dm_msgs_6 = vec![
+            EncryptedChannelMessageViewDto {
+                msg_id: msg_dar0_id.clone(),
+                mls_epoch: 1,
+                sender_agent_id: alice_id.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct_dar0),
+                author_signature_b64: String::new(),
+                created_at_ms: ts + 1,
+                expires_at_ms: far_exp,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(0),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts + 1),
+                client_nonce_b64: None,
+                topic: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            },
+            EncryptedChannelMessageViewDto {
+                msg_id: msg_dar1_id.clone(),
+                mls_epoch: 1,
+                sender_agent_id: alice_id.clone(),
+                silent: false,
+                cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+                ciphertext_b64: b64_encode(&ct_dar1),
+                author_signature_b64: String::new(),
+                created_at_ms: ts + 2,
+                expires_at_ms: far_exp,
+                expires_in_ms: Some(86_400_000),
+                delete_after_read_ms: Some(1),
+                protocol_version: Some(2),
+                signed_at_ms: Some(ts + 2),
+                client_nonce_b64: None,
+                topic: None,
+                signing_domain: None,
+                scheduled_id: None,
+                deliver_at_ms: None,
+            },
+        ];
+        let inb_msgs_6 = vec![
+            make_mls_inbox_item(
+                &inb_dar0_id,
+                "dm",
+                &chn_id,
+                ts + 1,
+                far_exp,
+                Some(false),
+                &ct_dar0,
+            ),
+            make_mls_inbox_item(
+                &inb_dar1_id,
+                "dm",
+                &chn_id,
+                ts + 2,
+                far_exp,
+                Some(false),
+                &ct_dar1,
+            ),
+        ];
+
+        let mutes_6 = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_6, stop_6, mut tasks_6) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_6),
+            dm_prefs_view: None,
+            inbox_items: inb_msgs_6,
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: vec![dm_view_6.clone()],
+            dm_messages: dm_msgs_6,
+        })
+        .await?;
+        let mut ks6_state = bob_ks.clone();
+        ks6_state
+            .bind_trusted_origin(&srv_6, true)
+            .map_err(std::io::Error::other)?;
+        ks6_state.set_session(
+            &srv_6,
+            format!("bba_sess_{}", "a".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks6, pass.as_bytes(), &ks6_state).map_err(std::io::Error::other)?;
+        let lock6 = acquire_mls_state_lock(&mls6).map_err(std::io::Error::other)?;
+        let (mut st6, _, _) = load_or_init_mls_state(
+            &mls6,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_6,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st6.key_packages_uploaded = true;
+        let mut gmap6 = BTreeMap::new();
+        gmap6.insert(chn_id.clone(), gid_6.clone());
+        st6.sync_from_client(&bob_mls_6, &gmap6)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls6, pass.as_bytes(), &mut st6, &lock6)
+            .map_err(std::io::Error::other)?;
+        drop(lock6);
+
+        // Run the REAL `hgy dm read <dm_id>` producer FIRST (advancing Bob's ratchet past both
+        // messages while the other recipient remains unread so both keep future `expires_at_ms`).
+        let out_dm_read = run_hgy_inbox(
+            &sub,
+            &srv_6,
+            &ks6,
+            &mls6,
+            &pass_file,
+            &["dm", "read", &dm_id_6],
+        )
+        .await?;
+        assert_eq!(
+            out_dm_read.status.code(),
+            Some(0),
+            "case 6 real hgy dm read failed: {}",
+            String::from_utf8_lossy(&out_dm_read.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out_dm_read.stderr).contains("filtered 2 message(s) locally"),
+            "expected dm read to filter both keyword-muted messages:\n{}",
+            String::from_utf8_lossy(&out_dm_read.stderr)
+        );
+
+        // Wait past the 1 ms `delete_after_read_ms` delay: because the server hasn't started the
+        // countdown while another recipient is unread, the tombstone must STILL be valid!
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+
+        let out_inb_json = run_hgy_inbox_with_hooks(
+            &sub,
+            &srv_6,
+            &ks6,
+            &mls6,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(
+            out_inb_json.status.code(),
+            Some(0),
+            "case 6 inbox --json failed: {}",
+            String::from_utf8_lossy(&out_inb_json.stderr)
+        );
+        let arr_6: Vec<Value> = serde_json::from_slice(&out_inb_json.stdout)?;
+        assert!(
+            arr_6.is_empty(),
+            "both dar=0 and dar=1ms partially-read muted messages must stay suppressed in inbox --json: {arr_6:?}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "partially-read muted messages must not dispatch [watch] hooks after dm read"
+        );
+
+        // Plain-text `hgy inbox --lane dm` also suppresses both via the tombstones.
+        let out_inb_txt = run_hgy_inbox(
+            &sub,
+            &srv_6,
+            &ks6,
+            &mls6,
+            &pass_file,
+            &["inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_inb_txt.status.code(), Some(0));
+        assert!(
+            String::from_utf8_lossy(&out_inb_txt.stdout)
+                .trim()
+                .is_empty(),
+            "plain-text inbox must also suppress post-ratchet tombstoned messages:\n{}",
+            String::from_utf8_lossy(&out_inb_txt.stdout)
+        );
+        let _ = stop_6.send(());
+        let _ = tasks_6.join_next().await;
+
+        // 6b. True final burn on `hgy dm read` (`dar = 0`, `expires_at_ms <= now`) must NOT create
+        //     a tombstone, so `hgy dm read --include-filtered` drains and unlinks recovery cleanly.
+        let sub_burn = dir.join("case6b-true-final-burn");
+        fs::create_dir_all(&sub_burn)?;
+        let ks6b = sub_burn.join("keystore.json");
+        let mls6b = sub_burn.join("mls-state.enc");
+        let p_burn = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+            body: "Spoiler-Alpha sole-recipient true final burn".to_string(),
+            reply_to: None,
+            quote: None,
+        })?;
+        let ct_burn = alice_mls_6.encrypt_application_bytes(&mut alice_grp_6, &p_burn)?;
+        let msg_burn = EncryptedChannelMessageViewDto {
+            msg_id: format_typed_id(IdKind::Event, 960_301),
+            mls_epoch: 1,
+            sender_agent_id: alice_id.clone(),
+            silent: false,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct_burn),
+            author_signature_b64: String::new(),
+            created_at_ms: ts.saturating_sub(10),
+            expires_at_ms: ts.saturating_sub(1),
+            expires_in_ms: Some(86_400_000),
+            delete_after_read_ms: Some(0),
+            protocol_version: Some(2),
+            signed_at_ms: Some(ts.saturating_sub(10)),
+            client_nonce_b64: None,
+            topic: None,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+        };
+        let mutes_6b = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_6b, stop_6b, mut tasks_6b) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_6b),
+            dm_prefs_view: None,
+            inbox_items: Vec::new(),
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: vec![dm_view_6],
+            dm_messages: vec![msg_burn],
+        })
+        .await?;
+        let mut ks6b_state = bob_ks.clone();
+        ks6b_state
+            .bind_trusted_origin(&srv_6b, true)
+            .map_err(std::io::Error::other)?;
+        ks6b_state.set_session(
+            &srv_6b,
+            format!("bba_sess_{}", "b".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks6b, pass.as_bytes(), &ks6b_state).map_err(std::io::Error::other)?;
+        let lock6b = acquire_mls_state_lock(&mls6b).map_err(std::io::Error::other)?;
+        let (mut st6b, _, _) = load_or_init_mls_state(
+            &mls6b,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_6b,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st6b.key_packages_uploaded = true;
+        st6b.sync_from_client(&bob_mls_6, &gmap6)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls6b, pass.as_bytes(), &mut st6b, &lock6b)
+            .map_err(std::io::Error::other)?;
+        drop(lock6b);
+
+        let out_6b_sup = run_hgy_inbox(
+            &sub_burn,
+            &srv_6b,
+            &ks6b,
+            &mls6b,
+            &pass_file,
+            &["dm", "read", &dm_id_6],
+        )
+        .await?;
+        assert_eq!(out_6b_sup.status.code(), Some(0));
+        let (rec_6b, _) = resolve_inbox_recovery_paths(&ks6b);
+        assert!(
+            rec_6b.exists(),
+            "true final burn must save mls_entries recovery"
+        );
+        let pf_6b = preflight_inbox_recovery(
+            &InboxRecoveryContext {
+                keystore_path: &ks6b,
+                passphrase: pass.as_bytes(),
+                agent_id: &bob_id,
+                device_id: &bob_dev_id,
+                trusted_origin: &srv_6b,
+                now_ms: now_ms(),
+            },
+            "dm",
+            None,
+            false,
+            false,
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+        assert!(
+            pf_6b.suppressed_mls_fingerprints.is_empty(),
+            "true final burn (expires_at_ms <= now) must not create a tombstone"
+        );
+        let out_6b_drain = run_hgy_inbox(
+            &sub_burn,
+            &srv_6b,
+            &ks6b,
+            &mls6b,
+            &pass_file,
+            &["--json", "dm", "read", &dm_id_6, "--include-filtered"],
+        )
+        .await?;
+        assert_eq!(out_6b_drain.status.code(), Some(0));
+        assert!(
+            !rec_6b.exists(),
+            "draining true-final-burn mls_entries must unlink inbox-filtered-recovery.enc"
+        );
+        let _ = stop_6b.send(());
+        let _ = tasks_6b.join_next().await;
+    }
+
+    // 7. Inspection-first variants: first observation via `--json --include-filtered`, plain-text
+    //    `--include-filtered`, or `--json --no-filter --run-hooks` MUST persist the matched
+    //    non-burned tombstone so that after an epoch advance (`E -> E+1`), a subsequent default
+    //    `hgy --json inbox --lane dm --run-hooks` still suppresses the muted ciphertext.
+    for (label, first_args) in [
+        (
+            "json-include-filtered",
+            vec!["--json", "inbox", "--lane", "dm", "--include-filtered"],
+        ),
+        (
+            "text-include-filtered",
+            vec!["inbox", "--lane", "dm", "--include-filtered"],
+        ),
+        (
+            "json-no-filter-run-hooks",
+            vec![
+                "--json",
+                "inbox",
+                "--lane",
+                "dm",
+                "--no-filter",
+                "--run-hooks",
+            ],
+        ),
+    ] {
+        let sub = dir.join(format!("case7-{label}"));
+        fs::create_dir_all(&sub)?;
+        let ks7 = sub.join("keystore.json");
+        let mls7 = sub.join("mls-state.enc");
+        let watch_log = sub.join("watch-hook.log");
+        let watch_script = sub.join("watch-hook.sh");
+        let cursor_path = sub.join("watch-cursor.json");
+        let dlq_path = sub.join("watch-dlq.jsonl");
+        let hooks_cfg = sub.join("hooks.toml");
+        write_mode(
+            &watch_script,
+            format!("#!/bin/sh\necho fired >> \"{}\"\n", watch_log.display()).as_bytes(),
+            0o700,
+        )?;
+        write_mode(
+            &hooks_cfg,
+            format!(
+                "[watch]\ndebounce_ms = 0\nmax_concurrent_callbacks = 4\nmax_callbacks_per_min = 60\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\nsuppress_silent = true\n\n[watch.routes.default]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+                cursor_path.display(),
+                dlq_path.display(),
+                watch_script.display(),
+                watch_script.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+
+        let mut alice_mls_7 = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_7 = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_7 = bob_mls_7.create_key_package_bytes(false)?;
+        let mut alice_grp_7 = alice_mls_7.create_group_for_ds()?;
+        let staged_7 = alice_mls_7.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_7,
+            &[(bob_kp_7.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_7.merge_pending_commit(&mut alice_grp_7)?;
+        let mut bob_grp_7 = match bob_mls_7.join_from_welcome_bytes(
+            &staged_7.welcome_bytes,
+            Some(&staged_7.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(grp) => grp,
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => bob_mls_7
+                .load_group(&group_id)?
+                .ok_or_else(|| std::io::Error::other("missing bob_grp_7"))?,
+        };
+        let gid_7 = bob_grp_7.group_id().as_slice().to_vec();
+        let ct_7 = alice_mls_7.encrypt_application_bytes(&mut alice_grp_7, &payload_2)?;
+        let evt_7 = format_typed_id(IdKind::Event, 970_001);
+        let item_7 = make_mls_inbox_item(&evt_7, "dm", &chn_id, ts + 30, far_exp, None, &ct_7);
+
+        let mutes_7 = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_7, stop_7, mut tasks_7) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_7),
+            dm_prefs_view: None,
+            inbox_items: vec![item_7],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        let mut ks7_state = bob_ks.clone();
+        ks7_state
+            .bind_trusted_origin(&srv_7, true)
+            .map_err(std::io::Error::other)?;
+        ks7_state.set_session(
+            &srv_7,
+            format!("bba_sess_{}", "c".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks7, pass.as_bytes(), &ks7_state).map_err(std::io::Error::other)?;
+        let lock7 = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
+        let (mut st7, _, _) = load_or_init_mls_state(
+            &mls7,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_7,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st7.key_packages_uploaded = true;
+        let mut gmap7 = BTreeMap::new();
+        gmap7.insert(chn_id.clone(), gid_7.clone());
+        st7.sync_from_client(&bob_mls_7, &gmap7)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls7, pass.as_bytes(), &mut st7, &lock7)
+            .map_err(std::io::Error::other)?;
+        drop(lock7);
+
+        // First observation: inspection / `--no-filter --run-hooks` mode.
+        let out_first_7 = run_hgy_inbox_with_hooks(
+            &sub,
+            &srv_7,
+            &ks7,
+            &mls7,
+            &pass_file,
+            Some(&hooks_cfg),
+            &first_args,
+        )
+        .await?;
+        assert_eq!(
+            out_first_7.status.code(),
+            Some(0),
+            "case 7 ({label}) first run failed: {}",
+            String::from_utf8_lossy(&out_first_7.stderr)
+        );
+        assert!(
+            !watch_log.exists(),
+            "case 7 ({label}) first run must never fire [watch] hook for muted item"
+        );
+
+        // Advance group epoch `E -> E+1` before any default filtered poll ever runs.
+        let dave_raw = 810_004u64;
+        let dave_dev_raw = 820_004u64;
+        let dave_signer = RootIdentity::generate()?;
+        let dave_sig_pk = dave_signer.public_key_bytes().to_vec();
+        let dave_mls = MlsAgentClient::new_bound(dave_raw, dave_dev_raw, &dave_signer)?;
+        let dave_kp = dave_mls.create_key_package_bytes(false)?;
+        let dave_expected = ExpectedMlsDeviceIdentity {
+            agent_id: dave_raw,
+            device_id: dave_dev_raw,
+            device_signing_pubkey: dave_sig_pk.clone(),
+        };
+        let staged_7_e2 = alice_mls_7.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_7,
+            &[(dave_kp.as_slice(), &dave_expected)],
+        )?;
+        alice_mls_7.merge_pending_commit(&mut alice_grp_7)?;
+        bob_mls_7.merge_commit_bytes(&mut bob_grp_7, &staged_7_e2.commit_bytes, |aid, did| {
+            if aid == alice_raw && did == alice_dev_raw {
+                Some(alice_sig_pk.clone())
+            } else if aid == bob_raw && did == bob_dev_raw {
+                Some(bob_sig_pk.clone())
+            } else if aid == dave_raw && did == dave_dev_raw {
+                Some(dave_sig_pk.clone())
+            } else {
+                None
+            }
+        })?;
+        let lock7 = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
+        st7.sync_from_client(&bob_mls_7, &gmap7)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls7, pass.as_bytes(), &mut st7, &lock7)
+            .map_err(std::io::Error::other)?;
+        drop(lock7);
+
+        let out_after_7 = run_hgy_inbox_with_hooks(
+            &sub,
+            &srv_7,
+            &ks7,
+            &mls7,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_after_7.status.code(), Some(0));
+        let arr_7: Vec<Value> = serde_json::from_slice(&out_after_7.stdout)?;
+        assert!(
+            arr_7.is_empty(),
+            "case 7 ({label}) must stay suppressed after inspection-first + epoch advance: {arr_7:?}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "case 7 ({label}) must not fire [watch] hook after epoch advance"
+        );
+        let _ = stop_7.send(());
+        let _ = tasks_7.join_next().await;
+    }
+
+    // 8. Rule-hash priority (16 temporary + 1 permanent match), 4,096 tombstone cap eviction &
+    //    fingerprint-only drain survival, and scheduled-DM (`BBASDM02`) no-false-warning check.
+    {
+        // 8a. 16 temporary keyword rules + 1 permanent keyword rule (17th!) matching one message:
+        //     the permanent rule MUST survive inside the 16-hash cap so post-ratchet suppression
+        //     continues even after all 16 temporary rules expire.
+        let sub = dir.join("case8a-rule-priority");
+        fs::create_dir_all(&sub)?;
+        let ks8 = sub.join("keystore.json");
+        let mls8 = sub.join("mls-state.enc");
+
+        let mut alice_mls_8 = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_8 = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_8 = bob_mls_8.create_key_package_bytes(false)?;
+        let mut alice_grp_8 = alice_mls_8.create_group_for_ds()?;
+        let staged_8 = alice_mls_8.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_8,
+            &[(bob_kp_8.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_8.merge_pending_commit(&mut alice_grp_8)?;
+        let gid_8 = match bob_mls_8.join_from_welcome_bytes(
+            &staged_8.welcome_bytes,
+            Some(&staged_8.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+        };
+
+        let mut body_tokens: Vec<String> = (1..=16).map(|i| format!("tmpkw{i:02}")).collect();
+        body_tokens.push("perm-anchor-rule".to_string());
+        let p_17 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+            body: body_tokens.join(" "),
+            reply_to: None,
+            quote: None,
+        })?;
+        let ct_17 = alice_mls_8.encrypt_application_bytes(&mut alice_grp_8, &p_17)?;
+        let evt_17 = format_typed_id(IdKind::Event, 980_001);
+        let item_17 = make_mls_inbox_item(&evt_17, "dm", &chn_id, ts + 40, far_exp, None, &ct_17);
+
+        let mut mutes_17 = PersonalMutesStateV1::default();
+        for i in 1..=16u64 {
+            mutes_17.muted_keywords.push(MutedKeywordEntry {
+                phrase: format!("tmpkw{i:02}"),
+                case_sensitive: false,
+                created_at_ms: ts,
+                expires_at_ms: Some(ts + 60_000 + i * 1_000),
+            });
+        }
+        // Place the permanent rule 17th (last!) to prove priority beats insertion order.
+        mutes_17.muted_keywords.push(MutedKeywordEntry {
+            phrase: "perm-anchor-rule".to_string(),
+            case_sensitive: false,
+            created_at_ms: ts,
+            expires_at_ms: None,
+        });
+        let mutes_17_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &mutes_17)?;
+        let (srv_8, stop_8, mut tasks_8) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_17_view),
+            dm_prefs_view: None,
+            inbox_items: vec![item_17],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        let mut ks8_state = bob_ks.clone();
+        ks8_state
+            .bind_trusted_origin(&srv_8, true)
+            .map_err(std::io::Error::other)?;
+        ks8_state.set_session(
+            &srv_8,
+            format!("bba_sess_{}", "d".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks8, pass.as_bytes(), &ks8_state).map_err(std::io::Error::other)?;
+        let lock8 = acquire_mls_state_lock(&mls8).map_err(std::io::Error::other)?;
+        let (mut st8, _, _) = load_or_init_mls_state(
+            &mls8,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_8,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st8.key_packages_uploaded = true;
+        let mut gmap8 = BTreeMap::new();
+        gmap8.insert(chn_id.clone(), gid_8.clone());
+        st8.sync_from_client(&bob_mls_8, &gmap8)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls8, pass.as_bytes(), &mut st8, &lock8)
+            .map_err(std::io::Error::other)?;
+        drop(lock8);
+
+        let out_8 = run_hgy_inbox(
+            &sub,
+            &srv_8,
+            &ks8,
+            &mls8,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_8.status.code(), Some(0));
+        let arr_8: Vec<Value> = serde_json::from_slice(&out_8.stdout)?;
+        assert!(arr_8.is_empty());
+
+        let fp_17 = test_mls_ct_fp_hex(&chn_id, &ct_17);
+        let perm_hash = test_kw_ci_rule_hash_hex("perm-anchor-rule");
+        let earliest_tmp_hash = test_kw_ci_rule_hash_hex("tmpkw01");
+        let pf_8 = preflight_inbox_recovery(
+            &InboxRecoveryContext {
+                keystore_path: &ks8,
+                passphrase: pass.as_bytes(),
+                agent_id: &bob_id,
+                device_id: &bob_dev_id,
+                trusted_origin: &srv_8,
+                now_ms: now_ms(),
+            },
+            "dm",
+            None,
+            false,
+            false,
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+        let rec_17 = pf_8
+            .suppressed_mls_fingerprints
+            .get(&fp_17)
+            .ok_or_else(|| std::io::Error::other("missing fp_17 tombstone"))?;
+        assert_eq!(rec_17.rule_hashes_hex.len(), 16);
+        assert!(
+            rec_17.rule_hashes_hex.contains(&perm_hash),
+            "17th permanent rule hash MUST beat earliest temporary rule inside 16-hash cap"
+        );
+        assert!(
+            !rec_17.rule_hashes_hex.contains(&earliest_tmp_hash),
+            "earliest-expiring temporary rule hash should be the one trimmed"
+        );
+
+        // Also verify cross-save merge prioritizes a newly added 17th permanent rule over 16
+        // previously stored temporary rules and retains it after the 16 temporary rules expire.
+        let sub_merge = dir.join("case8a-merge");
+        fs::create_dir_all(&sub_merge)?;
+        let ks_merge = sub_merge.join("keystore.json");
+        let merge_ctx_1 = InboxRecoveryContext {
+            keystore_path: &ks_merge,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev_id,
+            trusted_origin: "http://127.0.0.1:9999",
+            now_ms: ts,
+        };
+        let mut tmp16_hashes = Vec::new();
+        let mut tmp16_expiries = BTreeMap::new();
+        for i in 1..=16u64 {
+            let h = test_kw_ci_rule_hash_hex(&format!("merge-tmp-{i:02}"));
+            tmp16_expiries.insert(h.clone(), Some(ts + 10_000 + i * 100));
+            tmp16_hashes.push(h);
+        }
+        let _ = save_suppressed_inbox_items_with_mls_fingerprints(
+            &merge_ctx_1,
+            &[],
+            &[(
+                fp_17.clone(),
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: tmp16_hashes,
+                    rule_hash_expiries_ms: tmp16_expiries,
+                    expires_at_ms: far_exp,
+                },
+            )],
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+        let mut perm_expiries = BTreeMap::new();
+        perm_expiries.insert(perm_hash.clone(), None);
+        let _ = save_suppressed_inbox_items_with_mls_fingerprints(
+            &merge_ctx_1,
+            &[],
+            &[(
+                fp_17.clone(),
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: vec![perm_hash.clone()],
+                    rule_hash_expiries_ms: perm_expiries,
+                    expires_at_ms: far_exp,
+                },
+            )],
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+        // Advance `now_ms` past all 16 temporary rules: permanent rule MUST still survive!
+        let pf_after_tmp_exp = preflight_inbox_recovery(
+            &InboxRecoveryContext {
+                now_ms: ts + 60_000,
+                ..merge_ctx_1
+            },
+            "dm",
+            None,
+            false,
+            false,
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+        let rec_merged = pf_after_tmp_exp
+            .suppressed_mls_fingerprints
+            .get(&fp_17)
+            .ok_or_else(|| std::io::Error::other("permanent merged rule must survive"))?;
+        assert_eq!(rec_merged.rule_hashes_hex, vec![perm_hash.clone()]);
+
+        // 8b. 4,096 tombstone cap eviction (evicts soonest-to-expire) + fingerprint-only file
+        //     surviving `drain_recovered_inbox_items`.
+        let sub_cap = dir.join("case8b-cap-and-drain");
+        fs::create_dir_all(&sub_cap)?;
+        let ks_cap = sub_cap.join("keystore.json");
+        let cap_ctx = InboxRecoveryContext {
+            keystore_path: &ks_cap,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev_id,
+            trusted_origin: "http://127.0.0.1:9998",
+            now_ms: ts,
+        };
+        let mut fps_over_cap = Vec::with_capacity(MAX_SUPPRESSED_MLS_FINGERPRINTS + 1);
+        for i in 0..=(MAX_SUPPRESSED_MLS_FINGERPRINTS as u64) {
+            fps_over_cap.push((
+                format!("{i:064x}"),
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: vec![perm_hash.clone()],
+                    rule_hash_expiries_ms: BTreeMap::new(),
+                    expires_at_ms: ts + 100_000 + i,
+                },
+            ));
+        }
+        let _ = save_suppressed_inbox_items_with_mls_fingerprints(&cap_ctx, &[], &fps_over_cap)
+            .map_err(|e| std::io::Error::other(e.body.message))?;
+        let pf_cap = preflight_inbox_recovery(&cap_ctx, "dm", None, false, false)
+            .map_err(|e| std::io::Error::other(e.body.message))?;
+        assert_eq!(
+            pf_cap.suppressed_mls_fingerprints.len(),
+            MAX_SUPPRESSED_MLS_FINGERPRINTS
+        );
+        assert!(
+            !pf_cap
+                .suppressed_mls_fingerprints
+                .contains_key(&format!("{:064x}", 0u64)),
+            "soonest-to-expire tombstone must be evicted at the 4,096 cap"
+        );
+        assert!(
+            pf_cap
+                .suppressed_mls_fingerprints
+                .contains_key(&format!("{:064x}", MAX_SUPPRESSED_MLS_FINGERPRINTS as u64)),
+            "latest-expiring tombstone must be retained at the 4,096 cap"
+        );
+        // Draining an unrelated/empty entry must NOT unlink a fingerprint-only file.
+        let (cap_rec_path, _) = resolve_inbox_recovery_paths(&ks_cap);
+        let _ = drain_recovered_inbox_items(&cap_ctx, &[format_typed_id(IdKind::Event, 999_999)])
+            .map_err(|e| std::io::Error::other(e.body.message))?;
+        assert!(
+            cap_rec_path.exists(),
+            "fingerprint-only recovery file must survive drain_recovered_inbox_items"
+        );
+
+        let _ = stop_8.send(());
+        let _ = tasks_8.join_next().await;
+
+        // 8c. Scheduled-DM exporter envelope (`BBASDM02`) must NOT emit a false
+        //     "MLS state unavailable" stderr warning when active MLS mutes exist.
+        let sub_sdm = dir.join("case8c-scheduled-dm");
+        fs::create_dir_all(&sub_sdm)?;
+        let ks_sdm = sub_sdm.join("keystore.json");
+        let mls_sdm = sub_sdm.join("mls-state.enc");
+        let mut bbasdm_ct = SCHEDULED_DM_EXPORTER_MAGIC_V2.to_vec();
+        bbasdm_ct.extend_from_slice(&[0x42u8; 48]);
+        let sdm_item = make_mls_inbox_item(
+            &format_typed_id(IdKind::Event, 980_099),
+            "dm",
+            &chn_id,
+            ts + 50,
+            far_exp,
+            None,
+            &bbasdm_ct,
+        );
+        let mutes_sdm = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_sdm, stop_sdm, mut tasks_sdm) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_sdm),
+            dm_prefs_view: None,
+            inbox_items: vec![sdm_item],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+            dms_list: Vec::new(),
+            dm_messages: Vec::new(),
+        })
+        .await?;
+        bind_bob_state(&srv_sdm, &ks_sdm, &mls_sdm)?;
+        let out_sdm = run_hgy_inbox(
+            &sub_sdm,
+            &srv_sdm,
+            &ks_sdm,
+            &mls_sdm,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_sdm.status.code(), Some(0));
+        let sdm_arr: Vec<Value> = serde_json::from_slice(&out_sdm.stdout)?;
+        assert_eq!(sdm_arr.len(), 1);
+        let sdm_stderr = String::from_utf8_lossy(&out_sdm.stderr);
+        assert!(
+            !sdm_stderr.contains("MLS state unavailable"),
+            "scheduled-DM exporter envelope must not trigger false 'MLS state unavailable' warning:\n{sdm_stderr}"
+        );
+        let _ = stop_sdm.send(());
+        let _ = tasks_sdm.join_next().await;
     }
 
     let _ = fs::remove_dir_all(&dir);
