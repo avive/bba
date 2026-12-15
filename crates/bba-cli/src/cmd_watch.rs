@@ -5,9 +5,9 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::hooks_config::{AvailabilityHeartbeatConfig, HooksConfig, WatchDaemonConfig};
 use crate::hooks_runtime::load_hooks_config_for_opts;
 use crate::hooks_runtime::{
-    WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry, claim_watch_dlq_batch,
-    commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id, normalize_origin_key,
-    now_unix_ms,
+    WatchDlqAppendOutcome, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entry,
+    claim_watch_dlq_batch, commit_watch_dlq_replay, dispatch_watch_route, generate_dlq_entry_id,
+    normalize_origin_key, now_unix_ms,
 };
 use crate::inbox_decrypt::{DecryptedInboxItem, InboxDecryptContext};
 use crate::inbox_filter::{FilterDecision, InboxFilterEngine};
@@ -15,7 +15,7 @@ use crate::keystore::{LocalKeystoreState, load_keystore};
 use crate::watch::run_json_hook_command;
 use crate::watch_stream::{
     DedupRing, SseStreamParser, WatchAckTracker, build_sse_stream_path,
-    canonicalize_lane_selection, load_watch_cursor,
+    canonicalize_lane_selection, format_bounded_event_ids, load_watch_cursor,
 };
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
@@ -155,6 +155,12 @@ async fn wait_for_shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+enum InboxHookTaskOutcome {
+    Succeeded,
+    Failed(Box<WatchDlqEntry>),
+    FailedExpired(String),
+}
+
 /// Dispatch decrypted `hgy inbox --run-hooks` items through the exact same `[watch.routes.*]`
 /// anti-storm / origin-bound DLQ pipeline as `hgy watch`.
 pub async fn run_inbox_hooks_for_items(
@@ -165,11 +171,12 @@ pub async fn run_inbox_hooks_for_items(
     device_id: &str,
 ) -> Result<(usize, usize), CliError> {
     let sem = Arc::new(Semaphore::new(watch_cfg.max_concurrent_callbacks));
-    let mut join_set: JoinSet<Option<WatchDlqEntry>> = JoinSet::new();
+    let mut join_set: JoinSet<InboxHookTaskOutcome> = JoinSet::new();
     let mut recent_window: VecDeque<Instant> = VecDeque::new();
     let mut last_route_at: HashMap<String, Instant> = HashMap::new();
     let mut dispatched = 0usize;
     let mut failed = 0usize;
+    let mut expired_omitted_ids: Vec<String> = Vec::new();
 
     for dec in items {
         if dec.silent && watch_cfg.suppress_silent {
@@ -193,19 +200,28 @@ pub async fn run_inbox_hooks_for_items(
         {
             recent_window.pop_front();
         }
-        if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-            template.error = "watch pending callback queue full".into();
-            if !callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
-                let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
-                failed += 1;
-            }
-            continue;
-        }
-        if recent_window.len() >= watch_cfg.max_callbacks_per_min {
-            template.error = "max_callbacks_per_min rate limit exceeded".into();
-            if !callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
-                let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
-                failed += 1;
+        let overflow_reason = if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
+            Some("watch pending callback queue full")
+        } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
+            Some("max_callbacks_per_min rate limit exceeded")
+        } else {
+            None
+        };
+        if let Some(reason) = overflow_reason {
+            template.error = reason.into();
+            if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+                expired_omitted_ids.push(dec.event_id.clone());
+            } else {
+                match append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template) {
+                    Ok(out) if out.appended > 0 => failed += 1,
+                    Ok(_) => expired_omitted_ids.push(dec.event_id.clone()),
+                    Err(e) => {
+                        eprintln!(
+                            "hgy inbox --run-hooks: failed writing DLQ for {}: {e}",
+                            dec.event_id
+                        );
+                    }
+                }
             }
             continue;
         }
@@ -238,43 +254,63 @@ pub async fn run_inbox_hooks_for_items(
             let Ok(_permit) = sem_clone.acquire_owned().await else {
                 let fail_now = now_unix_ms();
                 if callback_deadline.is_some_and(|deadline| fail_now > deadline) {
-                    return None;
+                    return InboxHookTaskOutcome::FailedExpired(template.event_id);
                 }
                 template.error = "callback semaphore closed".into();
                 template.failed_at_ms = fail_now;
-                return Some(template);
+                return InboxHookTaskOutcome::Failed(Box::new(template));
             };
             // Deliver once on first receipt even if local decrypt/hooks/debounce pushed past a
             // short disappearing deadline; enforce `callback_deadline` strictly on DLQ persistence
             // and subsequent replay so expired disappearing plaintext is never stored or re-sent.
             match dispatch_watch_route(&route_cfg, &payload).await {
-                Ok(()) => None,
+                Ok(()) => InboxHookTaskOutcome::Succeeded,
                 Err(err) => {
                     let fail_now = now_unix_ms();
                     if callback_deadline.is_some_and(|deadline| fail_now > deadline) {
-                        return None;
+                        return InboxHookTaskOutcome::FailedExpired(template.event_id);
                     }
                     template.error = err;
                     template.failed_at_ms = fail_now;
-                    Some(template)
+                    InboxHookTaskOutcome::Failed(Box::new(template))
                 }
             }
         });
     }
 
     while let Some(res) = join_set.join_next().await {
-        if let Ok(Some(dlq_entry)) = res {
-            failed += 1;
-            if dlq_entry
-                .retain_until_ms
-                .is_some_and(|deadline| now_unix_ms() > deadline)
-            {
-                continue;
+        match res {
+            Ok(InboxHookTaskOutcome::Succeeded) | Err(_) => {}
+            Ok(InboxHookTaskOutcome::FailedExpired(event_id)) => {
+                expired_omitted_ids.push(event_id);
             }
-            if let Err(e) = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &dlq_entry) {
-                eprintln!("hgy inbox --run-hooks: failed writing DLQ: {e}");
+            Ok(InboxHookTaskOutcome::Failed(dlq_entry)) => {
+                if dlq_entry
+                    .retain_until_ms
+                    .is_some_and(|deadline| now_unix_ms() > deadline)
+                {
+                    expired_omitted_ids.push(dlq_entry.event_id);
+                    continue;
+                }
+                match append_watch_dlq_entry(&watch_cfg.dead_letter_path, &dlq_entry) {
+                    Ok(out) if out.appended > 0 => failed += 1,
+                    Ok(_) => expired_omitted_ids.push(dlq_entry.event_id),
+                    Err(e) => {
+                        eprintln!(
+                            "hgy inbox --run-hooks: failed writing DLQ for {}: {e}",
+                            dlq_entry.event_id
+                        );
+                    }
+                }
             }
         }
+    }
+    if !expired_omitted_ids.is_empty() {
+        eprintln!(
+            "hgy inbox --run-hooks: {} callback(s) failed or hit queue/rate limits past disappearing deadline and were omitted from DLQ ({})",
+            expired_omitted_ids.len(),
+            format_bounded_event_ids(&expired_omitted_ids)
+        );
     }
     Ok((dispatched, failed))
 }
@@ -286,14 +322,17 @@ fn write_watch_stdout(payload: &Value) -> Result<(), String> {
     out.flush().map_err(|e| format!("flush stdout: {e}"))
 }
 
-async fn append_watch_dlq_with_retry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
+async fn append_watch_dlq_with_retry(
+    path: &Path,
+    entry: &WatchDlqEntry,
+) -> Result<WatchDlqAppendOutcome, String> {
     let mut last_err = String::new();
     for delay_ms in [0u64, 50, 150] {
         if delay_ms > 0 {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
         }
         match append_watch_dlq_entry(path, entry) {
-            Ok(()) => return Ok(()),
+            Ok(outcome) => return Ok(outcome),
             Err(e) => last_err = e,
         }
     }
@@ -1276,17 +1315,28 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                         err.body.message
                                     ),
                                 );
-                                if let Err(dlq_err) =
-                                    append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &entry)
-                                        .await
+                                match append_watch_dlq_with_retry(
+                                    &watch_cfg.dead_letter_path,
+                                    &entry,
+                                )
+                                .await
                                 {
-                                    eprintln!(
-                                        "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
-                                    );
-                                    tracker.dlq_write_failed = true;
-                                    tracker.record_failed_blocking(&ev_id);
-                                    exit_loop = true;
-                                    continue;
+                                    Ok(out) if out.skipped_expired > 0 => {
+                                        eprintln!(
+                                            "hgy watch: suppressed disappearing event {} expired before recovery-failure DLQ fallback; omitted from DLQ",
+                                            item.event_id
+                                        );
+                                    }
+                                    Ok(_) => {}
+                                    Err(dlq_err) => {
+                                        eprintln!(
+                                            "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
+                                        );
+                                        tracker.dlq_write_failed = true;
+                                        tracker.record_failed_blocking(&ev_id);
+                                        exit_loop = true;
+                                        continue;
+                                    }
                                 }
                             }
                         }
@@ -1329,35 +1379,64 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         {
                             recent_window.pop_front();
                         }
-                        if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
-                            template.error = "watch pending callback queue full".into();
-                            if let Err(e) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
-                                    .await
-                            {
-                                eprintln!("hgy watch: failed writing overflow DLQ: {e}");
-                                if stdout_broken_reason.is_none() {
-                                    let _ = write_watch_stdout(&payload);
-                                }
-                                tracker.dlq_write_failed = true;
-                                tracker.record_failed_blocking(&ev_id);
-                                exit_loop = true;
-                                continue;
-                            }
+                        let mut emitted_stdout_fallback = false;
+                        let overflow_reason = if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
+                            Some(("watch pending callback queue full", "overflow"))
                         } else if recent_window.len() >= watch_cfg.max_callbacks_per_min {
-                            template.error = "max_callbacks_per_min rate limit exceeded".into();
-                            if let Err(e) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
-                                    .await
+                            Some(("max_callbacks_per_min rate limit exceeded", "rate-limit"))
+                        } else {
+                            None
+                        };
+                        if let Some((reason, dlq_label)) = overflow_reason {
+                            template.error = reason.into();
+                            match append_watch_dlq_with_retry(
+                                &watch_cfg.dead_letter_path,
+                                &template,
+                            )
+                            .await
                             {
-                                eprintln!("hgy watch: failed writing rate-limit DLQ: {e}");
-                                if stdout_broken_reason.is_none() {
-                                    let _ = write_watch_stdout(&payload);
+                                Ok(outcome) if outcome.skipped_expired > 0 => {
+                                    // First-receipt event missed the callback queue/rate limit and
+                                    // is already past its disappearing deadline so it cannot be
+                                    // persisted to the DLQ. Deliver it ONCE via the existing
+                                    // fenced stdout fallback while still respecting callback limits.
+                                    eprintln!(
+                                        "hgy watch: {reason} for expired disappearing event {}; omitted from DLQ and delivering once on stdout",
+                                        dec.event_id
+                                    );
+                                    let stdout_err = if let Some(ref broken) = stdout_broken_reason
+                                    {
+                                        Some(broken.clone())
+                                    } else if let Err(e) = write_watch_stdout(&payload) {
+                                        let err_str = e.to_string();
+                                        stdout_broken_reason = Some(err_str.clone());
+                                        Some(err_str)
+                                    } else {
+                                        emitted_stdout_fallback = true;
+                                        None
+                                    };
+                                    if let Some(err_str) = stdout_err {
+                                        eprintln!(
+                                            "hgy watch: failed stdout fallback for {dlq_label} expired event {}: {err_str}",
+                                            dec.event_id
+                                        );
+                                        tracker.stdout_write_failed = true;
+                                        tracker.record_failed_blocking(&ev_id);
+                                        exit_loop = true;
+                                        continue;
+                                    }
                                 }
-                                tracker.dlq_write_failed = true;
-                                tracker.record_failed_blocking(&ev_id);
-                                exit_loop = true;
-                                continue;
+                                Ok(_) => {}
+                                Err(e) => {
+                                    eprintln!("hgy watch: failed writing {dlq_label} DLQ: {e}");
+                                    if stdout_broken_reason.is_none() {
+                                        let _ = write_watch_stdout(&payload);
+                                    }
+                                    tracker.dlq_write_failed = true;
+                                    tracker.record_failed_blocking(&ev_id);
+                                    exit_loop = true;
+                                    continue;
+                                }
                             }
                         } else {
                             recent_window.push_back(now);
@@ -1392,7 +1471,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 (job_id, res)
                             });
                         }
-                        if force_stdout {
+                        if force_stdout && !emitted_stdout_fallback {
                             if stdout_broken_reason.is_some() {
                                 force_stdout = false;
                             } else if let Err(e) = write_watch_stdout(&payload) {
@@ -1426,14 +1505,25 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                             eprintln!("hgy watch: failed writing event to stdout: {reason}");
                             template.error = format!("stdout write failed: {reason}");
                             template.failed_at_ms = now_unix_ms();
-                            if let Err(dlq_err) =
-                                append_watch_dlq_with_retry(&watch_cfg.dead_letter_path, &template)
-                                    .await
+                            match append_watch_dlq_with_retry(
+                                &watch_cfg.dead_letter_path,
+                                &template,
+                            )
+                            .await
                             {
-                                eprintln!(
-                                    "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
-                                );
-                                tracker.dlq_write_failed = true;
+                                Ok(out) if out.skipped_expired > 0 => {
+                                    eprintln!(
+                                        "hgy watch: unrouted disappearing event {} expired before stdout-failure DLQ fallback; omitted from DLQ",
+                                        dec.event_id
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(dlq_err) => {
+                                    eprintln!(
+                                        "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
+                                    );
+                                    tracker.dlq_write_failed = true;
+                                }
                             }
                             tracker.stdout_write_failed = true;
                             tracker.record_failed_blocking(&ev_id);

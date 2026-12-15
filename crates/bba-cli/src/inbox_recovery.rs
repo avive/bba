@@ -2226,8 +2226,8 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
             retained_inbox_deadlines: HashMap::new(),
         });
     }
-    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
         displaced_ids,
@@ -2434,8 +2434,8 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
             retained_inbox_deadlines: HashMap::new(),
         });
     }
-    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
+    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
         displaced_ids,

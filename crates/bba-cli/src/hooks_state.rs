@@ -1108,18 +1108,35 @@ pub fn prune_expired_watch_dlq_recovery_entries_at(
     })
 }
 
+/// Outcome of an atomic watch DLQ append attempt, distinguishing rows durably persisted from
+/// incoming rows skipped because their `retain_until_ms` disappearing deadline had already passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchDlqAppendOutcome {
+    pub appended: usize,
+    pub skipped_expired: usize,
+}
+
 /// Append one strictly fenced DLQ entry under an interprocess file lock while enforcing `0o600`,
 /// non-symlink, `10 MiB`, and `4,096`-line bounds.
-pub fn append_watch_dlq_entry(path: &Path, entry: &WatchDlqEntry) -> Result<(), String> {
+pub fn append_watch_dlq_entry(
+    path: &Path,
+    entry: &WatchDlqEntry,
+) -> Result<WatchDlqAppendOutcome, String> {
     append_watch_dlq_entries(path, std::slice::from_ref(entry))
 }
 
 /// Append multiple strictly fenced DLQ entries atomically under the interprocess file lock,
 /// pruning expired existing entries and skipping any incoming entries already past their
 /// `retain_until_ms` deadline before checking required retention IDs.
-pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> Result<(), String> {
+pub fn append_watch_dlq_entries(
+    path: &Path,
+    new_entries: &[WatchDlqEntry],
+) -> Result<WatchDlqAppendOutcome, String> {
     if new_entries.is_empty() {
-        return Ok(());
+        return Ok(WatchDlqAppendOutcome {
+            appended: 0,
+            skipped_expired: 0,
+        });
     }
     with_private_file_lock(path, || {
         let now_ms = dlq_now_unix_ms();
@@ -1131,8 +1148,10 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
             .collect();
         let pruned_existing = existing.len() != before_existing || scrubbed_legacy > 0;
         let mut appended_ids = Vec::with_capacity(new_entries.len());
+        let mut skipped_expired = 0usize;
         for entry in new_entries {
             if is_expired_dlq_entry(entry, now_ms) {
+                skipped_expired += 1;
                 continue;
             }
             let mut item = entry.clone();
@@ -1142,10 +1161,15 @@ pub fn append_watch_dlq_entries(path: &Path, new_entries: &[WatchDlqEntry]) -> R
             appended_ids.push(item.entry_id.clone());
             existing.push(item);
         }
+        let outcome = WatchDlqAppendOutcome {
+            appended: appended_ids.len(),
+            skipped_expired,
+        };
         if appended_ids.is_empty() && !pruned_existing {
-            return Ok(());
+            return Ok(outcome);
         }
-        write_watch_dlq_bounded_unlocked(path, existing, &appended_ids)
+        write_watch_dlq_bounded_unlocked(path, existing, &appended_ids)?;
+        Ok(outcome)
     })
 }
 

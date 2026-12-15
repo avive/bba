@@ -255,6 +255,17 @@ pub(crate) struct WatchAckTracker {
     pub(crate) stdout_write_failed: bool,
 }
 
+/// Format up to 4 event IDs with a `(+N more)` suffix for bounded metadata-only stderr notices.
+pub(crate) fn format_bounded_event_ids(ids: &[String]) -> String {
+    const MAX_SHOWN: usize = 4;
+    if ids.len() <= MAX_SHOWN {
+        ids.join(", ")
+    } else {
+        let shown = ids[..MAX_SHOWN].join(", ");
+        format!("{shown} (+{} more)", ids.len() - MAX_SHOWN)
+    }
+}
+
 impl WatchAckTracker {
     pub(crate) fn register_job(&mut self, cursor: &str, template: WatchDlqEntry) -> u64 {
         self.next_job_id = self.next_job_id.saturating_add(1);
@@ -293,18 +304,31 @@ impl WatchAckTracker {
                 {
                     // Disappearing item already expired while the callback was in flight; never
                     // persist expired plaintext into the DLQ.
+                    eprintln!(
+                        "hgy watch: callback failed for event {} past disappearing deadline ({err}); omitted from DLQ",
+                        entry.event_id
+                    );
                     self.done_jobs.insert(job_id);
                     return;
                 }
                 entry.error = err;
                 entry.failed_at_ms = fail_now;
-                if let Err(e) = append_watch_dlq_entry(dlq_path, &entry) {
-                    eprintln!("hgy watch: failed writing DLQ: {e}");
-                    // Preserve unacknowledged state so cursor never skips an unrecorded failure.
-                    self.in_flight.insert(job_id, entry);
-                    self.dlq_write_failed = true;
-                } else {
-                    self.done_jobs.insert(job_id);
+                match append_watch_dlq_entry(dlq_path, &entry) {
+                    Ok(append_out) => {
+                        if append_out.skipped_expired > 0 {
+                            eprintln!(
+                                "hgy watch: callback failed for event {} past disappearing deadline ({}); omitted from DLQ",
+                                entry.event_id, entry.error
+                            );
+                        }
+                        self.done_jobs.insert(job_id);
+                    }
+                    Err(e) => {
+                        eprintln!("hgy watch: failed writing DLQ: {e}");
+                        // Preserve unacknowledged state so cursor never skips an unrecorded failure.
+                        self.in_flight.insert(job_id, entry);
+                        self.dlq_write_failed = true;
+                    }
                 }
             }
         }
@@ -319,13 +343,22 @@ impl WatchAckTracker {
         let mut batch: Vec<(u64, WatchDlqEntry)> = self.in_flight.drain().collect();
         batch.sort_by_key(|(id, _)| *id);
         let mut live_batch: Vec<(u64, WatchDlqEntry)> = Vec::with_capacity(batch.len());
+        let mut expired_ids: Vec<String> = Vec::new();
         for (id, entry) in batch {
             if entry.retain_until_ms.is_some_and(|deadline| ts > deadline) {
                 // Skip persisting disappearing items whose deadline already passed before shutdown.
+                expired_ids.push(entry.event_id);
                 self.done_jobs.insert(id);
             } else {
                 live_batch.push((id, entry));
             }
+        }
+        if !expired_ids.is_empty() {
+            eprintln!(
+                "hgy watch: {} interrupted callback(s) past disappearing deadline omitted from DLQ ({})",
+                expired_ids.len(),
+                format_bounded_event_ids(&expired_ids)
+            );
         }
         if live_batch.is_empty() {
             return;
@@ -340,15 +373,24 @@ impl WatchAckTracker {
                 copy
             })
             .collect();
-        if let Err(e) = append_watch_dlq_entries(dlq_path, &entries) {
-            eprintln!("hgy watch: failed persisting interrupted callbacks to DLQ: {e}");
-            for (id, entry) in live_batch {
-                self.in_flight.insert(id, entry);
+        match append_watch_dlq_entries(dlq_path, &entries) {
+            Ok(append_out) => {
+                if append_out.skipped_expired > 0 {
+                    eprintln!(
+                        "hgy watch: {} interrupted callback(s) past disappearing deadline omitted from DLQ while persisting shutdown batch",
+                        append_out.skipped_expired
+                    );
+                }
+                for (id, _) in live_batch {
+                    self.done_jobs.insert(id);
+                }
             }
-            self.dlq_write_failed = true;
-        } else {
-            for (id, _) in live_batch {
-                self.done_jobs.insert(id);
+            Err(e) => {
+                eprintln!("hgy watch: failed persisting interrupted callbacks to DLQ: {e}");
+                for (id, entry) in live_batch {
+                    self.in_flight.insert(id, entry);
+                }
+                self.dlq_write_failed = true;
             }
         }
     }

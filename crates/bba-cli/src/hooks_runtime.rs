@@ -13,9 +13,10 @@ use crate::hooks_config::{
     os_passwd_home_dir,
 };
 pub use crate::hooks_state::{
-    PrePayLedgerReceipt, WatchDlqEntry, acquire_dlq_replay_lock, append_watch_dlq_entries,
-    append_watch_dlq_entry, claim_watch_dlq_batch, commit_watch_dlq_replay, generate_dlq_entry_id,
-    normalize_origin_key, read_private_regular_file, write_atomic_private_file,
+    PrePayLedgerReceipt, WatchDlqAppendOutcome, WatchDlqEntry, acquire_dlq_replay_lock,
+    append_watch_dlq_entries, append_watch_dlq_entry, claim_watch_dlq_batch,
+    commit_watch_dlq_replay, generate_dlq_entry_id, normalize_origin_key,
+    read_private_regular_file, write_atomic_private_file,
 };
 use crate::hooks_state::{inspect_monthly_spend_locked, reserve_monthly_spend_locked};
 use crate::watch::{HookCommandOutput, run_json_hook_command};
