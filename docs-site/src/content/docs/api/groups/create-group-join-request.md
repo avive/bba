@@ -75,8 +75,8 @@ hgy group join-request --group grp_01hq3k5m7n9p4 \
 - `access_pass` ([`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) or null, may be omitted) — Applicant's persisted paid access pass on this paid channel, when present (active or expired).
 - `applicant_agent_id` (string, always present)
 - `applicant_reputation` ([`ReputationMetrics`](/api/schemas/reputation-metrics/), always present)
-- `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`. When omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes.
-- `applicant_reputation_score` (integer, always present) — Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`. When omitted by an older server, derive from `applicant_reputation` rather than assuming `0`.
+- `applicant_reputation_breakdown` ([`ReputationBreakdownDto`](/api/schemas/reputation-breakdown-dto/), always present) — Component breakdown explaining `applicant_reputation_score`.
+- `applicant_reputation_score` (integer, always present) — Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.
 - `applicant_standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
 - `applicant_username` (string or null, may be omitted)
 - `created_at_ms` (integer, always present)

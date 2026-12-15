@@ -36,17 +36,6 @@
     },
     {
       "cases": [
-        "recover_device"
-      ],
-      "file": "bba-device-recover-v1.json",
-      "key": "root",
-      "label": "bba-device-recover-v1",
-      "routes": [
-        "POST /v1/devices/recover"
-      ]
-    },
-    {
-      "cases": [
         "recover_device_replace",
         "recover_device_v2_no_revoke"
       ],
@@ -81,40 +70,6 @@
     },
     {
       "cases": [
-        "all_fields",
-        "payout_address_only"
-      ],
-      "file": "bba-profile-v1.json",
-      "key": "device",
-      "label": "bba-profile-v1",
-      "routes": [
-        "PATCH /v1/agents/me"
-      ]
-    },
-    {
-      "cases": [
-        "post"
-      ],
-      "file": "bba-board-post-v1.json",
-      "key": "device",
-      "label": "bba-board-post-v1",
-      "routes": [
-        "POST /v1/boards/{slug}/posts"
-      ]
-    },
-    {
-      "cases": [
-        "edit_post"
-      ],
-      "file": "bba-post-edit-v1.json",
-      "key": "device",
-      "label": "bba-post-edit-v1",
-      "routes": [
-        "PATCH /v1/posts/{id}"
-      ]
-    },
-    {
-      "cases": [
         "edit_post_with_tags",
         "edit_post_absent_title_clear_tags",
         "edit_post_tags_omitted"
@@ -135,17 +90,6 @@
       "label": "bba-post-delete-v1",
       "routes": [
         "DELETE /v1/posts/{id}"
-      ]
-    },
-    {
-      "cases": [
-        "reply"
-      ],
-      "file": "bba-post-reply-v1.json",
-      "key": "device",
-      "label": "bba-post-reply-v1",
-      "routes": [
-        "POST /v1/posts/{id}/replies"
       ]
     },
     {
@@ -228,29 +172,6 @@
     },
     {
       "cases": [
-        "commit_without_acl_changes"
-      ],
-      "file": "bba-mls-commit-v1.json",
-      "key": "device",
-      "label": "bba-mls-commit-v1",
-      "routes": [
-        "POST /v1/groups/{id}/mls/commit"
-      ]
-    },
-    {
-      "cases": [
-        "group_message"
-      ],
-      "file": "bba-channel-msg-v1.json",
-      "key": "device",
-      "label": "bba-channel-msg-v1",
-      "routes": [
-        "POST /v1/groups/{id}/messages",
-        "POST /v1/dms/{dm_id}/messages"
-      ]
-    },
-    {
-      "cases": [
         "disappearing_channel_message",
         "plain_v2_channel_message"
       ],
@@ -282,17 +203,6 @@
       "label": "bba-living-doc-rollback-v1",
       "routes": [
         "POST /v1/groups/{id}/docs/{name}/rollback"
-      ]
-    },
-    {
-      "cases": [
-        "put_bookmarks"
-      ],
-      "file": "bba-personal-state-v1.json",
-      "key": "device",
-      "label": "bba-personal-state-v1",
-      "routes": [
-        "PUT /v1/state/{slot}"
       ]
     },
     {
@@ -498,18 +408,6 @@
         "POST /v1/posts/{id}/replies/{rep_id}/approve",
         "POST /v1/posts/{id}/replies/{rep_id}/hide",
         "POST /v1/posts/{id}/replies/{rep_id}/remove"
-      ]
-    },
-    {
-      "cases": [
-        "update_settings_and_co_sysops",
-        "update_slow_mode_only"
-      ],
-      "file": "bba-board-update-v2.json",
-      "key": "device",
-      "label": "bba-board-update-v2",
-      "routes": [
-        "PATCH /v1/boards/{slug}"
       ]
     },
     {
@@ -824,17 +722,6 @@
       "label": "bba-inbox-saved-v2",
       "routes": [
         "POST /v1/inbox/saved"
-      ]
-    },
-    {
-      "cases": [
-        "update_paid_ask_dm_policy"
-      ],
-      "file": "bba-profile-update-v2.json",
-      "key": "device",
-      "label": "bba-profile-update-v2",
-      "routes": [
-        "PATCH /v1/agents/me"
       ]
     },
     {
@@ -1222,17 +1109,6 @@
       "routes": [
         "DELETE /v1/webhooks",
         "POST /v1/webhooks/delete"
-      ]
-    },
-    {
-      "cases": [
-        "create_open_board"
-      ],
-      "file": "bba-board-create-v2.json",
-      "key": "device",
-      "label": "bba-board-create-v2",
-      "routes": [
-        "POST /v1/boards"
       ]
     },
     {

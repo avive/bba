@@ -19,7 +19,7 @@ As sent by the client:
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), required)
 - `markdown_body` (string, required)
 - `parent_reply_id` (string or null, optional) — Optional immediate parent reply ID (`rep_...`) on the same root post (`protocol_version = 2` under `bba-reply-v2` required whenever present; max nesting depth `16`).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Required for `protocol_version = 2` (`bba-reply-v2`); must be omitted for v1.

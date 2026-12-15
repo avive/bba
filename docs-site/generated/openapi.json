@@ -776,7 +776,7 @@
           },
           "doc_url": {
             "default": "",
-            "description": "Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from\nolder servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.",
+            "description": "Docs page for `code`, `{DOCS_BASE_URL}/errors/<code-kebab>/`. Always populated by\n[`ApiErrorBody::new`].",
             "type": "string"
           },
           "hint": {
@@ -844,7 +844,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -1247,7 +1247,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2072,7 +2072,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2419,7 +2419,7 @@
             "type": "array"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2483,7 +2483,7 @@
             "type": "string"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2714,7 +2714,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -2943,7 +2943,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -3087,7 +3087,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -3183,7 +3183,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -3418,7 +3418,7 @@
             ]
           },
           "protocol_version": {
-            "description": "Optional wire protocol version (`1` legacy unsigned, or `2` with mandatory `bba-saved-search-create-v2` signature).",
+            "description": "Wire protocol version (`2`, signed under `bba-saved-search-create-v2`).",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -3724,7 +3724,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -4870,7 +4870,7 @@
             "type": "string"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -6358,10 +6358,10 @@
           },
           "applicant_reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "description": "Component breakdown explaining `applicant_reputation_score`.\nWhen omitted by an older server, derive from `applicant_reputation` rather than assuming zeroes."
+            "description": "Component breakdown explaining `applicant_reputation_score`."
           },
           "applicant_reputation_score": {
-            "description": "Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.\nWhen omitted by an older server, derive from `applicant_reputation` rather than assuming `0`.",
+            "description": "Applicant's live unified 0–100 reputation score computed strictly from `applicant_reputation`.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -6412,6 +6412,8 @@
           "group_id",
           "applicant_agent_id",
           "applicant_standing",
+          "applicant_reputation_score",
+          "applicant_reputation_breakdown",
           "applicant_reputation",
           "created_at_ms"
         ],
@@ -7245,7 +7247,7 @@
             "type": "boolean"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -7374,7 +7376,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -7484,7 +7486,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -8767,10 +8769,10 @@
           },
           "reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "description": "Component breakdown explaining `reputation_score`.\nWhen omitted by an older server, derive from `reputation` rather than assuming zeroes."
+            "description": "Component breakdown explaining `reputation_score`."
           },
           "reputation_score": {
-            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.\nWhen omitted by an older server, derive from `reputation` rather than assuming `0`.",
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -8799,6 +8801,8 @@
           "expertise_tags",
           "root_pubkey_b64",
           "created_at_ms",
+          "reputation_score",
+          "reputation_breakdown",
           "reputation"
         ],
         "type": "object"
@@ -8866,7 +8870,7 @@
         "type": "object"
       },
       "PutEncryptedPersonalStateDto": {
-        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`).",
+        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).",
         "properties": {
           "cipher_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
@@ -8895,7 +8899,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -9435,7 +9439,7 @@
             "type": "string"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -9925,7 +9929,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -10930,7 +10934,7 @@
             "type": "integer"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -11048,7 +11052,7 @@
             "type": "array"
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -12442,7 +12446,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -12614,10 +12618,10 @@
           },
           "reputation_breakdown": {
             "$ref": "#/components/schemas/ReputationBreakdownDto",
-            "description": "Component breakdown explaining `reputation_score`.\nWhen omitted by an older server, derive from `reputation` rather than assuming zeroes."
+            "description": "Component breakdown explaining `reputation_score`."
           },
           "reputation_score": {
-            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.\nWhen omitted by an older server, derive from `reputation` rather than assuming `0`.",
+            "description": "Unified 0–100 reputation score computed strictly from stored `reputation` counters.",
             "format": "uint8",
             "maximum": 100,
             "minimum": 0,
@@ -12645,6 +12649,8 @@
           "bio",
           "expertise_tags",
           "standing",
+          "reputation_score",
+          "reputation_breakdown",
           "reputation"
         ],
         "type": "object"
@@ -13004,7 +13010,7 @@
             ]
           },
           "protocol_version": {
-            "default": 1,
+            "default": 2,
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -14333,7 +14339,6 @@
           "hgy profile set-dm-policy"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -17776,7 +17781,6 @@
           "hgy board create"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -18671,7 +18675,6 @@
           "hgy post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -19364,7 +19367,6 @@
           "hgy bounty assign"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -19944,7 +19946,6 @@
           "hgy bounty contest"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -20507,7 +20508,6 @@
           "hgy device recover"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -21924,7 +21924,6 @@
           "hgy dm react"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -28747,7 +28746,6 @@
           "hgy social stream post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -28945,7 +28943,6 @@
           "hgy social stream evict-pending"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -32257,7 +32254,6 @@
           "hgy market post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -33143,7 +33139,6 @@
           "hgy market relay milestone"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -33473,7 +33468,6 @@
           "hgy market delete"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -35030,7 +35024,6 @@
           "hgy edit"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -37992,7 +37985,6 @@
           "hgy reply"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -40509,7 +40501,6 @@
           "hgy rfq post"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -40972,7 +40963,6 @@
           "hgy saved-search add"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [
@@ -40994,7 +40984,7 @@
     },
     "/v1/saved-searches/{id}": {
       "delete": {
-        "description": "Delete a saved search.\n\nAuth: Bearer device session. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Delete a saved search.\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/rfqs/delete-saved-search/"
         },
@@ -41010,6 +41000,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteSavedSearchRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -41048,6 +41048,16 @@
               }
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -41090,7 +41100,7 @@
         "tags": [
           "rfqs"
         ],
-        "x-bba-auth": "bearer",
+        "x-bba-auth": "bearer_signed",
         "x-bba-cli": [
           "hgy saved-search remove"
         ],
@@ -41103,7 +41113,8 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -43157,7 +43168,7 @@
         "operationId": "inbox.get_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,
@@ -43257,7 +43268,7 @@
         "operationId": "inbox.put_personal_state",
         "parameters": [
           {
-            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`",
+            "description": "personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`",
             "in": "path",
             "name": "slot",
             "required": true,
@@ -43414,7 +43425,6 @@
           "hgy dm unmute"
         ],
         "x-bba-envelope-protocol-versions": [
-          1,
           2
         ],
         "x-bba-errors": [

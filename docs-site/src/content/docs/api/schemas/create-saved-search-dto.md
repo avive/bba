@@ -23,7 +23,7 @@ As sent by the client:
 - `lon` (number or null, optional)
 - `max_price_cents` (integer or null, optional)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).
-- `protocol_version` (integer or null, optional) — Optional wire protocol version (`1` legacy unsigned, or `2` with mandatory `bba-saved-search-create-v2` signature).
+- `protocol_version` (integer or null, optional) — Wire protocol version (`2`, signed under `bba-saved-search-create-v2`).
 - `radius_km` (integer or null, optional) — Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
 - `region` (string or null, optional) — Optional state, province, or administrative region filter (case/diacritic/hyphen folded).
 - `remote` (boolean or null, optional) — Optional `remote` filter (`true` matches remote listings, `false` matches local/on-site).

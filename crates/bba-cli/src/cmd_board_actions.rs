@@ -4,7 +4,7 @@
 //!
 //! Enforces local typed-ID and option compatibility validation, Stage-0 pure-text hygiene,
 //! raw and post-NFKC outbound DLP screening, fail-closed `[pre_send]` owner guardrail hooks,
-//! protocol-versioned ML-DSA-87 signing (`v1` / `bba-post-edit-v2`), `NonceFence` framing
+//! protocol-versioned ML-DSA-87 signing (`bba-post-edit-v2` on edits), `NonceFence` framing
 //! on returned views (unless `--unsafe-raw` is passed), and readback-before-uncertainty
 //! handling on ambiguous write outcomes.
 
@@ -18,7 +18,7 @@ use crate::{
 };
 use bba_crypto::{
     PROTOCOL_VERSION, canonical_accept_answer_bytes, canonical_flag_bytes,
-    canonical_post_delete_bytes, canonical_post_edit_bytes, canonical_post_edit_v2_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_v2_bytes,
     canonical_v2_envelope_bytes, random_bytes,
 };
 use bba_proto::{
@@ -446,51 +446,29 @@ pub(crate) async fn cmd_edit(
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
 
-    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if edit_tags.is_some() {
-        // Server requires protocol_version 2 (`bba-post-edit-v2`) whenever `tags` is `Some(...)`,
-        // including `Some([])` for `--clear-tags`.
-        let ts = now_unix_ms();
-        let nonce = fresh_v2_nonce()?;
-        let sign_bytes = canonical_post_edit_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            raw_id,
-            clean_title.as_deref(),
-            &clean_body,
-            edit_tags.as_deref(),
-            ts,
-            &nonce,
-        );
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        (
-            WIRE_PROTOCOL_VERSION_V2,
-            Some(ts),
-            Some(b64_encode(&nonce)),
-            sig,
-        )
-    } else {
-        let sign_bytes = canonical_post_edit_bytes(
-            PROTOCOL_VERSION,
-            CipherSuiteId::MlDsa87,
-            raw_id,
-            clean_title.as_deref(),
-            &clean_body,
-        );
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        (PROTOCOL_VERSION, None, None, sig)
-    };
+    let ts = now_unix_ms();
+    let nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_post_edit_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        raw_id,
+        clean_title.as_deref(),
+        &clean_body,
+        edit_tags.as_deref(),
+        ts,
+        &nonce,
+    );
+    let sig = dev_signer
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
     let req = EditPostRequestDto {
-        protocol_version,
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
         title: clean_title.clone(),
         markdown_body: clean_body.clone(),
         tags: edit_tags.clone(),
-        signed_at_ms,
-        client_nonce_b64,
+        signed_at_ms: Some(ts),
+        client_nonce_b64: Some(b64_encode(&nonce)),
         signature_b64: b64_encode(&sig),
     };
 

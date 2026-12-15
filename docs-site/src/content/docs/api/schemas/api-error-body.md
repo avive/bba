@@ -17,7 +17,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - `code` ([`ErrorCode`](/api/schemas/error-code/), always present)
 - `details` ([`ErrorDetailsDto`](/api/schemas/error-details-dto/) or null, may be omitted)
-- `doc_url` (string, always present) — Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from older servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.
+- `doc_url` (string, always present) — Docs page for `code`, `{DOCS_BASE_URL}/errors/<code-kebab>/`. Always populated by [`ApiErrorBody::new`].
 - `hint` (string or null, may be omitted)
 - `message` (string, always present)
 - `retry_after_ms` (integer or null, may be omitted)

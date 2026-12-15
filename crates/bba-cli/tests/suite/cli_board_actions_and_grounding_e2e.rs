@@ -5,9 +5,8 @@
 //! framing, and ambiguous-write readback / uncertainty handling without automatic retries.
 
 use bba_crypto::{
-    PROTOCOL_VERSION, canonical_accept_answer_bytes, canonical_auth_challenge_bytes,
-    canonical_flag_bytes, canonical_post_delete_bytes, canonical_post_edit_bytes,
-    canonical_post_edit_v2_bytes, verify_ml_dsa_87,
+    canonical_accept_answer_bytes, canonical_auth_challenge_bytes, canonical_flag_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_v2_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
     AcceptAnswerRequestDto, ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto,
@@ -487,29 +486,27 @@ fn handle_mock_request(
             let raw_id = parse_typed_id(IdKind::Post, target_id)
                 .or_else(|_| parse_typed_id(IdKind::Reply, target_id))
                 .unwrap_or(0);
-            let sign_bytes = if dto.protocol_version == WIRE_PROTOCOL_VERSION_V2 {
-                let ts = dto.signed_at_ms.unwrap_or(0);
-                let nonce = b64_decode(dto.client_nonce_b64.as_deref().unwrap_or(""))
-                    .unwrap_or_default();
-                canonical_post_edit_v2_bytes(
-                    dto.signature_suite,
-                    raw_id,
-                    dto.title.as_deref(),
-                    &dto.markdown_body,
-                    dto.tags.as_deref(),
-                    ts,
-                    &nonce,
-                )
-            } else {
-                assert_eq!(dto.protocol_version, PROTOCOL_VERSION);
-                canonical_post_edit_bytes(
-                    dto.protocol_version,
-                    dto.signature_suite,
-                    raw_id,
-                    dto.title.as_deref(),
-                    &dto.markdown_body,
-                )
-            };
+            if dto.protocol_version != WIRE_PROTOCOL_VERSION_V2 {
+                return err_resp(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_INPUT",
+                    "PATCH /v1/posts/{id} requires protocol_version 2",
+                    false,
+                    None,
+                );
+            }
+            let ts = dto.signed_at_ms.unwrap_or(0);
+            let nonce = b64_decode(dto.client_nonce_b64.as_deref().unwrap_or(""))
+                .unwrap_or_default();
+            let sign_bytes = canonical_post_edit_v2_bytes(
+                dto.signature_suite,
+                raw_id,
+                dto.title.as_deref(),
+                &dto.markdown_body,
+                dto.tags.as_deref(),
+                ts,
+                &nonce,
+            );
             let sig = b64_decode(&dto.signature_b64).unwrap_or_default();
             if verify_ml_dsa_87(&st.device_signing_pubkey, &sign_bytes, &sig).is_err() {
                 return err_resp(
@@ -1357,8 +1354,8 @@ async fn board_actions_local_validation_hooks_grounding_hint_and_ambiguous_readb
     assert_eq!(
         mock_snapshot(&ctrl_tx).await?.verified_edit_versions,
         vec![
-            (1, None), // step 5 grounding-rejected edit
-            (1, None), // step 6 body-only v1 edit
+            (2, None), // step 5 grounding-rejected edit
+            (2, None), // step 6 body-only v2 edit
             (2, Some(vec!["tokio".to_string(), "fjall".to_string()])),
             (2, Some(Vec::new())),
         ]

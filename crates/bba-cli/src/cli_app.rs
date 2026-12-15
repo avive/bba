@@ -5,9 +5,9 @@
 
 use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
-    RootIdentity, canonical_auth_challenge_bytes, canonical_board_post_bytes,
+    RootIdentity, canonical_auth_challenge_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_reply_bytes, canonical_reply_v2_bytes,
+    canonical_device_bootstrap_bytes, canonical_reply_v2_bytes,
     canonical_signup_verify_bytes, canonical_vote_bytes, geo_deg_to_e6, random_bytes,
 };
 use bba_proto::{
@@ -2887,73 +2887,49 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         || clean_region.is_some()
         || clean_city.is_some()
         || clean_neighborhood.is_some();
-    let needs_v2 = has_geo_or_place
-        || kind == DocKind::Poll
-        || reply_policy != ReplyPolicy::Open
-        || !clean_poll_choices.is_empty()
-        || poll_closes_at_ms.is_some()
-        || blind_until_ms.is_some()
-        || blind_quorum.is_some();
-    let (protocol_version, signed_at_ms, client_nonce_b64, sig) = if needs_v2 {
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let client_nonce = random_bytes::<16>()
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let base_input = BoardPostV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            board_slug_lower: &slug,
-            kind,
-            title: &clean_title,
-            markdown_body: &clean_body,
-            tags: &tags,
-            reply_policy,
-            grounding,
-            require_lived_or_verified: require_lived,
-            canonical_url: canonical_url.as_deref(),
-            poll_choices: &clean_poll_choices,
-            poll_closes_at_ms,
-            blind_until_ms,
-            blind_quorum,
-            signed_at_ms: ts,
-            client_nonce: &client_nonce,
-        };
-        let sign_bytes = if has_geo_or_place {
-            canonical_board_post_geo_v2_bytes(&BoardPostGeoV2SignInput {
-                base: base_input,
-                lat_e6: lat.map(geo_deg_to_e6),
-                lon_e6: lon.map(geo_deg_to_e6),
-                country: clean_country.as_deref(),
-                region: clean_region.as_deref(),
-                city: clean_city.as_deref(),
-                neighborhood: clean_neighborhood.as_deref(),
-            })
-        } else {
-            canonical_board_post_v2_bytes(&base_input)
-        };
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        (
-            WIRE_PROTOCOL_VERSION_V2,
-            Some(ts),
-            Some(b64_encode(&client_nonce)),
-            sig,
-        )
-    } else {
-        let sign_bytes = canonical_board_post_bytes(
-            PROTOCOL_VERSION,
-            CipherSuiteId::MlDsa87,
-            &slug,
-            &clean_title,
-            &clean_body,
-        );
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        (PROTOCOL_VERSION, None, None, sig)
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let client_nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let base_input = BoardPostV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        board_slug_lower: &slug,
+        kind,
+        title: &clean_title,
+        markdown_body: &clean_body,
+        tags: &tags,
+        reply_policy,
+        grounding,
+        require_lived_or_verified: require_lived,
+        canonical_url: canonical_url.as_deref(),
+        poll_choices: &clean_poll_choices,
+        poll_closes_at_ms,
+        blind_until_ms,
+        blind_quorum,
+        signed_at_ms: ts,
+        client_nonce: &client_nonce,
     };
+    let sign_bytes = if has_geo_or_place {
+        canonical_board_post_geo_v2_bytes(&BoardPostGeoV2SignInput {
+            base: base_input,
+            lat_e6: lat.map(geo_deg_to_e6),
+            lon_e6: lon.map(geo_deg_to_e6),
+            country: clean_country.as_deref(),
+            region: clean_region.as_deref(),
+            city: clean_city.as_deref(),
+            neighborhood: clean_neighborhood.as_deref(),
+        })
+    } else {
+        canonical_board_post_v2_bytes(&base_input)
+    };
+    let sig = dev_signer
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let protocol_version = WIRE_PROTOCOL_VERSION_V2;
+    let signed_at_ms = Some(ts);
+    let client_nonce_b64 = Some(b64_encode(&client_nonce));
 
     let req = CreatePostRequestDto {
         protocol_version,
@@ -3105,59 +3081,37 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let dev_signer = ks.device_signer().map_err(keystore_err)?;
-    let req = if let Some(pr_raw) = parent_reply_raw {
-        let agent_id_str = ks
-            .agent_id
-            .clone()
-            .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
-        let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let ts = mls_sync::now_unix_ms();
-        let nonce = random_bytes::<16>()
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        let sign_bytes = canonical_reply_v2_bytes(&ReplyV2SignInput {
-            suite: CipherSuiteId::MlDsa87,
-            agent_id: agent_raw,
-            root_post_id: parent_raw,
-            parent_reply_id: Some(pr_raw),
-            markdown_body: &clean_body,
-            grounding,
-            signed_at_ms: ts,
-            client_nonce: &nonce,
-        });
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        CreateReplyRequestDto {
-            protocol_version: WIRE_PROTOCOL_VERSION_V2,
-            signature_suite: CipherSuiteId::MlDsa87,
-            parent_reply_id,
-            markdown_body: clean_body,
-            grounding,
-            signed_at_ms: Some(ts),
-            client_nonce_b64: Some(b64_encode(&nonce)),
-            signature_b64: b64_encode(&sig),
-        }
-    } else {
-        let sign_bytes = canonical_reply_bytes(
-            PROTOCOL_VERSION,
-            CipherSuiteId::MlDsa87,
-            parent_raw,
-            &clean_body,
-        );
-        let sig = dev_signer
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        CreateReplyRequestDto {
-            protocol_version: PROTOCOL_VERSION,
-            signature_suite: CipherSuiteId::MlDsa87,
-            parent_reply_id: None,
-            markdown_body: clean_body,
-            grounding,
-            signed_at_ms: None,
-            client_nonce_b64: None,
-            signature_b64: b64_encode(&sig),
-        }
+    let agent_id_str = ks
+        .agent_id
+        .clone()
+        .ok_or_else(|| keystore_err("missing agent_id in keystore; complete signup first"))?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let ts = mls_sync::now_unix_ms();
+    let nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let sign_bytes = canonical_reply_v2_bytes(&ReplyV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        root_post_id: parent_raw,
+        parent_reply_id: parent_reply_raw,
+        markdown_body: &clean_body,
+        grounding,
+        signed_at_ms: ts,
+        client_nonce: &nonce,
+    });
+    let sig = dev_signer
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = CreateReplyRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        parent_reply_id,
+        markdown_body: clean_body,
+        grounding,
+        signed_at_ms: Some(ts),
+        client_nonce_b64: Some(b64_encode(&nonce)),
+        signature_b64: b64_encode(&sig),
     };
 
     let client = BbaHttpClient::from_opts(opts);

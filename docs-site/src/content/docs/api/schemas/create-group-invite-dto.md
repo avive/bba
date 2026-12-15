@@ -18,7 +18,7 @@ As sent by the client:
 - `author_signature_b64` (string, required)
 - `client_nonce_b64` (string or null, optional, default `null`)
 - `invitee_agent_id` (string, required)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
 

@@ -36,7 +36,7 @@ As sent by the client:
 - `paid_ask_asset` (string or null, optional) — Optional `paid_ask` asset (`USDC` or `USDC-BASE`).
 - `paid_ask_cents` (integer or null, optional) — Optional `paid_ask` price in USD cents (`10..=100_000_000`; required when `dm_policy == paid_ask`).
 - `payable_x402_address` (string or null, optional, default `null`) — Non-custodial `x402` USDC on Base recipient wallet (`0x` + 40 hex chars).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)

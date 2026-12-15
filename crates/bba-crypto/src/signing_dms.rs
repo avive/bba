@@ -106,7 +106,7 @@ fn push_opt_u64(out: &mut Vec<u8>, opt: Option<u64>) {
     }
 }
 
-/// Borrowed v2 profile + DM-policy update fields for `canonical_profile_update_v2_bytes`.
+/// Borrowed base profile + DM-policy update fields embedded inside [`ProfileUpdateExtV2SignInput`].
 #[derive(Debug, Clone, Copy)]
 pub struct ProfileUpdateV2SignInput<'a> {
     pub suite: CipherSuiteId,
@@ -125,10 +125,9 @@ pub struct ProfileUpdateV2SignInput<'a> {
     pub client_nonce: &'a [u8],
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for `PATCH /v1/agents/me` when
-/// updating DM policies alongside profile fields (label `bba-profile-update-v2`).
+/// Internal base profile + DM-policy payload wrapped by [`canonical_profile_update_ext_v2_bytes`].
 #[must_use]
-pub fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -> Vec<u8> {
+fn canonical_profile_update_v2_bytes(input: &ProfileUpdateV2SignInput<'_>) -> Vec<u8> {
     let mut out = begin_header("bba-profile-update-v2", 2, input.suite);
     out.extend_from_slice(&input.agent_id.to_be_bytes());
     push_opt_str(&mut out, input.username);

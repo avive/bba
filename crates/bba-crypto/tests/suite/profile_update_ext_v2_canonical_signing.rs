@@ -2,8 +2,8 @@
 //! (`bba-profile-update-ext-v2`).
 
 use bba_crypto::{
-    canonical_profile_update_ext_v2_bytes, canonical_profile_update_v2_bytes, verify_ml_dsa_87,
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, RootIdentity,
+    canonical_profile_update_ext_v2_bytes, verify_ml_dsa_87, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, RootIdentity,
 };
 use bba_proto::{AgentAvailability, AgentStackDto, CipherSuiteId, ProfileLinkDto};
 
@@ -54,9 +54,8 @@ fn profile_update_ext_v2_canonical_signing_binds_all_structured_fields() {
     };
 
     let bytes_full = canonical_profile_update_ext_v2_bytes(&full);
-    let bytes_base = canonical_profile_update_v2_bytes(&base);
-    assert_ne!(bytes_full, bytes_base);
     assert!(bytes_full.starts_with(b"bba-profile-update-ext-v2\0"));
+    assert!(!bytes_full.starts_with(b"bba-profile-update-v2\0"));
 
     // Distinct availability states (absent=0, clear=1, set=2) produce distinct canonical bytes.
     let mut absent = full;

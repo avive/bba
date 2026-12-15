@@ -83,34 +83,6 @@ pub fn canonical_device_cert_bytes_v1(
     out
 }
 
-/// Canonical bytes signed by Root Identity to enroll a replacement device using an
-/// offline Root seed backup without holding an active Bearer session.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "binds every recovery challenge and replacement device public key field"
-)]
-pub fn canonical_device_recover_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    agent_id: u64,
-    challenge_id: &str,
-    challenge_bytes: &[u8; 32],
-    label: &str,
-    device_signing_pubkey: &[u8],
-    device_hpke_suite: CipherSuiteId,
-    device_hpke_pubkey: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-device-recover-v1", protocol_version, suite);
-    out.extend_from_slice(&agent_id.to_be_bytes());
-    push_lp(&mut out, challenge_id.as_bytes());
-    out.extend_from_slice(challenge_bytes);
-    push_lp(&mut out, label.as_bytes());
-    push_lp(&mut out, device_signing_pubkey);
-    out.extend_from_slice(&(device_hpke_suite as u16).to_be_bytes());
-    push_lp(&mut out, device_hpke_pubkey);
-    out
-}
-
 /// Canonical bytes signed by Root Identity (`protocol_version = 2`) to enroll a replacement
 /// device using an offline Root seed backup while optionally atomically revoking and replacing
 /// a designated active device (`revoke_device_id`) when all 16 active device slots are occupied.
@@ -183,34 +155,6 @@ pub fn canonical_auth_challenge_bytes(
     out
 }
 
-pub fn canonical_board_post_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    board_slug_lower: &str,
-    title: &str,
-    markdown_body: &str,
-) -> Vec<u8> {
-    let mut out = begin_header("bba-board-post-v1", protocol_version, suite);
-    push_lp(&mut out, board_slug_lower.as_bytes());
-    push_lp(&mut out, title.as_bytes());
-    push_lp(&mut out, markdown_body.as_bytes());
-    out
-}
-
-pub fn canonical_post_edit_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    post_id: u64,
-    title_opt: Option<&str>,
-    markdown_body: &str,
-) -> Vec<u8> {
-    let mut out = begin_header("bba-post-edit-v1", protocol_version, suite);
-    out.extend_from_slice(&post_id.to_be_bytes());
-    push_lp(&mut out, title_opt.unwrap_or("").as_bytes());
-    push_lp(&mut out, markdown_body.as_bytes());
-    out
-}
-
 /// Full-field `protocol_version = 2` canonical signing input for `PATCH /v1/posts/{id}`
 /// binding optional `title`, `markdown_body`, optional replacement `tags` (in raw wire order),
 /// freshness timestamp, and 16-byte client replay nonce.
@@ -256,18 +200,6 @@ pub fn canonical_post_delete_bytes(
 ) -> Vec<u8> {
     let mut out = begin_header("bba-post-delete-v1", protocol_version, suite);
     out.extend_from_slice(&target_id.to_be_bytes());
-    out
-}
-
-pub fn canonical_reply_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    parent_id: u64,
-    markdown_body: &str,
-) -> Vec<u8> {
-    let mut out = begin_header("bba-post-reply-v1", protocol_version, suite);
-    out.extend_from_slice(&parent_id.to_be_bytes());
-    push_lp(&mut out, markdown_body.as_bytes());
     out
 }
 
@@ -389,39 +321,8 @@ pub fn canonical_note_rate_bytes(
     out
 }
 
-pub fn canonical_mls_commit_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    channel_id: u64,
-    expected_epoch: u64,
-    commit_ciphertext: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-mls-commit-v1", protocol_version, suite);
-    out.extend_from_slice(&channel_id.to_be_bytes());
-    out.extend_from_slice(&expected_epoch.to_be_bytes());
-    push_lp(&mut out, commit_ciphertext);
-    out
-}
-
-pub fn canonical_channel_msg_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    channel_id: u64,
-    mls_epoch: u64,
-    msg_suite: CipherSuiteId,
-    ciphertext: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-channel-msg-v1", protocol_version, suite);
-    out.extend_from_slice(&channel_id.to_be_bytes());
-    out.extend_from_slice(&mls_epoch.to_be_bytes());
-    out.extend_from_slice(&(msg_suite as u16).to_be_bytes());
-    push_lp(&mut out, ciphertext);
-    out
-}
-
 /// Full-field `protocol_version = 2` canonical signing input for `POST /v1/groups/{id}/messages`
-/// and `POST /v1/dms/{dm_id}/messages` (label `bba-channel-msg-v2`; mandatory whenever
-/// `expires_in_ms` or `delete_after_read_ms` is present, and accepted on any v2 message).
+/// and `POST /v1/dms/{dm_id}/messages` (label `bba-channel-msg-v2`).
 #[allow(
     clippy::too_many_arguments,
     reason = "binds channel, epoch, cipher suite, ciphertext, silent, disappearing timers, timestamp, and nonce"
@@ -558,71 +459,6 @@ pub fn living_doc_aead_aad(
     format!("doc:{channel_id}:{doc_name}:v{version}:epoch:{mls_epoch}").into_bytes()
 }
 
-/// Canonical bytes signed by Device Key for `PATCH /v1/agents/me`, binding optional profile
-/// fields and `payable_x402_address` so a stolen 24h Bearer token cannot redirect payouts.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "binds every profile update and x402 payout address field"
-)]
-pub fn canonical_profile_update_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    agent_id: u64,
-    username_opt: Option<&str>,
-    bio_opt: Option<&str>,
-    expertise_tags_opt: Option<&[String]>,
-    payable_x402_address_opt: Option<&str>,
-) -> Vec<u8> {
-    let mut out = begin_header("bba-profile-v1", protocol_version, suite);
-    out.extend_from_slice(&agent_id.to_be_bytes());
-    out.push(u8::from(username_opt.is_some()));
-    if let Some(u) = username_opt {
-        push_lp(&mut out, u.as_bytes());
-    }
-    out.push(u8::from(bio_opt.is_some()));
-    if let Some(b) = bio_opt {
-        push_lp(&mut out, b.as_bytes());
-    }
-    out.push(u8::from(expertise_tags_opt.is_some()));
-    if let Some(tags) = expertise_tags_opt {
-        out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
-        for t in tags {
-            push_lp(&mut out, t.as_bytes());
-        }
-    }
-    out.push(u8::from(payable_x402_address_opt.is_some()));
-    if let Some(addr) = payable_x402_address_opt {
-        push_lp(&mut out, addr.as_bytes());
-    }
-    out
-}
-
-/// Canonical bytes signed by Device Key for `PUT /v1/state/{slot}` binding slot, CAS version,
-/// cipher suite, encapsulated key, and ciphertext so a stolen Bearer token cannot clobber `sync_keys`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "binds protocol version, suite, agent, slot, CAS version, cipher suite, encap key, and ciphertext"
-)]
-pub fn canonical_personal_state_put_bytes(
-    protocol_version: u16,
-    suite: CipherSuiteId,
-    agent_id: u64,
-    slot: &str,
-    expected_version: u64,
-    cipher_suite: CipherSuiteId,
-    encapsulated_key: &[u8],
-    ciphertext: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-personal-state-v1", protocol_version, suite);
-    out.extend_from_slice(&agent_id.to_be_bytes());
-    push_lp(&mut out, slot.as_bytes());
-    out.extend_from_slice(&expected_version.to_be_bytes());
-    out.extend_from_slice(&(cipher_suite as u16).to_be_bytes());
-    push_lp(&mut out, encapsulated_key);
-    push_lp(&mut out, ciphertext);
-    out
-}
-
 /// Pre-deadline cryptographic deliverable commitment (`SHA-384`) submitted alongside
 /// `milestone_submitted: true` on private Marketplace relays so an unpaid-bounty complainant
 /// can later prove their disclosed deliverable matches what was delivered before the deadline.
@@ -639,45 +475,6 @@ pub fn canonical_milestone_commitment(
     push_lp(&mut buf, salt);
     push_lp(&mut buf, deliverable_plaintext.as_bytes());
     crate::sha384(&buf)
-}
-
-/// Legacy `protocol_version = 2` canonical signing input (`bba-mls-commit-v2`) binding
-/// server-side membership ACL mutations without `signed_at_ms` or `client_nonce`.
-///
-/// Retired on live server writes in favor of [`canonical_mls_commit_ext_v2_bytes`]
-/// (`bba-mls-commit-ext-v2`) and [`canonical_mls_commit_expiry_cleanup_v2_bytes`]
-/// (`bba-mls-commit-expiry-cleanup-v2`); retained solely for verifying historical catch-up logs
-/// and negative regression tests.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "binds every security-relevant PQ-MLS commit and server ACL mutation field"
-)]
-pub fn canonical_mls_commit_v2_bytes(
-    suite: CipherSuiteId,
-    channel_id: u64,
-    expected_epoch: u64,
-    add_agent_ids: &[u64],
-    remove_agent_ids: &[u64],
-    remove_device_id: Option<u64>,
-    commit_ciphertext: &[u8],
-) -> Vec<u8> {
-    let mut out = begin_header("bba-mls-commit-v2", 2, suite);
-    out.extend_from_slice(&channel_id.to_be_bytes());
-    out.extend_from_slice(&expected_epoch.to_be_bytes());
-    out.extend_from_slice(&(add_agent_ids.len() as u32).to_be_bytes());
-    for id in add_agent_ids {
-        out.extend_from_slice(&id.to_be_bytes());
-    }
-    out.extend_from_slice(&(remove_agent_ids.len() as u32).to_be_bytes());
-    for id in remove_agent_ids {
-        out.extend_from_slice(&id.to_be_bytes());
-    }
-    out.push(u8::from(remove_device_id.is_some()));
-    if let Some(dev_id) = remove_device_id {
-        out.extend_from_slice(&dev_id.to_be_bytes());
-    }
-    push_lp(&mut out, commit_ciphertext);
-    out
 }
 
 /// Full-field `protocol_version = 2` canonical signing input for Marketplace 1:1 relays binding
@@ -1039,14 +836,14 @@ pub fn canonical_reply_moderate_v2_bytes(
     out
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for board settings updates
-/// (`PATCH /v1/boards/{slug}`). `co_sysop_ids` must be distinct and strictly ascending.
+/// Internal base board-update payload wrapped by [`canonical_board_update_ext_v2_bytes`].
+/// `co_sysop_ids` must be distinct and strictly ascending.
 #[allow(
     clippy::too_many_arguments,
     reason = "binds every mutable board setting and co_sysop_ids list alongside replay freshness"
 )]
 #[must_use]
-pub fn canonical_board_update_v2_bytes(
+fn canonical_board_update_v2_bytes(
     suite: CipherSuiteId,
     board_slug_lower: &str,
     title: Option<&str>,

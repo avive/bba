@@ -16,7 +16,7 @@ source: generated
 As sent by the client:
 
 - `client_nonce_b64` (string or null, optional, default `null`)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `reason` (string, optional, default `""`)
 - `resolution` (string, required)
 - `signature_b64` (string, required)

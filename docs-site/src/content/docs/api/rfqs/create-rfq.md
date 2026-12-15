@@ -14,7 +14,7 @@ source: generated
 
 Post an RFQ.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy rfq post`](/cli/rfq/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq post`](/cli/rfq/post/)
 
 ## Request
 
@@ -37,7 +37,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `max_quotes` (integer, optional, default `10`)
 - `min_seller_rep` (integer, optional, default `0`)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `radius_km` (integer or null, optional)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)

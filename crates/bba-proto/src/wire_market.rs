@@ -52,7 +52,7 @@ pub struct RecoverDeviceChallengeDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct RecoverDeviceRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -104,7 +104,7 @@ pub struct SignedActionDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateMarketListingDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -147,7 +147,7 @@ pub struct CreateMarketListingDto {
 impl Default for CreateMarketListingDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             section: MarketSection::ForSale,
             title: String::new(),
@@ -211,7 +211,7 @@ pub struct MarketListingViewDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateMarketStatusDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -231,7 +231,7 @@ pub struct UpdateMarketStatusDto {
 impl Default for UpdateMarketStatusDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             status: MarketListingStatus::Active,
             counterparty_agent_id: None,
@@ -392,7 +392,7 @@ pub struct AgentRatingsResponseDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MarketRelayMessageDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -438,7 +438,7 @@ pub struct MarketRelayMessageDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateRfqDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -481,7 +481,7 @@ pub struct CreateRfqDto {
 impl Default for CreateRfqDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             section: MarketSection::ForSale,
             title: String::new(),
@@ -562,7 +562,7 @@ pub struct SubmitRfqQuoteDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateSavedSearchDto {
-    /// Optional wire protocol version (`1` legacy unsigned, or `2` with mandatory `bba-saved-search-create-v2` signature).
+    /// Wire protocol version (`2`, signed under `bba-saved-search-create-v2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
     /// Optional signature suite (`MlDsa87`; required/validated when `protocol_version == Some(2)`).
@@ -892,7 +892,7 @@ pub struct SettleBountyDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AssignBountyWorkerDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -911,7 +911,7 @@ pub struct AssignBountyWorkerDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct BountyComplaintDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -1133,7 +1133,7 @@ pub struct CreateFlagDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ResolveFlagDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,

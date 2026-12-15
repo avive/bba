@@ -14,7 +14,7 @@ source: generated
 
 Post a listing.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy market post`](/cli/market/post/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market post`](/cli/market/post/)
 
 ## Request
 
@@ -39,7 +39,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `markdown_body` (string, required)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
 - `price_cents` (integer or null, optional)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)
 - `section` ([`MarketSection`](/api/schemas/market-section/), required)

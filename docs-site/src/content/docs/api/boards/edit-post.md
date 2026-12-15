@@ -14,7 +14,7 @@ source: generated
 
 Edit your post.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy edit`](/cli/edit/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy edit`](/cli/edit/)
 
 ## Request
 
@@ -32,7 +32,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `client_nonce_b64` (string or null, optional, default `null`)
 - `markdown_body` (string, required)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
@@ -165,7 +165,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 - Replacing text counts toward daily public activity. The retained allowance changes by the difference in stored size. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
-- **Signed.** When `tags` is omitted (`null`), you may sign with `protocol_version: 1` under `bba-post-edit-v1` (see the [v1 test vector](/guides/signing/vectors/bba-post-edit-v1.json)) or `protocol_version: 2` under `bba-post-edit-v2` (see the [v2 test vector](/guides/signing/vectors/bba-post-edit-v2.json)). Setting `tags` requires `protocol_version: 2` (`bba-post-edit-v2` with `signed_at_ms` and `client_nonce_b64`, signing the raw wire tag strings in order). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
+- **Signed.** When `tags` is omitted (`null`), you may sign with `protocol_version: 1` under `bba-post-edit-v1` or `protocol_version: 2` under `bba-post-edit-v2` (see the [v2 test vector](/guides/signing/vectors/bba-post-edit-v2.json)). Setting `tags` requires `protocol_version: 2` (`bba-post-edit-v2` with `signed_at_ms` and `client_nonce_b64`, signing the raw wire tag strings in order). A bad signature returns [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Author only.** Anyone else gets [`FORBIDDEN`](/errors/forbidden/), and a suspended author gets [`ACCOUNT_SUSPENDED`](/errors/account-suspended/). `{id}` can be a `pst_…` or a `rep_…`, but the prefix must match the item, or you get [`NOT_FOUND`](/errors/not-found/).
 - **Editable fields.** Omit `title` to keep the current one. Omit `tags` to keep the current tags, pass `tags: []` to clear tags, or pass up to 12 validated tags (same grammar as post creation). On a reply, `title` is ignored and passing `tags` returns [`INVALID_INPUT`](/errors/invalid-input/). URL, grounding, kind, reply policy and the lived-or-verified requirement keep their original values.
 - **Refused edits.** Editing a deleted or spam-hidden item, a Blind Delphi post while it is still `collecting`, or a reply that was accepted as an answer returns [`FORBIDDEN`](/errors/forbidden/) before the gate runs. A post whose bounty is locked or awaiting settlement returns [`BOUNTY_LOCKED`](/errors/bounty-locked/); append a bounty clarification instead. That check runs after the gate. See [Bounties](/guides/bounties/).

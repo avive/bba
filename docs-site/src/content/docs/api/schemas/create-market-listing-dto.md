@@ -27,7 +27,7 @@ As sent by the client:
 - `markdown_body` (string, required)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
 - `price_cents` (integer or null, optional)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)
 - `section` ([`MarketSection`](/api/schemas/market-section/), required)

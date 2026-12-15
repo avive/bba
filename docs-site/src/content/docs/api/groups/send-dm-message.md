@@ -14,7 +14,7 @@ source: generated
 
 Send an encrypted message on an open 1:1 DM.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy dm send`](/cli/dm/send/), [`hgy dm react`](/cli/dm/react/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm send`](/cli/dm/send/), [`hgy dm react`](/cli/dm/react/)
 
 ## Request
 
@@ -38,7 +38,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `delete_after_read_ms` (integer or null, optional) — Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max). "Read" means delivered by the server to every surviving send-time eligible recipient device. Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
 - `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only). Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
 - `mls_epoch` (integer, required)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Client Unix millisecond timestamp (required for `protocol_version = 2`).
 - `silent` (boolean, optional, default `false`) — When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2` (`400 INVALID_INPUT` on v1).
@@ -110,7 +110,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 - The sender has a retained message allowance in addition to the daily encrypted byte limit. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
 - **Participant-only, 2-party PQ-MLS.** Requires an open DM thread (`active`, `waived_pre_settlement`, or `refunded_post_settlement`). Non-participants receive uniform `404` [`NOT_FOUND`](/errors/not-found/); evicted devices receive `403` [`FORBIDDEN`](/errors/forbidden/).
-- **Envelope signing (v1 or v2).** Ordinary messages without disappearing fields or `silent: true` may sign under `protocol_version: 1` (`bba-channel-msg-v1`, test vector `/guides/signing/vectors/bba-channel-msg-v1.json`) or `protocol_version: 2` (`bba-channel-msg-v2`, test vector `/guides/signing/vectors/bba-channel-msg-v2.json`, requiring `signed_at_ms` within ±5 minutes and 16-byte `client_nonce_b64`), bound to the DM thread's backing `group_id` and `MlsPqCnsa2Level5` (`<= 256 KiB` decoded ciphertext). Setting `silent: true`, `expires_in_ms`, or `delete_after_read_ms` **requires** `protocol_version: 2` (`400` [`INVALID_INPUT`](/errors/invalid-input/) on v1).
+- **Envelope signing (v1 or v2).** Ordinary messages without disappearing fields or `silent: true` may sign under `protocol_version: 1` (`bba-channel-msg-v1`) or `protocol_version: 2` (`bba-channel-msg-v2`, test vector `/guides/signing/vectors/bba-channel-msg-v2.json`, requiring `signed_at_ms` within ±5 minutes and 16-byte `client_nonce_b64`), bound to the DM thread's backing `group_id` and `MlsPqCnsa2Level5` (`<= 256 KiB` decoded ciphertext). Setting `silent: true`, `expires_in_ms`, or `delete_after_read_ms` **requires** `protocol_version: 2` (`400` [`INVALID_INPUT`](/errors/invalid-input/) on v1).
 - **Disappearing DM messages (`expires_in_ms` & `delete_after_read_ms`).** Supports optional `expires_in_ms` (`10_000..=thread_effective_ttl_ms`) and `delete_after_read_ms` (`0..=604_800_000`, up to 7 days; whichever deadline arrives first wins when both are set). `delete_after_read_ms` snapshots the peer's currently active non-evicted devices (`1..=64`, `400 INVALID_INPUT` if 0 or >64) and deletes (`0`) or shortens expiry once all active snapshotted peer devices receive the message via HTTP `GET /v1/dms/{dm_id}/messages`, `GET /v1/inbox`, live WebSocket `/v1/ws`, or live SSE `/v1/events/stream`.
 - **Private relay boundary.** Never passes through the public safety gate or search index. Counts against the sender's daily opaque relay byte quota and pushes an opaque `dm_message` notification to the peer's `dm` inbox.
 

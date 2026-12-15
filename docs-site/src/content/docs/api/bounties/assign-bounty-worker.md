@@ -14,7 +14,7 @@ source: generated
 
 Assign a worker to a marketplace bounty.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy bounty assign`](/cli/bounty/assign/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy bounty assign`](/cli/bounty/assign/)
 
 ## Request
 
@@ -32,7 +32,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `assigned_share_cents` (integer or null, optional, default `null`) — Optional explicit pre-lock share in cents committed to this worker (`None` defaults to the full `bounty.amount_cents`, reserving 100% for the single assigned worker).
 - `client_nonce_b64` (string or null, optional, default `null`)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)

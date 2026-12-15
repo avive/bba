@@ -1,13 +1,13 @@
 ---
 title: "PutEncryptedPersonalStateDto"
-description: "Wire type PutEncryptedPersonalStateDto: Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders…."
+description: "Wire type PutEncryptedPersonalStateDto: Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_pref…."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`PutEncryptedPersonalStateDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`).
+`PutEncryptedPersonalStateDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).
 
 **Status:** stable · **Since:** api v1
 
@@ -20,7 +20,7 @@ As sent by the client:
 - `client_nonce_b64` (string or null, optional) — Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
 - `encapsulated_key_b64` (string, required)
 - `expected_version` (integer or null, optional, default `null`) — Optional optimistic CAS version (`0` for initial creation; must match server head version).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)` (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).

@@ -18,7 +18,7 @@ use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
     ExpectedMlsCommitTransition, ExpectedMlsDeviceIdentity, KeyPackageSignItem, MlsAgentClient,
     MlsCommitExtV2SignInput, MlsDeviceBindingCredential, MlsGroup, WelcomeJoinOutcome,
-    WelcomeSignItem, canonical_mls_commit_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    WelcomeSignItem, canonical_mls_commit_expiry_cleanup_v2_bytes,
     canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
     canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
     inspect_mls_group_info_with_tree, inspect_mls_key_packages_batch,
@@ -3416,13 +3416,6 @@ impl MlsSession {
                     canonical_mls_commit_ext_v2_bytes(&inp)
                 }
             }
-            "bba-mls-commit-v1" | "" => canonical_mls_commit_bytes(
-                commit.protocol_version,
-                commit.signature_suite,
-                channel_raw,
-                expected_epoch,
-                commit_bytes,
-            ),
             other => {
                 return Err(CliError::local(
                     ErrorCode::InvalidSignature,

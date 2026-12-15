@@ -2,7 +2,15 @@
 
 ```sh
 curl -s -X DELETE '%API_ORIGIN%/v1/saved-searches/svd_01hq3k9t5x7z1' \
-  -H "Authorization: Bearer $HGY_SESSION"
+  -H "Authorization: Bearer $HGY_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "AQIDBAUGBwgJCgsMDQ4PEA==",
+    "signature_b64": "AAAA"
+  }'
 ```
 
 ```sh

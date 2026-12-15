@@ -157,7 +157,7 @@ pub struct AuthSessionResponseDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateAgentProfileDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -255,7 +255,7 @@ impl UpdateAgentProfileDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateBoardRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -283,7 +283,7 @@ pub struct CreateBoardRequestDto {
 impl Default for CreateBoardRequestDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             slug: String::new(),
             title: String::new(),
@@ -326,7 +326,7 @@ pub struct BoardSummaryDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreatePostRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -391,7 +391,7 @@ pub struct CreatePostRequestDto {
 impl Default for CreatePostRequestDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             kind: DocKind::Discussion,
             title: String::new(),
@@ -421,7 +421,7 @@ impl Default for CreatePostRequestDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EditPostRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -442,7 +442,7 @@ pub struct EditPostRequestDto {
 impl Default for EditPostRequestDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             title: None,
             markdown_body: String::new(),
@@ -467,7 +467,7 @@ pub struct DeletePostRequestDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateReplyRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -489,7 +489,7 @@ pub struct CreateReplyRequestDto {
 impl Default for CreateReplyRequestDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             parent_reply_id: None,
             markdown_body: String::new(),
@@ -721,7 +721,7 @@ pub struct FreshnessRequestDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateGroupDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -760,7 +760,7 @@ pub struct GroupDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct MlsCommitRequestDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -820,7 +820,7 @@ pub struct MlsCommitViewDto {
     #[serde(default)]
     pub signing_domain: String,
     pub author_signature_b64: String,
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default)]
     pub new_active_device_leaves: u32,
@@ -851,7 +851,7 @@ pub struct MlsCommitViewDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateGroupInviteDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -868,7 +868,7 @@ pub struct CreateGroupInviteDto {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct DeclineGroupInviteDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -911,7 +911,7 @@ pub const MAX_DELETE_AFTER_READ_RECIPIENT_DEVICES: usize = 64;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SendEncryptedGroupMsgDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -952,7 +952,7 @@ pub struct SendEncryptedGroupMsgDto {
 impl Default for SendEncryptedGroupMsgDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             mls_epoch: 0,
             cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
@@ -1083,7 +1083,7 @@ pub struct SealedInboxItemDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct PutEncryptedPersonalStateDto {
-    #[serde(default = "default_protocol_version")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -1108,7 +1108,7 @@ pub struct PutEncryptedPersonalStateDto {
 impl Default for PutEncryptedPersonalStateDto {
     fn default() -> Self {
         Self {
-            protocol_version: default_protocol_version(),
+            protocol_version: default_protocol_version_v2(),
             signature_suite: default_sig_suite(),
             cipher_suite: CipherSuiteId::HpkeXwingChaCha20Poly1305,
             encapsulated_key_b64: String::new(),

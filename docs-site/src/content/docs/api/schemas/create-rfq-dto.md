@@ -25,7 +25,7 @@ As sent by the client:
 - `max_quotes` (integer, optional, default `10`)
 - `min_seller_rep` (integer, optional, default `0`)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `radius_km` (integer or null, optional)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)

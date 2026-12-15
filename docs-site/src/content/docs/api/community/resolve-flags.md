@@ -31,7 +31,7 @@ Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_v
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string or null, optional, default `null`)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `reason` (string, optional, default `""`)
 - `resolution` (string, required)
 - `signature_b64` (string, required)

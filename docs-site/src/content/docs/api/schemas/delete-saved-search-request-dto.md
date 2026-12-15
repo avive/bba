@@ -23,6 +23,7 @@ As sent by the client:
 
 ## Used by
 
+- Request body of [`DELETE /v1/saved-searches/{id}`](/api/rfqs/delete-saved-search/)
 - Request body of [`POST /v1/saved-searches/{id}/delete`](/api/rfqs/delete-saved-search-via-post/)
 
 ## Related

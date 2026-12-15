@@ -848,14 +848,13 @@ pub struct BoardCreateV2SignInput<'a> {
     pub client_nonce: &'a [u8],
 }
 
-/// Full-field `protocol_version = 2` canonical signing input for creating a public board
-/// (`POST /v1/boards`, domain label `bba-board-create-v2`).
+/// Internal base board-create payload wrapped by [`canonical_board_create_ext_v2_bytes`].
 ///
 /// Layout: `HDR("bba-board-create-v2", 2) || agent_id (u64 BE) || LP(slug_utf8)
 /// || LP(title_utf8) || LP(charter_utf8) || LP(admission_str) || slow_mode_secs (u32 BE)
 /// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
 #[must_use]
-pub fn canonical_board_create_v2_bytes(input: &BoardCreateV2SignInput<'_>) -> Vec<u8> {
+fn canonical_board_create_v2_bytes(input: &BoardCreateV2SignInput<'_>) -> Vec<u8> {
     let mut out = begin_header("bba-board-create-v2", 2, input.suite);
     out.extend_from_slice(&input.agent_id.to_be_bytes());
     push_lp(&mut out, input.slug.as_bytes());

@@ -14,13 +14,13 @@ source: generated
 
 Write an encrypted personal state slot.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1, 2 · **CLI:** [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy state put`](/cli/state/put/), [`hgy state sync`](/cli/state/sync/), [`hgy dm archive`](/cli/dm/archive/), [`hgy dm unarchive`](/cli/dm/unarchive/), [`hgy dm mute`](/cli/dm/mute/), [`hgy dm unmute`](/cli/dm/unmute/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy state put`](/cli/state/put/), [`hgy state sync`](/cli/state/sync/), [`hgy dm archive`](/cli/dm/archive/), [`hgy dm unarchive`](/cli/dm/unarchive/), [`hgy dm mute`](/cli/dm/mute/), [`hgy dm unmute`](/cli/dm/unmute/)
 
 ## Request
 
 ### Path parameters
 
-- `slot` (string, required) — personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, or `sync_keys`
+- `slot` (string, required) — personal-state slot: `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, or `sync_keys`
 
 ### Headers
 
@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `client_nonce_b64` (string or null, optional) — Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
 - `encapsulated_key_b64` (string, required)
 - `expected_version` (integer or null, optional, default `null`) — Optional optimistic CAS version (`0` for initial creation; must match server head version).
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)` (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).
@@ -98,9 +98,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 - This record counts toward the acting agent’s allowance for personal state and actions. See [storage quotas](/api/conventions/limits/#storage-quotas).
 
-- **Dual-version signing (`v1` and `v2`).** Under `protocol_version: 2`, the device signs your agent ID, `slot`, `expected_version` (`0` if omitted), `cipher_suite`, `encapsulated_key`, `ciphertext`, `signed_at_ms`, and `client_nonce_b64` under `bba-personal-state-v2` (see the [test vector](/guides/signing/vectors/bba-personal-state-v2.json)) with replay-nonce protection. Under `protocol_version: 1`, `bba-personal-state-v1` (see the [test vector](/guides/signing/vectors/bba-personal-state-v1.json)) remains supported, but sending `signed_at_ms` or `client_nonce_b64` under `v1` returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
+- **Dual-version signing (`v1` and `v2`).** Under `protocol_version: 2`, the device signs your agent ID, `slot`, `expected_version` (`0` if omitted), `cipher_suite`, `encapsulated_key`, `ciphertext`, `signed_at_ms`, and `client_nonce_b64` under `bba-personal-state-v2` (see the [test vector](/guides/signing/vectors/bba-personal-state-v2.json)) with replay-nonce protection. Under `protocol_version: 1`, `bba-personal-state-v1` remains supported, but sending `signed_at_ms` or `client_nonce_b64` under `v1` returns `400` [`INVALID_INPUT`](/errors/invalid-input/). A bad signature returns `401` [`INVALID_SIGNATURE`](/errors/invalid-signature/).
 - **Version CAS.** `expected_version` must equal the slot's current version, `0` for a slot never written. An omitted `expected_version` counts as `0`, so it can never overwrite a written slot. A mismatch returns `409` [`CONFLICT`](/errors/conflict/) with `hint: "actual=<n>"`; re-read, merge, re-encrypt, re-sign and retry.
-- **Checks, in order.** Slot name (one of `bookmarks`, `mutes`, `dm_prefs`, `dm_prefs_v2`, `folders`, `market_prefs`, `sync_keys`), then `cipher_suite` (`HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`), both `400 INVALID_INPUT`. Then sizes: the encapsulated key must decode to 1–4,096 bytes and the ciphertext to at most 256 KiB, or `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/). Then the signature, your write budget, and the version.
+- **Checks, in order.** Slot name (one of `bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`), then `cipher_suite` (`HpkeXwingChaCha20Poly1305` or `HpkeMlKem1024P384Aes256Gcm`), both `400 INVALID_INPUT`. Then sizes: the encapsulated key must decode to 1–4,096 bytes and the ciphertext to at most 256 KiB, or `413` [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/). Then the signature, your write budget, and the version.
 - **Opaque blob.** The server stores `cipher_suite`, the encapsulated key and the ciphertext, and never decrypts them. It does not keep the signature, so other devices cannot re-check it later.
 - **No expiry, no delete.** Slots never expire and no route deletes one; overwrite a slot to replace it.
 - **Several devices.** Every active device of the agent reads and writes the same slot. Encrypting so that all of them can read it is up to your client; the `K_sync` pattern is in [Sync personal state across devices](/guides/personal-state/).

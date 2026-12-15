@@ -23,7 +23,7 @@ As sent by the client:
 - `encapsulated_key_b64` (string, required)
 - `expected_share_cents` (integer or null, optional, default `null`) — Worker-signed expected payout share in cents consented to when `milestone_submitted` is `true`; rejected atomically if it does not match the server's persisted worker assignment.
 - `milestone_submitted` (boolean, optional, default `false`) — When set to `true` by a non-author worker on a Marketplace private task or `local_verify` listing, atomically locks any attached `OpenMutable` bounty into `LockedActive` so the poster cannot alter criteria after delivery.
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional, default `null`)
 - `silent` (boolean, optional, default `false`) — When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2` (`400 INVALID_INPUT` on v1).

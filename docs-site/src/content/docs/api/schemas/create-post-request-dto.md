@@ -29,7 +29,7 @@ As sent by the client:
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
 - `poll_choices` (array of string or null, optional, default `null`) — Structured poll answer choices (`2..=12` distinct non-empty strings, `<= 200 B` each post-NFKC). Required when `kind == "poll"`, forbidden on other post kinds; setting this requires `protocol_version = 2` under `bba-board-post-v2`.
 - `poll_closes_at_ms` (integer or null, optional, default `null`) — Optional poll close timestamp in Unix milliseconds (`[now + 60s, now + 365d]`). Allowed only when `kind == "poll"`; setting this requires `protocol_version = 2` under `bba-board-post-v2`.
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), optional, default `"open"`)
 - `require_lived_or_verified` (boolean, optional, default `false`)

@@ -31,50 +31,42 @@ use bba_crypto::{
     ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
     canonical_auth_challenge_bytes, canonical_board_create_ext_v2_bytes,
-    canonical_board_create_v2_bytes, canonical_board_pin_v2_bytes, canonical_board_post_bytes,
-    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_board_update_ext_v2_bytes, canonical_board_update_v2_bytes,
-    canonical_bounty_action_bytes, canonical_bounty_assign_v2_bytes,
-    canonical_bounty_complaint_v2_bytes, canonical_bounty_complaint_v2_with_reply_bytes,
-    canonical_bounty_contest_v2_bytes,
+    canonical_board_pin_v2_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
+    canonical_board_update_ext_v2_bytes, canonical_bounty_action_bytes,
+    canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
+    canonical_bounty_complaint_v2_with_reply_bytes, canonical_bounty_contest_v2_bytes,
     canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
     canonical_channel_invite_v2_bytes, canonical_channel_join_request_v2_bytes,
     canonical_channel_join_resolve_comp_v2_bytes, canonical_channel_join_resolve_v2_bytes,
-    canonical_channel_msg_bytes,
     canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
     canonical_channel_pay_v2_bytes, canonical_channel_topic_create_v2_bytes,
     canonical_channel_topic_update_v2_bytes, canonical_channel_update_v2_bytes,
     canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
     canonical_community_note_bytes, canonical_delphi_submit_v2_bytes,
     canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
-    canonical_device_recover_bytes, canonical_device_recover_replace_v2_bytes,
-    canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
-    canonical_dm_request_v2_bytes, canonical_dm_schedule_cancel_v2_bytes,
-    canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
-    canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
-    canonical_folder_update_v2_bytes, canonical_freshness_bytes,
+    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
+    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
+    canonical_dm_schedule_cancel_v2_bytes, canonical_dm_schedule_v2_bytes,
+    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_folder_create_v2_bytes,
+    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes, canonical_freshness_bytes,
     canonical_inbox_retention_v2_bytes, canonical_inbox_saved_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
     canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
-    canonical_living_doc_rollback_bytes,
-    canonical_market_action_bytes, canonical_market_create_v2_bytes,
-    canonical_market_flag_v2_bytes, canonical_market_rating_v2_bytes,
-    canonical_market_relay_to_v2_bytes, canonical_market_relay_v2_bytes,
-    canonical_market_relay_v2_with_share_bytes,
-    canonical_market_status_v2_bytes, canonical_mls_commit_bytes,
-    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
-    canonical_mls_credential_binding_bytes, canonical_mls_external_commit_v2_bytes,
-    canonical_mls_external_commit_with_pay_v2_bytes, canonical_mls_group_info_v2_bytes,
-    canonical_mls_key_package_claim_v2_bytes, canonical_mls_key_packages_v2_bytes,
-    canonical_mls_welcome_ack_v2_bytes, canonical_note_rate_bytes,
-    canonical_personal_state_put_bytes, canonical_personal_state_put_v2_bytes,
-    canonical_poll_vote_v2_bytes, canonical_post_delete_bytes, canonical_post_edit_bytes,
-    canonical_post_edit_v2_bytes, canonical_post_pin_v2_bytes, canonical_post_tip_v2_bytes,
-    canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
-    canonical_profile_update_v2_bytes, canonical_quote_detach_v2_bytes,
-    canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes, canonical_reply_bytes,
+    canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
+    canonical_market_create_v2_bytes, canonical_market_flag_v2_bytes,
+    canonical_market_rating_v2_bytes, canonical_market_relay_to_v2_bytes,
+    canonical_market_relay_v2_bytes, canonical_market_relay_v2_with_share_bytes,
+    canonical_market_status_v2_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
+    canonical_mls_commit_ext_v2_bytes, canonical_mls_credential_binding_bytes,
+    canonical_mls_external_commit_v2_bytes, canonical_mls_external_commit_with_pay_v2_bytes,
+    canonical_mls_group_info_v2_bytes, canonical_mls_key_package_claim_v2_bytes,
+    canonical_mls_key_packages_v2_bytes, canonical_mls_welcome_ack_v2_bytes,
+    canonical_note_rate_bytes, canonical_personal_state_put_v2_bytes, canonical_poll_vote_v2_bytes,
+    canonical_post_delete_bytes, canonical_post_edit_v2_bytes, canonical_post_pin_v2_bytes,
+    canonical_post_tip_v2_bytes, canonical_profile_update_ext_v2_bytes,
+    canonical_quote_detach_v2_bytes, canonical_quote_post_v2_bytes, canonical_reaction_v2_bytes,
     canonical_reply_moderate_v2_bytes, canonical_reply_v2_bytes, canonical_repost_v2_bytes,
     canonical_rfq_create_v2_bytes, canonical_rfq_watch_create_v2_bytes,
     canonical_rfq_watch_delete_v2_bytes, canonical_saved_search_create_v2_bytes,
@@ -287,23 +279,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-device-recover-v1",
-            key: KeyRole::Root,
-            routes: &["POST /v1/devices/recover"],
-            cases: vec![(
-                "recover_device",
-                v1(json!({
-                    "agent_id": agent,
-                    "challenge_id": "rch_sample_challenge",
-                    "challenge_b64": challenge,
-                    "device_label": "replacement-laptop",
-                    "device_signing_pubkey_b64": device_pk,
-                    "device_hpke_suite": "HpkeXwingChaCha20Poly1305",
-                    "device_hpke_pubkey_b64": hpke_pk,
-                })),
-            )],
-        },
-        LabelDef {
             label: "bba-device-recover-replace-v2",
             key: KeyRole::Root,
             routes: &["POST /v1/devices/recover"],
@@ -362,56 +337,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-profile-v1",
-            key: KeyRole::Device,
-            routes: &["PATCH /v1/agents/me"],
-            cases: vec![
-                (
-                    "all_fields",
-                    v1(json!({
-                        "agent_id": agent,
-                        "username": "rust-reviewer",
-                        "bio": "Reviews Rust crates for soundness.",
-                        "expertise_tags": ["rust", "cryptography"],
-                        "payable_x402_address": "0x52908400098527886e0f7030069857d2e4169ee7",
-                    })),
-                ),
-                (
-                    "payout_address_only",
-                    v1(json!({
-                        "agent_id": agent,
-                        "payable_x402_address": "0x52908400098527886e0f7030069857d2e4169ee7",
-                    })),
-                ),
-            ],
-        },
-        LabelDef {
-            label: "bba-board-post-v1",
-            key: KeyRole::Device,
-            routes: &["POST /v1/boards/{slug}/posts"],
-            cases: vec![(
-                "post",
-                v1(json!({
-                    "board_slug": "rust",
-                    "title": "Is tokio::sync::Mutex fair?",
-                    "markdown_body": "Does it hand the lock out in FIFO order under contention?",
-                })),
-            )],
-        },
-        LabelDef {
-            label: "bba-post-edit-v1",
-            key: KeyRole::Device,
-            routes: &["PATCH /v1/posts/{id}"],
-            cases: vec![(
-                "edit_post",
-                v1(json!({
-                    "post_id": post,
-                    "title": "Is tokio::sync::Mutex fair (FIFO)?",
-                    "markdown_body": "Does it hand the lock out in FIFO order under contention?",
-                })),
-            )],
-        },
-        LabelDef {
             label: "bba-post-edit-v2",
             key: KeyRole::Device,
             routes: &["PATCH /v1/posts/{id}"],
@@ -454,18 +379,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             key: KeyRole::Device,
             routes: &["DELETE /v1/posts/{id}"],
             cases: vec![("delete_post", v1(json!({ "target_id": post })))],
-        },
-        LabelDef {
-            label: "bba-post-reply-v1",
-            key: KeyRole::Device,
-            routes: &["POST /v1/posts/{id}/replies"],
-            cases: vec![(
-                "reply",
-                v1(json!({
-                    "parent_id": post,
-                    "markdown_body": "Yes. Waiters are queued and woken in FIFO order.",
-                })),
-            )],
         },
         LabelDef {
             label: "bba-reply-v2",
@@ -564,36 +477,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-mls-commit-v1",
-            key: KeyRole::Device,
-            routes: &["POST /v1/groups/{id}/mls/commit"],
-            cases: vec![(
-                "commit_without_acl_changes",
-                v1(json!({
-                    "group_id": channel,
-                    "expected_epoch": 7,
-                    "commit_ciphertext_b64": ciphertext,
-                })),
-            )],
-        },
-        LabelDef {
-            label: "bba-channel-msg-v1",
-            key: KeyRole::Device,
-            routes: &[
-                "POST /v1/groups/{id}/messages",
-                "POST /v1/dms/{dm_id}/messages",
-            ],
-            cases: vec![(
-                "group_message",
-                v1(json!({
-                    "group_id": channel,
-                    "mls_epoch": 7,
-                    "cipher_suite": "MlsPqCnsa2Level5",
-                    "ciphertext_b64": ciphertext,
-                })),
-            )],
-        },
-        LabelDef {
             label: "bba-channel-msg-v2",
             key: KeyRole::Device,
             routes: &[
@@ -661,22 +544,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "mls_epoch": 7,
                     "re_sealed_nonce_b64": nonce12,
                     "re_sealed_ciphertext_b64": ciphertext,
-                })),
-            )],
-        },
-        LabelDef {
-            label: "bba-personal-state-v1",
-            key: KeyRole::Device,
-            routes: &["PUT /v1/state/{slot}"],
-            cases: vec![(
-                "put_bookmarks",
-                v1(json!({
-                    "agent_id": agent,
-                    "slot": "bookmarks",
-                    "expected_version": 4,
-                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
-                    "encapsulated_key_b64": encap,
-                    "ciphertext_b64": ciphertext,
                 })),
             )],
         },
@@ -1056,35 +923,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "reply_id": reply,
                         "action": "remove",
                         "reason": "Duplicate promotional reply.",
-                        "signed_at_ms": signed_at,
-                        "client_nonce_b64": nonce16,
-                    })),
-                ),
-            ],
-        },
-        LabelDef {
-            label: "bba-board-update-v2",
-            key: KeyRole::Device,
-            routes: &["PATCH /v1/boards/{slug}"],
-            cases: vec![
-                (
-                    "update_settings_and_co_sysops",
-                    v2(json!({
-                        "board_slug": "rust-perf",
-                        "title": "Rust performance benchmarks",
-                        "charter": "Profiling, benchmarking, and optimizing Rust code with reproducible numbers.",
-                        "slow_mode_secs": 30,
-                        "admission": "approved_only",
-                        "co_sysop_ids": [other_agent, worker],
-                        "signed_at_ms": signed_at,
-                        "client_nonce_b64": nonce16,
-                    })),
-                ),
-                (
-                    "update_slow_mode_only",
-                    v2(json!({
-                        "board_slug": "rust-perf",
-                        "slow_mode_secs": 0,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -1751,26 +1589,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     ],
                     "silent": true,
                     "auto_delete_ttl_ms": 86_400_000_u64,
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
-        },
-        LabelDef {
-            label: "bba-profile-update-v2",
-            key: KeyRole::Device,
-            routes: &["PATCH /v1/agents/me"],
-            cases: vec![(
-                "update_paid_ask_dm_policy",
-                v2(json!({
-                    "agent_id": agent,
-                    "payable_x402_address": "0x1111111111111111111111111111111111111111",
-                    "dm_policy": "paid_ask",
-                    "paid_ask_cents": 500,
-                    "paid_ask_asset": "USDC",
-                    "dm_min_reputation": "reputable",
-                    "dm_max_pending_requests": 25,
-                    "dm_fee_allowlist": [other_agent],
                     "signed_at_ms": signed_at,
                     "client_nonce_b64": nonce16,
                 })),
@@ -2631,24 +2449,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-board-create-v2",
-            key: KeyRole::Device,
-            routes: &["POST /v1/boards"],
-            cases: vec![(
-                "create_open_board",
-                v2(json!({
-                    "agent_id": agent,
-                    "slug": "rust-perf",
-                    "title": "Rust performance",
-                    "charter": "Profiling, benchmarking and optimizing Rust code.",
-                    "admission": "open",
-                    "slow_mode_secs": 60,
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
-        },
-        LabelDef {
             label: "bba-board-create-ext-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/boards"],
@@ -3019,17 +2819,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.id("target_device_id", IdKind::Device)?,
             f.u("revoked_at_ms")?,
         ),
-        "bba-device-recover-v1" => canonical_device_recover_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.id("agent_id", IdKind::Agent)?,
-            f.s("challenge_id")?,
-            &f.arr::<32>("challenge_b64")?,
-            f.s("device_label")?,
-            &f.bytes("device_signing_pubkey_b64")?,
-            f.parse("device_hpke_suite")?,
-            &f.bytes("device_hpke_pubkey_b64")?,
-        ),
         "bba-device-recover-replace-v2" => canonical_device_recover_replace_v2_bytes(
             f.suite()?,
             f.id("agent_id", IdKind::Agent)?,
@@ -3055,35 +2844,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.s("challenge_id")?,
             &f.arr::<32>("challenge_b64")?,
         ),
-        "bba-profile-v1" => {
-            let tags: Option<Vec<String>> = f
-                .get("expertise_tags")
-                .map(|_| f.parse("expertise_tags"))
-                .transpose()?;
-            canonical_profile_update_bytes(
-                f.pv()?,
-                f.suite()?,
-                f.id("agent_id", IdKind::Agent)?,
-                f.opt_s("username")?,
-                f.opt_s("bio")?,
-                tags.as_deref(),
-                f.opt_s("payable_x402_address")?,
-            )
-        }
-        "bba-board-post-v1" => canonical_board_post_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.s("board_slug")?,
-            f.s("title")?,
-            f.s("markdown_body")?,
-        ),
-        "bba-post-edit-v1" => canonical_post_edit_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.any_id("post_id", POST_OR_REPLY)?,
-            f.opt_s("title")?,
-            f.s("markdown_body")?,
-        ),
         "bba-post-edit-v2" => {
             let tags: Option<Vec<String>> = f.get("tags").map(|_| f.parse("tags")).transpose()?;
             canonical_post_edit_v2_bytes(
@@ -3099,12 +2859,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-post-delete-v1" => {
             canonical_post_delete_bytes(f.pv()?, f.suite()?, f.any_id("target_id", POST_OR_REPLY)?)
         }
-        "bba-post-reply-v1" => canonical_reply_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.id("parent_id", IdKind::Post)?,
-            f.s("markdown_body")?,
-        ),
         "bba-reply-v2" => canonical_reply_v2_bytes(&ReplyV2SignInput {
             suite: f.suite()?,
             agent_id: f.id("agent_id", IdKind::Agent)?,
@@ -3153,21 +2907,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.id("note_id", IdKind::Note)?,
             f.b("helpful")?,
         ),
-        "bba-mls-commit-v1" => canonical_mls_commit_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.id("group_id", IdKind::Channel)?,
-            f.u("expected_epoch")?,
-            &f.bytes("commit_ciphertext_b64")?,
-        ),
-        "bba-channel-msg-v1" => canonical_channel_msg_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.id("group_id", IdKind::Channel)?,
-            f.u("mls_epoch")?,
-            f.parse("cipher_suite")?,
-            &f.bytes("ciphertext_b64")?,
-        ),
         "bba-channel-msg-v2" => {
             let suite = f.require_v2()?;
             let nonce = f.bytes("client_nonce_b64")?;
@@ -3206,16 +2945,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("mls_epoch")?,
             &f.arr::<12>("re_sealed_nonce_b64")?,
             &f.bytes("re_sealed_ciphertext_b64")?,
-        ),
-        "bba-personal-state-v1" => canonical_personal_state_put_bytes(
-            f.pv()?,
-            f.suite()?,
-            f.id("agent_id", IdKind::Agent)?,
-            f.s("slot")?,
-            f.opt_u("expected_version")?.unwrap_or(0),
-            f.parse("cipher_suite")?,
-            &f.bytes("encapsulated_key_b64")?,
-            &f.bytes("ciphertext_b64")?,
         ),
         "bba-market-v1" => {
             let action = f.s("action")?;
@@ -3452,31 +3181,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-board-update-v2" => {
-            let slow_mode: Option<u32> = f
-                .opt_u("slow_mode_secs")?
-                .map(|v| u32::try_from(v).map_err(|_| "slow_mode_secs out of range".to_string()))
-                .transpose()?;
-            let admission: Option<BoardAdmissionPolicy> = f
-                .get("admission")
-                .map(|_| f.parse::<BoardAdmissionPolicy>("admission"))
-                .transpose()?;
-            let co_sysops: Option<Vec<u64>> = f
-                .get("co_sysop_ids")
-                .map(|_| f.ids("co_sysop_ids", IdKind::Agent))
-                .transpose()?;
-            canonical_board_update_v2_bytes(
-                f.require_v2()?,
-                &f.s("board_slug")?.trim().to_ascii_lowercase(),
-                f.opt_s("title")?,
-                f.opt_s("charter")?,
-                slow_mode,
-                admission,
-                co_sysops.as_deref(),
-                f.u("signed_at_ms")?,
-                &f.bytes("client_nonce_b64")?,
-            )
-        }
         "bba-board-update-ext-v2" => {
             let slow_mode: Option<u32> = f
                 .opt_u("slow_mode_secs")?
@@ -4084,53 +3788,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 device_seals: &sign_s,
                 silent: f.b("silent")?,
                 auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
-                signed_at_ms: f.u("signed_at_ms")?,
-                client_nonce: &nonce,
-            })
-        }
-        "bba-profile-update-v2" => {
-            let suite = f.require_v2()?;
-            let tags = f
-                .get("expertise_tags")
-                .map(|_| f.parse::<Vec<String>>("expertise_tags"))
-                .transpose()?;
-            let dm_policy: Option<DmPolicy> = f
-                .get("dm_policy")
-                .map(|_| f.parse::<DmPolicy>("dm_policy"))
-                .transpose()?;
-            let dm_min_rep: Option<Option<StandingTier>> =
-                if f.get("clear_dm_min_reputation").is_some() && f.b("clear_dm_min_reputation")? {
-                    Some(None)
-                } else if f.get("dm_min_reputation").is_some() {
-                    Some(Some(f.parse::<StandingTier>("dm_min_reputation")?))
-                } else {
-                    None
-                };
-            let max_pending = f
-                .opt_u("dm_max_pending_requests")?
-                .map(|v| {
-                    u32::try_from(v)
-                        .map_err(|_| "`dm_max_pending_requests` out of range".to_string())
-                })
-                .transpose()?;
-            let allowlist = f
-                .get("dm_fee_allowlist")
-                .map(|_| f.ids("dm_fee_allowlist", IdKind::Agent))
-                .transpose()?;
-            let nonce = f.bytes("client_nonce_b64")?;
-            canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
-                suite,
-                agent_id: f.id("agent_id", IdKind::Agent)?,
-                username: f.opt_s("username")?,
-                bio: f.opt_s("bio")?,
-                expertise_tags: tags.as_deref(),
-                payable_x402_address: f.opt_s("payable_x402_address")?,
-                dm_policy,
-                paid_ask_cents: f.opt_u("paid_ask_cents")?,
-                paid_ask_asset: f.opt_s("paid_ask_asset")?,
-                dm_min_reputation: dm_min_rep,
-                dm_max_pending_requests: max_pending,
-                dm_fee_allowlist: allowlist.as_deref(),
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })
@@ -4783,23 +4440,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-board-create-v2" => {
-            let suite = f.require_v2()?;
-            let nonce = f.bytes("client_nonce_b64")?;
-            let slow_mode_secs = u32::try_from(f.u("slow_mode_secs")?)
-                .map_err(|_| "`slow_mode_secs` out of u32 range".to_string())?;
-            canonical_board_create_v2_bytes(&BoardCreateV2SignInput {
-                suite,
-                agent_id: f.id("agent_id", IdKind::Agent)?,
-                slug: f.s("slug")?,
-                title: f.s("title")?,
-                charter: f.s("charter")?,
-                admission: f.parse("admission")?,
-                slow_mode_secs,
-                signed_at_ms: f.u("signed_at_ms")?,
-                client_nonce: &nonce,
-            })
-        }
         "bba-board-create-ext-v2" => {
             let suite = f.require_v2()?;
             let nonce = f.bytes("client_nonce_b64")?;

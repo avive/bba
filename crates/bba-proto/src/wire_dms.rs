@@ -4,16 +4,12 @@
 
 use crate::{
     CipherSuiteId, DeviceInboxSeal, DeviceInboxSealDto, StandingTier, TerminalReceiptReason,
-    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2,
+    WIRE_PROTOCOL_VERSION_V2,
 };
 use serde::{Deserialize, Serialize};
 
 fn is_false(v: &bool) -> bool {
     !*v
-}
-
-fn default_protocol_version_v1() -> u16 {
-    WIRE_PROTOCOL_VERSION
 }
 
 fn default_protocol_version_v2() -> u16 {
@@ -607,7 +603,7 @@ impl Default for DmPaymentRequestDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct SendDmMessageRequestDto {
-    #[serde(default = "default_protocol_version_v1")]
+    #[serde(default = "default_protocol_version_v2")]
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
@@ -645,7 +641,7 @@ pub struct SendDmMessageRequestDto {
 impl Default for SendDmMessageRequestDto {
     fn default() -> Self {
         Self {
-            protocol_version: WIRE_PROTOCOL_VERSION,
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
             mls_epoch: 0,
             cipher_suite: default_mls_suite(),

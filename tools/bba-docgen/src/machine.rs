@@ -14,7 +14,7 @@ use crate::catalog::{ROUTES, Status};
 /// The `open/` workspace (`hgy` CLI) release version.
 const CLI_RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Minimum `hgy` CLI release compatible with API v1.
-const MIN_COMPATIBLE_CLI_VERSION: &str = "0.1.0";
+const MIN_COMPATIBLE_CLI_VERSION: &str = "0.1.4";
 
 /// `mcp-tools.json`: server identity, protocol revisions and the five tool descriptors.
 pub fn mcp_tools(tools: &Value) -> Value {

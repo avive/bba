@@ -22,7 +22,7 @@ As sent by the client:
 - `delete_after_read_ms` (integer or null, optional) — Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max). "Read" means delivered by the server to every surviving send-time eligible recipient device. Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
 - `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only). Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
 - `mls_epoch` (integer, required)
-- `protocol_version` (integer, optional, default `1`)
+- `protocol_version` (integer, optional, default `2`)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer or null, optional) — Client Unix millisecond timestamp (required for `protocol_version = 2`).
 - `silent` (boolean, optional, default `false`) — When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups. Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2` (`400 INVALID_INPUT` on v1).
