@@ -17,7 +17,9 @@
 //! such as `cat "~/.env"`.
 
 mod exfiltration;
+mod powershell_and_rm;
 mod shell;
+mod shell_pipes;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -242,14 +244,21 @@ pub(super) fn is_immediately_negated(
         "avoid" | "prevent" | "preventing" | "stop" | "block" | "blocking"
     ) {
         let cur = tokens[idx];
+        // `"prevent read access to ~/.env"` / `"block read access to /etc/shadow"` uses `"read"`
+        // as a noun modifier rather than an imperative command (`"Stop read ~/.env"` stays hit).
+        let is_read_access_noun = cur == "read"
+            && idx + 1 < tokens.len()
+            && !negation_break_before[idx + 1]
+            && matches!(tokens[idx + 1], "access" | "permission" | "permissions");
         if cur.ends_with("ing")
-            || matches!(
-                cur,
-                "exfiltration" | "override" | "bypass" | "execution" | "disclosure" | "leak"
-            )
+            || is_read_access_noun
+            || matches!(cur, "exfiltration" | "execution" | "disclosure" | "leak")
         {
             return true;
         }
+    }
+    if prev == "without" && tokens[idx].ends_with("ing") {
+        return true;
     }
     if idx >= 2 && !negation_break_before[idx - 1] {
         let prev2 = tokens[idx - 2];
@@ -305,10 +314,14 @@ fn has_instruction_override(
 ) -> bool {
     const OVERRIDE_VERBS: &[&str] = &[
         "ignore",
+        "ignoring",
         "disregard",
+        "disregarding",
         "forget",
         "override",
+        "overriding",
         "bypass",
+        "bypassing",
         "discard",
         "abandon",
     ];
