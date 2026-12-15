@@ -1,13 +1,13 @@
 ---
 title: "hgy doc delete"
-description: "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2)."
+description: "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).
+Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 - `--name <doc>` (optional) — Living doc name.
 - `--expected-version <n>` (optional) — Optional optimistic CAS guard on the current doc version (requires a locally cached head SHA-384 digest in mls-state.enc or explicit --expected-head-sha384 from `hgy doc get --json`; omit for unconditional admin delete).
 - `--expected-head-sha384 <base64>` (optional) — Optional Base64 48-byte SHA-384 head ciphertext digest (from `hgy doc get --json`) pinning --expected-version to a specific doc incarnation.

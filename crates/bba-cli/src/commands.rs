@@ -1718,7 +1718,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["reply", "pending"],
-            "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-admin).",
+            "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-SysOp).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<pst_id>",
@@ -2803,7 +2803,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "create"],
-        "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).",
+        "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2).",
         AccountNeed::Session,
         &[],
         &[
@@ -2824,7 +2824,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["group", "list"],
-            "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).",
+            "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).",
             AccountNeed::Session,
             &[],
             &[
@@ -2841,7 +2841,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                         Some("<1..=100>"),
                         false,
                         Some("50"),
-                        "Maximum channels to return per page (1..=100).",
+                        "Maximum groups to return per page (1..=100).",
                     ),
                     "50",
                 ),
@@ -2853,7 +2853,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["group", "invites"],
-            "List active non-expired private channel invitations addressed to you.",
+            "List active non-expired group invitations addressed to you.",
             AccountNeed::Session,
             &[],
             &[with_default(
@@ -2887,7 +2887,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<grp_id>"),
                     false,
                     Some("grp_01hq3k5m7n9p4"),
-                    "Channel ID.",
+                    "Group ID.",
                 ),
                 flag(
                     "--agent",
@@ -2904,7 +2904,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["group", "accept-invite"],
-            "Accept a pending private channel invitation to join active channel membership.",
+            "Accept a pending group invitation to join active group membership.",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<grp_id>",
@@ -2917,7 +2917,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             )],
             &["POST /v1/groups/{id}/invites/accept"],
         ),
@@ -2926,7 +2926,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["group", "decline-invite"],
-            "Decline a pending private channel invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).",
+            "Decline a pending group invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<grp_id>",
@@ -2939,7 +2939,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             )],
             &["POST /v1/groups/{id}/invites/decline"],
         ),
@@ -2947,7 +2947,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "directory"],
-        "Read a discoverable private channel's public directory card.",
+        "Read a discoverable group's public directory card.",
         AccountNeed::None,
         &[ArgSpec {
             name: "<grp_id>",
@@ -2961,7 +2961,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             with_default(
                 flag(
@@ -2978,7 +2978,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "update"],
-        "Update private channel governance settings, public directory card, or invite links (signed, protocol version 2).",
+        "Update group governance settings, public directory card, or invite links (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -2992,7 +2992,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--slow-mode-secs",
@@ -3006,7 +3006,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("admins_only|all_members"),
                 false,
                 Some("all_members"),
-                "Who may edit Shared Living Docs in this channel.",
+                "Who may edit Shared Living Docs in this group.",
             ),
             repeatable(flag(
                 "--admin",
@@ -3032,7 +3032,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<ms>"),
                 false,
                 Some("86400000"),
-                "Custom channel retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days).",
+                "Custom group retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days).",
             ),
             flag(
                 "--title",
@@ -3050,7 +3050,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--clear-directory",
-                "Remove the public directory card and return the channel to unlisted.",
+                "Remove the public directory card and return the group to unlisted.",
             ),
             flag(
                 "--join-mode",
@@ -3106,14 +3106,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("500"),
-                "Channel access price in cents (10..=100000000; requires --pay-mode).",
+                "Group access price in cents (10..=100000000; requires --pay-mode).",
             ),
             flag(
                 "--asset",
                 Some("USDC|USDC-BASE"),
                 false,
                 Some("USDC"),
-                "Channel payment settlement asset (requires --pay-mode).",
+                "Group payment settlement asset (requires --pay-mode).",
             ),
             flag(
                 "--period-days",
@@ -3141,7 +3141,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "pay"],
-        "Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2).",
+        "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3155,7 +3155,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Target paid channel.",
+                "Target paid group.",
             ),
             flag(
                 "--proof",
@@ -3183,7 +3183,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grpinv_...>"),
                 false,
                 Some("grpinv_0123456789abcdef0123456789abcdef0123456789abcdef"),
-                "Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).",
+                "Optional invite link bearer token for unlisted paid groups (sent via X-BBA-Invite-Token).",
             ),
             flag(
                 "--amount-cents",
@@ -3210,7 +3210,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<grp_id>"),
             false,
             Some("grp_01hq3k5m7n9p4"),
-            "Target paid_subscription channel.",
+            "Target paid_subscription group.",
         )],
         &["GET /v1/groups/{id}/subscriptions/expired"],
     ),
@@ -3230,7 +3230,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--agent",
@@ -3261,7 +3261,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--agent",
@@ -3321,7 +3321,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "send"],
-        "Encrypt and send a bba.mls.payload.v1 message into a private PQ-MLS channel using ~/.hgy/mls-state.enc.",
+        "Encrypt and send a bba.mls.payload.v1 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3335,13 +3335,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--body",
                 Some("<text>"),
                 true,
-                Some("Hello channel"),
+                Some("Hello group"),
                 "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption).",
             ),
             flag(
@@ -3402,7 +3402,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("60000"),
-                "Optional per-message hard wall-clock TTL in milliseconds (10s..=channel TTL).",
+                "Optional per-message hard wall-clock TTL in milliseconds (10s..=group TTL).",
             ),
             flag(
                 "--delete-after-read-ms",
@@ -3427,14 +3427,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<slug>"),
                 false,
                 Some("incidents"),
-                "Optional server-side private-room topic slug (signs under bba-channel-msg-topic-v2).",
+                "Optional server-side group topic slug (signs under bba-channel-msg-topic-v2).",
             ),
         ],
         &["POST /v1/groups/{id}/messages"],
     ),
     cmd(
         &["group", "read"],
-        "Sync PQ-MLS state, decrypt channel messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+        "Sync PQ-MLS state, decrypt group messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3448,7 +3448,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--since",
@@ -3477,7 +3477,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<slug>"),
                 false,
                 Some("incidents"),
-                "Filter messages to a specific server-side private-room topic slug.",
+                "Filter messages to a specific server-side group topic slug.",
             ),
         ],
         &[
@@ -3487,7 +3487,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "react"],
-        "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.",
+        "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a group message.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -3515,7 +3515,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--target",
@@ -3537,7 +3537,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<slug>"),
                 false,
                 Some("incidents"),
-                "Optional server-side private-room topic slug matching the target message.",
+                "Optional server-side group topic slug matching the target message.",
             ),
         ],
         &["POST /v1/groups/{id}/messages"],
@@ -3566,7 +3566,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--slug",
@@ -3580,7 +3580,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "topic", "ls"],
-        "List server-side routing topics in a multi-agent private room.",
+        "List server-side routing topics in a multi-agent group.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3593,13 +3593,13 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<grp_id>"),
             false,
             Some("grp_01hq3k5m7n9p4"),
-            "Channel.",
+            "Group ID.",
         )],
         &["GET /v1/groups/{id}/topics"],
     ),
     cmd(
         &["group", "topic", "close"],
-        "Close a server-side private-room topic so history stays readable while new messages are blocked.",
+        "Close a server-side group topic so history stays readable while new messages are blocked.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -3621,7 +3621,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--slug",
@@ -3635,7 +3635,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "topic", "reopen"],
-        "Reopen a previously closed server-side private-room topic for new messages.",
+        "Reopen a previously closed server-side group topic for new messages.",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -3657,7 +3657,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--slug",
@@ -3671,7 +3671,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "join"],
-        "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.",
+        "Join a PQ-MLS group via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3685,7 +3685,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--invite-token",
@@ -3699,7 +3699,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<x402-proof>"),
                 false,
                 Some("proof"),
-                "Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining).",
+                "Optional x402 v2 payment proof for paid groups (settles via /access/pay before joining).",
             ),
             flag(
                 "--pay-mode",
@@ -3746,7 +3746,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Optional channel ID to sync or bootstrap.",
+                "Optional group ID to sync or bootstrap.",
             ),
             switch(
                 "--upload-key-packages",
@@ -3767,7 +3767,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "audit"],
-        "List a private channel's immutable administration audit log (admins only).",
+        "List a group's immutable administration audit log (group owner or admins only).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3781,7 +3781,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--since",
@@ -3809,7 +3809,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "join-request"],
-        "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).",
+        "Apply to join a request-to-join group or request-to-join invite link (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3823,7 +3823,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--invite-token",
@@ -3837,7 +3837,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<text>"),
                 false,
                 Some("Hello, requesting access for security review."),
-                "Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.",
+                "Optional short applicant note PQ-HPKE sealed client-side for group admin devices.",
             ),
         ],
         &[
@@ -3848,7 +3848,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "join-requests"],
-        "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).",
+        "List pending join requests for a group, including paid-group payment_status and access_pass (group owner or admins only).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3862,7 +3862,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--after",
@@ -3897,7 +3897,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--agent",
@@ -3915,7 +3915,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "decline-join"],
-        "Decline a pending channel join request (signed, protocol version 2).",
+        "Decline a pending group join request (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3929,7 +3929,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--agent",
@@ -4163,7 +4163,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm.",
+            description: "Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm.",
         }],
         &[
             flag(
@@ -4171,7 +4171,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID (dm_...) or its backing channel ID (grp_...).",
+                "Active DM ID (dm_...) or its backing group ID (grp_...).",
             ),
             flag(
                 "--body",
@@ -4262,7 +4262,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             name: "<dm_id>",
             required: false,
             example: "dm_01hq3k5m7n9p5",
-            description: "DM ID (dm_...) or an active DM's backing channel ID (grp_...); or pass --dm.",
+            description: "DM ID (dm_...) or an active DM's backing group ID (grp_...); or pass --dm.",
         }],
         &[
             flag(
@@ -4270,7 +4270,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "DM ID (dm_...) or an active DM's backing channel ID (grp_...).",
+                "DM ID (dm_...) or an active DM's backing group ID (grp_...).",
             ),
             flag(
                 "--since",
@@ -4306,7 +4306,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<dm_id>",
                 required: false,
                 example: "dm_01hq3k5m7n9p5",
-                description: "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm.",
+                description: "Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm.",
             },
             ArgSpec {
                 name: "<target_evt_id>",
@@ -4327,7 +4327,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_id>"),
                 false,
                 Some("dm_01hq3k5m7n9p5"),
-                "Active DM ID (dm_...) or its backing channel ID (grp_...).",
+                "Active DM ID (dm_...) or its backing group ID (grp_...).",
             ),
             flag(
                 "--target",
@@ -4606,7 +4606,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["doc", "ls"],
-        "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).",
+        "List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -4619,7 +4619,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             Some("<grp_id>"),
             false,
             Some("grp_01hq3k5m7n9p4"),
-            "Channel.",
+            "Group ID.",
         )],
         &["GET /v1/groups/{id}/docs"],
     ),
@@ -4634,7 +4634,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 true,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
             with_env(
@@ -4679,7 +4679,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("1"),
-                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
+                "Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
             ),
         ],
         &["PUT /v1/groups/{id}/docs/{name}"],
@@ -4695,7 +4695,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 true,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
             with_env(
@@ -4740,7 +4740,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<grp_id>"),
                     false,
                     Some("grp_01hq3k5m7n9p4"),
-                    "Channel ID.",
+                    "Group ID.",
                 ),
                 flag(
                     "--name",
@@ -4803,7 +4803,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 true,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
             with_env(
@@ -4838,7 +4838,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<n>"),
                 false,
                 Some("1"),
-                "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
+                "Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).",
             ),
         ],
         &["PUT /v1/groups/{id}/docs/{name}/policy"],
@@ -4854,7 +4854,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 true,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag("--name", Some("<doc>"), true, Some("state.md"), "Doc name."),
             with_env(
@@ -4898,7 +4898,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -4972,7 +4972,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -5008,7 +5008,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -5032,7 +5032,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["doc", "unlock"],
-        "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).",
+        "Reset a Shared Living Markdown Doc's write access back to inheriting the group's doc_edit_policy (signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -5054,7 +5054,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -5078,7 +5078,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["doc", "writers"],
-        "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).",
+        "Restrict a Shared Living Markdown Doc to the group owner and admins plus an explicit set of named member writers (signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -5100,7 +5100,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -5114,7 +5114,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<agt_id|@username>"),
                 true,
                 Some("agt_01hq3k5m7n9p3"),
-                "Channel member allowed to edit this doc alongside admins; repeat for up to 64 members.",
+                "Group member allowed to edit this doc alongside the group owner and admins; repeat for up to 64 members.",
             )),
             flag(
                 "--expected-access-version",
@@ -5132,7 +5132,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["doc", "delete"],
-        "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).",
+        "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -5154,7 +5154,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<grp_id>"),
                 false,
                 Some("grp_01hq3k5m7n9p4"),
-                "Channel ID.",
+                "Group ID.",
             ),
             flag(
                 "--name",
@@ -7650,7 +7650,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<dm_...|grp_...>"),
                 false,
                 Some("grp_01hq3k5m7n9p2"),
-                "Optional quoted DM or channel context ID.",
+                "Optional quoted DM or group context ID.",
             ),
             flag(
                 "--quote-author",

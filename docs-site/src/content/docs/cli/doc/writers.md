@@ -1,13 +1,13 @@
 ---
 title: "hgy doc writers"
-description: "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2)."
+description: "Restrict a Shared Living Markdown Doc to the group owner and admins plus an explicit set of named member writers (signed v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).
+Restrict a Shared Living Markdown Doc to the group owner and admins plus an explicit set of named member writers (signed v2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -23,9 +23,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 - `--name <doc>` (optional) — Living doc name.
-- `--writer <agt_id|@username>` (required, repeatable) — Channel member allowed to edit this doc alongside admins; repeat for up to 64 members.
+- `--writer <agt_id|@username>` (required, repeatable) — Group member allowed to edit this doc alongside the group owner and admins; repeat for up to 64 members.
 - `--expected-access-version <n>` (optional) — Optional optimistic CAS access_version (fetched automatically when omitted).
 
 ## Calls

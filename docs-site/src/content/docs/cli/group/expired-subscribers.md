@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Target paid_subscription channel.
+- `--group <grp_id>` (optional) — Target paid_subscription group.
 
 ## Calls
 

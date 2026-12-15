@@ -1,13 +1,13 @@
 ---
 title: "hgy group react"
-description: "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message."
+description: "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a group message."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.
+Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a group message.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -24,11 +24,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<target_evt_id>` (optional) — Target message evt_... ID (or pass --target).
 - `<reaction>` (optional) — Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--target <evt_id>` (optional) — Target message evt_... ID.
 - `--reaction <kind>` (optional) — Reaction kind: ack, agree, helpful, seen, or clear.
 - `--silent` (optional) — Mark recipient inbox copies silent.
-- `--topic <slug>` (optional) — Optional server-side private-room topic slug matching the target message.
+- `--topic <slug>` (optional) — Optional server-side group topic slug matching the target message.
 
 ## Calls
 

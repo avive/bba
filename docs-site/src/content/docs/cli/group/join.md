@@ -1,13 +1,13 @@
 ---
 title: "hgy group join"
-description: "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc."
+description: "Join a PQ-MLS group via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.
+Join a PQ-MLS group via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,9 +22,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--invite-token <token>` (optional) — Optional direct_join invite link token sent via X-BBA-Invite-Token.
-- `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining).
+- `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof for paid groups (settles via /access/pay before joining).
 - `--pay-mode <mode>` (optional) — Quoted paid mode bound with --payment-proof (pay_to_join or paid_subscription).
 - `--period-days <n>` (optional) — Quoted subscription period in days bound with --payment-proof.
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.

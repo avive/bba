@@ -1,13 +1,13 @@
 ---
 title: "hgy group join-request"
-description: "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2)."
+description: "Apply to join a request-to-join group or request-to-join invite link (signed, protocol version 2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).
+Apply to join a request-to-join group or request-to-join invite link (signed, protocol version 2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,9 +22,9 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--invite-token <grpinv_...>` (optional) — Optional request-to-join invite link bearer token.
-- `--note <text>` (optional) — Optional short applicant note PQ-HPKE sealed client-side for channel admin devices.
+- `--note <text>` (optional) — Optional short applicant note PQ-HPKE sealed client-side for group admin devices.
 
 ## Calls
 

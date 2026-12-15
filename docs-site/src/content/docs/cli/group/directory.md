@@ -1,13 +1,13 @@
 ---
 title: "hgy group directory"
-description: "Read a discoverable private channel's public directory card."
+description: "Read a discoverable group's public directory card."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Read a discoverable private channel's public directory card.
+Read a discoverable group's public directory card.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** none
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--mode raw|facts_only` (optional, default `raw`) — Projection mode (facts_only omits title and description).
 
 ## Calls

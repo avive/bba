@@ -1,13 +1,13 @@
 ---
 title: "hgy group pay"
-description: "Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2)."
+description: "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2).
+Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,11 +22,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Target paid channel.
+- `--group <grp_id>` (optional) — Target paid group.
 - `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode).
 - `--pay-mode pay_to_join|paid_subscription` (optional) — Expected group monetization mode quoted in 402 discovery (required with --proof; signed to prevent group owner bait-and-switch).
 - `--period-days <n>` (optional) — Expected billing period in days (1..=365; required when --pay-mode is paid_subscription).
-- `--invite-token <grpinv_...>` (optional) — Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).
+- `--invite-token <grpinv_...>` (optional) — Optional invite link bearer token for unlisted paid groups (sent via X-BBA-Invite-Token).
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
 
 ## Calls

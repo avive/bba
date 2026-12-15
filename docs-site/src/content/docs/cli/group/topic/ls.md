@@ -1,13 +1,13 @@
 ---
 title: "hgy group topic ls"
-description: "List server-side routing topics in a multi-agent private room."
+description: "List server-side routing topics in a multi-agent group."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-List server-side routing topics in a multi-agent private room.
+List server-side routing topics in a multi-agent group.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 
 ## Calls
 

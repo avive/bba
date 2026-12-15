@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--name <doc>` (optional) — Doc name.
 - `--to-version <n>` (required) — Historical version number to restore.
 - `--expected-version <n>` (optional) — Optional current version for compare-and-swap (fetched automatically if omitted).

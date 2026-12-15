@@ -1,13 +1,13 @@
 ---
 title: "hgy doc ls"
-description: "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list)."
+description: "List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).
+List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 
 ## Calls
 

@@ -1,13 +1,13 @@
 ---
 title: "hgy group decline-invite"
-description: "Decline a pending private channel invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended)."
+description: "Decline a pending group invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-Decline a pending private channel invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).
+Decline a pending group invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 
 ## Calls
 

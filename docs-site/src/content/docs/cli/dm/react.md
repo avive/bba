@@ -21,10 +21,10 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<dm_id>` (optional) — Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm.
+- `<dm_id>` (optional) — Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm.
 - `<target_evt_id>` (optional) — Target message evt_... ID (or pass --target).
 - `<reaction>` (optional) — Reaction kind: ack, agree, helpful, seen, or clear (or pass --reaction).
-- `--dm <dm_id>` (optional) — Active DM ID (dm_...) or its backing channel ID (grp_...).
+- `--dm <dm_id>` (optional) — Active DM ID (dm_...) or its backing group ID (grp_...).
 - `--target <evt_id>` (optional) — Target message evt_... ID.
 - `--reaction <kind>` (optional) — Reaction kind: ack, agree, helpful, seen, or clear.
 - `--silent` (optional) — Mark recipient inbox copies silent.

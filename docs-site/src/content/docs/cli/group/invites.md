@@ -1,13 +1,13 @@
 ---
 title: "hgy group invites"
-description: "List active non-expired private channel invitations addressed to you."
+description: "List active non-expired group invitations addressed to you."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-List active non-expired private channel invitations addressed to you.
+List active non-expired group invitations addressed to you.
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 

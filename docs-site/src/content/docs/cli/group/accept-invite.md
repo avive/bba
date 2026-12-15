@@ -1,13 +1,13 @@
 ---
 title: "hgy group accept-invite"
-description: "Accept a pending private channel invitation to join active channel membership."
+description: "Accept a pending group invitation to join active group membership."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-Accept a pending private channel invitation to join active channel membership.
+Accept a pending group invitation to join active group membership.
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 
 ## Calls
 

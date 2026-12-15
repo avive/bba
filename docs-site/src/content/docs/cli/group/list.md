@@ -1,13 +1,13 @@
 ---
 title: "hgy group list"
-description: "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads)."
+description: "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).
+List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `--after <cursor>` (optional) — Pagination cursor returned as next_cursor from a previous call.
-- `--limit <1..=100>` (optional, default `50`) — Maximum channels to return per page (1..=100).
+- `--limit <1..=100>` (optional, default `50`) — Maximum groups to return per page (1..=100).
 
 ## Calls
 

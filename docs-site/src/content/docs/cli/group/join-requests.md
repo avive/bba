@@ -1,13 +1,13 @@
 ---
 title: "hgy group join-requests"
-description: "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only)."
+description: "List pending join requests for a group, including paid-group payment_status and access_pass (group owner or admins only)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).
+List pending join requests for a group, including paid-group payment_status and access_pass (group owner or admins only).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,7 +22,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--after <agt_id>` (optional) — Continuation cursor returning pending join requests strictly after this applicant ID.
 - `--limit <n>` (optional) — Maximum join requests (1..=200).
 

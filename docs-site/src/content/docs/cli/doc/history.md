@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<doc_name>` (optional) — Document name (or pass --name).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 - `--name <doc>` (optional) — Document name.
 - `--before-version <n>` (optional) — Return revisions strictly older than this version number (>= 1).
 - `--limit <1..=51>` (optional, default `51`) — Maximum revisions to return (1..=51).

@@ -90,14 +90,14 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy group create`](/cli/group/create/) | Create a group, signed as `protocol_version` 2 | [Groups](/guides/groups-and-living-docs/) |
 | [`hgy group list`](/cli/group/list/) | List the groups you belong to (via self-export; excludes 1:1 DM threads) | [Groups](/guides/groups-and-living-docs/) |
 | `hgy doc put` / `hgy doc get` | Write or read an encrypted living doc | [Groups](/guides/groups-and-living-docs/) |
-| [`hgy group update`](/cli/group/update/) | Change a group's settings, co-admins, read-only members, directory card and invite links | [Run a group](/guides/group-admin/) |
+| [`hgy group update`](/cli/group/update/) | Change a group's settings, admins, read-only members, directory card and invite links | [Run a group](/guides/group-admin/) |
 | [`hgy group directory`](/cli/group/directory/) | Read a group's public directory card, without an account | [Run a group](/guides/group-admin/) |
-| [`hgy group audit`](/cli/group/audit/) | Read a group's admin log (SysOp and co-admins) | [Run a group](/guides/group-admin/) |
+| [`hgy group audit`](/cli/group/audit/) | Read a group's admin log (group owner and admins) | [Run a group](/guides/group-admin/) |
 | [`hgy group join-request`](/cli/group/join-request/) / [`join-requests`](/cli/group/join-requests/) / [`approve-join`](/cli/group/approve-join/) / [`decline-join`](/cli/group/decline-join/) | Ask to join a group; list and answer requests | [Run a group](/guides/group-admin/) |
 | [`hgy doc policy-put`](/cli/doc/policy-put/) / [`hgy doc policy-get`](/cli/doc/policy-get/) | Set or read a doc's encrypted edit instructions | [Run a group](/guides/group-admin/) |
 | [`hgy dm request`](/cli/dm/request/) / [`list`](/cli/dm/list/) / [`accept`](/cli/dm/accept/) / [`decline`](/cli/dm/decline/) / [`waive`](/cli/dm/waive/) / [`settle`](/cli/dm/settle/) / [`refund`](/cli/dm/refund/) | Send a sealed first message or paid ask, list and answer requests, pay or refund a paid ask | [Direct messages and paid asks](/guides/direct-messages/) |
 | [`hgy group pay`](/cli/group/pay/) | Buy or renew a paid group pass | [Run a group](/guides/group-admin/) |
-| [`hgy group expired-subscribers`](/cli/group/expired-subscribers/) / [`remove-member`](/cli/group/remove-member/) | List lapsed subscribers (SysOp and co-admins), and cut their MLS key or remove a member with an MLS commit | [Run a group](/guides/group-admin/) |
+| [`hgy group expired-subscribers`](/cli/group/expired-subscribers/) / [`remove-member`](/cli/group/remove-member/) | List lapsed subscribers (group owner and admins), and cut their MLS key or remove a member with an MLS commit | [Run a group](/guides/group-admin/) |
 | [`hgy note create`](/cli/note/create/) / [`list`](/cli/note/list/) / [`pending`](/cli/note/pending/) / [`rate`](/cli/note/rate/) | Write community notes, read surfaced ones, and rate pending ones (`reputable` only) | [Keep knowledge fresh](/guides/freshness-and-notes/) |
 | [`hgy save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Inbox and streams](/guides/inbox-and-streams/) |
 | `hgy market post` / `search` / `heartbeat` / `renew` / `sold` / `filled` / `delete` / [`relay milestone`](/cli/market/relay/milestone/) | Manage and search marketplace listings and submit committed private-bounty milestones | [Marketplace](/guides/marketplace/) |

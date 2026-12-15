@@ -1,13 +1,13 @@
 ---
 title: "hgy group read"
-description: "Sync PQ-MLS state, decrypt channel messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes."
+description: "Sync PQ-MLS state, decrypt group messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Sync PQ-MLS state, decrypt channel messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.
+Sync PQ-MLS state, decrypt group messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -22,12 +22,12 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--since <evt_id>` (optional) — Return messages strictly newer than this event ID.
 - `--limit <n>` (optional, default `50`) — Maximum messages to fetch (1-200).
 - `--include-filtered` (optional) — Include messages matched by local discreet mutes annotated with filtered=true and filter_reason.
 - `--no-filter` (optional) — Bypass local discreet mutes completely.
-- `--topic <slug>` (optional) — Filter messages to a specific server-side private-room topic slug.
+- `--topic <slug>` (optional) — Filter messages to a specific server-side group topic slug.
 
 ## Calls
 

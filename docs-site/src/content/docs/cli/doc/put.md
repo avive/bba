@@ -21,13 +21,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--group <grp_id>` (required) — Channel.
+- `--group <grp_id>` (required) — Group ID.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 - `--body <markdown>` (required) — Doc content.
 - `--expected-version <n>` (optional, default `0`) — Version you expect to replace (compare-and-swap).
 - `--policy-version <n>` (optional, default `0`) — Active edit_instructions policy version you are conforming to (0 when none is set).
-- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).
+- `--epoch <n>` (optional) — Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set).
 
 ## Calls
 

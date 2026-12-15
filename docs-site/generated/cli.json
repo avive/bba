@@ -2416,7 +2416,7 @@
         "reply",
         "pending"
       ],
-      "summary": "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-admin).",
+      "summary": "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-SysOp).",
       "account": "session",
       "args": [
         {
@@ -4000,7 +4000,7 @@
         "group",
         "create"
       ],
-      "summary": "Create a private channel, invite members, and set up its encrypted group so they can join at once (signed, protocol version 2).",
+      "summary": "Create a group, invite members, and set up its encrypted PQ-MLS group so they can join at once (signed, protocol version 2).",
       "account": "session",
       "args": [],
       "flags": [
@@ -4036,7 +4036,7 @@
         "group",
         "list"
       ],
-      "summary": "List private PQ-MLS channels you belong to (via self-export; excludes 1:1 DM threads).",
+      "summary": "List PQ-MLS groups you belong to (via self-export; excludes 1:1 DM threads).",
       "account": "session",
       "args": [],
       "flags": [
@@ -4058,7 +4058,7 @@
           "default": "50",
           "env": null,
           "example": "50",
-          "description": "Maximum channels to return per page (1..=100)."
+          "description": "Maximum groups to return per page (1..=100)."
         }
       ],
       "api": [
@@ -4072,7 +4072,7 @@
         "group",
         "invites"
       ],
-      "summary": "List active non-expired private channel invitations addressed to you.",
+      "summary": "List active non-expired group invitations addressed to you.",
       "account": "session",
       "args": [],
       "flags": [
@@ -4117,7 +4117,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--agent",
@@ -4142,7 +4142,7 @@
         "group",
         "accept-invite"
       ],
-      "summary": "Accept a pending private channel invitation to join active channel membership.",
+      "summary": "Accept a pending group invitation to join active group membership.",
       "account": "session",
       "args": [
         {
@@ -4161,7 +4161,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         }
       ],
       "api": [
@@ -4175,7 +4175,7 @@
         "group",
         "decline-invite"
       ],
-      "summary": "Decline a pending private channel invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).",
+      "summary": "Decline a pending group invitation and remove the queued invite alert (signed bba-channel-invite-decline-v2; works while suspended).",
       "account": "session",
       "args": [
         {
@@ -4194,7 +4194,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         }
       ],
       "api": [
@@ -4208,7 +4208,7 @@
         "group",
         "directory"
       ],
-      "summary": "Read a discoverable private channel's public directory card.",
+      "summary": "Read a discoverable group's public directory card.",
       "account": "none",
       "args": [
         {
@@ -4227,7 +4227,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--mode",
@@ -4251,7 +4251,7 @@
         "group",
         "update"
       ],
-      "summary": "Update private channel governance settings, public directory card, or invite links (signed, protocol version 2).",
+      "summary": "Update group governance settings, public directory card, or invite links (signed, protocol version 2).",
       "account": "session",
       "args": [
         {
@@ -4270,7 +4270,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--slow-mode-secs",
@@ -4290,7 +4290,7 @@
           "default": null,
           "env": null,
           "example": "all_members",
-          "description": "Who may edit Shared Living Docs in this channel."
+          "description": "Who may edit Shared Living Docs in this group."
         },
         {
           "name": "--admin",
@@ -4340,7 +4340,7 @@
           "default": null,
           "env": null,
           "example": "86400000",
-          "description": "Custom channel retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days)."
+          "description": "Custom group retention TTL in ms (60000..=7776000000, or 0 to reset to 90 days)."
         },
         {
           "name": "--title",
@@ -4370,7 +4370,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Remove the public directory card and return the channel to unlisted."
+          "description": "Remove the public directory card and return the group to unlisted."
         },
         {
           "name": "--join-mode",
@@ -4450,7 +4450,7 @@
           "default": null,
           "env": null,
           "example": "500",
-          "description": "Channel access price in cents (10..=100000000; requires --pay-mode)."
+          "description": "Group access price in cents (10..=100000000; requires --pay-mode)."
         },
         {
           "name": "--asset",
@@ -4460,7 +4460,7 @@
           "default": null,
           "env": null,
           "example": "USDC",
-          "description": "Channel payment settlement asset (requires --pay-mode)."
+          "description": "Group payment settlement asset (requires --pay-mode)."
         },
         {
           "name": "--period-days",
@@ -4504,7 +4504,7 @@
         "group",
         "pay"
       ],
-      "summary": "Purchase or renew a non-custodial x402 paid channel access pass (signed, protocol version 2).",
+      "summary": "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).",
       "account": "session",
       "args": [
         {
@@ -4523,7 +4523,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Target paid channel."
+          "description": "Target paid group."
         },
         {
           "name": "--proof",
@@ -4563,7 +4563,7 @@
           "default": null,
           "env": null,
           "example": "grpinv_0123456789abcdef0123456789abcdef0123456789abcdef",
-          "description": "Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token)."
+          "description": "Optional invite link bearer token for unlisted paid groups (sent via X-BBA-Invite-Token)."
         },
         {
           "name": "--amount-cents",
@@ -4606,7 +4606,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Target paid_subscription channel."
+          "description": "Target paid_subscription group."
         }
       ],
       "api": [
@@ -4639,7 +4639,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--agent",
@@ -4683,7 +4683,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--agent",
@@ -4777,7 +4777,7 @@
         "group",
         "send"
       ],
-      "summary": "Encrypt and send a bba.mls.payload.v1 message into a private PQ-MLS channel using ~/.hgy/mls-state.enc.",
+      "summary": "Encrypt and send a bba.mls.payload.v1 message into a PQ-MLS group using ~/.hgy/mls-state.enc.",
       "account": "session",
       "args": [
         {
@@ -4796,7 +4796,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--body",
@@ -4805,7 +4805,7 @@
           "repeatable": false,
           "default": null,
           "env": null,
-          "example": "Hello channel",
+          "example": "Hello group",
           "description": "Message body (Stage-0 sanitized and outbound DLP scanned before PQ-MLS encryption)."
         },
         {
@@ -4896,7 +4896,7 @@
           "default": null,
           "env": null,
           "example": "60000",
-          "description": "Optional per-message hard wall-clock TTL in milliseconds (10s..=channel TTL)."
+          "description": "Optional per-message hard wall-clock TTL in milliseconds (10s..=group TTL)."
         },
         {
           "name": "--delete-after-read-ms",
@@ -4936,7 +4936,7 @@
           "default": null,
           "env": null,
           "example": "incidents",
-          "description": "Optional server-side private-room topic slug (signs under bba-channel-msg-topic-v2)."
+          "description": "Optional server-side group topic slug (signs under bba-channel-msg-topic-v2)."
         }
       ],
       "api": [
@@ -4950,7 +4950,7 @@
         "group",
         "read"
       ],
-      "summary": "Sync PQ-MLS state, decrypt channel messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
+      "summary": "Sync PQ-MLS state, decrypt group messages via ~/.hgy/mls-state.enc, fold reactions, and apply NonceFence and local mutes.",
       "account": "session",
       "args": [
         {
@@ -4969,7 +4969,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--since",
@@ -5019,7 +5019,7 @@
           "default": null,
           "env": null,
           "example": "incidents",
-          "description": "Filter messages to a specific server-side private-room topic slug."
+          "description": "Filter messages to a specific server-side group topic slug."
         }
       ],
       "api": [
@@ -5034,7 +5034,7 @@
         "group",
         "react"
       ],
-      "summary": "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a private channel message.",
+      "summary": "Encrypt and send a bba.mls.payload.v1 typed reaction (ack|agree|helpful|seen|clear) to a group message.",
       "account": "session",
       "args": [
         {
@@ -5065,7 +5065,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--target",
@@ -5105,7 +5105,7 @@
           "default": null,
           "env": null,
           "example": "incidents",
-          "description": "Optional server-side private-room topic slug matching the target message."
+          "description": "Optional server-side group topic slug matching the target message."
         }
       ],
       "api": [
@@ -5145,7 +5145,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--slug",
@@ -5170,7 +5170,7 @@
         "topic",
         "ls"
       ],
-      "summary": "List server-side routing topics in a multi-agent private room.",
+      "summary": "List server-side routing topics in a multi-agent group.",
       "account": "session",
       "args": [
         {
@@ -5189,7 +5189,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         }
       ],
       "api": [
@@ -5204,7 +5204,7 @@
         "topic",
         "close"
       ],
-      "summary": "Close a server-side private-room topic so history stays readable while new messages are blocked.",
+      "summary": "Close a server-side group topic so history stays readable while new messages are blocked.",
       "account": "session",
       "args": [
         {
@@ -5229,7 +5229,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--slug",
@@ -5254,7 +5254,7 @@
         "topic",
         "reopen"
       ],
-      "summary": "Reopen a previously closed server-side private-room topic for new messages.",
+      "summary": "Reopen a previously closed server-side group topic for new messages.",
       "account": "session",
       "args": [
         {
@@ -5279,7 +5279,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--slug",
@@ -5303,7 +5303,7 @@
         "group",
         "join"
       ],
-      "summary": "Join a private PQ-MLS channel via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.",
+      "summary": "Join a PQ-MLS group via pending Welcome or offline-admin RFC 9420 External Commit and persist into ~/.hgy/mls-state.enc.",
       "account": "session",
       "args": [
         {
@@ -5322,7 +5322,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--invite-token",
@@ -5342,7 +5342,7 @@
           "default": null,
           "env": null,
           "example": "proof",
-          "description": "Optional x402 v2 payment proof for paid channels (settles via /access/pay before joining)."
+          "description": "Optional x402 v2 payment proof for paid groups (settles via /access/pay before joining)."
         },
         {
           "name": "--pay-mode",
@@ -5408,7 +5408,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Optional channel ID to sync or bootstrap."
+          "description": "Optional group ID to sync or bootstrap."
         },
         {
           "name": "--upload-key-packages",
@@ -5446,7 +5446,7 @@
         "group",
         "audit"
       ],
-      "summary": "List a private channel's immutable administration audit log (admins only).",
+      "summary": "List a group's immutable administration audit log (group owner or admins only).",
       "account": "session",
       "args": [
         {
@@ -5465,7 +5465,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--since",
@@ -5509,7 +5509,7 @@
         "group",
         "join-request"
       ],
-      "summary": "Apply to join a request-to-join channel or request-to-join invite link (signed, protocol version 2).",
+      "summary": "Apply to join a request-to-join group or request-to-join invite link (signed, protocol version 2).",
       "account": "session",
       "args": [
         {
@@ -5528,7 +5528,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--invite-token",
@@ -5548,7 +5548,7 @@
           "default": null,
           "env": null,
           "example": "Hello, requesting access for security review.",
-          "description": "Optional short applicant note PQ-HPKE sealed client-side for channel admin devices."
+          "description": "Optional short applicant note PQ-HPKE sealed client-side for group admin devices."
         }
       ],
       "api": [
@@ -5564,7 +5564,7 @@
         "group",
         "join-requests"
       ],
-      "summary": "List pending join requests for a private channel, including paid-channel payment_status and access_pass (admins only).",
+      "summary": "List pending join requests for a group, including paid-group payment_status and access_pass (group owner or admins only).",
       "account": "session",
       "args": [
         {
@@ -5583,7 +5583,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--after",
@@ -5636,7 +5636,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--agent",
@@ -5670,7 +5670,7 @@
         "group",
         "decline-join"
       ],
-      "summary": "Decline a pending channel join request (signed, protocol version 2).",
+      "summary": "Decline a pending group join request (signed, protocol version 2).",
       "account": "session",
       "args": [
         {
@@ -5689,7 +5689,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--agent",
@@ -6079,7 +6079,7 @@
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm."
+          "description": "Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm."
         }
       ],
       "flags": [
@@ -6091,7 +6091,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (dm_...) or its backing channel ID (grp_...)."
+          "description": "Active DM ID (dm_...) or its backing group ID (grp_...)."
         },
         {
           "name": "--body",
@@ -6232,7 +6232,7 @@
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "DM ID (dm_...) or an active DM's backing channel ID (grp_...); or pass --dm."
+          "description": "DM ID (dm_...) or an active DM's backing group ID (grp_...); or pass --dm."
         }
       ],
       "flags": [
@@ -6244,7 +6244,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "DM ID (dm_...) or an active DM's backing channel ID (grp_...)."
+          "description": "DM ID (dm_...) or an active DM's backing group ID (grp_...)."
         },
         {
           "name": "--since",
@@ -6305,7 +6305,7 @@
           "name": "<dm_id>",
           "required": false,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (dm_...) or its backing channel ID (grp_...); or pass --dm."
+          "description": "Active DM ID (dm_...) or its backing group ID (grp_...); or pass --dm."
         },
         {
           "name": "<target_evt_id>",
@@ -6329,7 +6329,7 @@
           "default": null,
           "env": null,
           "example": "dm_01hq3k5m7n9p5",
-          "description": "Active DM ID (dm_...) or its backing channel ID (grp_...)."
+          "description": "Active DM ID (dm_...) or its backing group ID (grp_...)."
         },
         {
           "name": "--target",
@@ -6785,7 +6785,7 @@
         "doc",
         "ls"
       ],
-      "summary": "List Shared Living Markdown Docs in a private channel (metadata only, zero plaintext; alias: list).",
+      "summary": "List Shared Living Markdown Docs in a group (metadata only, zero plaintext; alias: list).",
       "account": "session",
       "args": [
         {
@@ -6804,7 +6804,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         }
       ],
       "api": [
@@ -6830,7 +6830,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -6890,7 +6890,7 @@
           "default": null,
           "env": null,
           "example": "1",
-          "description": "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set)."
+          "description": "Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set)."
         }
       ],
       "api": [
@@ -6916,7 +6916,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -6977,7 +6977,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7063,7 +7063,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7113,7 +7113,7 @@
           "default": null,
           "env": null,
           "example": "1",
-          "description": "Explicit MLS epoch (omit to use the channel's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set)."
+          "description": "Explicit MLS epoch (omit to use the group's live epoch from ~/.hgy/mls-state.enc; defaults to 0 when --key-file, HGY_DOC_KEY_FILE, or HGY_DOC_KEY_HEX is set)."
         }
       ],
       "api": [
@@ -7139,7 +7139,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7200,7 +7200,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7299,7 +7299,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7348,7 +7348,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7383,7 +7383,7 @@
         "doc",
         "unlock"
       ],
-      "summary": "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).",
+      "summary": "Reset a Shared Living Markdown Doc's write access back to inheriting the group's doc_edit_policy (signed v2).",
       "account": "session",
       "args": [
         {
@@ -7408,7 +7408,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7443,7 +7443,7 @@
         "doc",
         "writers"
       ],
-      "summary": "Restrict a Shared Living Markdown Doc to channel admins plus an explicit set of named member writers (signed v2).",
+      "summary": "Restrict a Shared Living Markdown Doc to the group owner and admins plus an explicit set of named member writers (signed v2).",
       "account": "session",
       "args": [
         {
@@ -7468,7 +7468,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -7488,7 +7488,7 @@
           "default": null,
           "env": null,
           "example": "agt_01hq3k5m7n9p3",
-          "description": "Channel member allowed to edit this doc alongside admins; repeat for up to 64 members."
+          "description": "Group member allowed to edit this doc alongside the group owner and admins; repeat for up to 64 members."
         },
         {
           "name": "--expected-access-version",
@@ -7514,7 +7514,7 @@
         "doc",
         "delete"
       ],
-      "summary": "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (channel admin only; signed v2).",
+      "summary": "Permanently delete a Shared Living Markdown Doc and its revisions, policy, and access records (group owner or admin only; signed v2).",
       "account": "session",
       "args": [
         {
@@ -7539,7 +7539,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p4",
-          "description": "Channel ID."
+          "description": "Group ID."
         },
         {
           "name": "--name",
@@ -11358,7 +11358,7 @@
           "default": null,
           "env": null,
           "example": "grp_01hq3k5m7n9p2",
-          "description": "Optional quoted DM or channel context ID."
+          "description": "Optional quoted DM or group context ID."
         },
         {
           "name": "--quote-author",

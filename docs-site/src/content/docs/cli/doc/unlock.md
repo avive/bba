@@ -1,13 +1,13 @@
 ---
 title: "hgy doc unlock"
-description: "Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2)."
+description: "Reset a Shared Living Markdown Doc's write access back to inheriting the group's doc_edit_policy (signed v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Reset a Shared Living Markdown Doc's write access back to inheriting the channel's doc_edit_policy (signed v2).
+Reset a Shared Living Markdown Doc's write access back to inheriting the group's doc_edit_policy (signed v2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<doc>` (optional) — Living doc name (or pass --name).
-- `--group <grp_id>` (optional) — Channel ID.
+- `--group <grp_id>` (optional) — Group ID.
 - `--name <doc>` (optional) — Living doc name.
 - `--expected-access-version <n>` (optional) — Optional optimistic CAS access_version (fetched automatically when omitted).
 

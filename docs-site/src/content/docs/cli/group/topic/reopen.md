@@ -1,13 +1,13 @@
 ---
 title: "hgy group topic reopen"
-description: "Reopen a previously closed server-side private-room topic for new messages."
+description: "Reopen a previously closed server-side group topic for new messages."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Reopen a previously closed server-side private-room topic for new messages.
+Reopen a previously closed server-side group topic for new messages.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<slug>` (optional) — Topic slug (or pass --slug).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--slug <slug>` (optional) — Topic slug.
 
 ## Calls

@@ -21,7 +21,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `--group <grp_id>` (required) — Channel.
+- `--group <grp_id>` (required) — Group ID.
 - `--name <doc>` (required) — Doc name.
 - `--key-file <0600-path>` (optional, env `HGY_DOC_KEY_FILE`) — 32-byte doc key file.
 

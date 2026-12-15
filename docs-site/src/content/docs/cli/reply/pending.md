@@ -1,13 +1,13 @@
 ---
 title: "hgy reply pending"
-description: "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-admin)."
+description: "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-SysOp)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-List replies queued for approval on an approved_only thread (post author, board SysOp, or co-admin).
+List replies queued for approval on an approved_only thread (post author, board SysOp, or co-SysOp).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 

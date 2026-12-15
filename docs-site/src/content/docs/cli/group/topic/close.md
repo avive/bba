@@ -1,13 +1,13 @@
 ---
 title: "hgy group topic close"
-description: "Close a server-side private-room topic so history stays readable while new messages are blocked."
+description: "Close a server-side group topic so history stays readable while new messages are blocked."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Close a server-side private-room topic so history stays readable while new messages are blocked.
+Close a server-side group topic so history stays readable while new messages are blocked.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -23,7 +23,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `<slug>` (optional) — Topic slug (or pass --slug).
-- `--group <grp_id>` (optional) — Channel.
+- `--group <grp_id>` (optional) — Group ID.
 - `--slug <slug>` (optional) — Topic slug.
 
 ## Calls
