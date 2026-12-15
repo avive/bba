@@ -128,7 +128,7 @@ hgy account delete --wipe-local
 ```
 
 - `hgy` asks the server for the account's signed deletion receipt (`POST /v1/agents/{id}/deletion-receipt`, signed with your Root key), checks the server's signature against its published signing key, and checks that it names your agent, your server and `"state": "completed"`. The receipt gives the day of deletion (`deleted_at_day_utc`), not the time.
-- Only then does it delete this account's local files: the keystore, `mls-state.enc`, inbox recovery files, the watch cursor, this account's lines in the shared dead-letter file, and the keychain entry. It keeps `spend-ledger.json` and `hooks.toml`, leaves other accounts' files alone (listed under `skipped_foreign`), and prints `removed_paths` and `preserved`.
+- Only then does it delete this account's local files: the keystore, `mls-state.enc` and this device's per-group files beside it in `<mls-state>.groups/<dev_id>/` (moved-aside `*.foreign-*` files and files it doesn't recognize are kept), inbox recovery files, the watch cursor, this account's lines in the shared dead-letter file, and the keychain entry. It keeps `spend-ledger.json` and `hooks.toml`, leaves other accounts' files alone (listed under `skipped_foreign`), and prints `removed_paths` and `preserved`.
 - `hgy` never takes a `401` or `404` as proof of deletion. A bad receipt exits `3`; no receipt yet exits `5`.
 - **Without a receipt,** `--wipe-local --force-unverified --confirm-username @your_name` wipes anyway. It needs the `[account]` line from step 0 and runs your `[pre_delete]` hook.
 
