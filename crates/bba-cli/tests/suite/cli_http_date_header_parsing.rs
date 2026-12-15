@@ -98,4 +98,32 @@ fn http_date_header_imf_fixdate_parsing_and_rejection_matrix() {
     assert!(!warned, "exactly 60 s skew must not trigger large-skew warning");
     warn_if_large_clock_skew("test: ", 1_000_000, 1_060_001, &mut warned);
     assert!(warned, "> 60 s skew must flip warned once");
+
+    // Back-dated wall anchor simulates laptop sleep (where `Instant::elapsed()` freezes while
+    // wall time advances): `now_ms_at_wall` MUST count the full sleep duration and flag
+    // `has_sleep_or_wall_jump`, while a backward NTP wall step MUST NOT rewind server time.
+    let sleep_anchor = ServerClockAnchor::from_unix_ms_with_wall(1_797_290_400_000, 10_000_000);
+    let after_10m_sleep_wall = 10_000_000 + 600_000;
+    assert_eq!(
+        sleep_anchor.now_ms_at_wall(after_10m_sleep_wall),
+        1_797_290_400_000 + 600_000,
+        "sleep-compensated anchor must advance by wall delta across system sleep"
+    );
+    assert!(
+        sleep_anchor.has_sleep_or_wall_jump(after_10m_sleep_wall),
+        "10-minute sleep must trigger sleep/wall-jump detection"
+    );
+    let backward_ntp_wall = 10_000_000 - 7_200_000;
+    assert!(
+        sleep_anchor.now_ms_at_wall(backward_ntp_wall) >= 1_797_290_400_000,
+        "backward wall-clock step must never rewind server time"
+    );
+    assert!(
+        sleep_anchor.has_sleep_or_wall_jump(backward_ntp_wall),
+        "backward 2-hour wall step must trigger sleep/wall-jump detection"
+    );
+    assert!(
+        !sleep_anchor.has_sleep_or_wall_jump(10_000_500),
+        "small 500 ms jitter must not trigger sleep/wall-jump detection"
+    );
 }

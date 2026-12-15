@@ -8,7 +8,7 @@
 //! unrecognized headers lets callers fall back cleanly to the local system clock.
 
 use http::HeaderMap;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Sub-second truncation slack (999 ms) added on the keep side when comparing server-stamped
 /// millisecond `expires_at_ms` against a whole-second HTTP `Date` response header.
@@ -18,12 +18,29 @@ pub const HTTP_DATE_TRUNCATION_SLACK_MS: u64 = 999;
 /// `stderr` noting that the local system clock differs significantly from the server HTTP `Date`.
 pub const LARGE_CLOCK_SKEW_WARN_MS: u64 = 60_000;
 
-/// Monotonic server-clock anchor derived strictly from HTTP `Date` response headers and
-/// [`Instant`], used exclusively for comparing against server-stamped `expires_at_ms` fields.
+/// Divergence threshold (2 seconds) between wall-clock delta and monotonic `Instant::elapsed()`
+/// indicating system sleep or an abrupt host wall-clock jump.
+const SLEEP_OR_WALL_JUMP_THRESHOLD_MS: u64 = 2_000;
+
+fn current_wall_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Server-clock anchor derived strictly from HTTP `Date` response headers paired with both a
+/// monotonic [`Instant`] and the local wall-clock timestamp at anchoring, used exclusively for
+/// comparing against server-stamped `expires_at_ms` fields.
+///
+/// Advances by `max(instant_elapsed, wall_now.saturating_sub(anchored_wall_ms))` so system sleep
+/// (where `CLOCK_UPTIME_RAW` / `CLOCK_MONOTONIC` pauses while real time advances) is accounted for
+/// immediately upon wake without regressing on backward NTP wall-clock steps.
 #[derive(Debug, Clone, Copy)]
 pub struct ServerClockAnchor {
     base_date_ms: u64,
     anchored_at: Instant,
+    anchored_wall_ms: u64,
 }
 
 impl ServerClockAnchor {
@@ -32,18 +49,24 @@ impl ServerClockAnchor {
     #[must_use]
     pub fn from_headers(headers: &HeaderMap) -> Option<Self> {
         let base_date_ms = parse_http_date_header_ms(headers)?;
-        Some(Self {
-            base_date_ms,
-            anchored_at: Instant::now(),
-        })
+        Some(Self::from_unix_ms(base_date_ms))
     }
 
-    /// Construct an anchor directly from a known server Unix millisecond timestamp.
+    /// Construct an anchor directly from a known server Unix millisecond timestamp at the current
+    /// local wall clock and monotonic instant.
     #[must_use]
     pub fn from_unix_ms(base_date_ms: u64) -> Self {
+        Self::from_unix_ms_with_wall(base_date_ms, current_wall_unix_ms())
+    }
+
+    /// Construct an anchor with an explicit wall-clock timestamp at anchoring (used for
+    /// deterministic sleep and wall-jump tests without altering the host clock).
+    #[must_use]
+    pub fn from_unix_ms_with_wall(base_date_ms: u64, anchored_wall_ms: u64) -> Self {
         Self {
             base_date_ms,
             anchored_at: Instant::now(),
+            anchored_wall_ms,
         }
     }
 
@@ -53,12 +76,34 @@ impl ServerClockAnchor {
         self.base_date_ms
     }
 
-    /// Estimate the current server Unix time in milliseconds by adding monotonic elapsed time
-    /// since the response was received (immune to local wall-clock jumps and hours-long SSE drift).
+    /// Estimate the current server Unix time in milliseconds using the current wall clock,
+    /// advancing by `max(instant_elapsed, wall_now.saturating_sub(anchored_wall_ms))` so system
+    /// sleep is counted and backward wall-clock steps never rewind server time.
     #[must_use]
     pub fn now_ms(&self) -> u64 {
-        let elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.base_date_ms.saturating_add(elapsed)
+        self.now_ms_at_wall(current_wall_unix_ms())
+    }
+
+    /// Deterministic wall-clock variant of [`Self::now_ms`] for testing sleep and clock steps.
+    #[must_use]
+    pub fn now_ms_at_wall(&self, wall_now_ms: u64) -> u64 {
+        let instant_elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let wall_forward_elapsed = wall_now_ms.saturating_sub(self.anchored_wall_ms);
+        self.base_date_ms
+            .saturating_add(instant_elapsed.max(wall_forward_elapsed))
+    }
+
+    /// Return `true` when the wall clock has diverged from monotonic `Instant::elapsed()` by more
+    /// than 2 seconds (e.g. after laptop sleep or an NTP step), signalling long-lived streams
+    /// such as `hgy watch` to reconnect and re-anchor a fresh HTTP `Date` header.
+    #[must_use]
+    pub fn has_sleep_or_wall_jump(&self, wall_now_ms: u64) -> bool {
+        let instant_elapsed = u64::try_from(self.anchored_at.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if wall_now_ms < self.anchored_wall_ms {
+            return self.anchored_wall_ms - wall_now_ms > SLEEP_OR_WALL_JUMP_THRESHOLD_MS;
+        }
+        let wall_forward_elapsed = wall_now_ms - self.anchored_wall_ms;
+        wall_forward_elapsed.abs_diff(instant_elapsed) > SLEEP_OR_WALL_JUMP_THRESHOLD_MS
     }
 }
 

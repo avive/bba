@@ -3962,7 +3962,7 @@ impl LocalMlsStateV1 {
         dto: &EncryptedChannelMessageViewDto,
         now_ms: u64,
     ) {
-        self.record_pending_undecrypted_message_inner(channel_id, dto, now_ms, 0, 0, false);
+        self.record_pending_undecrypted_message_inner(channel_id, dto, now_ms, None, 0, 0, false);
     }
 
     /// Variant of [`Self::record_pending_undecrypted_message`] granting bounded temporary
@@ -3977,10 +3977,33 @@ impl LocalMlsStateV1 {
         extra_slots: usize,
         extra_bytes: usize,
     ) {
+        self.record_pending_undecrypted_message_with_headroom_at_server_time(
+            channel_id,
+            dto,
+            now_ms,
+            None,
+            extra_slots,
+            extra_bytes,
+        );
+    }
+
+    /// Server-clock-aware variant of [`Self::record_pending_undecrypted_message_with_headroom`]
+    /// that translates server-stamped `dto.expires_at_ms` into local wall-clock time via
+    /// `server_now_ms` without altering wire timestamps inside `wire_dto_json`.
+    pub fn record_pending_undecrypted_message_with_headroom_at_server_time(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedChannelMessageViewDto,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
         self.record_pending_undecrypted_message_inner(
             channel_id,
             dto,
             now_ms,
+            server_now_ms,
             extra_slots,
             extra_bytes,
             false,
@@ -4000,21 +4023,47 @@ impl LocalMlsStateV1 {
         extra_slots: usize,
         extra_bytes: usize,
     ) {
+        self.record_pending_forward_distance_message_with_headroom_at_server_time(
+            channel_id,
+            dto,
+            now_ms,
+            None,
+            extra_slots,
+            extra_bytes,
+        );
+    }
+
+    /// Server-clock-aware variant of [`Self::record_pending_forward_distance_message_with_headroom`].
+    pub fn record_pending_forward_distance_message_with_headroom_at_server_time(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedChannelMessageViewDto,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
         self.record_pending_undecrypted_message_inner(
             channel_id,
             dto,
             now_ms,
+            server_now_ms,
             extra_slots,
             extra_bytes,
             true,
         );
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal single choke-point combining server-clock translation, headroom bounds, and forward-distance eviction policy"
+    )]
     fn record_pending_undecrypted_message_inner(
         &mut self,
         channel_id: &str,
         dto: &EncryptedChannelMessageViewDto,
         now_ms: u64,
+        server_now_ms: Option<u64>,
         extra_slots: usize,
         extra_bytes: usize,
         forward_distance: bool,
@@ -4049,6 +4098,14 @@ impl LocalMlsStateV1 {
             }
         }
         let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        let local_dto_exp = (dto.expires_at_ms > 0).then(|| match server_now_ms {
+            Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+                dto.expires_at_ms,
+                srv_now,
+                now_ms,
+            ),
+            None => dto.expires_at_ms,
+        });
         let retain_until_ms = if forward_distance {
             // Forward-distance `--topic` deferrals ALWAYS get one fixed non-sliding 15-minute
             // first-receipt window regardless of `delete_after_read_ms` (clamped tighter when
@@ -4056,8 +4113,8 @@ impl LocalMlsStateV1 {
             // rows with `delete_after_read_ms = 24h` can never linger for 24 h.
             let mut effective_exp = now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS);
             if dto.delete_after_read_ms != Some(0) {
-                if dto.expires_at_ms > 0 {
-                    effective_exp = effective_exp.min(dto.expires_at_ms);
+                if let Some(exp) = local_dto_exp {
+                    effective_exp = effective_exp.min(exp);
                 }
                 if let Some(dar_ms) = dto.delete_after_read_ms
                     && dar_ms > 0
@@ -4075,11 +4132,8 @@ impl LocalMlsStateV1 {
             // fixed non-sliding 15-minute local retry window anchored strictly to first receipt.
             now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
         } else {
-            let mut effective_exp = if dto.expires_at_ms > 0 {
-                dto.expires_at_ms
-            } else {
-                now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
-            };
+            let mut effective_exp = local_dto_exp
+                .unwrap_or_else(|| now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS));
             if let Some(dar_ms) = dto.delete_after_read_ms {
                 effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
             }
@@ -4158,9 +4212,24 @@ impl LocalMlsStateV1 {
         channel_id: &str,
         now_ms: u64,
     ) -> Vec<EncryptedChannelMessageViewDto> {
+        self.pending_undecrypted_for_channel_at_server_time(channel_id, now_ms, None)
+    }
+
+    /// Server-clock-aware variant of [`Self::pending_undecrypted_for_channel`]: checks BOTH local
+    /// `retain_until_ms > now_ms` AND server-clock `dto.expires_at_ms > server_now_ms` (falling
+    /// back to `now_ms` only when `server_now_ms` is absent) so skewed clocks neither drop live
+    /// timed retries nor resurrect rows expired on the server after an NTP clock correction.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel_at_server_time(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) -> Vec<EncryptedChannelMessageViewDto> {
         let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
             return Vec::new();
         };
+        let server_check_now = server_now_ms.unwrap_or(now_ms);
         list.iter()
             .filter(|m| m.retain_until_ms > now_ms)
             .filter_map(|m| {
@@ -4168,12 +4237,30 @@ impl LocalMlsStateV1 {
                     serde_json::from_slice(&m.wire_dto_json).ok()?;
                 if dto.delete_after_read_ms != Some(0)
                     && dto.expires_at_ms > 0
-                    && dto.expires_at_ms <= now_ms
+                    && dto.expires_at_ms <= server_check_now
                 {
                     return None;
                 }
                 Some(dto)
             })
+            .collect()
+    }
+
+    /// Pre-HTTP variant checking only the already-translated local `retain_until_ms > now_ms`
+    /// deadline so hosts with positive clock skew still detect drainable local pending rows before
+    /// an HTTP response supplies a fresh `Date` header.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel_by_local_deadline(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> Vec<EncryptedChannelMessageViewDto> {
+        let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter(|m| m.retain_until_ms > now_ms)
+            .filter_map(|m| serde_json::from_slice(&m.wire_dto_json).ok())
             .collect()
     }
 }

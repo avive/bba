@@ -343,7 +343,15 @@ async fn execute_mls_payload_send(
             .sign_bytes(&sign_bytes)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
 
-        let post_result: Result<(String, Option<u64>, Value), CliError> = match target {
+        let post_result: Result<
+            (
+                String,
+                Option<u64>,
+                Value,
+                Option<crate::client::ServerClockAnchor>,
+            ),
+            CliError,
+        > = match target {
             MlsChatTarget::Dm { dm_id, .. } => {
                 let req = SendDmMessageRequestDto {
                     protocol_version: WIRE_PROTOCOL_VERSION_V2,
@@ -359,7 +367,7 @@ async fn execute_mls_payload_send(
                     client_nonce_b64: Some(b64_encode(&nonce)),
                 };
                 client
-                    .authed_post_json::<_, SendDmMessageResponseDto>(
+                    .authed_post_json_with_clock::<_, SendDmMessageResponseDto>(
                         &format!("/v1/dms/{}/messages", percent_encode(dm_id)),
                         &req,
                         &mut ks,
@@ -367,9 +375,9 @@ async fn execute_mls_payload_send(
                         pass,
                     )
                     .await
-                    .map(|r| {
+                    .map(|(r, clock)| {
                         let v = serde_json::to_value(&r).unwrap_or_else(|_| json!({}));
-                        (r.msg_id, r.expires_at_ms, v)
+                        (r.msg_id, r.expires_at_ms, v, clock)
                     })
             }
             MlsChatTarget::Channel { channel_id } => {
@@ -389,7 +397,7 @@ async fn execute_mls_payload_send(
                     topic: topic.map(str::to_string),
                 };
                 client
-                    .authed_post_json::<_, SendChannelMessageResponseDto>(
+                    .authed_post_json_with_clock::<_, SendChannelMessageResponseDto>(
                         &format!("/v1/channels/{}/messages", percent_encode(channel_id)),
                         &req,
                         &mut ks,
@@ -397,22 +405,34 @@ async fn execute_mls_payload_send(
                         pass,
                     )
                     .await
-                    .map(|r| {
+                    .map(|(r, clock)| {
                         let v = serde_json::to_value(&r).unwrap_or_else(|_| json!({}));
-                        (r.msg_id, r.expires_at_ms, v)
+                        (r.msg_id, r.expires_at_ms, v, clock)
                     })
             }
         };
 
         match post_result {
-            Ok((msg_id, expires_at_ms, resp_json)) => {
+            Ok((msg_id, expires_at_ms, resp_json, post_clock)) => {
                 // Never cache burn-on-read (`delete_after_read_ms == Some(0)`) payloads, and cap
                 // delayed disappearing-after-read messages (`delete_after_read_ms > 0`) to their
-                // read countdown rather than hard retention expiry.
+                // read countdown rather than hard retention expiry. Translate server-stamped
+                // `expires_at_ms` into local wall-clock time via the HTTP `Date` anchor so a
+                // positive client clock skew never prunes the sender's own cached message on write.
                 if delete_after_read_ms != Some(0) {
-                    let cached_exp = match (expires_at_ms, delete_after_read_ms) {
-                        (Some(exp), Some(dar)) => Some(exp.min(ts.saturating_add(dar))),
-                        (None, Some(dar)) => Some(ts.saturating_add(dar)),
+                    let cache_now = now_unix_ms();
+                    let translated_exp = expires_at_ms.map(|exp| match post_clock {
+                        Some(anchor) => crate::inbox_recovery::translate_server_deadline_to_local(
+                            exp,
+                            anchor.now_ms(),
+                            cache_now,
+                        )
+                        .min(cache_now.saturating_add(90 * 86_400_000)),
+                        None => exp,
+                    });
+                    let cached_exp = match (translated_exp, delete_after_read_ms) {
+                        (Some(exp), Some(dar)) => Some(exp.min(cache_now.saturating_add(dar))),
+                        (None, Some(dar)) => Some(cache_now.saturating_add(dar)),
                         (exp, None) => exp,
                     };
                     session.state.record_cached_message(
@@ -426,7 +446,7 @@ async fn execute_mls_payload_send(
                             expires_at_ms: cached_exp,
                             raw_payload_bytes: payload_bytes.to_vec(),
                         },
-                        now_unix_ms(),
+                        cache_now,
                     );
                 }
                 session.save(pass)?;
@@ -640,7 +660,7 @@ pub(crate) async fn run_mls_read(
     };
     let local_pending_pre = session
         .state
-        .pending_undecrypted_for_channel(channel_id, now_pre);
+        .pending_undecrypted_for_channel_by_local_deadline(channel_id, now_pre);
     let unfiltered_wm_pre = session.state.unfiltered_read_watermark(channel_id);
     let local_epoch_pre = session
         .load_channel_group(channel_id)?
@@ -851,10 +871,15 @@ pub(crate) async fn run_mls_read(
     let mut wire_msgs: Vec<EncryptedChannelMessageViewDto> = if drain_local_pending_only {
         Vec::new()
     } else {
-        let (msgs, resp_headers) = client
-            .authed_get_json_with_response_headers(&path, &mut ks, &opts.keystore_path, pass)
+        let (msgs, _resp_headers, resp_clock) = client
+            .authed_get_json_with_response_headers_and_clock(
+                &path,
+                &mut ks,
+                &opts.keystore_path,
+                pass,
+            )
             .await?;
-        if let Some(anchor) = crate::client::ServerClockAnchor::from_headers(&resp_headers) {
+        if let Some(anchor) = resp_clock {
             let warn_prefix = if target.is_dm() {
                 "hgy dm read: "
             } else {
@@ -863,7 +888,7 @@ pub(crate) async fn run_mls_read(
             crate::client::warn_if_large_clock_skew(
                 warn_prefix,
                 now_unix_ms(),
-                anchor.base_date_ms(),
+                anchor.now_ms(),
                 &mut mls_clock_skew_warned,
             );
             mls_server_clock = Some(anchor);
@@ -917,9 +942,17 @@ pub(crate) async fn run_mls_read(
     // watermark in drain-only mode). Otherwise decrypting a later retained topic message on the
     // shared receive ratchet advances OpenMLS's 5-generation `sender_ratchet` window and
     // permanently destroys unseen earlier messages in the same epoch!
-    let retained_pending = session
-        .state
-        .pending_undecrypted_for_channel(channel_id, now);
+    let retained_pending = if server_now_at_fetch.is_some() {
+        session.state.pending_undecrypted_for_channel_at_server_time(
+            channel_id,
+            now,
+            server_now_at_fetch,
+        )
+    } else {
+        session
+            .state
+            .pending_undecrypted_for_channel_by_local_deadline(channel_id, now)
+    };
     let mut skipped_beyond_cursor_pending = false;
     if !retained_pending.is_empty() {
         let mut merged_any = false;
@@ -979,12 +1012,25 @@ pub(crate) async fn run_mls_read(
     let mut recovered_mls_by_id: BTreeMap<String, crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         BTreeMap::new();
     if let Some(pf) = mls_rec_preflight {
+        let mls_tighten_now = now.max(now_unix_ms());
+        let needs_server_clock_prune = server_now_at_fetch.is_some_and(|s| {
+            pf.earliest_server_deadline_ms.is_some_and(|e| {
+                mls_tighten_now
+                    > crate::inbox_recovery::translate_server_deadline_to_local(
+                        e,
+                        s,
+                        mls_tighten_now,
+                    )
+            })
+        });
         // Tighten any already-retained MLS recovery entry whose `msg_id` appears in the fetched
-        // server page — completely independent of `--include-filtered`, `--no-filter`, `--since`,
-        // or `--topic` (including default unmuted reads after a mute rule expired/was removed).
-        // Uses the metadata-only preflight index so the encrypted recovery file is never reopened
-        // when no retained ID tightens.
-        if !pf.retained_mls_deadlines.is_empty()
+        // server page (or whose legacy unanchored entry can now bind a fresh HTTP `Date`), and
+        // eagerly prune any retained row whose server-side remaining lifetime elapsed (even on
+        // empty `200 OK []` responses after an NTP clock correction) — completely independent of
+        // `--include-filtered`, `--no-filter`, `--since`, or `--topic`. Uses the metadata-only
+        // preflight index so the encrypted recovery file is never reopened when no retained row
+        // needs tightening or pruning.
+        if (!pf.retained_mls_deadlines.is_empty() || needs_server_clock_prune)
             && !mls_rec_agent_id.is_empty()
             && !mls_rec_device_id.is_empty()
         {
@@ -1014,9 +1060,12 @@ pub(crate) async fn run_mls_read(
                     (Some(a), None) => Some(a),
                     (None, None) => None,
                 };
+                let needs_anchor = server_now_at_fetch.is_some()
+                    && pf.unanchored_timed_ids.contains(&srv.msg_id);
                 if merged_exp != stored_exp
                     || merged_exp_in != stored_exp_in
                     || merged_dar != stored_dar
+                    || needs_anchor
                 {
                     observed_mls_tightenings.push((
                         srv.msg_id.clone(),
@@ -1026,19 +1075,20 @@ pub(crate) async fn run_mls_read(
                     ));
                 }
             }
-            if !observed_mls_tightenings.is_empty() {
+            if !observed_mls_tightenings.is_empty() || needs_server_clock_prune {
                 let tighten_ctx = crate::inbox_recovery::InboxRecoveryContext {
                     keystore_path: &opts.keystore_path,
                     passphrase: pass,
                     agent_id: &mls_rec_agent_id,
                     device_id: &mls_rec_device_id,
                     trusted_origin: &mls_rec_origin,
-                    now_ms: now.max(now_unix_ms()),
+                    now_ms: mls_tighten_now,
                 };
                 if let Err(err) =
                     crate::inbox_recovery::tighten_existing_recovered_mls_deadlines_cached(
                         &tighten_ctx,
                         &observed_mls_tightenings,
+                        server_now_at_fetch,
                         Some(&mut recovery_key_cache),
                     )
                 {
@@ -1073,11 +1123,41 @@ pub(crate) async fn run_mls_read(
                             (Some(a), None) => Some(a),
                             (None, None) => None,
                         };
+                    if let Some(cur_srv) = server_now_at_fetch
+                        && rec.saved_server_now_ms.is_none()
+                        && rec.wire.delete_after_read_ms != Some(0)
+                    {
+                        if rec.saved_at_ms <= mls_tighten_now {
+                            let elapsed = mls_tighten_now - rec.saved_at_ms;
+                            rec.saved_server_now_ms = Some(cur_srv.saturating_sub(elapsed));
+                        } else {
+                            rec.saved_at_ms = mls_tighten_now;
+                            rec.saved_server_now_ms = Some(cur_srv);
+                        }
+                    }
+                    let effective_deadline =
+                        crate::inbox_recovery::mls_entry_effective_retain_until_ms(
+                            &rec,
+                            mls_tighten_now,
+                            server_now_at_fetch,
+                        );
+                    if mls_tighten_now <= effective_deadline {
+                        recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
+                    }
                 } else {
+                    let effective_deadline =
+                        crate::inbox_recovery::mls_entry_effective_retain_until_ms(
+                            &rec,
+                            mls_tighten_now,
+                            server_now_at_fetch,
+                        );
+                    if mls_tighten_now > effective_deadline {
+                        continue;
+                    }
                     wire_msgs.push(rec.wire.clone());
                     merged_rec = true;
+                    recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
                 }
-                recovered_mls_by_id.insert(rec.wire.msg_id.clone(), rec);
             }
             if merged_rec {
                 wire_msgs.sort_by_key(|m| parse_typed_id(IdKind::Event, &m.msg_id).unwrap_or(0));
@@ -1113,10 +1193,19 @@ pub(crate) async fn run_mls_read(
             ));
             let _ = session.state.remove_cached_message(sched_id);
             if msg.delete_after_read_ms != Some(0) {
-                let base_exp = match (cached.expires_at_ms, msg.expires_at_ms) {
-                    (Some(a), b) if b > 0 => Some(a.min(b)),
-                    (None, b) if b > 0 => Some(b),
-                    (a, _) => a,
+                let translated_msg_exp = (msg.expires_at_ms > 0).then(|| match server_now_at_fetch {
+                    Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+                        msg.expires_at_ms,
+                        srv_now,
+                        now,
+                    )
+                    .min(now.saturating_add(90 * 86_400_000)),
+                    None => msg.expires_at_ms,
+                });
+                let base_exp = match (cached.expires_at_ms, translated_msg_exp) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (None, Some(b)) => Some(b),
+                    (a, None) => a,
                 };
                 let effective_exp = match (base_exp, msg.delete_after_read_ms) {
                     (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
@@ -1341,7 +1430,17 @@ pub(crate) async fn run_mls_read(
                     }
                     let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
                     if msg.delete_after_read_ms != Some(0) {
-                        let base_exp = (msg.expires_at_ms > 0).then_some(msg.expires_at_ms);
+                        let base_exp = (msg.expires_at_ms > 0).then(|| match server_now_at_fetch {
+                            Some(srv_now) => {
+                                crate::inbox_recovery::translate_server_deadline_to_local(
+                                    msg.expires_at_ms,
+                                    srv_now,
+                                    now,
+                                )
+                                .min(now.saturating_add(90 * 86_400_000))
+                            }
+                            None => msg.expires_at_ms,
+                        });
                         let cached_exp = match (base_exp, msg.delete_after_read_ms) {
                             (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
                             (None, Some(dar)) => Some(now.saturating_add(dar)),
@@ -1871,20 +1970,22 @@ pub(crate) async fn run_mls_read(
         if is_forward_distance {
             session
                 .state
-                .record_pending_forward_distance_message_with_headroom(
+                .record_pending_forward_distance_message_with_headroom_at_server_time(
                     channel_id,
                     wire,
                     now,
+                    server_now_at_fetch,
                     retain_extra_slots,
                     retain_extra_bytes,
                 );
         } else {
             session
                 .state
-                .record_pending_undecrypted_message_with_headroom(
+                .record_pending_undecrypted_message_with_headroom_at_server_time(
                     channel_id,
                     wire,
                     now,
+                    server_now_at_fetch,
                     retain_extra_slots,
                     retain_extra_bytes,
                 );
@@ -2176,10 +2277,15 @@ pub(crate) async fn run_mls_read(
             continue;
         }
 
-        let rec_deadline = recovered_mls_by_id
-            .get(&entry.wire.msg_id)
-            .map(crate::inbox_recovery::mls_entry_retain_until_ms);
-        if rec_deadline.is_some_and(|d| now_unix_ms() > d) {
+        let rec_check_now = now_unix_ms();
+        let rec_deadline = recovered_mls_by_id.get(&entry.wire.msg_id).map(|rec| {
+            crate::inbox_recovery::mls_entry_effective_retain_until_ms(
+                rec,
+                rec_check_now,
+                mls_server_clock.map(|a| a.now_ms()),
+            )
+        });
+        if rec_deadline.is_some_and(|d| rec_check_now > d) {
             continue;
         }
         let mut obj = serde_json::Map::new();
@@ -2400,6 +2506,7 @@ pub(crate) async fn run_mls_read(
             &rec_ctx,
             mls_to_save,
             &newly_suppressed_mls_fps,
+            mls_server_clock.map(|a| a.now_ms()),
             Some(&mut recovery_key_cache),
         ) {
             Ok(outcome) => {
@@ -2659,6 +2766,7 @@ pub(crate) async fn run_mls_read(
         if let Err(err) = crate::inbox_recovery::drain_recovered_mls_messages_cached(
             &rec_ctx,
             &recovered_displayed_msg_ids,
+            mls_server_clock.map(|a| a.now_ms()),
             Some(&mut recovery_key_cache),
         ) {
             eprintln!(

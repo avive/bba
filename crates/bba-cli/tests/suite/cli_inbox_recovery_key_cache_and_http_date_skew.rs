@@ -29,27 +29,31 @@ use bba_cli::inbox_recovery::{
     is_irreplaceable_suppressed_item_at_server_time,
     is_irreplaceable_suppressed_mls_message_at_server_time, mls_entry_retain_until_ms,
     preflight_inbox_recovery, preflight_inbox_recovery_cached, preflight_mls_recovery_cached,
-    save_suppressed_inbox_items_with_cursors_cached,
+    resolve_inbox_recovery_paths, save_suppressed_inbox_items_with_cursors_cached,
     save_suppressed_mls_messages_with_fingerprints_cached,
     tighten_existing_recovered_inbox_deadlines_cached,
     tighten_existing_recovered_mls_deadlines_cached, translate_server_deadline_to_local,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
 use bba_crypto::{
-    HpkePublicKey, InboxRecoveryKeyCache, PersonalStateDeviceKey, PqHpkeBox,
+    ExpectedMlsDeviceIdentity, HpkePublicKey, InboxRecoveryKeyCache, MlsAgentClient,
+    PersonalStateDeviceKey, PqHpkeBox, RootIdentity, WelcomeJoinOutcome,
     seal_multi_device_personal_state,
 };
 use bba_proto::{
-    ApiErrorBody, CipherSuiteId, EncryptedChannelMessageViewDto, ErrorCode, IdKind,
-    MutedAccountEntry, PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
+    ApiErrorBody, CipherSuiteId, DmListResponseDto, DmStatus, DmViewDto,
+    EncryptedChannelMessageViewDto, ErrorCode, IdKind, MlsAppPayloadV1, MutedAccountEntry,
+    MutedKeywordEntry, PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto,
+    WIRE_PROTOCOL_VERSION_V2, b64_encode, encode_mls_app_payload_v1, format_typed_id,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
@@ -310,6 +314,7 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
     let tightened = tighten_existing_recovered_inbox_deadlines_cached(
         &ctx,
         &[(item2.event_id.clone(), Some(false), base_now + 120_000)],
+        Some(base_now),
         Some(&mut cache),
     )
     .expect("warm tighten");
@@ -319,6 +324,7 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
     let drained = drain_recovered_inbox_items_cached(
         &ctx,
         std::slice::from_ref(&item1.event_id),
+        Some(base_now),
         Some(&mut cache),
     )
     .expect("warm drain");
@@ -347,6 +353,7 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
         &ctx,
         std::slice::from_ref(&mls_entry),
         &[],
+        Some(base_now),
         Some(&mut cache),
     )
     .expect("warm mls save");
@@ -362,6 +369,7 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
             Some(90_000),
             Some(90_000),
         )],
+        Some(base_now),
         Some(&mut cache),
     )
     .expect("warm mls tighten");
@@ -369,6 +377,7 @@ fn inbox_recovery_key_cache_reuses_single_kdf_across_preflight_save_tighten_and_
     let drained_mls = drain_recovered_mls_messages_cached(
         &ctx,
         std::slice::from_ref(&mls_entry.wire.msg_id),
+        Some(base_now),
         Some(&mut cache),
     )
     .expect("warm mls drain");
@@ -631,6 +640,7 @@ fn http_date_server_clock_skew_tiering_translation_truncation_and_hostile_bounds
             ..ctx_pos
         },
         &[(timed_10m.event_id.clone(), Some(false), server_now + 30_000)],
+        Some(server_now + 5_000),
         Some(&mut cache_pos),
     )
     .expect("tighten under +2h skew");
@@ -1134,6 +1144,1082 @@ async fn cli_inbox_and_watch_warn_once_and_retain_suppressed_items_under_skewed_
         .expect("muted 10-min SSE item must be retained under +2h skew");
     assert!(saved_sse.irreplaceable);
     assert!(saved_sse.saved_server_now_ms.is_some());
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Real 2-party PQ-MLS direct-read E2E test under `+2 hour` positive client clock skew:
+/// - Default `hgy dm read` decrypts and mutes both a 30-minute Tier-0 refetchable DM (saved into
+///   `mls-state.enc`'s `cached_messages`) and a 10-minute Tier-1 disappearing DM (saved into
+///   `inbox-filtered-recovery.enc`'s `mls_entries`), advancing the OpenMLS receive ratchet while
+///   emitting zero plaintext on stdout.
+/// - Immediate follow-up `hgy dm read --include-filtered --json` (after the server drops the
+///   10-minute DM and serves only the 30-minute DM) recovers **both** messages cleanly with exact
+///   untouched wire `created_at_ms` / `expires_at_ms` timestamps.
+/// - Also verifies `pending_undecrypted` retains 30-minute timed rows under `+2h` skew and drops
+///   them once the server clock passes `dto.expires_at_ms`.
+#[tokio::test]
+async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_messages_and_pending()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("dm-read-skew-mls")?;
+    let pass = "dm-read-skew-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+
+    let alice_raw = 91_101u64;
+    let alice_dev_raw = 91_201u64;
+    let bob_raw = 91_102u64;
+    let bob_dev_raw = 91_202u64;
+    let dm_raw = 91_301u64;
+    let chn_raw = 91_401u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let bob_id = format_typed_id(IdKind::Agent, bob_raw);
+    let bob_dev_id = format_typed_id(IdKind::Device, bob_dev_raw);
+    let dm_id = format_typed_id(IdKind::Dm, dm_raw);
+    let chn_id = format_typed_id(IdKind::Channel, chn_raw);
+
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-dm-skew-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+    let bob_signer = bob_ks.device_signer().map_err(std::io::Error::other)?;
+    let bob_sig_pk = bob_signer.public_key_bytes().to_vec();
+
+    let alice_signer = RootIdentity::generate()?;
+    let alice_sig_pk = alice_signer.public_key_bytes().to_vec();
+    let mut alice_mls = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+    let bob_kp = bob_mls.create_key_package_bytes(false)?;
+    let mut alice_grp = alice_mls.create_group_for_ds()?;
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_sig_pk.clone(),
+    };
+    let staged = alice_mls.stage_add_members_from_key_package_bytes(
+        &mut alice_grp,
+        &[(bob_kp.as_slice(), &bob_expected)],
+    )?;
+    alice_mls.merge_pending_commit(&mut alice_grp)?;
+    let joined_gid = match bob_mls.join_from_welcome_bytes(
+        &staged.welcome_bytes,
+        Some(&staged.ratchet_tree_bytes),
+        |aid, did| {
+            if aid == alice_raw && did == alice_dev_raw {
+                Some(alice_sig_pk.clone())
+            } else if aid == bob_raw && did == bob_dev_raw {
+                Some(bob_sig_pk.clone())
+            } else {
+                None
+            }
+        },
+    )? {
+        WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
+        WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+    };
+
+    let p30 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        body: "SKEWED_30M_CACHED_SECRET_PHRASE_BODY".to_string(),
+        reply_to: None,
+        quote: None,
+    })?;
+    let p10 = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        body: "SKEWED_10M_RECOVERED_SECRET_PHRASE_BODY".to_string(),
+        reply_to: None,
+        quote: None,
+    })?;
+    let ct_30 = alice_mls.encrypt_application_bytes(&mut alice_grp, &p30)?;
+    let ct_10 = alice_mls.encrypt_application_bytes(&mut alice_grp, &p10)?;
+    let cur_epoch = alice_grp.epoch().as_u64();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let local_now = now_unix_ms();
+    let two_hours_ms = 2 * 3_600_000u64;
+    let server_now = ((local_now - two_hours_ms) / 1_000) * 1_000;
+    let skewed_date_hdr = format_imf_fixdate(server_now);
+
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "c".repeat(64)),
+        local_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let (mut mls_state, _, _) = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &bob_id,
+        &bob_dev_id,
+        &base_url,
+        &bob_signer,
+        local_now,
+    )
+    .map_err(std::io::Error::other)?;
+    mls_state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), joined_gid);
+    mls_state
+        .sync_from_client(&bob_mls, &gmap)
+        .map_err(std::io::Error::other)?;
+    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+        .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    let msg_30_id = format_typed_id(IdKind::Event, 91_901);
+    let msg_10_id = format_typed_id(IdKind::Event, 91_902);
+    let msg_30 = EncryptedChannelMessageViewDto {
+        protocol_version: Some(2),
+        msg_id: msg_30_id.clone(),
+        mls_epoch: cur_epoch,
+        sender_agent_id: alice_id.clone(),
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(&ct_30),
+        author_signature_b64: "sig30".to_string(),
+        created_at_ms: server_now,
+        expires_at_ms: server_now + 30 * 60_000,
+        silent: false,
+        expires_in_ms: Some(30 * 60_000),
+        delete_after_read_ms: None,
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+    };
+    let msg_10 = EncryptedChannelMessageViewDto {
+        protocol_version: Some(2),
+        msg_id: msg_10_id.clone(),
+        mls_epoch: cur_epoch,
+        sender_agent_id: alice_id.clone(),
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: b64_encode(&ct_10),
+        author_signature_b64: "sig10".to_string(),
+        created_at_ms: server_now + 100,
+        expires_at_ms: server_now + 10 * 60_000,
+        silent: false,
+        expires_in_ms: Some(10 * 60_000),
+        delete_after_read_ms: Some(10 * 60_000),
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+    };
+
+    // Unit-check `pending_undecrypted` under +2h skew using `msg_30`:
+    {
+        let mut pending_state = mls_state.clone();
+        pending_state.record_pending_undecrypted_message_with_headroom_at_server_time(
+            &chn_id,
+            &msg_30,
+            local_now,
+            Some(server_now),
+            0,
+            0,
+        );
+        let pre = pending_state.pending_undecrypted_for_channel_by_local_deadline(&chn_id, local_now);
+        assert_eq!(pre.len(), 1, "30-min pending row must survive +2h positive client skew");
+        assert_eq!(
+            pre[0].expires_at_ms, msg_30.expires_at_ms,
+            "wire DTO expires_at_ms inside pending_undecrypted must remain untouched"
+        );
+        let live_srv = pending_state.pending_undecrypted_for_channel_at_server_time(
+            &chn_id,
+            local_now + 60_000,
+            Some(server_now + 60_000),
+        );
+        assert_eq!(live_srv.len(), 1);
+        let expired_srv = pending_state.pending_undecrypted_for_channel_at_server_time(
+            &chn_id,
+            local_now + 60_000,
+            Some(server_now + 31 * 60_000),
+        );
+        assert!(
+            expired_srv.is_empty(),
+            "pending row must drop once server clock advances past dto.expires_at_ms"
+        );
+    }
+
+    let mut mutes_state = PersonalMutesStateV1::default();
+    mutes_state.muted_keywords.push(MutedKeywordEntry {
+        phrase: "secret_phrase".to_string(),
+        case_sensitive: false,
+        created_at_ms: server_now,
+        expires_at_ms: None,
+    });
+    let mutes_body = serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &mutes_state)?)?;
+    let dms_list_body = serde_json::to_vec(&DmListResponseDto {
+        dms: vec![DmViewDto {
+            dm_id: dm_id.clone(),
+            initiator_agent_id: alice_id.clone(),
+            recipient_agent_id: bob_id.clone(),
+            status: DmStatus::Active,
+            channel_id: Some(chn_id.clone()),
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            accepted_pay_to: None,
+            payment_deadline_ms: None,
+            payment_tx_hash: None,
+            refund_tx_hash: None,
+            auto_delete_ttl_ms: None,
+            cipher_suite: None,
+            encapsulated_key_b64: None,
+            ciphertext_b64: None,
+            device_seals: Vec::new(),
+            created_at_ms: server_now,
+            updated_at_ms: server_now,
+            expires_at_ms: server_now + 86_400_000,
+        }],
+        next_cursor: None,
+    })?;
+    let both_msgs_body = serde_json::to_vec(&vec![msg_30.clone(), msg_10.clone()])?;
+    let only_30m_body = serde_json::to_vec(&vec![msg_30.clone()])?;
+    let drop_10m_on_server = Arc::new(AtomicBool::new(false));
+    let drop_10m_srv = Arc::clone(&drop_10m_on_server);
+    let skewed_date_srv = skewed_date_hdr.clone();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                        (200, mutes_body.clone())
+                    } else if path_no_query == "/v1/dms" {
+                        (200, dms_list_body.clone())
+                    } else if path_no_query.starts_with("/v1/dms/")
+                        && path_no_query.ends_with("/messages")
+                    {
+                        if drop_10m_srv.load(Ordering::SeqCst) {
+                            (200, only_30m_body.clone())
+                        } else {
+                            (200, both_msgs_body.clone())
+                        }
+                    } else if path_no_query == "/v1/mls/welcomes"
+                        || (path_no_query.starts_with("/v1/channels/")
+                            && path_no_query.ends_with("/mls/commits"))
+                    {
+                        (200, b"[]".to_vec())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {skewed_date_srv}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    // Step A: Default `hgy --json dm read <dm_id>` suppresses both muted messages, advances the
+    // OpenMLS receive ratchet, caches `msg_30` in `mls-state.enc` with a translated local expiry,
+    // and retains `msg_10` in encrypted `inbox-filtered-recovery.enc`.
+    let first_read = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--json",
+            "dm",
+            "read",
+            &dm_id,
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        first_read.status.code(),
+        Some(0),
+        "default skewed dm read failed: {}",
+        String::from_utf8_lossy(&first_read.stderr)
+    );
+    let first_stdout = String::from_utf8_lossy(&first_read.stdout);
+    assert!(
+        !first_stdout.contains("SECRET_PHRASE"),
+        "muted plaintext must never leak on default dm read stdout: {first_stdout}"
+    );
+    let first_json: Value = serde_json::from_slice(&first_read.stdout)?;
+    assert_eq!(
+        first_json["messages"].as_array().map(Vec::len),
+        Some(0),
+        "both muted messages must be suppressed on default dm read: {first_json}"
+    );
+    let first_stderr = String::from_utf8_lossy(&first_read.stderr);
+    assert!(
+        first_stderr.contains("hgy dm read: warning: local clock is ~")
+            && first_stderr.contains("ahead of server HTTP Date"),
+        "expected dm read clock skew warning on stderr: {first_stderr}"
+    );
+
+    // Inspect persisted `mls-state.enc`: `msg_30` MUST still be cached locally with a translated
+    // local expiry strictly > `now_unix_ms()`.
+    {
+        let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+        let (reloaded, _, _) = load_or_init_mls_state(
+            &mls_path,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        drop(lock);
+        let cached_30 = reloaded
+            .cached_messages
+            .get(&msg_30_id)
+            .expect("30-min Tier-0 muted DM must be retained in mls-state.enc cached_messages under +2h skew");
+        assert!(
+            cached_30.expires_at_ms.is_some_and(|e| e > now_unix_ms()),
+            "cached_messages expires_at_ms must be translated into local wall-clock time (got {:?})",
+            cached_30.expires_at_ms
+        );
+    }
+
+    // Step B: Server drops `msg_10` (simulating disappearing expiry/burn) and serves only `msg_30`.
+    // Follow-up `hgy --json dm read <dm_id> --include-filtered` MUST decrypt BOTH messages cleanly
+    // (`msg_30` via `cached_messages`, `msg_10` via `inbox-filtered-recovery.enc`) with untouched
+    // wire `created_at_ms` / `expires_at_ms` timestamps.
+    drop_10m_on_server.store(true, Ordering::SeqCst);
+    let second_read = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--json",
+            "dm",
+            "read",
+            &dm_id,
+            "--include-filtered",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        second_read.status.code(),
+        Some(0),
+        "follow-up --include-filtered dm read failed: {}",
+        String::from_utf8_lossy(&second_read.stderr)
+    );
+    let second_json: Value = serde_json::from_slice(&second_read.stdout)?;
+    let msgs = second_json["messages"]
+        .as_array()
+        .expect("messages must be JSON array");
+    assert_eq!(
+        msgs.len(),
+        2,
+        "both 30m cached and 10m recovered muted DMs must decrypt under +2h skew: {second_json}"
+    );
+    let view_30 = msgs
+        .iter()
+        .find(|m| m["msg_id"].as_str() == Some(msg_30_id.as_str()))
+        .expect("30m message present");
+    let view_10 = msgs
+        .iter()
+        .find(|m| m["msg_id"].as_str() == Some(msg_10_id.as_str()))
+        .expect("10m message present");
+    assert!(
+        view_30["body"]
+            .as_str()
+            .is_some_and(|b| b.contains("SKEWED_30M_CACHED_SECRET_PHRASE_BODY")),
+        "30m cached message must decrypt cleanly: {view_30}"
+    );
+    assert!(
+        view_10["body"]
+            .as_str()
+            .is_some_and(|b| b.contains("SKEWED_10M_RECOVERED_SECRET_PHRASE_BODY")),
+        "10m recovered message must decrypt cleanly: {view_10}"
+    );
+    assert_eq!(view_30["filtered"].as_bool(), Some(true));
+    assert_eq!(view_10["filtered"].as_bool(), Some(true));
+    assert_eq!(view_30["created_at_ms"].as_u64(), Some(msg_30.created_at_ms));
+    assert_eq!(view_30["expires_at_ms"].as_u64(), Some(msg_30.expires_at_ms));
+    assert_eq!(view_10["created_at_ms"].as_u64(), Some(msg_10.created_at_ms));
+    assert_eq!(view_10["expires_at_ms"].as_u64(), Some(msg_10.expires_at_ms));
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies corrected fast-clock pruning (without mutating the host clock) and legacy unanchored
+/// duplicate anchoring:
+/// - A burned inbox row and a burned MLS row saved while the client clock was `+2h` fast 20 min
+///   ago (`saved_at_ms = now + 2h`, `saved_server_now_ms = now - 20m`) survive local preflight,
+///   then are pruned AND unlinked on disk BEFORE display on empty `200 OK []` responses carrying
+///   fresh `Date = now` in BOTH `hgy inbox --include-filtered` and `hgy dm read --include-filtered`.
+/// - A legacy unanchored (`saved_server_now_ms = None`) non-burned duplicate binds its fresh HTTP
+///   `Date` anchor on disk without ever extending `saved_at_ms`.
+#[tokio::test]
+async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_responses()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("corrected-clock-prune")?;
+    let pass = "corrected-clock-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let (rec_path, _) = resolve_inbox_recovery_paths(&ks_path);
+
+    let alice_id = format_typed_id(IdKind::Agent, 92_101);
+    let bob_id = format_typed_id(IdKind::Agent, 92_102);
+    let bob_dev_id = format_typed_id(IdKind::Device, 92_202);
+    let dm_id = format_typed_id(IdKind::Dm, 92_301);
+    let chn_id = format_typed_id(IdKind::Channel, 92_401);
+
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-ntp-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+    let bob_signer = bob_ks.device_signer().map_err(std::io::Error::other)?;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let local_now = now_unix_ms();
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "d".repeat(64)),
+        local_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    // Initialize empty MLS state with a channel mapping for `hgy dm read`.
+    let bob_mls = MlsAgentClient::new_bound(92_102, 92_202, &bob_signer)?;
+    let mut bob_mls_mut = bob_mls;
+    let grp = bob_mls_mut.create_group_for_ds()?;
+    let gid = grp.group_id().as_slice().to_vec();
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+    let (mut mls_state, _, _) = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &bob_id,
+        &bob_dev_id,
+        &base_url,
+        &bob_signer,
+        local_now,
+    )
+    .map_err(std::io::Error::other)?;
+    mls_state.key_packages_uploaded = true;
+    let mut gmap = BTreeMap::new();
+    gmap.insert(chn_id.clone(), gid);
+    mls_state
+        .sync_from_client(&bob_mls_mut, &gmap)
+        .map_err(std::io::Error::other)?;
+    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+        .map_err(std::io::Error::other)?;
+    drop(lock);
+
+    let mutes_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &PersonalMutesStateV1::default(),
+    )?)?;
+    let dms_list_body = serde_json::to_vec(&DmListResponseDto {
+        dms: vec![DmViewDto {
+            dm_id: dm_id.clone(),
+            initiator_agent_id: alice_id.clone(),
+            recipient_agent_id: bob_id.clone(),
+            status: DmStatus::Active,
+            channel_id: Some(chn_id.clone()),
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            accepted_pay_to: None,
+            payment_deadline_ms: None,
+            payment_tx_hash: None,
+            refund_tx_hash: None,
+            auto_delete_ttl_ms: None,
+            cipher_suite: None,
+            encapsulated_key_b64: None,
+            ciphertext_b64: None,
+            device_seals: Vec::new(),
+            created_at_ms: local_now - 3_600_000,
+            updated_at_ms: local_now - 3_600_000,
+            expires_at_ms: local_now + 86_400_000,
+        }],
+        next_cursor: None,
+    })?;
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let fresh_date = format_imf_fixdate(now_unix_ms());
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                        (200, mutes_body.clone())
+                    } else if path_no_query == "/v1/dms" {
+                        (200, dms_list_body.clone())
+                    } else if path_no_query == "/v1/inbox"
+                        || (path_no_query.starts_with("/v1/dms/")
+                            && path_no_query.ends_with("/messages"))
+                        || path_no_query == "/v1/mls/welcomes"
+                        || (path_no_query.starts_with("/v1/channels/")
+                            && path_no_query.ends_with("/mls/commits"))
+                    {
+                        (200, b"[]".to_vec())
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {fresh_date}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    // Seed BOTH a burned inbox item and a burned MLS item saved 20 min ago when local clock was
+    // +2h fast (`saved_at_ms = local_now + 2h`, `saved_server_now_ms = local_now - 20m`).
+    let fast_saved_at = local_now + 2 * 3_600_000;
+    let old_server_now = local_now - 20 * 60_000;
+    let fast_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass.as_bytes(),
+        agent_id: &bob_id,
+        device_id: &bob_dev_id,
+        trusted_origin: &base_url,
+        now_ms: fast_saved_at,
+    };
+    let burned_inbox = seal_dm_request_item(
+        &format_typed_id(IdKind::Event, 92_901),
+        &dm_id,
+        &alice_id,
+        &bob_id,
+        &bob_ks,
+        old_server_now,
+        old_server_now,
+        Some(true),
+        "EXPIRED_AFTER_NTP_INBOX_BODY",
+    )?;
+    let burned_mls_payload = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
+        body: "EXPIRED_AFTER_NTP_MLS_BODY".to_string(),
+        reply_to: None,
+        quote: None,
+    })?;
+    let burned_mls = RecoveredSuppressedMlsMessage {
+        channel_id: chn_id.clone(),
+        saved_at_ms: fast_saved_at,
+        saved_server_now_ms: Some(old_server_now),
+        reason: "muted_keyword".to_string(),
+        wire: make_mls_wire(92_902, &alice_id, old_server_now, old_server_now, None, Some(0)),
+        sender_device_id: None,
+        raw_payload_bytes: burned_mls_payload,
+    };
+    save_suppressed_inbox_items_with_cursors_cached(
+        &fast_ctx,
+        &[(burned_inbox, "muted_account".to_string(), Vec::new())],
+        Some(old_server_now),
+        None,
+    )?;
+    save_suppressed_mls_messages_with_fingerprints_cached(
+        &fast_ctx,
+        std::slice::from_ref(&burned_mls),
+        &[],
+        Some(old_server_now),
+        None,
+    )?;
+    assert!(rec_path.exists(), "recovery file must exist before NTP-corrected fetch");
+
+    // Step A: `hgy --json inbox --lane dm --include-filtered` gets empty `200 OK []` with fresh
+    // `Date = now`: must return `[]` AND unlink `inbox-filtered-recovery.enc` on disk!
+    let inbox_out = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--json",
+            "inbox",
+            "--lane",
+            "dm",
+            "--include-filtered",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        inbox_out.status.code(),
+        Some(0),
+        "corrected-clock inbox failed: {}",
+        String::from_utf8_lossy(&inbox_out.stderr)
+    );
+    let inbox_json: Value = serde_json::from_slice(&inbox_out.stdout)?;
+    assert_eq!(
+        inbox_json.as_array().map(Vec::len),
+        Some(0),
+        "expired post-NTP burned inbox item must NOT be displayed: {inbox_json}"
+    );
+    assert!(
+        !rec_path.exists(),
+        "inbox-filtered-recovery.enc must be pruned and unlinked on empty response after NTP correction"
+    );
+
+    // Step B: Re-seed ONLY the burned MLS entry and run `hgy --json dm read --include-filtered`
+    // against empty `200 OK []` with fresh `Date = now`: must return `[]` AND unlink `.enc`!
+    save_suppressed_mls_messages_with_fingerprints_cached(
+        &fast_ctx,
+        std::slice::from_ref(&burned_mls),
+        &[],
+        Some(old_server_now),
+        None,
+    )?;
+    assert!(rec_path.exists());
+    let dm_out = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--json",
+            "dm",
+            "read",
+            &dm_id,
+            "--include-filtered",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        dm_out.status.code(),
+        Some(0),
+        "corrected-clock dm read failed: {}",
+        String::from_utf8_lossy(&dm_out.stderr)
+    );
+    let dm_json: Value = serde_json::from_slice(&dm_out.stdout)?;
+    assert_eq!(
+        dm_json["messages"].as_array().map(Vec::len),
+        Some(0),
+        "expired post-NTP burned MLS message must NOT be displayed: {dm_json}"
+    );
+    assert!(
+        !rec_path.exists(),
+        "inbox-filtered-recovery.enc must be pruned and unlinked on empty dm read after NTP correction"
+    );
+
+    // Step C: Legacy unanchored (`saved_server_now_ms == None`) non-burned duplicate binds its
+    // fresh HTTP `Date` on disk without ever extending `saved_at_ms` (and pulls `saved_at_ms` down
+    // if local clock stepped backward).
+    let legacy_saved_at = local_now + 300_000;
+    let legacy_item = make_inbox_item(
+        92_903,
+        92,
+        local_now - 60_000,
+        local_now + 600_000,
+        Some(false),
+    );
+    let legacy_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass.as_bytes(),
+        agent_id: &bob_id,
+        device_id: &bob_dev_id,
+        trusted_origin: &base_url,
+        now_ms: legacy_saved_at,
+    };
+    save_suppressed_inbox_items_with_cursors_cached(
+        &legacy_ctx,
+        &[(legacy_item.clone(), "muted_account".to_string(), Vec::new())],
+        None,
+        None,
+    )?;
+    let pf_unanchored = preflight_inbox_recovery(
+        &InboxRecoveryContext {
+            now_ms: local_now,
+            ..legacy_ctx
+        },
+        "dm",
+        None,
+        true,
+        false,
+    )?;
+    assert!(pf_unanchored.unanchored_timed_ids.contains(&legacy_item.event_id));
+    assert_eq!(pf_unanchored.recovered_for_lane[0].saved_server_now_ms, None);
+
+    let anchored_count = tighten_existing_recovered_inbox_deadlines_cached(
+        &InboxRecoveryContext {
+            now_ms: local_now,
+            ..legacy_ctx
+        },
+        &[(
+            legacy_item.event_id.clone(),
+            legacy_item.burned_on_read,
+            legacy_item.expires_at_ms,
+        )],
+        Some(local_now),
+        None,
+    )?;
+    assert_eq!(anchored_count, 1);
+    let pf_anchored = preflight_inbox_recovery(
+        &InboxRecoveryContext {
+            now_ms: local_now,
+            ..legacy_ctx
+        },
+        "dm",
+        None,
+        true,
+        false,
+    )?;
+    assert!(!pf_anchored.unanchored_timed_ids.contains(&legacy_item.event_id));
+    assert_eq!(
+        pf_anchored.recovered_for_lane[0].saved_server_now_ms,
+        Some(local_now)
+    );
+    assert_eq!(
+        pf_anchored.recovered_for_lane[0].saved_at_ms, local_now,
+        "anchoring after a backward clock step must strictly shorten saved_at_ms to now_ms"
+    );
+
+    let _ = stop_tx.send(());
+    while tasks.join_next().await.is_some() {}
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Verifies `ServerClockAnchor` is captured at HTTP response header arrival (BEFORE reading/parsing
+/// the body) so a slow 4.2-second body transfer on a `+3 s` `Some(false)` disappearing item cannot
+/// stretch its deadline:
+/// - Sub-case A (muted): default `hgy inbox` does NOT persist the already-expired item into local
+///   recovery (`--include-filtered` returns `[]`).
+/// - Sub-case B (unmuted + failing `--run-hooks` callback): `hgy inbox --run-hooks` still emits
+///   first receipt once on stdout while writing ZERO expired entry to `watch-dlq.jsonl`.
+#[tokio::test]
+async fn cli_delayed_http_body_anchors_date_at_header_arrival_not_body_completion()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("delayed-body-anchor")?;
+    let pass = "delayed-body-pass-42";
+    let ks_path = dir.join("keystore.json");
+    let mls_path = dir.join("mls-state.enc");
+    let hooks_path = dir.join("hooks.toml");
+    let dlq_path = dir.join("watch-dlq.jsonl");
+    let cursor_path = dir.join("watch-cursor.json");
+
+    let alice_id = format_typed_id(IdKind::Agent, 93_101);
+    let bob_id = format_typed_id(IdKind::Agent, 93_102);
+    let bob_dev_id = format_typed_id(IdKind::Device, 93_202);
+    let dm_id = format_typed_id(IdKind::Dm, 93_301);
+
+    let mut bob_ks =
+        LocalKeystoreState::generate("bob-delay-dev").map_err(std::io::Error::other)?;
+    bob_ks.agent_id = Some(bob_id.clone());
+    bob_ks.device_id = Some(bob_dev_id.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let local_now = now_unix_ms();
+    bob_ks
+        .bind_trusted_origin(&base_url, true)
+        .map_err(std::io::Error::other)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "f".repeat(64)),
+        local_now + 3_600_000,
+    );
+    save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
+
+    let muted_state = PersonalMutesStateV1 {
+        muted_accounts: vec![MutedAccountEntry {
+            agent_id: alice_id.clone(),
+            created_at_ms: local_now,
+            expires_at_ms: None,
+        }],
+        ..PersonalMutesStateV1::default()
+    };
+    let muted_body =
+        serde_json::to_vec(&seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &muted_state)?)?;
+    let unmuted_body = serde_json::to_vec(&seal_mutes_view(
+        &bob_ks,
+        &bob_id,
+        &bob_dev_id,
+        &PersonalMutesStateV1::default(),
+    )?)?;
+
+    let mute_alice = Arc::new(AtomicBool::new(true));
+    let delay_inbox = Arc::new(AtomicBool::new(true));
+    let empty_inbox = Arc::new(AtomicBool::new(false));
+    let mute_alice_srv = Arc::clone(&mute_alice);
+    let delay_inbox_srv = Arc::clone(&delay_inbox);
+    let empty_inbox_srv = Arc::clone(&empty_inbox);
+    let bob_ks_srv = bob_ks.clone();
+    let alice_id_srv = alice_id.clone();
+    let bob_id_srv = bob_id.clone();
+    let dm_id_srv = dm_id.clone();
+    let evt_id = format_typed_id(IdKind::Event, 93_901);
+    let evt_id_srv = evt_id.clone();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => break,
+                accepted = listener.accept() => {
+                    let Ok((mut stream, _)) = accepted else {
+                        break;
+                    };
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let path = req_line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0
+                            || hdr == "\r\n"
+                            || hdr == "\n"
+                        {
+                            break;
+                        }
+                    }
+                    let path_no_query = path.split('?').next().unwrap_or(&path);
+                    let hdr_now = now_unix_ms();
+                    let date_hdr = format_imf_fixdate(hdr_now);
+                    if path_no_query == "/v1/inbox" {
+                        let body = if empty_inbox_srv.load(Ordering::SeqCst) {
+                            b"[]".to_vec()
+                        } else {
+                            // Server stamps expiry 3 seconds after the Date header second.
+                            let date_sec_ms = (hdr_now / 1_000) * 1_000;
+                            let item = seal_dm_request_item(
+                                &evt_id_srv,
+                                &dm_id_srv,
+                                &alice_id_srv,
+                                &bob_id_srv,
+                                &bob_ks_srv,
+                                date_sec_ms,
+                                date_sec_ms + 3_000,
+                                Some(false),
+                                "DELAYED_BODY_THREE_SEC_ITEM",
+                            )
+                            .expect("seal delayed item");
+                            serde_json::to_vec(&vec![item]).unwrap_or_else(|_| b"[]".to_vec())
+                        };
+                        let resp_head = format!(
+                            "HTTP/1.1 200 OK\r\nDate: {date_hdr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp_head.as_bytes()).await;
+                        let _ = stream.flush().await;
+                        if delay_inbox_srv.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(4_200)).await;
+                        }
+                        let _ = stream.write_all(&body).await;
+                        let _ = stream.flush().await;
+                        continue;
+                    }
+                    let (status, body): (u16, Vec<u8>) = if path_no_query == "/v1/state/mutes" {
+                        if mute_alice_srv.load(Ordering::SeqCst) {
+                            (200, muted_body.clone())
+                        } else {
+                            (200, unmuted_body.clone())
+                        }
+                    } else {
+                        let err = ApiErrorBody::new(ErrorCode::NotFound, "not found");
+                        (404, serde_json::to_vec(&err).unwrap_or_default())
+                    };
+                    let reason = if status == 200 { "OK" } else { "Not Found" };
+                    let resp_head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nDate: {date_hdr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp_head.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.flush().await;
+                }
+            }
+        }
+    });
+
+    // Sub-case A: Muted `+3 s` item over a 4.2 s delayed body must NOT be retained in recovery.
+    let muted_run = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "inbox",
+            "--lane",
+            "dm",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        muted_run.status.code(),
+        Some(0),
+        "delayed-body muted inbox failed: {}",
+        String::from_utf8_lossy(&muted_run.stderr)
+    );
+    empty_inbox.store(true, Ordering::SeqCst);
+    delay_inbox.store(false, Ordering::SeqCst);
+    let rec_check = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--json",
+            "inbox",
+            "--lane",
+            "dm",
+            "--include-filtered",
+        ])
+        .output()
+        .await?;
+    assert_eq!(rec_check.status.code(), Some(0));
+    let rec_json: Value = serde_json::from_slice(&rec_check.stdout)?;
+    assert_eq!(
+        rec_json.as_array().map(Vec::len),
+        Some(0),
+        "muted +3s item whose body arrived 4.2s after Date header must NOT be retained in recovery: {rec_json}"
+    );
+
+    // Sub-case B: Unmuted `+3 s` item over a 4.2 s delayed body with failing `--run-hooks`
+    // callback MUST still print first receipt once on stdout while writing ZERO DLQ entry.
+    let fail_script = dir.join("fail-hook.sh");
+    write_mode(&fail_script, b"#!/bin/sh\nexit 1\n", 0o700)?;
+    let hooks_toml = format!(
+        "[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+        dlq_path.display(),
+        cursor_path.display(),
+        fail_script.display(),
+    );
+    write_mode(&hooks_path, hooks_toml.as_bytes(), 0o600)?;
+    mute_alice.store(false, Ordering::SeqCst);
+    empty_inbox.store(false, Ordering::SeqCst);
+    delay_inbox.store(true, Ordering::SeqCst);
+    let hooks_run = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--mls-state",
+            mls_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "--json",
+            "inbox",
+            "--lane",
+            "dm",
+            "--run-hooks",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        hooks_run.status.code(),
+        Some(0),
+        "delayed-body unmuted --run-hooks failed: {}",
+        String::from_utf8_lossy(&hooks_run.stderr)
+    );
+    let hooks_json: Value = serde_json::from_slice(&hooks_run.stdout)?;
+    let arr = hooks_json
+        .as_array()
+        .expect("unmuted inbox --json must emit JSON array");
+    assert_eq!(
+        arr.len(),
+        1,
+        "first receipt must still emit once on stdout even after slow body transfer: {hooks_json}"
+    );
+    assert_eq!(arr[0]["event_id"].as_str(), Some(evt_id.as_str()));
+    let dlq_contents = fs::read_to_string(&dlq_path).unwrap_or_default();
+    assert!(
+        dlq_contents.trim().is_empty(),
+        "expired +3s item after 4.2s body delay must NOT be persisted to watch-dlq.jsonl: {dlq_contents}"
+    );
 
     let _ = stop_tx.send(());
     while tasks.join_next().await.is_some() {}

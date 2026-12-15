@@ -1070,14 +1070,32 @@ impl BbaHttpClient {
         ks_path: &Path,
         passphrase: &[u8],
     ) -> Result<(T, HeaderMap), CliError> {
+        let (parsed, headers, _) = self
+            .authed_get_json_with_response_headers_and_clock(path_and_query, ks, ks_path, passphrase)
+            .await?;
+        Ok((parsed, headers))
+    }
+
+    /// Authenticated `GET` returning parsed JSON, raw response headers, and an optional
+    /// [`ServerClockAnchor`] captured the instant the HTTP response headers arrived (before body
+    /// transfer and JSON parsing so slow bodies never appear as client clock skew).
+    pub async fn authed_get_json_with_response_headers_and_clock<T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, HeaderMap, Option<ServerClockAnchor>), CliError> {
         let token = self.ensure_session(ks, ks_path, passphrase).await?;
         match self
-            .request_json_with_headers_and_response::<(), T>(
+            .request_raw_json_internal::<T>(
                 Method::GET,
                 path_and_query,
                 None,
                 Some(&token),
                 &[],
+                MAX_RESPONSE_BYTES,
+                false,
             )
             .await
         {
@@ -1086,17 +1104,69 @@ impl BbaHttpClient {
                 let fresh = self
                     .authenticate_device_session(ks, ks_path, passphrase)
                     .await?;
-                self.request_json_with_headers_and_response::<(), T>(
+                self.request_raw_json_internal::<T>(
                     Method::GET,
                     path_and_query,
                     None,
                     Some(&fresh),
                     &[],
+                    MAX_RESPONSE_BYTES,
+                    false,
                 )
                 .await
             }
             other => other,
         }
+    }
+
+    /// Authenticated `POST` returning parsed JSON and an optional [`ServerClockAnchor`] captured
+    /// the instant the HTTP response headers arrived.
+    pub async fn authed_post_json_with_clock<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, Option<ServerClockAnchor>), CliError> {
+        let payload = serde_json::to_vec(body).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode request JSON: {e}"),
+            )
+        })?;
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        let res = match self
+            .request_raw_json_internal::<T>(
+                Method::POST,
+                path_and_query,
+                Some(&payload),
+                Some(&token),
+                &[],
+                MAX_RESPONSE_BYTES,
+                false,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_raw_json_internal::<T>(
+                    Method::POST,
+                    path_and_query,
+                    Some(&payload),
+                    Some(&fresh),
+                    &[],
+                    MAX_RESPONSE_BYTES,
+                    false,
+                )
+                .await
+            }
+            other => other,
+        };
+        res.map(|(parsed, _, clock)| (parsed, clock))
     }
 
     pub async fn authed_get_json_with_headers_and_cap<T: DeserializeOwned>(
@@ -1324,7 +1394,7 @@ impl BbaHttpClient {
                 format!("encode request JSON: {e}"),
             )
         })?;
-        let (parsed, _) = self
+        let (parsed, _, _) = self
             .request_raw_json_internal::<T>(
                 Method::POST,
                 path_and_query,
@@ -1357,6 +1427,7 @@ impl BbaHttpClient {
             false,
         )
         .await
+        .map(|(parsed, headers, _)| (parsed, headers))
     }
 
     #[allow(
@@ -1372,7 +1443,7 @@ impl BbaHttpClient {
         extra_headers: &[(&str, &str)],
         max_response_bytes: usize,
         skip_accountless_hook: bool,
-    ) -> Result<(T, HeaderMap), CliError> {
+    ) -> Result<(T, HeaderMap, Option<ServerClockAnchor>), CliError> {
         let canonical_origin = self.validate_transport_policy()?;
         if bearer.is_none() {
             bba_safety::scan_outbound_dlp(path_and_query)?;
@@ -1461,6 +1532,9 @@ impl BbaHttpClient {
 
         let status = resp.status();
         let resp_headers = resp.headers().clone();
+        // Anchor the monotonic server clock immediately upon header arrival (before awaiting
+        // response body transfer and JSON parsing) so slow body reads never look like clock skew.
+        let server_clock = ServerClockAnchor::from_headers(&resp_headers);
         self.observe_server_capabilities(&resp_headers);
         if status.is_redirection() {
             return Err(CliError::local(
@@ -1534,7 +1608,7 @@ impl BbaHttpClient {
         if status == StatusCode::NO_CONTENT {
             let parsed = serde_json::from_str("null")
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            return Ok((parsed, resp_headers));
+            return Ok((parsed, resp_headers, server_clock));
         }
         let parsed = serde_json::from_slice(&bytes).map_err(|e| {
             let mut err = CliError::local(
@@ -1544,7 +1618,7 @@ impl BbaHttpClient {
             err.delivery_uncertain = true;
             err
         })?;
-        Ok((parsed, resp_headers))
+        Ok((parsed, resp_headers, server_clock))
     }
 }
 

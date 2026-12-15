@@ -3323,8 +3323,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         if let Some(ref s) = cur_since {
             path.push_str(&format!("&since={}", percent_encode(s)));
         }
-        let (page_items, headers) = match client
-            .authed_get_json_with_response_headers::<Vec<SealedInboxItemDto>>(
+        let (page_items, headers, page_clock) = match client
+            .authed_get_json_with_response_headers_and_clock::<Vec<SealedInboxItemDto>>(
                 &path,
                 &mut ks,
                 &opts.keystore_path,
@@ -3343,11 +3343,11 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             }
             Err(err) => return Err(err),
         };
-        if let Some(anchor) = crate::client::ServerClockAnchor::from_headers(&headers) {
+        if let Some(anchor) = page_clock {
             crate::client::warn_if_large_clock_skew(
                 "hgy inbox: ",
                 hooks_runtime::now_unix_ms(),
-                anchor.base_date_ms(),
+                anchor.now_ms(),
                 &mut clock_skew_warned,
             );
             server_clock = Some(anchor);
@@ -3478,13 +3478,23 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     if let Some(pf) = preflight {
         persisted_suppressed_mls_fps = pf.suppressed_mls_fingerprints;
         let display_check_now = hooks_runtime::now_unix_ms();
+        let cur_srv_now = server_clock.map(|a| a.now_ms());
+        let needs_server_clock_prune = cur_srv_now.is_some_and(|s| {
+            pf.earliest_server_deadline_ms.is_some_and(|e| {
+                display_check_now
+                    > inbox_recovery::translate_server_deadline_to_local(e, s, display_check_now)
+            })
+        });
 
-        // Tighten any already-retained recovery entry whose ID appears in the fetched server page,
-        // completely independent of `--include-filtered`, `--no-filter`, `--lane`, or `--since`
-        // (including default unmuted reads after a mute rule expired/was removed and fetches using
-        // a different opaque cursor). Uses the metadata-only preflight index so the encrypted
-        // recovery file is never reopened when no retained ID tightens.
-        if !pf.retained_inbox_deadlines.is_empty() && !self_device_id.is_empty() {
+        // Tighten any already-retained recovery entry whose ID appears in the fetched server page
+        // (or whose legacy unanchored entry can now bind a fresh HTTP `Date`), and eagerly prune
+        // any retained row whose server-side remaining lifetime elapsed (even on empty `200 OK []`
+        // responses after an NTP clock correction) — completely independent of `--include-filtered`,
+        // `--no-filter`, `--lane`, or `--since`. Uses the metadata-only preflight index so the
+        // encrypted recovery file is never reopened when no retained row needs tightening or pruning.
+        if (!pf.retained_inbox_deadlines.is_empty() || needs_server_clock_prune)
+            && !self_device_id.is_empty()
+        {
             let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
             for srv in &items {
                 let Some(&(stored_burned, stored_exp)) =
@@ -3498,7 +3508,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     (None, None) => None,
                 };
                 let merged_exp = stored_exp.min(srv.expires_at_ms);
-                if merged_burned != stored_burned || merged_exp < stored_exp {
+                let needs_anchor =
+                    cur_srv_now.is_some() && pf.unanchored_timed_ids.contains(&srv.event_id);
+                if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
                     observed_tightenings.push((
                         srv.event_id.clone(),
                         srv.burned_on_read,
@@ -3506,7 +3518,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     ));
                 }
             }
-            if !observed_tightenings.is_empty() {
+            if !observed_tightenings.is_empty() || needs_server_clock_prune {
                 let tighten_ctx = inbox_recovery::InboxRecoveryContext {
                     keystore_path: &opts.keystore_path,
                     passphrase: pass,
@@ -3518,6 +3530,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines_cached(
                     &tighten_ctx,
                     &observed_tightenings,
+                    cur_srv_now,
                     Some(&mut recovery_key_cache),
                 ) {
                     eprintln!(
@@ -3537,9 +3550,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 items.iter().map(|i| i.event_id.clone()).collect();
             let mut added_any = false;
             for entry in pf.recovered_for_lane {
-                let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
-                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                let retain_until = inbox_recovery::inbox_entry_effective_retain_until_ms(
+                    &entry,
+                    display_check_now,
+                    cur_srv_now,
+                );
                 if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
+                    recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
                     let merged_burned = match (entry.item.burned_on_read, srv_burned) {
                         (Some(true), _) | (_, Some(true)) => Some(true),
                         (Some(false), _) | (_, Some(false)) => Some(false),
@@ -3548,10 +3565,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     let merged_exp = entry.item.expires_at_ms.min(srv_exp);
                     let effective_deadline = if merged_burned == Some(true) {
                         retain_until
-                    } else if let Some(anchor) = server_clock {
+                    } else if let Some(s) = cur_srv_now {
                         inbox_recovery::translate_server_deadline_to_local(
                             merged_exp,
-                            anchor.now_ms(),
+                            s,
                             display_check_now,
                         )
                     } else if let Some(saved_srv) = entry.saved_server_now_ms {
@@ -3564,14 +3581,16 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         merged_exp
                     };
                     recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
-                } else if seen_ids.insert(entry.item.event_id.clone()) {
-                    // Recheck timed expiry at display time so a short-TTL item whose deadline passed
-                    // while HTTP requests were in flight is never displayed past its server expiry.
-                    if display_check_now <= retain_until {
-                        recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
-                        items.push(entry.item);
-                        added_any = true;
-                    }
+                } else if display_check_now <= retain_until
+                    && seen_ids.insert(entry.item.event_id.clone())
+                {
+                    // Recheck effective (local + server-clock) expiry at display time so a
+                    // short-TTL item or an item saved before an NTP clock correction is never
+                    // displayed past its server or 15-minute recovery deadline.
+                    recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                    recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                    items.push(entry.item);
+                    added_any = true;
                 }
             }
             if added_any {
@@ -4271,6 +4290,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         if let Err(err) = inbox_recovery::drain_recovered_inbox_items_cached(
             &drain_ctx,
             &recovered_displayed_ids,
+            server_clock.map(|a| a.now_ms()),
             Some(&mut recovery_key_cache),
         ) {
             eprintln!(

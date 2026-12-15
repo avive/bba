@@ -683,7 +683,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     // preflights, deadline tightening, and suppressed-item saves, moving it by value into each
     // `spawn_blocking` job and back with zero locks.
     let mut recovery_key_cache = bba_crypto::InboxRecoveryKeyCache::default();
-    let mut retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)> = {
+    let (mut retained_inbox_deadlines, mut earliest_server_deadline_ms, mut unanchored_timed_ids) = {
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
             passphrase: &pass,
@@ -704,7 +704,11 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             !no_filter,
             Some(&mut recovery_key_cache),
         )?;
-        pf.retained_inbox_deadlines
+        (
+            pf.retained_inbox_deadlines,
+            pf.earliest_server_deadline_ms,
+            pf.unanchored_timed_ids,
+        )
     };
 
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
@@ -850,6 +854,8 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             match pf_res {
                 Ok(pf) => {
                     retained_inbox_deadlines = pf.retained_inbox_deadlines;
+                    earliest_server_deadline_ms = pf.earliest_server_deadline_ms;
+                    unanchored_timed_ids = pf.unanchored_timed_ids;
                 }
                 Err(err) => {
                     let _ = stop_tx.send(true);
@@ -968,12 +974,68 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
         let sse_server_clock = crate::client::ServerClockAnchor::from_headers(resp.headers());
         if let Some(anchor) = sse_server_clock {
+            let connect_now = now_unix_ms();
+            let connect_srv = anchor.now_ms();
             crate::client::warn_if_large_clock_skew(
                 "hgy watch: ",
-                now_unix_ms(),
-                anchor.base_date_ms(),
+                connect_now,
+                connect_srv,
                 &mut sse_clock_skew_warned,
             );
+            // Eagerly prune on disk any recovery rows whose server-side remaining lifetime
+            // already elapsed (e.g. saved while the host clock was fast before NTP corrected it).
+            if earliest_server_deadline_ms.is_some_and(|e| {
+                connect_now
+                    > crate::inbox_recovery::translate_server_deadline_to_local(
+                        e,
+                        connect_srv,
+                        connect_now,
+                    )
+            }) {
+                let ks_path = opts.keystore_path.clone();
+                let pass_z = Zeroizing::new(pass.clone());
+                let agt = agent_id.clone();
+                let dev = device_id.clone();
+                let orig = recovery_origin.clone();
+                let mut cache_for_job = std::mem::take(&mut recovery_key_cache);
+                match tokio::task::spawn_blocking(move || {
+                    let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
+                        keystore_path: &ks_path,
+                        passphrase: &pass_z,
+                        agent_id: &agt,
+                        device_id: &dev,
+                        trusted_origin: &orig,
+                        now_ms: connect_now,
+                    };
+                    let res =
+                        crate::inbox_recovery::tighten_existing_recovered_inbox_deadlines_cached(
+                            &rec_ctx,
+                            &[],
+                            Some(connect_srv),
+                            Some(&mut cache_for_job),
+                        );
+                    (res, cache_for_job)
+                })
+                .await
+                {
+                    Ok((Ok(_), returned_cache)) => {
+                        recovery_key_cache = returned_cache;
+                        earliest_server_deadline_ms = None;
+                    }
+                    Ok((Err(err), returned_cache)) => {
+                        recovery_key_cache = returned_cache;
+                        eprintln!(
+                            "hgy watch: warning: failed server-clock recovery prune on connect: {}",
+                            err.body.message
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "hgy watch: warning: recovery prune worker failed on connect: {err}"
+                        );
+                    }
+                }
+            }
         }
         let mut body = resp.into_body();
         let mut sse_parser = SseStreamParser::default();
@@ -1172,7 +1234,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         (None, None) => None,
                     };
                     let merged_exp = stored_exp.min(item.expires_at_ms);
-                    if merged_burned != stored_burned || merged_exp < stored_exp {
+                    let cur_srv = sse_server_clock.map(|a| a.now_ms());
+                    let needs_anchor =
+                        cur_srv.is_some() && unanchored_timed_ids.contains(&item.event_id);
+                    if merged_burned != stored_burned || merged_exp < stored_exp || needs_anchor {
                         let ks_path = opts.keystore_path.clone();
                         let pass_z = Zeroizing::new(pass.clone());
                         let agt = agent_id.clone();
@@ -1198,6 +1263,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 crate::inbox_recovery::tighten_existing_recovered_inbox_deadlines_cached(
                                     &rec_ctx,
                                     &observed,
+                                    cur_srv,
                                     Some(&mut cache_for_job),
                                 );
                             (res, cache_for_job)
@@ -1208,6 +1274,9 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 recovery_key_cache = returned_cache;
                                 retained_inbox_deadlines
                                     .insert(item.event_id.clone(), (merged_burned, merged_exp));
+                                if cur_srv.is_some() {
+                                    unanchored_timed_ids.remove(&item.event_id);
+                                }
                             }
                             Ok((Err(err), returned_cache)) => {
                                 recovery_key_cache = returned_cache;
@@ -1601,6 +1670,17 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
             // Reset the read-idle timer AFTER processing this frame batch so slow local
             // decrypt/filter work never falsely triggers a stream read-idle reconnect.
             last_stream_activity = Instant::now();
+
+            // If wall-clock time diverged from the monotonic `Instant` by more than 2 seconds
+            // (system sleep / hibernate or an NTP step), reconnect immediately after finishing
+            // this frame batch so the next SSE response anchors a fresh HTTP `Date` header.
+            if !once
+                && !exit_loop
+                && !resync_immediate
+                && sse_server_clock.is_some_and(|a| a.has_sleep_or_wall_jump(now_unix_ms()))
+            {
+                resync_immediate = true;
+            }
 
             if resync_immediate || (exit_loop && !sse_parser.has_pending_data()) {
                 break;

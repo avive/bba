@@ -720,8 +720,10 @@ pub(crate) async fn cmd_dm_schedule(
             )
             .await;
         match post_res {
-            Ok((resp, _headers)) => {
+            Ok((resp, resp_headers)) => {
                 let now = now_unix_ms();
+                let resp_server_clock =
+                    crate::client::ServerClockAnchor::from_headers(&resp_headers);
                 if let Some(ref idem_key) = idempotency_key {
                     let receipt_bytes = serde_json::to_vec(&resp).map_err(|e| {
                         CliError::local(
@@ -742,7 +744,9 @@ pub(crate) async fn cmd_dm_schedule(
                 }
                 // Cache non-burn-on-read scheduled DM plaintext locally keyed by `scheduled_id`,
                 // clamping local expiry to the thread's effective auto-delete TTL so short-TTL
-                // threads never retain local plaintext for 90 days.
+                // threads never retain local plaintext for 90 days. Translate the server-stamped
+                // `deliver_at_ms + effective_ttl_ms` into local wall-clock time via HTTP `Date`
+                // so a positive client clock skew never prunes the cached plaintext on write.
                 if delete_after_read_ms != Some(0) {
                     let base_ttl_ms = resp
                         .effective_expires_in_ms
@@ -757,7 +761,15 @@ pub(crate) async fn cmd_dm_schedule(
                         Some(dar_ms) => base_ttl_ms.min(dar_ms),
                         None => base_ttl_ms,
                     };
-                    let cache_exp = resp.deliver_at_ms.saturating_add(effective_ttl_ms);
+                    let server_cache_exp = resp.deliver_at_ms.saturating_add(effective_ttl_ms);
+                    let cache_exp = match resp_server_clock {
+                        Some(anchor) => crate::inbox_recovery::translate_server_deadline_to_local(
+                            server_cache_exp,
+                            anchor.now_ms(),
+                            now,
+                        ),
+                        None => server_cache_exp,
+                    };
                     session.state.record_cached_message(
                         CachedMlsMessage {
                             channel_id: channel_id.clone(),

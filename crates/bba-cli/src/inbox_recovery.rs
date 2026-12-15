@@ -230,6 +230,14 @@ pub struct InboxRecoveryPreflight {
     /// Non-expired zero-content suppressed MLS ciphertext tombstones matching the requested lane,
     /// always populated on preflight so post-ratchet inbox polls keep muted MLS items suppressed.
     pub suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord>,
+    /// Earliest server-clock retention deadline across ALL retained inbox and MLS recovery entries
+    /// (`None` when empty or when no retained entry carries a server-clock cap), allowing callers
+    /// to trigger an eager on-disk prune whenever a fresh HTTP `Date` advances past it (e.g.
+    /// after an NTP fast-clock correction, even on empty `200 OK []` responses).
+    pub earliest_server_deadline_ms: Option<u64>,
+    /// Event IDs of retained non-burned inbox entries lacking `saved_server_now_ms` (pre-upgrade
+    /// or Date-less saves) so learning a fresh HTTP `Date` on a live duplicate anchors them cleanly.
+    pub unanchored_timed_ids: std::collections::HashSet<String>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -247,6 +255,11 @@ pub struct MlsRecoveryPreflight {
     /// `since`, or `topic`) so callers can tighten matching stored deadlines on any direct read
     /// without opening the recovery file when no retained ID matches.
     pub retained_mls_deadlines: HashMap<String, (u64, Option<u64>, Option<u64>)>,
+    /// Earliest server-clock retention deadline across ALL retained inbox and MLS recovery entries.
+    pub earliest_server_deadline_ms: Option<u64>,
+    /// Message IDs of retained non-burned MLS entries lacking `saved_server_now_ms` so learning a
+    /// fresh HTTP `Date` on a live duplicate anchors them cleanly.
+    pub unanchored_timed_ids: std::collections::HashSet<String>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -551,8 +564,9 @@ pub fn translate_server_deadline_to_local(
 ///   `expires_at_ms` against the client clock).
 /// - Authoritative non-burned (`item.burned_on_read == Some(false)`): strictly clamped to
 ///   `min(saved_at_ms + 15 min, translated_server_expires_at_ms)` so positive timers (including
-///   short `+3 s` timers) never display past their server deadline even under large client clock
-///   skew, while a hostile `Date` header can never extend local retention past `saved_at_ms + 15 m`.
+///   short `+3 s` timers) expire at their server deadline (within the HTTP `Date` header's
+///   1-second truncation when the client clock lags behind the server), while a hostile `Date`
+///   header can never extend local retention past `saved_at_ms + 15 min`.
 /// - Absent field (`item.burned_on_read == None`, pre-`v0.1.3` servers or pre-upgrade entries):
 ///   falls back to the legacy 5-second heuristic (evaluated against `saved_server_now_ms + 999 ms
 ///   + 5 s` when `saved_server_now_ms` is present, or `saved_at_ms + 5 s` when absent).
@@ -588,14 +602,71 @@ pub fn inbox_entry_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> u64 
     }
 }
 
+/// Server-clock retention deadline for one suppressed inbox envelope, combining
+/// `saved_server_now_ms + 999 ms + 15 min` (when anchored) and any non-burned server
+/// `item.expires_at_ms` cap (`None` only for unanchored burned rows).
+#[must_use]
+pub fn inbox_entry_server_retain_until_ms(entry: &RecoveredSuppressedInboxItem) -> Option<u64> {
+    let server_max = entry.saved_server_now_ms.map(|s| {
+        s.saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
+            .saturating_add(INBOX_RECOVERY_TTL_MS)
+    });
+    match entry.item.burned_on_read {
+        Some(true) => server_max,
+        Some(false) => Some(server_max.map_or(entry.item.expires_at_ms, |m| {
+            m.min(entry.item.expires_at_ms)
+        })),
+        None => {
+            let legacy_burn_cutoff = match entry.saved_server_now_ms {
+                Some(server_now_ms) => server_now_ms
+                    .saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
+                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
+                None => entry
+                    .saved_at_ms
+                    .saturating_add(LEGACY_ABSENT_BURNED_ON_READ_SKEW_MS),
+            };
+            if entry.item.expires_at_ms <= legacy_burn_cutoff {
+                server_max
+            } else {
+                Some(server_max.map_or(entry.item.expires_at_ms, |m| {
+                    m.min(entry.item.expires_at_ms)
+                }))
+            }
+        }
+    }
+}
+
+/// Effective local wall-clock retention deadline for `entry`, taking the **earlier** of its
+/// local retention deadline ([`inbox_entry_retain_until_ms`]) and its server-side remaining
+/// lifetime translated into `current_local_now_ms` whenever a fresh HTTP `Date`
+/// `current_server_now_ms` is present (so correcting a fast host clock via NTP can never allow
+/// recovery rows to outlive their 15-minute or timed server expiry).
+#[must_use]
+pub fn inbox_entry_effective_retain_until_ms(
+    entry: &RecoveredSuppressedInboxItem,
+    current_local_now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> u64 {
+    let local_deadline = inbox_entry_retain_until_ms(entry);
+    let Some(cur_srv) = current_server_now_ms else {
+        return local_deadline;
+    };
+    let Some(srv_deadline) = inbox_entry_server_retain_until_ms(entry) else {
+        return local_deadline;
+    };
+    let translated_from_current =
+        translate_server_deadline_to_local(srv_deadline, cur_srv, current_local_now_ms);
+    local_deadline.min(translated_from_current)
+}
+
 /// Effective local retention deadline for one muted irreplaceable direct-read MLS message:
 /// - Zero-delay (`delete_after_read_ms == Some(0)`): `saved_at_ms + 15 min`, still clamped by any
 ///   explicit finite `expires_in_ms` (`created_at_ms + expires_in_ms`, translated to local time
 ///   when `saved_server_now_ms` is present) if shorter.
 /// - Timed disappearing / finite-expiry items: strictly clamped to
 ///   `min(saved_at_ms + 15 min, original_server_deadline)` (translated via `saved_server_now_ms`
-///   when present) so a timed DM (e.g. 1 minute) is never displayed locally past its server
-///   deadline even under large client clock skew.
+///   when present) so a timed DM (e.g. 1 minute) expires at its server deadline (within the HTTP
+///   `Date` header's 1-second truncation when the client clock lags behind the server).
 #[must_use]
 pub fn mls_entry_retain_until_ms(entry: &RecoveredSuppressedMlsMessage) -> u64 {
     let max_window = entry.saved_at_ms.saturating_add(INBOX_RECOVERY_TTL_MS);
@@ -622,6 +693,58 @@ pub fn mls_entry_retain_until_ms(entry: &RecoveredSuppressedMlsMessage) -> u64 {
         deadline = deadline.min(candidate);
     }
     deadline
+}
+
+/// Server-clock retention deadline for one muted irreplaceable direct-read MLS message, combining
+/// `saved_server_now_ms + 999 ms + 15 min` (when anchored), `created_at_ms + expires_in_ms`,
+/// `wire.expires_at_ms`, and `saved_server_now_ms + 999 ms + delete_after_read_ms` when timed.
+#[must_use]
+pub fn mls_entry_server_retain_until_ms(entry: &RecoveredSuppressedMlsMessage) -> Option<u64> {
+    let server_max = entry.saved_server_now_ms.map(|s| {
+        s.saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
+            .saturating_add(INBOX_RECOVERY_TTL_MS)
+    });
+    let hard_exp = entry
+        .wire
+        .expires_in_ms
+        .map(|ttl| entry.wire.created_at_ms.saturating_add(ttl));
+    if entry.wire.delete_after_read_ms == Some(0) {
+        return [server_max, hard_exp].into_iter().flatten().min();
+    }
+    let wire_exp = (entry.wire.expires_at_ms > 0).then_some(entry.wire.expires_at_ms);
+    let server_dar = entry
+        .saved_server_now_ms
+        .zip(entry.wire.delete_after_read_ms)
+        .map(|(s, d)| {
+            s.saturating_add(HTTP_DATE_TRUNCATION_SLACK_MS)
+                .saturating_add(d)
+        });
+    [server_max, wire_exp, hard_exp, server_dar]
+        .into_iter()
+        .flatten()
+        .min()
+}
+
+/// Effective local wall-clock retention deadline for `entry`, taking the **earlier** of its
+/// local retention deadline ([`mls_entry_retain_until_ms`]) and its server-side remaining
+/// lifetime translated into `current_local_now_ms` whenever a fresh HTTP `Date`
+/// `current_server_now_ms` is present.
+#[must_use]
+pub fn mls_entry_effective_retain_until_ms(
+    entry: &RecoveredSuppressedMlsMessage,
+    current_local_now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> u64 {
+    let local_deadline = mls_entry_retain_until_ms(entry);
+    let Some(cur_srv) = current_server_now_ms else {
+        return local_deadline;
+    };
+    let Some(srv_deadline) = mls_entry_server_retain_until_ms(entry) else {
+        return local_deadline;
+    };
+    let translated_from_current =
+        translate_server_deadline_to_local(srv_deadline, cur_srv, current_local_now_ms);
+    local_deadline.min(translated_from_current)
 }
 
 /// Return `true` when `item` cannot safely be refetched from the server during the recovery window
@@ -1513,13 +1636,21 @@ fn serialized_json_bytes<T: Serialize>(value: &T) -> usize {
 /// across any lane), and fill only the strictly subordinate Tier-0 refetchable budget
 /// (`<= 64` items, `<= 2 MiB`, within `MAX_INBOX_RECOVERY_PLAIN_BUDGET`) with newest Tier-0 items.
 fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetrics {
+    prune_and_bound_at_server_time(state, now_ms, None)
+}
+
+fn prune_and_bound_at_server_time(
+    state: &mut LocalInboxRecoveryV1,
+    now_ms: u64,
+    current_server_now_ms: Option<u64>,
+) -> BoundMetrics {
     let original_inbox_len = state.entries.len();
     let original_mls_len = state.mls_entries.len();
     let original_fp_len = state.suppressed_mls_fingerprints.len();
 
     let mut mls_by_id: HashMap<String, (RecoveredSuppressedMlsMessage, usize)> = HashMap::new();
     for entry in state.mls_entries.drain(..) {
-        if now_ms > mls_entry_retain_until_ms(&entry) {
+        if now_ms > mls_entry_effective_retain_until_ms(&entry, now_ms, current_server_now_ms) {
             continue;
         }
         let sz = serialized_json_bytes(&entry);
@@ -1603,7 +1734,7 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
     let mut tier1_inbox_all: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
     let mut tier0: Vec<(RecoveredSuppressedInboxItem, usize)> = Vec::new();
     for entry in by_event.into_values() {
-        if now_ms > inbox_entry_retain_until_ms(&entry) {
+        if now_ms > inbox_entry_effective_retain_until_ms(&entry, now_ms, current_server_now_ms) {
             continue;
         }
         let sz = serialized_json_bytes(&entry);
@@ -1940,6 +2071,20 @@ fn load_and_preflight_state(
     ))
 }
 
+fn earliest_server_deadline_in_state(state: &LocalInboxRecoveryV1) -> Option<u64> {
+    state
+        .entries
+        .iter()
+        .filter_map(inbox_entry_server_retain_until_ms)
+        .chain(
+            state
+                .mls_entries
+                .iter()
+                .filter_map(mls_entry_server_retain_until_ms),
+        )
+        .min()
+}
+
 /// Validate and optionally load encrypted local inbox recovery **before** any consuming
 /// `GET /v1/inbox` or `GET /v1/stream/sse` request leaves the machine.
 ///
@@ -2018,6 +2163,19 @@ pub fn preflight_inbox_recovery_cached(
         })
         .unwrap_or_default();
 
+    let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
+    let unanchored_timed_ids: std::collections::HashSet<String> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .entries
+                .iter()
+                .filter(|e| e.saved_server_now_ms.is_none() && e.item.burned_on_read != Some(true))
+                .map(|e| e.item.event_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let recovered_for_lane = if load_items
         && let Some(state) = state_opt
     {
@@ -2044,6 +2202,8 @@ pub fn preflight_inbox_recovery_cached(
         recovered_for_lane,
         retained_inbox_deadlines,
         suppressed_mls_fingerprints,
+        earliest_server_deadline_ms,
+        unanchored_timed_ids,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
@@ -2110,6 +2270,21 @@ pub fn preflight_mls_recovery_cached(
         })
         .unwrap_or_default();
 
+    let earliest_server_deadline_ms = state_opt.as_ref().and_then(earliest_server_deadline_in_state);
+    let unanchored_timed_ids: std::collections::HashSet<String> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .mls_entries
+                .iter()
+                .filter(|e| {
+                    e.saved_server_now_ms.is_none() && e.wire.delete_after_read_ms != Some(0)
+                })
+                .map(|e| e.wire.msg_id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let recovered_for_channel = if load_items
         && let Some(state) = state_opt
     {
@@ -2134,6 +2309,8 @@ pub fn preflight_mls_recovery_cached(
     Ok(MlsRecoveryPreflight {
         recovered_for_channel,
         retained_mls_deadlines,
+        earliest_server_deadline_ms,
+        unanchored_timed_ids,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
@@ -2248,18 +2425,14 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
     // equality ensures an incoming authoritative `Some(false)` or `Some(true)` always overrides a
     // stored legacy `None`.
     if existed {
-        let any_expired = state
-            .entries
-            .iter()
-            .any(|e| ctx.now_ms > inbox_entry_retain_until_ms(e))
-            || state
-                .mls_entries
-                .iter()
-                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e))
-            || state
-                .suppressed_mls_fingerprints
-                .values()
-                .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
+        let any_expired = state.entries.iter().any(|e| {
+            ctx.now_ms > inbox_entry_effective_retain_until_ms(e, ctx.now_ms, server_now_ms)
+        }) || state.mls_entries.iter().any(|e| {
+            ctx.now_ms > mls_entry_effective_retain_until_ms(e, ctx.now_ms, server_now_ms)
+        }) || state
+            .suppressed_mls_fingerprints
+            .values()
+            .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
         if !any_expired {
             let all_entries_fresh = suppressed.iter().all(|(item, reason, cursors)| {
                 let incoming_irrep = is_irreplaceable_suppressed_item_at_server_time(
@@ -2338,7 +2511,9 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
                 effective_existing.saved_server_now_ms = server_now_ms;
             }
         }
-        if ctx.now_ms <= inbox_entry_retain_until_ms(&effective_existing) {
+        if ctx.now_ms
+            <= inbox_entry_effective_retain_until_ms(&effective_existing, ctx.now_ms, server_now_ms)
+        {
             let src = existing
                 .item
                 .dm_initiator_agent_id
@@ -2352,7 +2527,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
         }
     }
     for existing in &state.mls_entries {
-        if ctx.now_ms <= mls_entry_retain_until_ms(existing) {
+        if ctx.now_ms <= mls_entry_effective_retain_until_ms(existing, ctx.now_ms, server_now_ms) {
             preexisting_live_tier1
                 .entry(existing.wire.msg_id.clone())
                 .or_insert_with(|| existing.wire.sender_agent_id.clone());
@@ -2384,7 +2559,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
             ));
         }
         if irreplaceable
-            && ctx.now_ms <= inbox_entry_retain_until_ms(&entry)
+            && ctx.now_ms <= inbox_entry_effective_retain_until_ms(&entry, ctx.now_ms, server_now_ms)
             && !preexisting_live_tier1.contains_key(&entry.item.event_id)
         {
             let src = entry
@@ -2401,7 +2576,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
     for (fp, rec) in suppressed_mls_fingerprints {
         merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
     }
-    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
         eprintln!(
             "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry / {MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES}-byte cap",
@@ -2502,14 +2677,16 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
         suppressed,
         suppressed_mls_fingerprints,
         None,
+        None,
     )
 }
 
-/// Cached variant of [`save_suppressed_mls_messages_with_fingerprints`].
+/// Cached, server-clock-aware variant of [`save_suppressed_mls_messages_with_fingerprints`].
 pub fn save_suppressed_mls_messages_with_fingerprints_cached(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[RecoveredSuppressedMlsMessage],
     suppressed_mls_fingerprints: &[(String, SuppressedMlsFingerprintRecord)],
+    server_now_ms: Option<u64>,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<SaveRecoveryOutcome, CliError> {
     if suppressed.is_empty() && suppressed_mls_fingerprints.is_empty() {
@@ -2543,18 +2720,14 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
     });
 
     if existed && suppressed.is_empty() {
-        let any_expired = state
-            .entries
-            .iter()
-            .any(|e| ctx.now_ms > inbox_entry_retain_until_ms(e))
-            || state
-                .mls_entries
-                .iter()
-                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e))
-            || state
-                .suppressed_mls_fingerprints
-                .values()
-                .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
+        let any_expired = state.entries.iter().any(|e| {
+            ctx.now_ms > inbox_entry_effective_retain_until_ms(e, ctx.now_ms, server_now_ms)
+        }) || state.mls_entries.iter().any(|e| {
+            ctx.now_ms > mls_entry_effective_retain_until_ms(e, ctx.now_ms, server_now_ms)
+        }) || state
+            .suppressed_mls_fingerprints
+            .values()
+            .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
         if !any_expired
             && suppressed_mls_fingerprints_already_present(
                 &state.suppressed_mls_fingerprints,
@@ -2583,7 +2756,8 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
                 existing.saved_at_ms,
                 existing.saved_server_now_ms,
             ))
-            && ctx.now_ms <= inbox_entry_retain_until_ms(existing)
+            && ctx.now_ms
+                <= inbox_entry_effective_retain_until_ms(existing, ctx.now_ms, server_now_ms)
         {
             let src = existing
                 .item
@@ -2598,7 +2772,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
         }
     }
     for existing in &state.mls_entries {
-        if ctx.now_ms <= mls_entry_retain_until_ms(existing) {
+        if ctx.now_ms <= mls_entry_effective_retain_until_ms(existing, ctx.now_ms, server_now_ms) {
             preexisting_live_tier1
                 .entry(existing.wire.msg_id.clone())
                 .or_insert_with(|| existing.wire.sender_agent_id.clone());
@@ -2617,7 +2791,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
                 ),
             ));
         }
-        if ctx.now_ms <= mls_entry_retain_until_ms(entry)
+        if ctx.now_ms <= mls_entry_effective_retain_until_ms(entry, ctx.now_ms, server_now_ms)
             && !preexisting_live_tier1.contains_key(&entry.wire.msg_id)
         {
             incoming_live_tier1
@@ -2628,7 +2802,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
     for (fp, rec) in suppressed_mls_fingerprints {
         merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
     }
-    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
         eprintln!(
             "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry / {MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES}-byte cap",
@@ -2689,13 +2863,14 @@ pub fn drain_recovered_inbox_items(
     ctx: &InboxRecoveryContext<'_>,
     event_ids: &[String],
 ) -> Result<usize, CliError> {
-    drain_recovered_inbox_items_cached(ctx, event_ids, None)
+    drain_recovered_inbox_items_cached(ctx, event_ids, None, None)
 }
 
-/// Cached variant of [`drain_recovered_inbox_items`].
+/// Cached, server-clock-aware variant of [`drain_recovered_inbox_items`].
 pub fn drain_recovered_inbox_items_cached(
     ctx: &InboxRecoveryContext<'_>,
     event_ids: &[String],
+    current_server_now_ms: Option<u64>,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<usize, CliError> {
     if event_ids.is_empty() {
@@ -2727,7 +2902,7 @@ pub fn drain_recovered_inbox_items_cached(
         .entries
         .retain(|e| !drain_set.contains(e.item.event_id.as_str()));
     let drained = before.saturating_sub(state.entries.len());
-    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, current_server_now_ms);
     if drained == 0 && !metrics.changed {
         return Ok(0);
     }
@@ -2747,13 +2922,14 @@ pub fn drain_recovered_mls_messages(
     ctx: &InboxRecoveryContext<'_>,
     msg_ids: &[String],
 ) -> Result<usize, CliError> {
-    drain_recovered_mls_messages_cached(ctx, msg_ids, None)
+    drain_recovered_mls_messages_cached(ctx, msg_ids, None, None)
 }
 
-/// Cached variant of [`drain_recovered_mls_messages`].
+/// Cached, server-clock-aware variant of [`drain_recovered_mls_messages`].
 pub fn drain_recovered_mls_messages_cached(
     ctx: &InboxRecoveryContext<'_>,
     msg_ids: &[String],
+    current_server_now_ms: Option<u64>,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<usize, CliError> {
     if msg_ids.is_empty() {
@@ -2784,7 +2960,7 @@ pub fn drain_recovered_mls_messages_cached(
         .mls_entries
         .retain(|e| !drain_set.contains(e.wire.msg_id.as_str()));
     let drained = before.saturating_sub(state.mls_entries.len());
-    let metrics = prune_and_bound(&mut state, ctx.now_ms);
+    let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, current_server_now_ms);
     if drained == 0 && !metrics.changed {
         return Ok(0);
     }
@@ -2809,16 +2985,24 @@ pub fn tighten_existing_recovered_inbox_deadlines(
     ctx: &InboxRecoveryContext<'_>,
     observed: &[(String, Option<bool>, u64)],
 ) -> Result<usize, CliError> {
-    tighten_existing_recovered_inbox_deadlines_cached(ctx, observed, None)
+    tighten_existing_recovered_inbox_deadlines_cached(ctx, observed, None, None)
 }
 
-/// Cached variant of [`tighten_existing_recovered_inbox_deadlines`].
+/// Cached, server-clock-aware variant of [`tighten_existing_recovered_inbox_deadlines`].
+///
+/// When `current_server_now_ms` is `Some(cur_srv)`:
+/// - Anchors legacy unanchored (`saved_server_now_ms == None`) non-burned duplicates cleanly
+///   (never extending `saved_at_ms`), AND
+/// - Prunes any retained inbox or MLS row whose server-side remaining lifetime elapsed (even when
+///   `observed` is empty, e.g. on an empty `200 OK []` response after a fast host clock is
+///   corrected via NTP), unlinking `inbox-filtered-recovery.enc` if it empties.
 pub fn tighten_existing_recovered_inbox_deadlines_cached(
     ctx: &InboxRecoveryContext<'_>,
     observed: &[(String, Option<bool>, u64)],
+    current_server_now_ms: Option<u64>,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<usize, CliError> {
-    if observed.is_empty() {
+    if observed.is_empty() && current_server_now_ms.is_none() {
         return Ok(0);
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
@@ -2868,9 +3052,32 @@ pub fn tighten_existing_recovered_inbox_deadlines_cached(
             (None, None) => None,
         };
         let merged_exp = entry.item.expires_at_ms.min(obs_exp);
+        let mut entry_changed = false;
         if merged_burned != entry.item.burned_on_read || merged_exp != entry.item.expires_at_ms {
             entry.item.burned_on_read = merged_burned;
             entry.item.expires_at_ms = merged_exp;
+            entry_changed = true;
+        }
+        // When a fresh HTTP `Date` is learned for a legacy unanchored (`saved_server_now_ms ==
+        // None`) non-burned duplicate, bind `(saved_at_ms, saved_server_now_ms)` without ever
+        // extending `saved_at_ms` so subsequent offline preflights translate `expires_at_ms`
+        // accurately too.
+        if let Some(cur_srv) = current_server_now_ms
+            && entry.saved_server_now_ms.is_none()
+            && entry.item.burned_on_read != Some(true)
+        {
+            if entry.saved_at_ms <= ctx.now_ms {
+                let elapsed = ctx.now_ms - entry.saved_at_ms;
+                entry.saved_server_now_ms = Some(cur_srv.saturating_sub(elapsed));
+            } else {
+                // Local clock stepped backward below `saved_at_ms`: strictly shorten `saved_at_ms`
+                // to `ctx.now_ms` paired with `cur_srv`.
+                entry.saved_at_ms = ctx.now_ms;
+                entry.saved_server_now_ms = Some(cur_srv);
+            }
+            entry_changed = true;
+        }
+        if entry_changed {
             updated += 1;
         }
     }
@@ -2878,12 +3085,12 @@ pub fn tighten_existing_recovered_inbox_deadlines_cached(
     let before_entries = state.entries.len();
     let before_mls = state.mls_entries.len();
     let before_fps = state.suppressed_mls_fingerprints.len();
-    state
-        .entries
-        .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
-    state
-        .mls_entries
-        .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
+    state.entries.retain(|e| {
+        ctx.now_ms <= inbox_entry_effective_retain_until_ms(e, ctx.now_ms, current_server_now_ms)
+    });
+    state.mls_entries.retain(|e| {
+        ctx.now_ms <= mls_entry_effective_retain_until_ms(e, ctx.now_ms, current_server_now_ms)
+    });
     state
         .suppressed_mls_fingerprints
         .retain(|_, r| ctx.now_ms <= r.expires_at_ms && !r.rule_hashes_hex.is_empty());
@@ -2910,16 +3117,17 @@ pub fn tighten_existing_recovered_mls_deadlines(
     ctx: &InboxRecoveryContext<'_>,
     observed: &[(String, u64, Option<u64>, Option<u64>)],
 ) -> Result<usize, CliError> {
-    tighten_existing_recovered_mls_deadlines_cached(ctx, observed, None)
+    tighten_existing_recovered_mls_deadlines_cached(ctx, observed, None, None)
 }
 
-/// Cached variant of [`tighten_existing_recovered_mls_deadlines`].
+/// Cached, server-clock-aware variant of [`tighten_existing_recovered_mls_deadlines`].
 pub fn tighten_existing_recovered_mls_deadlines_cached(
     ctx: &InboxRecoveryContext<'_>,
     observed: &[(String, u64, Option<u64>, Option<u64>)],
+    current_server_now_ms: Option<u64>,
     mut key_cache: Option<&mut InboxRecoveryKeyCache>,
 ) -> Result<usize, CliError> {
-    if observed.is_empty() {
+    if observed.is_empty() && current_server_now_ms.is_none() {
         return Ok(0);
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
@@ -2994,6 +3202,7 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
             (Some(a), None) => Some(a),
             (None, None) => None,
         };
+        let mut entry_changed = false;
         if merged_exp != entry.wire.expires_at_ms
             || merged_exp_in != entry.wire.expires_in_ms
             || merged_dar != entry.wire.delete_after_read_ms
@@ -3001,6 +3210,22 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
             entry.wire.expires_at_ms = merged_exp;
             entry.wire.expires_in_ms = merged_exp_in;
             entry.wire.delete_after_read_ms = merged_dar;
+            entry_changed = true;
+        }
+        if let Some(cur_srv) = current_server_now_ms
+            && entry.saved_server_now_ms.is_none()
+            && entry.wire.delete_after_read_ms != Some(0)
+        {
+            if entry.saved_at_ms <= ctx.now_ms {
+                let elapsed = ctx.now_ms - entry.saved_at_ms;
+                entry.saved_server_now_ms = Some(cur_srv.saturating_sub(elapsed));
+            } else {
+                entry.saved_at_ms = ctx.now_ms;
+                entry.saved_server_now_ms = Some(cur_srv);
+            }
+            entry_changed = true;
+        }
+        if entry_changed {
             updated += 1;
         }
     }
@@ -3008,12 +3233,12 @@ pub fn tighten_existing_recovered_mls_deadlines_cached(
     let before_entries = state.entries.len();
     let before_mls = state.mls_entries.len();
     let before_fps = state.suppressed_mls_fingerprints.len();
-    state
-        .entries
-        .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
-    state
-        .mls_entries
-        .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
+    state.entries.retain(|e| {
+        ctx.now_ms <= inbox_entry_effective_retain_until_ms(e, ctx.now_ms, current_server_now_ms)
+    });
+    state.mls_entries.retain(|e| {
+        ctx.now_ms <= mls_entry_effective_retain_until_ms(e, ctx.now_ms, current_server_now_ms)
+    });
     state
         .suppressed_mls_fingerprints
         .retain(|_, r| ctx.now_ms <= r.expires_at_ms && !r.rule_hashes_hex.is_empty());
