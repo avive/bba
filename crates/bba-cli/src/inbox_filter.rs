@@ -1368,6 +1368,31 @@ impl InboxFilterEngine {
         }
     }
 
+    /// Returns `true` when `lane` is eligible for discreet client-side mutes and at least one
+    /// non-expired `muted_accounts`, `muted_tags`, or `muted_keywords` entry is active at
+    /// `now_ms`. Used by `hgy inbox --json` to avoid opening `mls-state.enc` when no decrypted
+    /// MLS mute rules exist.
+    #[must_use]
+    pub fn has_active_mls_mutes(&self, lane: &str, now_ms: u64) -> bool {
+        if matches!(lane, "admin" | "saved" | "saved_messages") {
+            return false;
+        }
+        self.state
+            .muted_accounts
+            .iter()
+            .any(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+            || self
+                .state
+                .muted_tags
+                .iter()
+                .any(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+            || self
+                .state
+                .muted_keywords
+                .iter()
+                .any(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+    }
+
     /// Evaluate discreet client-side mutes (`muted_accounts`, `muted_tags`, `muted_keywords`)
     /// against an `mls_channel` item that `hgy inbox` decrypted read-only in memory, matching
     /// `hgy channel read` / `hgy dm read` suppression semantics.

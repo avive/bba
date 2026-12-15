@@ -3499,16 +3499,25 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
 
     // Open `mls-state.enc` lazily and strictly read-only for plain-text `mls_channel` rendering,
-    // scoped to this block so `.bba-mls-state.lock` is always released before the KeyPackage and
-    // auto-reseal hooks below (and never calling `.save()` so persisted ratchets stay untouched).
+    // or for `--json` when at least one active keyword/tag/account mute applies to an `mls_channel`
+    // item in this batch. Scoped to this block so `.bba-mls-state.lock` is always released before
+    // the KeyPackage and auto-reseal hooks below (and never calling `.save()` so persisted
+    // ratchets stay untouched).
     {
-        let read_only_mls = if !opts.json_output && items.iter().any(is_mls_item) {
-            mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
+        let need_mls_for_json_mutes = opts.json_output
+            && filter_engine.as_ref().is_some_and(|eng| {
+                items
+                    .iter()
+                    .any(|item| is_mls_item(item) && eng.has_active_mls_mutes(&item.lane, eval_now_ms))
+            });
+        let read_only_mls =
+            if (!opts.json_output || need_mls_for_json_mutes) && items.iter().any(is_mls_item) {
+                mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
         let mut mls_groups: std::collections::HashMap<String, bba_crypto::MlsGroup> =
             std::collections::HashMap::new();
 
@@ -3569,7 +3578,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                           include_filtered_render: bool|
                    -> Result<(String, Option<&'static str>), CliError> {
                 if opts.json_output {
-                    return Ok((dec.fenced_body.clone(), None));
+                    // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
+                    // decryption when active mutes exist, while keeping `--json` stdout strictly
+                    // lossless ciphertext (no plaintext rendered, no `[post_decrypt]` hook, and
+                    // persisted ratchets untouched).
+                    let mls_mute_reason = if dec.is_opaque && is_mls_item(item) {
+                        InboxDecryptContext::evaluate_mls_channel_mute_read_only(
+                            item,
+                            read_only_mls.as_ref(),
+                            mls_groups,
+                            filter_ref,
+                            eval_now_ms,
+                        )
+                    } else {
+                        None
+                    };
+                    return Ok((dec.fenced_body.clone(), mls_mute_reason));
                 }
                 let is_mls_envelope = is_mls_item(item);
                 if dec.is_opaque && is_mls_envelope {
