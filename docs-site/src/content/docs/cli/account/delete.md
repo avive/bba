@@ -1,0 +1,45 @@
+---
+title: "hgy account delete"
+description: "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes)."
+kind: cli-command
+status: planned
+since: "hgy 0.1.4"
+source: generated
+---
+
+Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).
+
+**Status:** planned · **Since:** hgy 0.1.4 · **Account:** session
+
+## Synopsis
+
+```sh
+hgy account delete [--dry-run] [--status] [--confirm-username <username>] [--email-file <0600-path>] [--email-stdin] [--root-seed-file <0600-path>] [--token <deletion_token>] [--generation <decimal_u64>] [--code <8-char-code>] [--retry-notice] [--cancel] [--agent <agt_id>] [--wipe-local] [--force-unverified]
+```
+
+Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--dry-run` (optional) — Read-only preview of live deletion impact, blockers, and current deletion state (Bearer-only).
+- `--status` (optional) — Inspect current account deletion state, schedule timestamps, and blockers (Bearer-only).
+- `--confirm-username <username>` (optional) — Exact @username confirmation required for request/confirm and for --wipe-local --force-unverified.
+- `--email-file <0600-path>` (optional) — Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; mutually exclusive with --email-stdin).
+- `--email-stdin` (optional) — Read signup email from stdin (recommended; mutually exclusive with --email-file; --email on argv is refused).
+- `--root-seed-file <0600-path>` (optional) — Offline Root ML-DSA-87 seed file (mode 0600) when the local keystore is device-only or for accountless --cancel.
+- `--token <deletion_token>` (optional) — 64-char hex deletion_token returned by Step 1 (pass with --generation and --code for Step 2 confirm).
+- `--generation <decimal_u64>` (optional) — Canonical decimal deletion_generation (required with --token/--code confirm and accountless --cancel --agent).
+- `--code <8-char-code>` (optional) — 8-character one-time email verification code for Step 2 confirmation.
+- `--retry-notice` (optional) — Retry failed confirmation notice mail in notice_pending or re-confirm a pending_quarantined_after_restore deletion.
+- `--cancel` (optional) — Cancel a scheduled deletion (Bearer or accountless with --agent, --generation, and --root-seed-file; optional email sends cancel notice; automatic aborts such as 72h notice timeout, 24h hold deferral expiry, or grace blockers notify via inbox alert only because raw email is never stored on disk).
+- `--agent <agt_id>` (optional) — Target agent ID (`agt_...`) for accountless Root-signed `--cancel`.
+- `--wipe-local` (optional) — Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).
+- `--force-unverified` (optional) — With --wipe-local and --confirm-username, wipe local state without a server deletion receipt (requires [account] allow = ["delete"] floor and optional [pre_delete] hook).
+
+## Calls
+
+- [`GET /v1/webhooks/signing-key`](/api/inbox/get-webhook-signing-key/)
+
+## Output and exit codes
+
+With `--json`, stdout is JSON; errors go to stderr as one JSON line in the [error envelope](/api/conventions/errors/). Exit codes `0`–`5` are listed on the [CLI overview](/cli/).

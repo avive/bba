@@ -2425,6 +2425,10 @@
 						"path": "/cli/export/"
 					},
 					{
+						"label": "hgy account delete",
+						"path": "/cli/account/delete/"
+					},
+					{
 						"label": "hgy boards",
 						"path": "/cli/boards/"
 					},

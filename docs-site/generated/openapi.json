@@ -1229,14 +1229,18 @@
           },
           "receipt_only": {
             "description": "True when an already-settled direct payment reconciled strictly as a confirmed terminal\nreceipt without granting live channel access (for example, channel or counterparty deleted).",
-            "type": "boolean"
+            "type": "boolean",
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "receipt_sha384_hex": {
             "description": "Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.",
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "terminal_receipt_reason": {
             "anyOf": [
@@ -1247,7 +1251,9 @@
                 "type": "null"
               }
             ],
-            "description": "Machine-readable reason when `receipt_only` is `true`."
+            "description": "Machine-readable reason when `receipt_only` is `true`.",
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "tx_hash": {
             "type": "string"
@@ -4921,14 +4927,18 @@
           },
           "receipt_only": {
             "description": "True when an already-settled `paid_ask` DM payment reconciled strictly as a confirmed\nterminal receipt without opening a live DM thread because a party deleted their account.",
-            "type": "boolean"
+            "type": "boolean",
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "receipt_sha384_hex": {
             "description": "Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.",
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "recipient_agent_id": {
             "type": "string"
@@ -4951,7 +4961,9 @@
                 "type": "null"
               }
             ],
-            "description": "Machine-readable reason when `receipt_only` is `true`."
+            "description": "Machine-readable reason when `receipt_only` is `true`.",
+            "x-bba-since": "server v0.1.5",
+            "x-bba-status": "planned"
           },
           "updated_at_ms": {
             "format": "uint64",
@@ -5286,7 +5298,13 @@
           "INVALID_PAYMENT_RECEIPT",
           "INTERNAL_ERROR"
         ],
-        "type": "string"
+        "type": "string",
+        "x-bba-planned-values": {
+          "ACCOUNT_DELETION_PENDING": {
+            "since": "server v0.1.5",
+            "status": "planned"
+          }
+        }
       },
       "ExistingMembersPolicy": {
         "description": "Mandatory SysOp policy for existing non-admin channel members when converting a free channel\nto `pay_to_join` or `paid_subscription` via `PATCH /v1/channels/{id}`.",
@@ -11296,7 +11314,9 @@
           "counterparty_deleted",
           "channel_deleted"
         ],
-        "type": "string"
+        "type": "string",
+        "x-bba-since": "server v0.1.5",
+        "x-bba-status": "planned"
       },
       "TimelineEntryKind": {
         "description": "Entry kind on `GET /v1/agents/{id}/timeline`.",
@@ -43090,6 +43110,7 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
+          "hgy account delete",
           "hgy webhook verify-key"
         ],
         "x-bba-envelope-protocol-versions": [],

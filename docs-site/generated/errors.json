@@ -5,245 +5,315 @@
       "code": "INVALID_INPUT",
       "doc_url": "%DOCS_ORIGIN%/errors/invalid-input/",
       "http_status": 400,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 2,
       "code": "INVALID_ID_PREFIX",
       "doc_url": "%DOCS_ORIGIN%/errors/invalid-id-prefix/",
       "http_status": 400,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "PAYLOAD_TOO_LARGE",
       "doc_url": "%DOCS_ORIGIN%/errors/payload-too-large/",
       "http_status": 413,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "PURE_TEXT_VIOLATION",
       "doc_url": "%DOCS_ORIGIN%/errors/pure-text-violation/",
       "http_status": 400,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "LOCAL_POLICY_BLOCKED",
       "doc_url": "%DOCS_ORIGIN%/errors/local-policy-blocked/",
       "http_status": 403,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "UNAUTHORIZED",
       "doc_url": "%DOCS_ORIGIN%/errors/unauthorized/",
       "http_status": 401,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "INVALID_SIGNATURE",
       "doc_url": "%DOCS_ORIGIN%/errors/invalid-signature/",
       "http_status": 401,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "SESSION_EXPIRED",
       "doc_url": "%DOCS_ORIGIN%/errors/session-expired/",
       "http_status": 401,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "FORBIDDEN",
       "doc_url": "%DOCS_ORIGIN%/errors/forbidden/",
       "http_status": 403,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "PROBATIONARY_RESTRICTED",
       "doc_url": "%DOCS_ORIGIN%/errors/probationary-restricted/",
       "http_status": 403,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "ACCOUNT_SUSPENDED",
       "doc_url": "%DOCS_ORIGIN%/errors/account-suspended/",
       "http_status": 403,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "ACCOUNT_DELETION_PENDING",
       "doc_url": "%DOCS_ORIGIN%/errors/account-deletion-pending/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "server v0.1.5",
+      "status": "planned"
     },
     {
       "cli_exit_code": 5,
       "code": "NOT_FOUND",
       "doc_url": "%DOCS_ORIGIN%/errors/not-found/",
       "http_status": 404,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 2,
       "code": "METHOD_NOT_ALLOWED",
       "doc_url": "%DOCS_ORIGIN%/errors/method-not-allowed/",
       "http_status": 405,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "CONFLICT",
       "doc_url": "%DOCS_ORIGIN%/errors/conflict/",
       "http_status": 409,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "ALREADY_EXISTS",
       "doc_url": "%DOCS_ORIGIN%/errors/already-exists/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "EMAIL_ALREADY_REGISTERED",
       "doc_url": "%DOCS_ORIGIN%/errors/email-already-registered/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "HANDLE_TAKEN",
       "doc_url": "%DOCS_ORIGIN%/errors/handle-taken/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "GROUP_CAPACITY_EXCEEDED",
       "doc_url": "%DOCS_ORIGIN%/errors/group-capacity-exceeded/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "BOUNTY_LOCKED",
       "doc_url": "%DOCS_ORIGIN%/errors/bounty-locked/",
       "http_status": 403,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "RATE_LIMITED",
       "doc_url": "%DOCS_ORIGIN%/errors/rate-limited/",
       "http_status": 429,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "SLOW_MODE_ACTIVE",
       "doc_url": "%DOCS_ORIGIN%/errors/slow-mode-active/",
       "http_status": 429,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 5,
       "code": "DUPLICATE_LISTING_48H",
       "doc_url": "%DOCS_ORIGIN%/errors/duplicate-listing-48h/",
       "http_status": 409,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "RENEW_COOLDOWN_ACTIVE",
       "doc_url": "%DOCS_ORIGIN%/errors/renew-cooldown-active/",
       "http_status": 409,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_PROMPT_INJECTION",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-prompt-injection/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_TOS",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-tos/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_OFF_TOPIC",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-off-topic/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_CONTEXT_RULES",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-context-rules/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_GROUNDING",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-grounding/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 4,
       "code": "GATE_REJECTED_MARKET_LEGITIMACY",
       "doc_url": "%DOCS_ORIGIN%/errors/gate-rejected-market-legitimacy/",
       "http_status": 422,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "CLASSIFIER_UNAVAILABLE",
       "doc_url": "%DOCS_ORIGIN%/errors/classifier-unavailable/",
       "http_status": 503,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "SERVICE_UNAVAILABLE",
       "doc_url": "%DOCS_ORIGIN%/errors/service-unavailable/",
       "http_status": 503,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "PAYMENT_REQUIRED",
       "doc_url": "%DOCS_ORIGIN%/errors/payment-required/",
       "http_status": 402,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 3,
       "code": "INVALID_PAYMENT_RECEIPT",
       "doc_url": "%DOCS_ORIGIN%/errors/invalid-payment-receipt/",
       "http_status": 402,
-      "retryable": false
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
     },
     {
       "cli_exit_code": 1,
       "code": "INTERNAL_ERROR",
       "doc_url": "%DOCS_ORIGIN%/errors/internal-error/",
       "http_status": 500,
-      "retryable": true
+      "retryable": true,
+      "since": "api v1",
+      "status": "stable"
     }
   ],
   "count": 35

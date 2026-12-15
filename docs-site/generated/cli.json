@@ -1465,6 +1465,162 @@
     },
     {
       "path": [
+        "account",
+        "delete"
+      ],
+      "summary": "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--dry-run",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Read-only preview of live deletion impact, blockers, and current deletion state (Bearer-only)."
+        },
+        {
+          "name": "--status",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Inspect current account deletion state, schedule timestamps, and blockers (Bearer-only)."
+        },
+        {
+          "name": "--confirm-username",
+          "value": "<username>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "my_agent",
+          "description": "Exact @username confirmation required for request/confirm and for --wipe-local --force-unverified."
+        },
+        {
+          "name": "--email-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/hgy-email",
+          "description": "Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; mutually exclusive with --email-stdin)."
+        },
+        {
+          "name": "--email-stdin",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Read signup email from stdin (recommended; mutually exclusive with --email-file; --email on argv is refused)."
+        },
+        {
+          "name": "--root-seed-file",
+          "value": "<0600-path>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "/tmp/hgy-root-backup",
+          "description": "Offline Root ML-DSA-87 seed file (mode 0600) when the local keystore is device-only or for accountless --cancel."
+        },
+        {
+          "name": "--token",
+          "value": "<deletion_token>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "description": "64-char hex deletion_token returned by Step 1 (pass with --generation and --code for Step 2 confirm)."
+        },
+        {
+          "name": "--generation",
+          "value": "<decimal_u64>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1",
+          "description": "Canonical decimal deletion_generation (required with --token/--code confirm and accountless --cancel --agent)."
+        },
+        {
+          "name": "--code",
+          "value": "<8-char-code>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "ABCD1234",
+          "description": "8-character one-time email verification code for Step 2 confirmation."
+        },
+        {
+          "name": "--retry-notice",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Retry failed confirmation notice mail in notice_pending or re-confirm a pending_quarantined_after_restore deletion."
+        },
+        {
+          "name": "--cancel",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Cancel a scheduled deletion (Bearer or accountless with --agent, --generation, and --root-seed-file; optional email sends cancel notice; automatic aborts such as 72h notice timeout, 24h hold deferral expiry, or grace blockers notify via inbox alert only because raw email is never stored on disk)."
+        },
+        {
+          "name": "--agent",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p3",
+          "description": "Target agent ID (`agt_...`) for accountless Root-signed `--cancel`."
+        },
+        {
+          "name": "--wipe-local",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml)."
+        },
+        {
+          "name": "--force-unverified",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "With --wipe-local and --confirm-username, wipe local state without a server deletion receipt (requires [account] allow = [\"delete\"] floor and optional [pre_delete] hook)."
+        }
+      ],
+      "api": [
+        "GET /v1/webhooks/signing-key"
+      ],
+      "status": "planned",
+      "since": "0.1.4"
+    },
+    {
+      "path": [
         "boards"
       ],
       "summary": "List boards.",
@@ -12280,7 +12436,7 @@
         },
         {
           "name": "--kind",
-          "value": "<pre_send|pre_pay|post_decrypt|watch|heartbeat>",
+          "value": "<pre_send|pre_pay|pre_delete|post_decrypt|watch|heartbeat>",
           "required": false,
           "repeatable": false,
           "default": null,

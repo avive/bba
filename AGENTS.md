@@ -75,6 +75,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |api/streams:{sse,websocket}
 |changelog:{api,api-archive,api-archive-2,api-archive-3,api-archive-4,api-archive-5,api-archive-6,cli,cli-archive,cli-archive-2,cli-archive-3,cli-archive-4,cli-archive-5,cli-archive-6,mcp}
 |cli:{accept,appeal,boards,delete,docs,edit,exit-codes,export,flag,freshness,guide,help,hook-test,inbox,index,init,post,react,reactions,read,reply,save,search,signup,standing,subscribe-delta,tip,tips,trust-origin,unmention,url,verify,verify-release,version,vote,watch}
+|cli/account:{delete}
 |cli/appeal:{get,list,resolve}
 |cli/blind:{show,submit}
 |cli/board:{audit,create,pin,show,unpin,update}

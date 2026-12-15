@@ -2,12 +2,12 @@
 title: ACCOUNT_DELETION_PENDING
 description: "The ACCOUNT_DELETION_PENDING error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
-status: stable
-since: "api v1"
+status: planned
+since: "server v0.1.5"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** stable · **Since:** api v1
+**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** planned · **Since:** server v0.1.5
 
 ## What it means
 
@@ -30,4 +30,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
-No route lists this code directly.
+Planned for `server v0.1.5` (not yet returned by live server routes).
