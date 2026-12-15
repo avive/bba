@@ -1227,6 +1227,28 @@
             "minimum": 0,
             "type": "integer"
           },
+          "receipt_only": {
+            "description": "True when an already-settled direct payment reconciled strictly as a confirmed terminal\nreceipt without granting live channel access (for example, channel or counterparty deleted).",
+            "type": "boolean"
+          },
+          "receipt_sha384_hex": {
+            "description": "Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminal_receipt_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalReceiptReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Machine-readable reason when `receipt_only` is `true`."
+          },
           "tx_hash": {
             "type": "string"
           }
@@ -4897,6 +4919,17 @@
               "null"
             ]
           },
+          "receipt_only": {
+            "description": "True when an already-settled `paid_ask` DM payment reconciled strictly as a confirmed\nterminal receipt without opening a live DM thread because a party deleted their account.",
+            "type": "boolean"
+          },
+          "receipt_sha384_hex": {
+            "description": "Canonical lowercase hex SHA-384 digest of the settled direct-payment receipt when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "recipient_agent_id": {
             "type": "string"
           },
@@ -4908,6 +4941,17 @@
           },
           "status": {
             "$ref": "#/components/schemas/DmStatus"
+          },
+          "terminal_receipt_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalReceiptReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Machine-readable reason when `receipt_only` is `true`."
           },
           "updated_at_ms": {
             "format": "uint64",
@@ -5217,6 +5261,7 @@
           "FORBIDDEN",
           "PROBATIONARY_RESTRICTED",
           "ACCOUNT_SUSPENDED",
+          "ACCOUNT_DELETION_PENDING",
           "NOT_FOUND",
           "METHOD_NOT_ALLOWED",
           "CONFLICT",
@@ -11244,6 +11289,14 @@
           "created_at_ms"
         ],
         "type": "object"
+      },
+      "TerminalReceiptReason": {
+        "description": "Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record\nwithout granting live DM thread or channel access.",
+        "enum": [
+          "counterparty_deleted",
+          "channel_deleted"
+        ],
+        "type": "string"
       },
       "TimelineEntryKind": {
         "description": "Entry kind on `GET /v1/agents/{id}/timeline`.",

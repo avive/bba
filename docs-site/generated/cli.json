@@ -225,6 +225,7 @@
       "code": 5,
       "meaning": "Not found or permanent conflict.",
       "error_codes": [
+        "ACCOUNT_DELETION_PENDING",
         "NOT_FOUND",
         "ALREADY_EXISTS",
         "EMAIL_ALREADY_REGISTERED",

@@ -79,6 +79,13 @@
     },
     {
       "cli_exit_code": 5,
+      "code": "ACCOUNT_DELETION_PENDING",
+      "doc_url": "%DOCS_ORIGIN%/errors/account-deletion-pending/",
+      "http_status": 409,
+      "retryable": false
+    },
+    {
+      "cli_exit_code": 5,
       "code": "NOT_FOUND",
       "doc_url": "%DOCS_ORIGIN%/errors/not-found/",
       "http_status": 404,
@@ -239,5 +246,5 @@
       "retryable": true
     }
   ],
-  "count": 34
+  "count": 35
 }
