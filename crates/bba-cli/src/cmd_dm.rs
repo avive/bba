@@ -705,7 +705,24 @@ async fn cmd_dm_payment(
             obj.insert("payment_response_decoded".into(), decoded);
         }
     }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if resp.receipt_only && !opts.json_output {
+        let tx_display = resp
+            .refund_tx_hash
+            .as_deref()
+            .or(resp.payment_tx_hash.as_deref())
+            .unwrap_or("confirmed");
+        let reason_label = match resp.terminal_receipt_reason {
+            Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
+            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+            None => "deleted",
+        };
+        println!(
+            "Confirmed terminal DM {label} receipt for {} (receipt_only=true, reason={reason_label}, tx_hash={tx_display}): payment settled on-chain; no DM thread was opened or granted (do not send a fresh payment proof).",
+            resp.dm_id
+        );
+    } else {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
     Ok(())
 }
 

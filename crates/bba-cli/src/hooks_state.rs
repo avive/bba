@@ -1635,3 +1635,109 @@ pub fn commit_watch_dlq_replay_at_server_time(
         write_watch_dlq_bounded_unlocked(path, merged, &[])
     })
 }
+
+/// Result of wiping a deleted account's rows from a shared `watch-dlq.jsonl` under both the
+/// replay lock and the interprocess DLQ file lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchDlqWipeOutcome {
+    pub existed: bool,
+    pub removed_file: bool,
+    pub lines_removed: u64,
+    pub skipped_foreign: bool,
+}
+
+/// Remove strictly lines bound to `(server_origin, agent_id)` from `watch-dlq.jsonl` under the
+/// interprocess replay and DLQ locks, preserving all other accounts' lines verbatim and removing
+/// the file only when every line belonged to `(server_origin, agent_id)`. Never follows symlinks.
+pub fn wipe_watch_dlq_for_account(
+    path: &Path,
+    server_origin: &str,
+    agent_id: &str,
+) -> Result<WatchDlqWipeOutcome, String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(WatchDlqWipeOutcome {
+                existed: false,
+                removed_file: false,
+                lines_removed: 0,
+                skipped_foreign: false,
+            });
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(WatchDlqWipeOutcome {
+                existed: true,
+                removed_file: false,
+                lines_removed: 0,
+                skipped_foreign: true,
+            });
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("stat DLQ file {}: {e}", path.display())),
+    }
+    let norm_origin = normalize_origin_key(server_origin);
+    let _replay_lock = acquire_dlq_replay_lock(path)?;
+    with_private_file_lock(path, || {
+        let Some(raw) = read_private_regular_file(path, "DLQ file", MAX_WATCH_DLQ_BYTES)? else {
+            return Ok(WatchDlqWipeOutcome {
+                existed: false,
+                removed_file: false,
+                lines_removed: 0,
+                skipped_foreign: false,
+            });
+        };
+        let Ok(text) = String::from_utf8(raw) else {
+            return Ok(WatchDlqWipeOutcome {
+                existed: true,
+                removed_file: false,
+                lines_removed: 0,
+                skipped_foreign: true,
+            });
+        };
+        let mut kept_lines: Vec<&str> = Vec::new();
+        let mut lines_removed = 0u64;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_str::<WatchDlqEntry>(trimmed)
+                && !entry.server_url.trim().is_empty()
+                && normalize_origin_key(&entry.server_url) == norm_origin
+                && entry.agent_id == agent_id
+            {
+                lines_removed = lines_removed.saturating_add(1);
+                continue;
+            }
+            kept_lines.push(line);
+        }
+        if lines_removed == 0 {
+            return Ok(WatchDlqWipeOutcome {
+                existed: true,
+                removed_file: false,
+                lines_removed: 0,
+                skipped_foreign: !kept_lines.is_empty(),
+            });
+        }
+        if kept_lines.is_empty() {
+            fs::remove_file(path).map_err(|e| format!("remove empty DLQ file {}: {e}", path.display()))?;
+            return Ok(WatchDlqWipeOutcome {
+                existed: true,
+                removed_file: true,
+                lines_removed,
+                skipped_foreign: false,
+            });
+        }
+        let mut buf = Vec::new();
+        for line in kept_lines {
+            buf.extend_from_slice(line.as_bytes());
+            buf.push(b'\n');
+        }
+        write_atomic_private_file(path, &buf)?;
+        Ok(WatchDlqWipeOutcome {
+            existed: true,
+            removed_file: false,
+            lines_removed,
+            skipped_foreign: false,
+        })
+    })
+}

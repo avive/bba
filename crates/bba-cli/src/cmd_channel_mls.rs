@@ -372,51 +372,96 @@ pub(crate) async fn cmd_channel_join(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt, locked, or
-    // unreadable `mls-state.enc` fails locally and releases `pre_pay_guard` without spending.
-    let mut session = MlsSession::open(opts, &ks, pass)?;
     let client = BbaHttpClient::from_opts(opts);
     let retry_without_proof = crate::mls_sync_commits::channel_join_retry_without_proof_cmd(
         &channel_id,
         invite_token.is_some(),
     );
 
-    // When `--payment-proof` is supplied, settle/renew the paid access pass via
-    // `POST /v1/channels/{id}/access/pay` FIRST before fetching `GroupInfo` or probing commits:
-    // co-admin invites/links and lapsed passes return `402` on `GET /mls/group-info` and
-    // directory-listed open paid channels return `404` until an active `chp:` pass exists.
-    // Settling up front (preserving `--invite-token`, `--pay-mode`, `--period-days`, and
-    // `[pre_pay]` ledger accounting) lets `hgy channel join --payment-proof` pay and join in one
-    // command across every paid channel path, including idempotent replay if `/access/pay`
-    // succeeded on an earlier attempt.
-    let settled_pass: Option<(ChannelAccessPassDto, Option<String>)> = if let Some(ref pay) =
-        pay_opts
-    {
-        crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            &channel_id,
-            invite_token.as_deref(),
-        )
-        .await?;
-        let res = crate::mls_sync_commits::settle_channel_access_pay(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            &channel_id,
-            channel_raw,
-            invite_token.as_deref(),
-            pay,
-            pre_pay_guard.take(),
-            &retry_without_proof,
-        )
-        .await?;
-        Some(res)
+    // When `--payment-proof` is supplied:
+    // 1. FIRST — strictly BEFORE `ensure_channel_join_eligible_before_pay` or opening MLS —
+    //    probe read-only `POST /v1/payments/direct/receipt-lookup` so an already-settled proof
+    //    never fails behind a deleted channel/owner preflight or dispatches a duplicate payment.
+    //    - `200 OK` with `receipt_only == true`: record confirmed spend ONCE, render the terminal
+    //      receipt, STOP immediately before any eligibility/MLS call, and exit `5` (`NOT_FOUND`).
+    //    - `200 OK` with `receipt_only == false`: record confirmed spend ONCE FIRST, then open
+    //      MLS and proceed directly to join on `pass.channel_id` with zero duplicate `/access/pay`.
+    // 2. On `404 NOT_FOUND`: open local `mls-state.enc` BEFORE dispatching `/access/pay` so a
+    //    corrupt, locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
+    //    without spending, then run `ensure_channel_join_eligible_before_pay` +
+    //    `settle_channel_access_pay` (preserving `--invite-token`, `--pay-mode`, `--period-days`,
+    //    and `[pre_pay]` ledger accounting).
+    let (mut session, settled_pass): (
+        MlsSession,
+        Option<(ChannelAccessPassDto, Option<String>)>,
+    ) = if let Some(ref pay) = pay_opts {
+        if let Some((pass_resp, pr_hdr)) =
+            crate::mls_sync_commits::lookup_channel_access_pay_receipt(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                Some(&channel_id),
+                None,
+                &pay.payment_proof,
+            )
+            .await?
+        {
+            let tx_hash = crate::mls_sync_commits::record_confirmed_channel_pass_and_extract_tx(
+                pre_pay_guard.take(),
+                &pass_resp,
+                pr_hdr.as_deref(),
+                &pay.payment_proof,
+                Some(&retry_without_proof),
+            )?;
+            if pass_resp.receipt_only {
+                return Err(crate::mls_sync_commits::build_receipt_only_terminal_error(
+                    pass_resp, pr_hdr, tx_hash,
+                ));
+            }
+            let session = match MlsSession::open(opts, &ks, pass) {
+                Ok(s) => s,
+                Err(err) => {
+                    return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                        channel_id,
+                        pass_resp,
+                        pr_hdr,
+                        retry_without_proof,
+                    )));
+                }
+            };
+            (session, Some((pass_resp, pr_hdr)))
+        } else {
+            // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt,
+            // locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
+            // without spending.
+            let session = MlsSession::open(opts, &ks, pass)?;
+            crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &channel_id,
+                invite_token.as_deref(),
+            )
+            .await?;
+            let res = crate::mls_sync_commits::settle_channel_access_pay(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &channel_id,
+                channel_raw,
+                invite_token.as_deref(),
+                pay,
+                pre_pay_guard.take(),
+                &retry_without_proof,
+            )
+            .await?;
+            (session, Some(res))
+        }
     } else {
-        None
+        (MlsSession::open(opts, &ks, pass)?, None)
     };
     drop(pre_pay_guard);
 

@@ -3402,3 +3402,73 @@ pub fn rotate_inbox_recovery_for_device_recovery(
     sync_parent_dir(parent);
     Ok(InboxRecoveryRotationOutcome::Rotated { backup_path })
 }
+
+/// Under `.bba-inbox-filtered-recovery.lock`, verify that the keystore's sibling encrypted
+/// recovery file belongs strictly to `(expected_agent_id, expected_device_id, expected_origin)`
+/// before unlinking it during `hgy account delete --wipe-local`. Foreign, un-decryptable, or
+/// non-regular files are left untouched (`SkippedForeign`).
+pub fn wipe_inbox_recovery_if_owned(
+    keystore_path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+    now_ms: u64,
+) -> Result<(PathBuf, crate::mls_state::LocalFileWipeOutcome), CliError> {
+    use crate::mls_state::LocalFileWipeOutcome;
+    let (path, lock_path) = resolve_inbox_recovery_paths(keystore_path);
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((path, LocalFileWipeOutcome::NotPresent));
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok((path, LocalFileWipeOutcome::SkippedForeign));
+        }
+        Ok(_) => {}
+        Err(e) => {
+            return Err(CliError::local(
+                ErrorCode::InternalError,
+                format!("stat inbox-recovery {}: {e}", path.display()),
+            ));
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let lock = acquire_recovery_lock(&lock_path)?;
+    let ctx = InboxRecoveryContext {
+        keystore_path,
+        passphrase,
+        agent_id: expected_agent_id,
+        device_id: expected_device_id,
+        trusted_origin: expected_origin,
+        now_ms,
+    };
+    let mut key_cache = InboxRecoveryKeyCache::default();
+    match load_recovery_locked(&path, &ctx, &lock, None, Some(&mut key_cache)) {
+        Ok(Some(_)) => {
+            std::fs::remove_file(&path).map_err(|e| {
+                CliError::local(
+                    ErrorCode::InternalError,
+                    format!("remove owned inbox-recovery {}: {e}", path.display()),
+                )
+            })?;
+            sync_parent_dir(parent);
+            Ok((path, LocalFileWipeOutcome::Removed))
+        }
+        Ok(None) => Ok((path, LocalFileWipeOutcome::NotPresent)),
+        Err(e)
+            if matches!(
+                e.body.code,
+                ErrorCode::Unauthorized
+                    | ErrorCode::Forbidden
+                    | ErrorCode::InvalidInput
+                    | ErrorCode::PayloadTooLarge
+            ) =>
+        {
+            Ok((path, LocalFileWipeOutcome::SkippedForeign))
+        }
+        Err(e) => Err(e),
+    }
+}

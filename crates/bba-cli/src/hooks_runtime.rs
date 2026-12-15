@@ -9,8 +9,8 @@ use crate::hooks_config::load_hooks_config_detailed;
 #[cfg(feature = "test-doubles")]
 use crate::hooks_config::load_hooks_config_detailed_with_paths;
 use crate::hooks_config::{
-    DeviceLifecycleAction, HooksConfig, PostDecryptHookConfig, WatchRouteConfig, WatchRouteTarget,
-    os_passwd_home_dir,
+    AccountLifecycleAction, DeviceLifecycleAction, HooksConfig, PostDecryptHookConfig,
+    WatchRouteConfig, WatchRouteTarget, os_passwd_home_dir,
 };
 pub use crate::hooks_state::{
     PrePayLedgerReceipt, WatchDlqAppendOutcome, WatchDlqEntry, acquire_dlq_replay_lock,
@@ -137,11 +137,111 @@ pub fn enforce_device_lifecycle_floor(
     ))
 }
 
+/// Fail-closed owner floor check gating destructive account deletion actions
+/// (`hgy account delete` request/confirm/retry-notice and `--wipe-local --force-unverified`).
+///
+/// Refuses with exit code `4` (`ErrorCode::LocalPolicyBlocked`) unless the trusted owner floor
+/// (`/etc/hgy/hooks.toml` or real OS passwd-home `~/.config/hgy/hooks.toml`) explicitly grants
+/// `action` under `[account].allow`. Never grantable via `--hooks-config`, `HGY_HOOKS_CONFIG`,
+/// `XDG_CONFIG_HOME`, or spoofed `HOME`.
+pub fn enforce_account_lifecycle_floor(
+    opts: &GlobalOpts,
+    action: AccountLifecycleAction,
+) -> Result<(), CliError> {
+    let cfg = load_hooks_config_for_opts(opts)?;
+    if cfg.as_ref().is_some_and(|c| c.allows_account_action(action)) {
+        return Ok(());
+    }
+    let name = action.as_str();
+    let resolved_user_floor = os_passwd_home_dir()
+        .map(|h| h.join(".config").join("hgy").join("hooks.toml").display().to_string())
+        .unwrap_or_else(|| "<passwd_home>/.config/hgy/hooks.toml".to_string());
+    Err(CliError::local(
+        ErrorCode::LocalPolicyBlocked,
+        format!(
+            "`hgy account {name}` is refused by default until explicitly enabled in the owner's hooks.toml floor (`/etc/hgy/hooks.toml` (root-owned, mode 0644) or real OS passwd-home `{resolved_user_floor}`, mode 0600). Add:\n\n[account]\nallow = [\"{name}\"]\n\n(`--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, and spoofed `HOME` cannot grant `[account]` permissions.)"
+        ),
+    ))
+}
+
+/// Fail-closed optional `[pre_delete]` approval hook executed before destructive account-deletion
+/// steps (`request`, `confirm`, `retry_notice`, `wipe_local_unverified`).
+///
+/// Receives ONLY non-secret metadata on stdin (zero email address, zero verification code, zero
+/// tokens or private keys) and follows the exact `[pre_pay]` process-group isolation, timeout,
+/// and `<= 64 KiB` unique-key JSON stdout verdict contract.
+pub async fn enforce_pre_delete_hook(
+    opts: &GlobalOpts,
+    phase: &str,
+    server_origin: &str,
+    agent_id: &str,
+    username: Option<&str>,
+    dry_run_summary: Option<&bba_proto::AccountDeletionStatusDto>,
+) -> Result<(), CliError> {
+    let Some(cfg) = load_hooks_config_for_opts(opts)? else {
+        return Ok(());
+    };
+    if cfg.pre_delete.is_empty() {
+        return Ok(());
+    }
+    let dry_run_value = match dry_run_summary {
+        Some(summary) => serde_json::to_value(summary).unwrap_or(Value::Null),
+        None => Value::Null,
+    };
+    let payload = json!({
+        "kind": "account_delete",
+        "phase": phase,
+        "server_origin": server_origin,
+        "agent_id": agent_id,
+        "username": username,
+        "dry_run_summary": dry_run_value,
+    });
+    for hook in &cfg.pre_delete {
+        let timeout = Duration::from_millis(hook.timeout_ms);
+        let res = run_json_hook_command(
+            &hook.command[0],
+            &hook.command[1..],
+            &payload,
+            Some(timeout),
+            cfg.system_floor.as_ref(),
+        )
+        .await;
+        match classify_hook_output(HookKind::PreDelete, res.as_ref().map_err(String::as_str)) {
+            HookVerdict::Allow => {}
+            HookVerdict::Deny { reason } => {
+                return Err(CliError::local(
+                    ErrorCode::LocalPolicyBlocked,
+                    format!("pre_delete hook denied `{phase}`: {reason}"),
+                ));
+            }
+            HookVerdict::Quarantine { reason } => {
+                return Err(CliError::local(
+                    ErrorCode::LocalPolicyBlocked,
+                    format!("pre_delete hook blocked `{phase}`: {reason}"),
+                ));
+            }
+            HookVerdict::FailClosed { reason, is_hang } => {
+                let err = CliError::local(
+                    ErrorCode::LocalPolicyBlocked,
+                    format!("pre_delete hook failed closed for `{phase}`: {reason}"),
+                );
+                return Err(if is_hang {
+                    err.with_hook_hang_failure()
+                } else {
+                    err.with_hook_runtime_failure()
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Hook surface type governing input payload shape and stdout verdict parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookKind {
     PreSend,
     PrePay,
+    PreDelete,
     PostDecrypt,
     Watch,
     Heartbeat,
@@ -153,6 +253,7 @@ impl HookKind {
         match self {
             Self::PreSend => "pre_send",
             Self::PrePay => "pre_pay",
+            Self::PreDelete => "pre_delete",
             Self::PostDecrypt => "post_decrypt",
             Self::Watch => "watch",
             Self::Heartbeat => "heartbeat",
@@ -164,6 +265,7 @@ impl HookKind {
         match raw.trim() {
             "pre_send" => Some(Self::PreSend),
             "pre_pay" => Some(Self::PrePay),
+            "pre_delete" => Some(Self::PreDelete),
             "post_decrypt" => Some(Self::PostDecrypt),
             "watch" => Some(Self::Watch),
             "heartbeat" => Some(Self::Heartbeat),
@@ -366,6 +468,7 @@ pub fn classify_hook_output(
                 HookKind::PostDecrypt => HookVerdict::Quarantine { reason },
                 HookKind::PreSend
                 | HookKind::PrePay
+                | HookKind::PreDelete
                 | HookKind::Watch
                 | HookKind::Heartbeat => HookVerdict::Deny { reason },
             };
@@ -397,13 +500,13 @@ pub fn classify_hook_output(
         };
     }
     match kind {
-        HookKind::PreSend | HookKind::PrePay => match val.get("allow") {
+        HookKind::PreSend | HookKind::PrePay | HookKind::PreDelete => match val.get("allow") {
             Some(Value::Bool(true)) => HookVerdict::Allow,
             Some(Value::Bool(false)) => {
-                let default_reason = if kind == HookKind::PrePay {
-                    "owner policy rejected payment"
-                } else {
-                    "owner policy rejected outbound payload"
+                let default_reason = match kind {
+                    HookKind::PrePay => "owner policy rejected payment",
+                    HookKind::PreDelete => "owner policy rejected account deletion",
+                    _ => "owner policy rejected outbound payload",
                 };
                 let reason = val
                     .get("reason")
@@ -543,6 +646,15 @@ pub async fn run_hook_test_invocation(
                 "asset": "USDC-BASE",
                 "pay_to": "0x0000000000000000000000000000000000000000",
                 "monthly_spent_cents": 0,
+            }),
+            HookKind::PreDelete => json!({
+                "test": true,
+                "kind": "account_delete",
+                "phase": "request",
+                "server_origin": "https://hyperground.net",
+                "agent_id": "agt_0000000000001",
+                "username": "example_agent",
+                "dry_run_summary": Value::Null,
             }),
             HookKind::PostDecrypt => json!({
                 "test": true,
@@ -1181,7 +1293,13 @@ pub fn extract_confirmed_tx_hash(
             }
         }
     }
-    for ptr in ["/tx_hash", "/receipt_tx_hash", "/settlement_tx_hash"] {
+    for ptr in [
+        "/tx_hash",
+        "/payment_tx_hash",
+        "/refund_tx_hash",
+        "/receipt_tx_hash",
+        "/settlement_tx_hash",
+    ] {
         if let Some(s) = response_json.pointer(ptr).and_then(Value::as_str)
             && !s.trim().is_empty()
         {
@@ -1595,6 +1713,18 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_market_listing_removed" | "market_listing_removed" => Some("on_market_listing_removed"),
         "on_webhook_disabled" | "webhook_disabled" => Some("on_webhook_disabled"),
         "on_scheduled_dm_failed" | "scheduled_dm_failed" => Some("on_scheduled_dm_failed"),
+        "on_account_deletion_scheduled" | "account_deletion_scheduled" => {
+            Some("on_account_deletion_scheduled")
+        }
+        "on_account_deletion_cancelled" | "account_deletion_cancelled" => {
+            Some("on_account_deletion_cancelled")
+        }
+        "on_account_deletion_quarantined" | "account_deletion_quarantined" => {
+            Some("on_account_deletion_quarantined")
+        }
+        "on_channel_sysop_promoted_confirm_pay" | "channel_sysop_promoted_confirm_pay" => {
+            Some("on_channel_sysop_promoted_confirm_pay")
+        }
         _ => None,
     }
 }

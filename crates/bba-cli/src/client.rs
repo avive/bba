@@ -93,6 +93,30 @@ impl SettledAccessPassContext {
     }
 }
 
+/// Structured context emitted when `POST /v1/agents/me/delete/confirm` committed `NoticePending`
+/// before confirmation-mail dispatch or off-host shipping failed with retryable `503`.
+#[derive(Debug, Clone)]
+pub struct NoticePendingDeletionContext {
+    pub deletion_generation: String,
+    pub retry_hint: String,
+}
+
+/// Structured confirmed-settlement receipt context emitted by `hgy channel join --payment-proof`
+/// and `hgy social stream join --payment-proof` when `POST /v1/payments/direct/receipt-lookup` (or
+/// inline settlement) proves payment already settled on chain but the target channel/stream cannot
+/// be joined (deleted channel/owner or target-stream mismatch), preventing duplicate payment or
+/// misleading `retry_without_proof` guidance.
+#[derive(Debug, Clone)]
+pub struct TerminalDirectPayReceiptContext {
+    pub receipt_only: bool,
+    pub terminal_receipt_reason: Option<bba_proto::TerminalReceiptReason>,
+    pub receipt_channel_id: Option<String>,
+    pub receipt_target_mismatch: Option<bool>,
+    pub tx_hash: String,
+    pub access_pass: bba_proto::ChannelAccessPassDto,
+    pub payment_response: Option<String>,
+}
+
 /// Rare auxiliary CLI error context boxed together on [`CliError`] to keep `size_of::<CliError>()`
 /// below clippy's `result_large_err` threshold.
 #[derive(Debug, Clone, Default)]
@@ -103,6 +127,11 @@ pub struct CliErrorExtra {
     /// Machine-readable settlement receipt preserved when `POST /v1/channels/{id}/access/pay`
     /// succeeded before a subsequent MLS join/sync step failed.
     pub settled_access_pass: Option<SettledAccessPassContext>,
+    /// Structured notice-pending recovery context when `POST /v1/agents/me/delete/confirm`
+    /// returned `503 SERVICE_UNAVAILABLE` after committing `NoticePending`.
+    pub notice_pending_deletion: Option<NoticePendingDeletionContext>,
+    /// Structured confirmed terminal or target-mismatched direct-pay receipt context.
+    pub terminal_direct_pay_receipt: Option<TerminalDirectPayReceiptContext>,
 }
 
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
@@ -176,6 +205,35 @@ impl CliError {
         self.extra
             .as_deref()
             .and_then(|e| e.settled_access_pass.as_ref())
+    }
+
+    pub fn notice_pending_deletion(&self) -> Option<&NoticePendingDeletionContext> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.notice_pending_deletion.as_ref())
+    }
+
+    pub fn with_notice_pending_deletion(mut self, ctx: NoticePendingDeletionContext) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .notice_pending_deletion = Some(ctx);
+        self
+    }
+
+    pub fn terminal_direct_pay_receipt(&self) -> Option<&TerminalDirectPayReceiptContext> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.terminal_direct_pay_receipt.as_ref())
+    }
+
+    pub fn with_terminal_direct_pay_receipt(
+        mut self,
+        ctx: TerminalDirectPayReceiptContext,
+    ) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .terminal_direct_pay_receipt = Some(ctx);
+        self
     }
 
     /// Attach a confirmed `/access/pay` settlement receipt to a subsequent join/sync error,
@@ -574,7 +632,21 @@ fn unauthed_crypto_exempt_fields(
             "device_hpke_pubkey_b64",
             "root_signature_b64",
         ]),
-        _ => None,
+        other => {
+            if let Some(rest) = other.strip_prefix("/v1/agents/") {
+                if let Some(agent_id) = rest.strip_suffix("/delete/cancel")
+                    && parse_typed_id(IdKind::Agent, agent_id).is_ok()
+                {
+                    return Some(&["signature_b64"]);
+                }
+                if let Some(agent_id) = rest.strip_suffix("/deletion-receipt")
+                    && parse_typed_id(IdKind::Agent, agent_id).is_ok()
+                {
+                    return Some(&["root_pubkey_b64", "signature_b64"]);
+                }
+            }
+            None
+        }
     }
 }
 
@@ -1210,6 +1282,54 @@ impl BbaHttpClient {
         }
     }
 
+    pub async fn authed_post_json_with_status<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path_and_query: &str,
+        body: &B,
+        ks: &mut LocalKeystoreState,
+        ks_path: &Path,
+        passphrase: &[u8],
+    ) -> Result<(T, StatusCode, HeaderMap), CliError> {
+        let payload = serde_json::to_vec(body).map_err(|e| {
+            CliError::local(
+                ErrorCode::InternalError,
+                format!("encode request JSON: {e}"),
+            )
+        })?;
+        let token = self.ensure_session(ks, ks_path, passphrase).await?;
+        match self
+            .request_raw_json_with_status_internal::<T>(
+                Method::POST,
+                path_and_query,
+                Some(&payload),
+                Some(&token),
+                &[],
+                MAX_RESPONSE_BYTES,
+                false,
+            )
+            .await
+        {
+            Err(err) if err.body.code == ErrorCode::SessionExpired => {
+                ks.clear_session();
+                let fresh = self
+                    .authenticate_device_session(ks, ks_path, passphrase)
+                    .await?;
+                self.request_raw_json_with_status_internal::<T>(
+                    Method::POST,
+                    path_and_query,
+                    Some(&payload),
+                    Some(&fresh),
+                    &[],
+                    MAX_RESPONSE_BYTES,
+                    false,
+                )
+                .await
+                .map(|(parsed, status, headers, _)| (parsed, status, headers))
+            }
+            other => other.map(|(parsed, status, headers, _)| (parsed, status, headers)),
+        }
+    }
+
     pub async fn authed_post_json_with_headers_and_response<B: Serialize, T: DeserializeOwned>(
         &self,
         path_and_query: &str,
@@ -1514,6 +1634,33 @@ impl BbaHttpClient {
         max_response_bytes: usize,
         skip_accountless_hook: bool,
     ) -> Result<(T, HeaderMap, Option<ServerClockAnchor>), CliError> {
+        self.request_raw_json_with_status_internal(
+            method,
+            path_and_query,
+            raw_body,
+            bearer,
+            extra_headers,
+            max_response_bytes,
+            skip_accountless_hook,
+        )
+        .await
+        .map(|(parsed, _, headers, clock)| (parsed, headers, clock))
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "single choke-point enforcing transport policy, unauthenticated DLP, and accountless origin pre_send hooks before HTTP dispatch"
+    )]
+    async fn request_raw_json_with_status_internal<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        raw_body: Option<&[u8]>,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        max_response_bytes: usize,
+        skip_accountless_hook: bool,
+    ) -> Result<(T, StatusCode, HeaderMap, Option<ServerClockAnchor>), CliError> {
         let canonical_origin = self.validate_transport_policy()?;
         if bearer.is_none() {
             bba_safety::scan_outbound_dlp(path_and_query)?;
@@ -1678,7 +1825,7 @@ impl BbaHttpClient {
         if status == StatusCode::NO_CONTENT {
             let parsed = serde_json::from_str("null")
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            return Ok((parsed, resp_headers, server_clock));
+            return Ok((parsed, status, resp_headers, server_clock));
         }
         let parsed = serde_json::from_slice(&bytes).map_err(|e| {
             let mut err = CliError::local(
@@ -1688,7 +1835,7 @@ impl BbaHttpClient {
             err.delivery_uncertain = true;
             err
         })?;
-        Ok((parsed, resp_headers, server_clock))
+        Ok((parsed, status, resp_headers, server_clock))
     }
 }
 

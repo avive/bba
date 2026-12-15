@@ -147,6 +147,47 @@ pub(crate) fn save_watch_cursor(
     write_atomic_private_file(path, &encoded)
 }
 
+/// Under an exclusive interprocess file lock, verify that `watch-cursor.json` belongs strictly to
+/// `(server_origin, agent_id, device_id)` before unlinking it during `hgy account delete --wipe-local`.
+/// Foreign, unreadable, non-regular, or symlink cursor files are left untouched (`SkippedForeign`).
+pub(crate) fn wipe_watch_cursor_if_owned(
+    path: &Path,
+    server_origin: &str,
+    agent_id: &str,
+    device_id: &str,
+) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    use crate::mls_state::LocalFileWipeOutcome;
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("stat cursor file {}: {e}", path.display())),
+    }
+    let norm_origin = normalize_origin_key(server_origin);
+    crate::hooks_state::with_private_file_lock(path, || {
+        let Some(raw) = read_private_regular_file(path, "cursor file", MAX_CURSOR_FILE_BYTES)?
+        else {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        };
+        let Ok(rec) = serde_json::from_slice::<WatchCursorFile>(&raw) else {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        };
+        if normalize_origin_key(&rec.server_url) != norm_origin
+            || rec.agent_id != agent_id
+            || rec.device_id != device_id
+        {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        std::fs::remove_file(path)
+            .map_err(|e| format!("remove owned cursor file {}: {e}", path.display()))?;
+        Ok(LocalFileWipeOutcome::Removed)
+    })
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SseMessage {
     pub(crate) event: Option<String>,

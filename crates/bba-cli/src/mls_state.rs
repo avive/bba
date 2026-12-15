@@ -4742,3 +4742,74 @@ pub fn save_mls_state_locked(
     sync_parent_dir(parent);
     Ok(())
 }
+
+/// Outcome of an advisory-locked, owner-verified local file wipe during `hgy account delete --wipe-local`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalFileWipeOutcome {
+    NotPresent,
+    Removed,
+    SkippedForeign,
+}
+
+/// Under `.bba-mls-state.lock`, verify that `path` is a regular `0o600` non-symlink file owned
+/// strictly by `(expected_agent_id, expected_device_id, expected_origin)` before unlinking it.
+/// Any foreign, un-decryptable, non-regular, or symlink path is left untouched (`SkippedForeign`).
+pub fn wipe_mls_state_if_owned(
+    path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+) -> Result<LocalFileWipeOutcome, MlsStateError> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("stat mls-state {}: {e}", path.display()),
+            ));
+        }
+    }
+    let _lock = acquire_mls_state_lock(path)?;
+    let raw_bytes = match read_regular_mls_state_bytes(path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(LocalFileWipeOutcome::NotPresent),
+        Err(e) if matches!(e.code, ErrorCode::InvalidInput | ErrorCode::PayloadTooLarge) => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Err(e) => return Err(e),
+    };
+    let Ok(sealed) = serde_json::from_slice::<SealedKeystore>(&raw_bytes) else {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    };
+    let Ok(plain) = open_mls_state(passphrase, &sealed).map(Zeroizing::new) else {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    };
+    let Ok(state) = decode_mls_state_plain(path, &plain) else {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    };
+    if state.schema_version != MLS_STATE_SCHEMA_VERSION
+        || state.agent_id != expected_agent_id
+        || state.device_id != expected_device_id
+        || crate::hooks_state::normalize_origin_key(&state.trusted_origin)
+            != crate::hooks_state::normalize_origin_key(expected_origin)
+    {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    }
+    std::fs::remove_file(path).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("remove owned mls-state {}: {e}", path.display()),
+        )
+    })?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_parent_dir(parent);
+    }
+    Ok(LocalFileWipeOutcome::Removed)
+}

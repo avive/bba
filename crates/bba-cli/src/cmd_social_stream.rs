@@ -22,7 +22,8 @@ use bba_proto::{
     ChannelAccessPassDto, ChannelPayConfigDto, ChannelPayMode, CipherSuiteId,
     ConfigureToFollowersStreamDto, ErrorCode, ExistingMembersPolicy, IdKind,
     PayChannelAccessRequestDto, PendingStreamEvictionDto, ToFollowersAdmissionPolicy,
-    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, parse_typed_id,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use lexopt::prelude::*;
 use serde_json::json;
@@ -466,84 +467,188 @@ async fn cmd_stream_join(
         None
     });
 
-    let view = resolve_stream_view(opts, Some(&target)).await?;
-    let pass = require_passphrase(opts)?;
-    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
-    // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt, locked, or
-    // unreadable `mls-state.enc` fails locally and releases `pre_pay_guard` without spending.
-    let mut session = MlsSession::open(opts, &ks, pass)?;
-    let client = BbaHttpClient::from_opts(opts);
     let retry_without_proof = format!("hgy social stream join {target}");
+    let client = BbaHttpClient::from_opts(opts);
 
-    // When `--payment-proof` is supplied, settle/renew the subscription pass via
-    // `POST /v1/channels/{id}/access/pay` FIRST before fetching `GroupInfo` or probing commits:
-    // unpaid/lapsed followers are refused `402` on `GET /mls/group-info` until an active pass is
-    // recorded, so settling first lets `hgy social stream join <owner> --payment-proof <proof>`
-    // pay and join (or renew and sync) in one command.
-    let settled_pass: Option<(ChannelAccessPassDto, Option<String>)> = if let Some(proof) =
-        payment_proof
-    {
-        let channel_raw = parse_typed_id(IdKind::Channel, &view.channel_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let expected_pay_mode = view
-            .pay_config
-            .as_ref()
-            .map(|cfg| cfg.mode)
-            .filter(|m| *m != ChannelPayMode::Free)
-            .unwrap_or(ChannelPayMode::PaidSubscription);
-        let expected_period_days = match expected_pay_mode {
-            ChannelPayMode::PaidSubscription => {
-                let days = period_days
-                    .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days))
-                    .ok_or_else(|| {
-                        bad_input(
-                            "--period-days <1..=365> is required when stream pay_config does not advertise period_days",
-                        )
-                    })?;
-                if !(1..=365).contains(&days) {
-                    return Err(bad_input("--period-days must be between 1 and 365"));
-                }
-                Some(days)
+    // When `--payment-proof` is supplied:
+    // 1. FIRST — strictly BEFORE `resolve_stream_view` (`GET /v1/agents/{owner}/to-followers`)
+    //    and BEFORE `ensure_channel_join_eligible_before_pay` — call read-only
+    //    `POST /v1/payments/direct/receipt-lookup` (`kind = ChannelPaidAccess`, setting
+    //    `target_agent_id` iff an explicit `agt_...` target was passed; omitted for `@handle`).
+    // 2. On `200 OK` with `receipt_only == true`: record confirmed spend ONCE, render the
+    //    confirmed terminal receipt, STOP immediately before any owner/eligibility/MLS call,
+    //    and exit `5` (`NOT_FOUND`, `retryable: false`, `delivery_uncertain: false`).
+    // 3. On `200 OK` with `receipt_only == false`: record confirmed spend ONCE FIRST, then
+    //    STRICTLY BEFORE ANY MLS CALL resolve `GET /v1/agents/{owner}/to-followers` and REQUIRE
+    //    `view.channel_id == pass.channel_id`. On `404` or mismatch, DO NOT attempt MLS or pay
+    //    again — render the confirmed settled receipt and stop (`INVALID_INPUT` exit `2` on
+    //    mismatch; `NOT_FOUND` exit `5` when the stream no longer exists).
+    // 4. On `404 NOT_FOUND`: proceed to existing live `resolve_stream_view` -> `MlsSession::open`
+    //    -> `ensure_channel_join_eligible_before_pay` -> `settle_channel_access_pay` flow.
+    let (view, pass, mut ks, mut session, settled_pass) = if let Some(proof) = payment_proof {
+        let pass = require_passphrase(opts)?;
+        let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let target_agent_id = parse_typed_id(IdKind::Agent, target.trim())
+            .ok()
+            .map(|raw| format_typed_id(IdKind::Agent, raw));
+        if let Some((pass_resp, pr_hdr)) =
+            crate::mls_sync_commits::lookup_channel_access_pay_receipt(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                None,
+                target_agent_id.as_deref(),
+                &proof,
+            )
+            .await?
+        {
+            let tx_hash = crate::mls_sync_commits::record_confirmed_channel_pass_and_extract_tx(
+                pre_pay_guard.take(),
+                &pass_resp,
+                pr_hdr.as_deref(),
+                &proof,
+                Some(&retry_without_proof),
+            )?;
+            if pass_resp.receipt_only {
+                return Err(crate::mls_sync_commits::build_receipt_only_terminal_error(
+                    pass_resp, pr_hdr, tx_hash,
+                ));
             }
-            ChannelPayMode::PayToJoin | ChannelPayMode::Free => {
-                if period_days.is_some() {
-                    return Err(bad_input(
-                        "--period-days is only valid for paid_subscription streams",
-                    ));
+            let view = match resolve_stream_view(opts, Some(&target)).await {
+                Ok(v) => v,
+                Err(err)
+                    if err.server_http_status == Some(404)
+                        || err.body.code == ErrorCode::NotFound =>
+                {
+                    return Err(
+                        crate::mls_sync_commits::build_stream_receipt_mismatch_or_gone_error(
+                            ErrorCode::NotFound,
+                            format!(
+                                "payment already settled on-chain (tx_hash={tx_hash}, receipt_channel_id={}), but requested stream `{target}` no longer exists — do not send a fresh payment",
+                                pass_resp.channel_id
+                            ),
+                            pass_resp,
+                            pr_hdr,
+                            tx_hash,
+                            false,
+                        ),
+                    );
                 }
-                None
+                Err(err) => {
+                    return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                        pass_resp.channel_id.clone(),
+                        pass_resp,
+                        pr_hdr,
+                        retry_without_proof,
+                    )));
+                }
+            };
+            let view_chn_raw = parse_typed_id(IdKind::Channel, &view.channel_id).ok();
+            let pass_chn_raw = parse_typed_id(IdKind::Channel, &pass_resp.channel_id).ok();
+            let channels_match = match (view_chn_raw, pass_chn_raw) {
+                (Some(a), Some(b)) => a == b,
+                _ => view.channel_id == pass_resp.channel_id,
+            };
+            if !channels_match {
+                return Err(
+                    crate::mls_sync_commits::build_stream_receipt_mismatch_or_gone_error(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "payment proof already settled for channel `{}` (tx_hash={tx_hash}), which does not match requested stream `{target}` (`{}`) — refusing MLS join and duplicate payment",
+                            pass_resp.channel_id, view.channel_id
+                        ),
+                        pass_resp,
+                        pr_hdr,
+                        tx_hash,
+                        true,
+                    ),
+                );
             }
-        };
-        crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            &view.channel_id,
-            None,
-        )
-        .await?;
-        let pay_opts = InlinePayOpts {
-            payment_proof: proof,
-            expected_pay_mode,
-            expected_period_days,
-        };
-        let res = crate::mls_sync_commits::settle_channel_access_pay(
-            &client,
-            &mut ks,
-            opts,
-            pass,
-            &view.channel_id,
-            channel_raw,
-            None,
-            &pay_opts,
-            pre_pay_guard.take(),
-            &retry_without_proof,
-        )
-        .await?;
-        Some(res)
+            let session = match MlsSession::open(opts, &ks, pass) {
+                Ok(s) => s,
+                Err(err) => {
+                    return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                        view.channel_id.clone(),
+                        pass_resp,
+                        pr_hdr,
+                        retry_without_proof,
+                    )));
+                }
+            };
+            (view, pass, ks, session, Some((pass_resp, pr_hdr)))
+        } else {
+            let view = resolve_stream_view(opts, Some(&target)).await?;
+            // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt,
+            // locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
+            // without spending.
+            let session = MlsSession::open(opts, &ks, pass)?;
+            let channel_raw = parse_typed_id(IdKind::Channel, &view.channel_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let expected_pay_mode = view
+                .pay_config
+                .as_ref()
+                .map(|cfg| cfg.mode)
+                .filter(|m| *m != ChannelPayMode::Free)
+                .unwrap_or(ChannelPayMode::PaidSubscription);
+            let expected_period_days = match expected_pay_mode {
+                ChannelPayMode::PaidSubscription => {
+                    let days = period_days
+                        .or_else(|| view.pay_config.as_ref().and_then(|cfg| cfg.period_days))
+                        .ok_or_else(|| {
+                            bad_input(
+                                "--period-days <1..=365> is required when stream pay_config does not advertise period_days",
+                            )
+                        })?;
+                    if !(1..=365).contains(&days) {
+                        return Err(bad_input("--period-days must be between 1 and 365"));
+                    }
+                    Some(days)
+                }
+                ChannelPayMode::PayToJoin | ChannelPayMode::Free => {
+                    if period_days.is_some() {
+                        return Err(bad_input(
+                            "--period-days is only valid for paid_subscription streams",
+                        ));
+                    }
+                    None
+                }
+            };
+            crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &view.channel_id,
+                None,
+            )
+            .await?;
+            let pay_opts = InlinePayOpts {
+                payment_proof: proof,
+                expected_pay_mode,
+                expected_period_days,
+            };
+            let res = crate::mls_sync_commits::settle_channel_access_pay(
+                &client,
+                &mut ks,
+                opts,
+                pass,
+                &view.channel_id,
+                channel_raw,
+                None,
+                &pay_opts,
+                pre_pay_guard.take(),
+                &retry_without_proof,
+            )
+            .await?;
+            (view, pass, ks, session, Some(res))
+        }
     } else {
-        None
+        let view = resolve_stream_view(opts, Some(&target)).await?;
+        let pass = require_passphrase(opts)?;
+        let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+        let session = MlsSession::open(opts, &ks, pass)?;
+        (view, pass, ks, session, None)
     };
     drop(pre_pay_guard);
 

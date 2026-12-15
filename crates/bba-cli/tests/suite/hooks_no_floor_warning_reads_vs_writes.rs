@@ -129,6 +129,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         let is_write_type = label == "hook-test"
             || label == "watch"
             || label == "trust-origin"
+            || label == "account delete"
             || (account != "none" && has_mutating_http);
         if is_write_type {
             write_labels.insert(label);
@@ -159,6 +160,7 @@ async fn hooks_no_floor_warning_reads_vs_writes() -> Result<(), Box<dyn std::err
         "device bind",
         "device revoke",
         "device recover",
+        "account delete",
         "signup",
         "verify",
         "post",

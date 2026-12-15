@@ -40,8 +40,11 @@ use std::sync::OnceLock;
 pub const MAX_HOOKS_CONFIG_BYTES: usize = 64 * 1024;
 pub const MIN_HOOK_TIMEOUT_MS: u64 = 100;
 pub const MAX_HOOK_TIMEOUT_MS: u64 = 60_000;
+pub const MIN_PRE_DELETE_TIMEOUT_MS: u64 = 1_000;
+pub const MAX_PRE_DELETE_TIMEOUT_MS: u64 = 120_000;
 pub const DEFAULT_PRE_SEND_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_PRE_PAY_TIMEOUT_MS: u64 = 10_000;
+pub const DEFAULT_PRE_DELETE_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_POST_DECRYPT_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_HEARTBEAT_TIMEOUT_MS: u64 = 10_000;
 pub const DEFAULT_WATCH_ROUTE_TIMEOUT_MS: u64 = 10_000;
@@ -56,7 +59,7 @@ pub const MAX_WATCH_CONCURRENT: usize = 32;
 pub const DEFAULT_WATCH_MAX_PER_MIN: usize = 60;
 pub const MAX_WATCH_PER_MIN: usize = 600;
 
-/// Closed 29 canonical callback route names plus `"default"`.
+/// Closed 33 canonical callback route names plus `"default"`.
 pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_dm_request",
     "on_dm_message",
@@ -87,6 +90,10 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_market_listing_restored",
     "on_market_listing_removed",
     "on_webhook_disabled",
+    "on_account_deletion_scheduled",
+    "on_account_deletion_cancelled",
+    "on_account_deletion_quarantined",
+    "on_channel_sysop_promoted_confirm_pay",
     "default",
 ];
 
@@ -240,17 +247,57 @@ pub struct DevicesFloorConfig {
     pub allow: BTreeSet<DeviceLifecycleAction>,
 }
 
+/// Privileged account lifecycle actions gated fail-closed by the owner floor's `[account]` table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AccountLifecycleAction {
+    Delete,
+}
+
+impl AccountLifecycleAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delete => "delete",
+        }
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "delete" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+
+/// Owner floor opt-in table `[account]` explicitly granting subsets of `["delete"]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountFloorConfig {
+    pub allow: BTreeSet<AccountLifecycleAction>,
+}
+
+/// Optional fail-closed `[pre_delete]` external approval hook for `hgy account delete`.
+#[derive(Debug, Clone)]
+pub struct PreDeleteHookConfig {
+    pub command: Vec<String>,
+    pub timeout_ms: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct HooksConfig {
     /// Ordered fail-closed `[pre_send]` hooks (owner floor first, then distinct override).
     pub pre_send: Vec<PreSendHookConfig>,
     pub pre_pay: Option<PrePayHookConfig>,
+    /// Ordered fail-closed `[pre_delete]` hooks (owner floor first, then tightened override).
+    pub pre_delete: Vec<PreDeleteHookConfig>,
     pub post_decrypt: Option<PostDecryptHookConfig>,
     pub on_availability_heartbeat: Option<AvailabilityHeartbeatConfig>,
     pub watch: WatchDaemonConfig,
     /// Privileged device lifecycle actions explicitly permitted by the trusted owner floor
     /// (`/etc/hgy/hooks.toml` or `<passwd_home>/.config/hgy/hooks.toml`).
     pub devices: Option<DevicesFloorConfig>,
+    /// Privileged account lifecycle actions explicitly permitted by the trusted owner floor
+    /// (`/etc/hgy/hooks.toml` or `<passwd_home>/.config/hgy/hooks.toml`).
+    pub account: Option<AccountFloorConfig>,
     /// Tracks whether this file explicitly declared `[watch]` or any `[watch.routes.*]` table.
     pub has_watch_config: bool,
     /// Exact command argvs trusted for `bba hook-test`. Pinned strictly to the owner floor when
@@ -318,6 +365,11 @@ impl HooksConfig {
                         .find(|h| h.command.as_slice() == argv)
                         .map(|h| h.timeout_ms)
                 }),
+                HookKind::PreDelete => self
+                    .pre_delete
+                    .iter()
+                    .find(|h| h.command.as_slice() == argv)
+                    .map(|h| h.timeout_ms),
                 HookKind::PostDecrypt => self.post_decrypt.as_ref().and_then(|pd| {
                     pd.hooks
                         .iter()
@@ -336,6 +388,7 @@ impl HooksConfig {
         let default_timeout = |kind: HookKind| match kind {
             HookKind::PreSend => DEFAULT_PRE_SEND_TIMEOUT_MS,
             HookKind::PrePay => DEFAULT_PRE_PAY_TIMEOUT_MS,
+            HookKind::PreDelete => DEFAULT_PRE_DELETE_TIMEOUT_MS,
             HookKind::PostDecrypt => DEFAULT_POST_DECRYPT_TIMEOUT_MS,
             HookKind::Watch => DEFAULT_WATCH_ROUTE_TIMEOUT_MS,
             HookKind::Heartbeat => DEFAULT_HEARTBEAT_TIMEOUT_MS,
@@ -344,6 +397,7 @@ impl HooksConfig {
             let timeout_ms = find_timeout(kind)
                 .or_else(|| find_timeout(HookKind::PreSend))
                 .or_else(|| find_timeout(HookKind::PrePay))
+                .or_else(|| find_timeout(HookKind::PreDelete))
                 .or_else(|| find_timeout(HookKind::PostDecrypt))
                 .or_else(|| find_timeout(HookKind::Watch))
                 .or_else(|| find_timeout(HookKind::Heartbeat))
@@ -354,6 +408,7 @@ impl HooksConfig {
         for kind in [
             HookKind::PreSend,
             HookKind::PrePay,
+            HookKind::PreDelete,
             HookKind::PostDecrypt,
             HookKind::Watch,
             HookKind::Heartbeat,
@@ -365,7 +420,7 @@ impl HooksConfig {
         if matched.len() > 1 {
             let sections: Vec<&'static str> = matched.iter().map(|(k, _)| k.as_str()).collect();
             return Err(bad_input(format!(
-                "hook-test command matches multiple hooks.toml sections ({}); pass `--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>` explicitly",
+                "hook-test command matches multiple hooks.toml sections ({}); pass `--kind <pre_send|pre_pay|pre_delete|post_decrypt|watch|heartbeat>` explicitly",
                 sections.join(", ")
             )));
         }
@@ -381,6 +436,14 @@ impl HooksConfig {
         self.devices
             .as_ref()
             .is_some_and(|d| d.allow.contains(&action))
+    }
+
+    /// Return `true` when the active owner floor explicitly grants `action` under `[account].allow`.
+    #[must_use]
+    pub fn allows_account_action(&self, action: AccountLifecycleAction) -> bool {
+        self.account
+            .as_ref()
+            .is_some_and(|a| a.allow.contains(&action))
     }
 }
 
@@ -1088,6 +1151,59 @@ fn merge_devices_strict_override(
     }
 }
 
+fn merge_account_strict_override(
+    floor: Option<AccountFloorConfig>,
+    override_acct: Option<AccountFloorConfig>,
+    owner_floor_loaded: bool,
+) -> Result<Option<AccountFloorConfig>, CliError> {
+    let active_base = if owner_floor_loaded {
+        "the active owner floor"
+    } else {
+        "the higher-precedence hooks config"
+    };
+    match (floor, override_acct) {
+        (fl, None) => Ok(fl),
+        (Some(fl), Some(ov)) => {
+            if !ov.allow.is_subset(&fl.allow) {
+                return Err(bad_input(format!(
+                    "override hooks config cannot widen [account].allow beyond {active_base}"
+                )));
+            }
+            Ok(Some(ov))
+        }
+        (None, Some(ov)) => {
+            if !ov.allow.is_empty() {
+                return Err(bad_input(format!(
+                    "override hooks config cannot grant [account].allow when {active_base} does not allow it"
+                )));
+            }
+            Ok(None)
+        }
+    }
+}
+
+fn merge_pre_delete_strict_override(
+    mut floor: Vec<PreDeleteHookConfig>,
+    override_hooks: Vec<PreDeleteHookConfig>,
+    owner_floor_loaded: bool,
+) -> Result<Vec<PreDeleteHookConfig>, CliError> {
+    let base = if owner_floor_loaded {
+        "an owner floor"
+    } else {
+        "a higher-precedence hooks config"
+    };
+    for ov in override_hooks {
+        if let Some(existing) = floor.iter_mut().find(|h| h.command == ov.command) {
+            existing.timeout_ms = existing.timeout_ms.min(ov.timeout_ms);
+        } else {
+            return Err(bad_input(format!(
+                "override hooks config cannot add or replace [pre_delete].command when {base} is active"
+            )));
+        }
+    }
+    Ok(floor)
+}
+
 fn merge_watch_strict_override(
     mut floor: WatchDaemonConfig,
     override_watch: WatchDaemonConfig,
@@ -1139,6 +1255,11 @@ fn merge_floor_and_override(
         merge_pre_send_strict_override(floor.pre_send, override_cfg.pre_send, owner_floor_loaded)?;
     let pre_pay =
         merge_pre_pay_strict_override(floor.pre_pay, override_cfg.pre_pay, owner_floor_loaded)?;
+    let pre_delete = merge_pre_delete_strict_override(
+        floor.pre_delete,
+        override_cfg.pre_delete,
+        owner_floor_loaded,
+    )?;
     let post_decrypt = merge_post_decrypt_strict_override(
         floor.post_decrypt,
         override_cfg.post_decrypt,
@@ -1157,13 +1278,17 @@ fn merge_floor_and_override(
     )?;
     let devices =
         merge_devices_strict_override(floor.devices, override_cfg.devices, owner_floor_loaded)?;
+    let account =
+        merge_account_strict_override(floor.account, override_cfg.account, owner_floor_loaded)?;
     Ok(HooksConfig {
         pre_send,
         pre_pay,
+        pre_delete,
         post_decrypt,
         on_availability_heartbeat,
         watch,
         devices,
+        account,
         has_watch_config: floor.has_watch_config || override_cfg.has_watch_config,
         // Pin `bba hook-test` allowlist strictly to the higher-precedence config.
         allowed_test_commands: floor.allowed_test_commands,
@@ -1191,6 +1316,16 @@ fn apply_hooks_layer(
             {
                 return Err(bad_input(
                     "refusing [devices].allow from untrusted override or spoofed $HOME hooks config; configure [devices] in /etc/hgy/hooks.toml or <passwd_home>/.config/hgy/hooks.toml",
+                ));
+            }
+            if !is_trusted_owner_floor
+                && cfg
+                    .account
+                    .as_ref()
+                    .is_some_and(|a| !a.allow.is_empty())
+            {
+                return Err(bad_input(
+                    "refusing [account].allow from untrusted override or spoofed $HOME hooks config; configure [account] in /etc/hgy/hooks.toml or <passwd_home>/.config/hgy/hooks.toml",
                 ));
             }
             *active_floor = Some((cfg, vec![id]));
@@ -1589,9 +1724,11 @@ enum TomlValue {
 enum SectionId {
     PreSend,
     PrePay,
+    PreDelete,
     PostDecrypt,
     OnAvailabilityHeartbeat,
     Devices,
+    Account,
     Watch,
     WatchRoute(String),
 }
@@ -1677,6 +1814,9 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     if let Some(table) = sections.remove(&SectionId::PrePay) {
         cfg.pre_pay = Some(build_pre_pay(table, home_base)?);
     }
+    if let Some(table) = sections.remove(&SectionId::PreDelete) {
+        cfg.pre_delete.push(build_pre_delete(table)?);
+    }
     if let Some(table) = sections.remove(&SectionId::PostDecrypt) {
         cfg.post_decrypt = Some(build_post_decrypt(table)?);
     }
@@ -1685,6 +1825,9 @@ fn parse_hooks_toml_with_home(src: &str, home_base: Option<&Path>) -> Result<Hoo
     }
     if let Some(table) = sections.remove(&SectionId::Devices) {
         cfg.devices = Some(build_devices(table)?);
+    }
+    if let Some(table) = sections.remove(&SectionId::Account) {
+        cfg.account = Some(build_account(table)?);
     }
     let explicit_watch_section = if let Some(table) = sections.remove(&SectionId::Watch) {
         cfg.watch = build_watch(table, home_base)?;
@@ -1737,6 +1880,9 @@ pub(crate) fn collect_configured_commands(cfg: &HooksConfig) -> Vec<Vec<String>>
             push_unique(&hook.command);
         }
     }
+    for hook in &cfg.pre_delete {
+        push_unique(&hook.command);
+    }
     if let Some(ref pd) = cfg.post_decrypt {
         for hook in &pd.hooks {
             push_unique(&hook.command);
@@ -1759,9 +1905,11 @@ fn parse_section_header(header: &str, line_no: usize) -> Result<SectionId, Strin
     match header {
         "pre_send" => Ok(SectionId::PreSend),
         "pre_pay" => Ok(SectionId::PrePay),
+        "pre_delete" => Ok(SectionId::PreDelete),
         "post_decrypt" => Ok(SectionId::PostDecrypt),
         "on_availability_heartbeat" => Ok(SectionId::OnAvailabilityHeartbeat),
         "devices" => Ok(SectionId::Devices),
+        "account" => Ok(SectionId::Account),
         "watch" => Ok(SectionId::Watch),
         other => {
             if let Some(route) = other.strip_prefix("watch.routes.") {
@@ -2060,6 +2208,40 @@ fn build_devices(mut table: BTreeMap<String, TomlValue>) -> Result<DevicesFloorC
         allow.insert(action);
     }
     Ok(DevicesFloorConfig { allow })
+}
+
+fn build_account(mut table: BTreeMap<String, TomlValue>) -> Result<AccountFloorConfig, String> {
+    expect_known_keys("account", &table, &["allow"])?;
+    let raw_allow = take_str_array(&mut table, "account", "allow")?
+        .ok_or_else(|| "`[account].allow` is required (subset of [\"delete\"])".to_string())?;
+    let mut allow = BTreeSet::new();
+    for item in raw_allow {
+        let action = AccountLifecycleAction::parse(&item).ok_or_else(|| {
+            format!(
+                "`[account].allow` contains unknown action `{item}` (allowed values: \"delete\")"
+            )
+        })?;
+        allow.insert(action);
+    }
+    Ok(AccountFloorConfig { allow })
+}
+
+fn build_pre_delete(mut table: BTreeMap<String, TomlValue>) -> Result<PreDeleteHookConfig, String> {
+    expect_known_keys("pre_delete", &table, &["command", "timeout_ms"])?;
+    let argv = take_str_array(&mut table, "pre_delete", "command")?
+        .ok_or_else(|| "`[pre_delete].command` is required".to_string())?;
+    let command = validate_command_argv("pre_delete", argv)?;
+    let timeout_ms = take_int(&mut table, "pre_delete", "timeout_ms")?
+        .unwrap_or(DEFAULT_PRE_DELETE_TIMEOUT_MS);
+    if !(MIN_PRE_DELETE_TIMEOUT_MS..=MAX_PRE_DELETE_TIMEOUT_MS).contains(&timeout_ms) {
+        return Err(format!(
+            "`[pre_delete].timeout_ms` must be within {MIN_PRE_DELETE_TIMEOUT_MS}..={MAX_PRE_DELETE_TIMEOUT_MS}"
+        ));
+    }
+    Ok(PreDeleteHookConfig {
+        command,
+        timeout_ms,
+    })
 }
 
 fn validate_timeout_ms(section: &str, val: Option<u64>, default: u64) -> Result<u64, String> {

@@ -3,6 +3,8 @@
 
 mod cli_app;
 pub mod client;
+mod cmd_account;
+mod cmd_account_wipe;
 mod cmd_board_actions;
 mod cmd_boards;
 mod cmd_bounty_lifecycle;

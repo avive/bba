@@ -45,11 +45,11 @@ use crate::keystore::{
     verify_existing_keystore_for_force_replace, write_root_backup_file,
 };
 use crate::{
-    cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_community_actions, cmd_device,
-    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists, cmd_market,
-    cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing,
-    cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help,
-    hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+    cmd_account, cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_community_actions,
+    cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_inbox_retention, cmd_lists,
+    cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
+    cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
+    docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
 };
 use lexopt::prelude::*;
 use serde_json::{Value, json};
@@ -193,6 +193,8 @@ pub async fn run_from_env() -> ExitCode {
             let line = if err.payment_required.is_some()
                 || err.hooks_floor_warning().is_some()
                 || err.settled_access_pass().is_some()
+                || err.notice_pending_deletion().is_some()
+                || err.terminal_direct_pay_receipt().is_some()
             {
                 let mut val = serde_json::to_value(&err.body).unwrap_or_else(|_| {
                     json!({
@@ -229,6 +231,54 @@ pub async fn run_from_env() -> ExitCode {
                             }
                             obj.insert("payment_response".into(), Value::String(pr.clone()));
                         }
+                    }
+                    if let Some(np) = err.notice_pending_deletion() {
+                        obj.insert("state".into(), Value::String("notice_pending".into()));
+                        obj.insert(
+                            "deletion_generation".into(),
+                            Value::String(np.deletion_generation.clone()),
+                        );
+                        obj.insert(
+                            "retry_hint".into(),
+                            Value::String(np.retry_hint.clone()),
+                        );
+                    }
+                    if let Some(term) = err.terminal_direct_pay_receipt() {
+                        obj.insert("settled".into(), Value::Bool(true));
+                        obj.insert("joined".into(), Value::Bool(false));
+                        if term.receipt_only {
+                            obj.insert("receipt_only".into(), Value::Bool(true));
+                        }
+                        if let Some(reason) = term.terminal_receipt_reason
+                            && let Ok(rv) = serde_json::to_value(reason)
+                        {
+                            obj.insert("terminal_receipt_reason".into(), rv);
+                        }
+                        if let Some(ref cid) = term.receipt_channel_id {
+                            obj.insert("receipt_channel_id".into(), Value::String(cid.clone()));
+                        }
+                        if let Some(mismatch) = term.receipt_target_mismatch {
+                            obj.insert(
+                                "receipt_target_mismatch".into(),
+                                Value::Bool(mismatch),
+                            );
+                        }
+                        obj.insert("tx_hash".into(), Value::String(term.tx_hash.clone()));
+                        if let Ok(pass_val) = serde_json::to_value(&term.access_pass) {
+                            obj.insert("access_pass".into(), pass_val);
+                        }
+                        if let Some(ref pr) = term.payment_response {
+                            if let Ok(raw) = b64_decode(pr)
+                                && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)
+                            {
+                                obj.insert("payment_response_decoded".into(), decoded);
+                            }
+                            obj.insert("payment_response".into(), Value::String(pr.clone()));
+                        }
+                        obj.insert(
+                            "delivery_uncertain".into(),
+                            Value::Bool(err.delivery_uncertain),
+                        );
                     }
                     if let Some(warn) = err.hooks_floor_warning() {
                         obj.insert(
@@ -862,6 +912,7 @@ async fn run_parsed(
         "standing" => cmd_standing::cmd_standing(opts, parser).await,
         "appeal" => cmd_standing::cmd_appeal(opts, parser).await,
         "export" => cmd_export::cmd_export(opts, parser).await,
+        "account" => cmd_account::cmd_account(opts, parser).await,
         "social" => cmd_social::cmd_social(opts, parser).await,
         "folder" => cmd_lists::cmd_folder(opts, parser).await,
         "broadcast" => cmd_broadcast::cmd_broadcast(opts, parser).await,
@@ -4404,7 +4455,7 @@ async fn cmd_hook_test(
                 let raw = next_str(parser)?;
                 kind = Some(crate::hooks_runtime::HookKind::parse(&raw).ok_or_else(|| {
                     bad_input(format!(
-                        "invalid --kind `{raw}` (expected pre_send, pre_pay, post_decrypt, watch, or heartbeat)"
+                        "invalid --kind `{raw}` (expected pre_send, pre_pay, pre_delete, post_decrypt, watch, or heartbeat)"
                     ))
                 })?);
             }
@@ -4415,7 +4466,7 @@ async fn cmd_hook_test(
     }
     let program = program.ok_or_else(|| {
         bad_input(
-            "usage: hgy hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]",
+            "usage: hgy hook-test --program <bin> [--arg <a>]... [--kind <pre_send|pre_pay|pre_delete|post_decrypt|watch|heartbeat>] [--body <text>] [--silent]",
         )
     })?;
     let hooks_cfg = load_hooks_config_for_opts(opts)?;

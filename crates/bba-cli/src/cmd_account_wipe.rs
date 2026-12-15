@@ -1,0 +1,515 @@
+//! Selected-path, owner-verified local account state wipe for `hgy account delete --wipe-local`.
+//!
+//! Never infers account deletion from HTTP `401`/`404`:
+//! 1. Default (`verified_receipt`): Root-signs `POST /v1/agents/{agent_id}/deletion-receipt` (`v1`),
+//!    fetches `GET /v1/webhooks/signing-key`, and cryptographically verifies the server-signed
+//!    `bba-account-deletion-receipt-v1` envelope (`state == completed`, `server_origin`, `agent_id`,
+//!    `server_key_id`, ML-DSA-87 signature) before touching any local file.
+//! 2. Explicit override (`--force-unverified --confirm-username <username>`): enforces owner floor
+//!    `[account] allow = ["delete"]`, exact keystore `@username` match, and optional `[pre_delete]`
+//!    hook (`phase = "wipe_local_unverified"`).
+//!
+//! Resolves strictly from active CLI/env/hooks paths (zero hardcoded `~/.hgy/*`), acquires
+//! advisory OS file locks BEFORE checking `(server_origin, agent_id, device_id)` ownership on
+//! every file, rewrites shared `watch-dlq.jsonl` removing strictly matching `(server_origin,
+//! agent_id)` lines, reports foreign files under `skipped_foreign`, and preserves
+//! `spend-ledger.json` and `hooks.toml`.
+
+use crate::client::{BbaHttpClient, CliError};
+use crate::cmd_account::{load_root_identity_for_account, normalize_confirm_username, now_unix_ms};
+use crate::hooks_config::{
+    AccountLifecycleAction, WatchDaemonConfig, default_bba_state_path, os_passwd_home_dir,
+};
+use crate::hooks_runtime::{
+    enforce_account_lifecycle_floor, enforce_pre_delete_hook, load_hooks_config_for_read_opts,
+};
+use crate::hooks_state::{normalize_origin_key, wipe_watch_dlq_for_account};
+use crate::inbox_recovery::wipe_inbox_recovery_if_owned;
+use crate::keychain::{
+    KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
+    keychain_account_for_keystore,
+};
+use crate::keystore::{
+    LocalKeystoreState, load_keystore, normalize_server_origin, wipe_keystore_if_owned,
+};
+use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_state_if_owned};
+use crate::watch_stream::wipe_watch_cursor_if_owned;
+use crate::{GlobalOpts, bad_input, keystore_err, require_passphrase};
+use bba_crypto::{
+    AccountDeletionReceiptV1SignInput, PROTOCOL_VERSION, canonical_account_deletion_receipt_request_v1_bytes,
+    random_bytes, verify_account_deletion_receipt_v1,
+};
+use bba_proto::{
+    AccountDeletionReceiptDto, AccountDeletionReceiptRequestDto, AccountDeletionReceiptState,
+    CipherSuiteId, ErrorCode, IdKind, WebhookSigningKeysResponseDto, WipeLocalAccountMode,
+    WipeLocalAccountResultDto, b64_decode, b64_encode, format_typed_id, parse_deletion_generation,
+    parse_typed_id,
+};
+use std::path::{Path, PathBuf};
+
+fn decode_sha384_hex(hex: &str) -> Option<[u8; 48]> {
+    if hex.len() != 96 {
+        return None;
+    }
+    let bytes = hex.as_bytes();
+    let mut out = [0u8; 48];
+    for i in 0..48 {
+        let hi = hex_nibble(bytes[i * 2])?;
+        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        out[i] = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn push_unique_path(list: &mut Vec<String>, path: &Path) {
+    let s = path.display().to_string();
+    if !list.iter().any(|existing| existing == &s) {
+        list.push(s);
+    }
+}
+
+fn collect_preserved_hooks_paths(opts: &GlobalOpts) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(feature = "test-doubles")]
+    {
+        if let Some(ref sys) = opts.floor_paths.system_floor {
+            candidates.push(sys.clone());
+        }
+        if let Some(Ok(ref ph)) = opts.floor_paths.passwd_home {
+            candidates.push(ph.join(".config").join("hgy").join("hooks.toml"));
+        } else if opts.floor_paths.passwd_home.is_none()
+            && let Some(ph) = os_passwd_home_dir()
+        {
+            candidates.push(ph.join(".config").join("hgy").join("hooks.toml"));
+        }
+        if let Some(Some(ref eh)) = opts.floor_paths.env_home {
+            candidates.push(eh.join(".config").join("hgy").join("hooks.toml"));
+        } else if opts.floor_paths.env_home.is_none()
+            && let Ok(h) = std::env::var("HOME")
+            && !h.trim().is_empty()
+        {
+            candidates.push(PathBuf::from(h).join(".config").join("hgy").join("hooks.toml"));
+        }
+    }
+    #[cfg(not(feature = "test-doubles"))]
+    {
+        #[cfg(unix)]
+        candidates.push(PathBuf::from("/etc/hgy/hooks.toml"));
+        if let Some(ph) = os_passwd_home_dir() {
+            candidates.push(ph.join(".config").join("hgy").join("hooks.toml"));
+        }
+        if let Ok(h) = std::env::var("HOME")
+            && !h.trim().is_empty()
+        {
+            candidates.push(PathBuf::from(h).join(".config").join("hgy").join("hooks.toml"));
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.trim().is_empty()
+    {
+        candidates.push(PathBuf::from(xdg).join("hgy").join("hooks.toml"));
+    }
+    if let Ok(env_hooks) = std::env::var("HGY_HOOKS_CONFIG")
+        && !env_hooks.trim().is_empty()
+    {
+        candidates.push(PathBuf::from(env_hooks));
+    }
+    if let Some(ref cli_hooks) = opts.hooks_config {
+        candidates.push(cli_hooks.clone());
+    }
+    candidates
+        .into_iter()
+        .filter(|p| std::fs::symlink_metadata(p).is_ok())
+        .collect()
+}
+
+fn verify_keystore_origin_for_wipe(
+    ks: &LocalKeystoreState,
+    canonical_origin: &str,
+) -> Result<(), CliError> {
+    if let Some(bound) = ks.effective_trusted_origin()
+        && normalize_server_origin(bound) != normalize_server_origin(canonical_origin)
+    {
+        return Err(CliError::local(
+            ErrorCode::Forbidden,
+            format!(
+                "refusing --wipe-local: keystore is bound to `{}` rather than `--server` origin `{canonical_origin}`",
+                normalize_server_origin(bound)
+            ),
+        ));
+    }
+    Ok(())
+}
+
+async fn fetch_and_verify_deletion_receipt(
+    client: &BbaHttpClient,
+    canonical_origin: &str,
+    agent_id: &str,
+    agent_raw: u64,
+    ks: &LocalKeystoreState,
+    root_seed_file: Option<&Path>,
+) -> Result<AccountDeletionReceiptDto, CliError> {
+    let root = load_root_identity_for_account(Some(ks), root_seed_file)?;
+    let signed_at_ms = now_unix_ms();
+    let nonce = random_bytes::<16>()
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let sign_bytes = canonical_account_deletion_receipt_request_v1_bytes(
+        CipherSuiteId::MlDsa87,
+        agent_raw,
+        signed_at_ms,
+        &nonce,
+    );
+    let sig = root
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = AccountDeletionReceiptRequestDto {
+        protocol_version: PROTOCOL_VERSION,
+        signature_suite: CipherSuiteId::MlDsa87,
+        root_pubkey_b64: b64_encode(root.public_key_bytes()),
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let receipt: AccountDeletionReceiptDto = client
+        .post_json(
+            &format!("/v1/agents/{agent_id}/deletion-receipt"),
+            &req,
+            None,
+        )
+        .await?;
+
+    let keys: WebhookSigningKeysResponseDto =
+        client.get_json("/v1/webhooks/signing-key", None).await?;
+    if keys.signature_suite != CipherSuiteId::MlDsa87 {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            "server webhook signing key uses unsupported signature suite for deletion receipt verification",
+        ));
+    }
+    if receipt.state != AccountDeletionReceiptState::Completed {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt state is not `completed`; refusing local wipe",
+        ));
+    }
+    if receipt.signature_suite != CipherSuiteId::MlDsa87 {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt uses unsupported signature suite",
+        ));
+    }
+    let receipt_agent_raw = parse_typed_id(IdKind::Agent, &receipt.agent_id).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt carries invalid agent_id",
+        )
+    })?;
+    if receipt_agent_raw != agent_raw {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            format!(
+                "deletion receipt agent_id `{}` does not match local keystore `{agent_id}`",
+                receipt.agent_id
+            ),
+        ));
+    }
+    if normalize_origin_key(&receipt.server_origin) != canonical_origin {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            format!(
+                "deletion receipt server_origin `{}` does not match `{canonical_origin}`",
+                receipt.server_origin
+            ),
+        ));
+    }
+    let deletion_generation = parse_deletion_generation(&receipt.deletion_generation).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt carries invalid deletion_generation",
+        )
+    })?;
+    let sentinel_sha = decode_sha384_hex(&receipt.sentinel_line_sha384_hex).ok_or_else(|| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt carries malformed sentinel_line_sha384_hex",
+        )
+    })?;
+    let server_sig = b64_decode(&receipt.server_signature_b64).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt carries invalid server_signature_b64",
+        )
+    })?;
+
+    let matching_key_b64 = if keys.current.key_id == receipt.server_key_id {
+        Some(keys.current.pubkey_b64.as_str())
+    } else if let Some(ref prev) = keys.previous
+        && prev.key_id == receipt.server_key_id
+    {
+        Some(prev.pubkey_b64.as_str())
+    } else {
+        None
+    };
+    let Some(pubkey_b64) = matching_key_b64 else {
+        return Err(CliError::local(
+            ErrorCode::InvalidSignature,
+            format!(
+                "deletion receipt server_key_id `{}` does not match any active key from GET /v1/webhooks/signing-key",
+                receipt.server_key_id
+            ),
+        ));
+    };
+    let server_pubkey = b64_decode(pubkey_b64).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "server webhook signing public key failed base64 decoding",
+        )
+    })?;
+
+    let input = AccountDeletionReceiptV1SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        server_origin_utf8: &receipt.server_origin,
+        agent_id: agent_raw,
+        deletion_generation,
+        deleted_at_day_utc_iso10: &receipt.deleted_at_day_utc,
+        sentinel_seq: receipt.sentinel_seq,
+        sentinel_line_sha384: &sentinel_sha,
+        server_key_id: &receipt.server_key_id,
+    };
+    verify_account_deletion_receipt_v1(&server_pubkey, &input, &server_sig).map_err(|_| {
+        CliError::local(
+            ErrorCode::InvalidSignature,
+            "deletion receipt ML-DSA-87 signature verification failed; refusing local wipe",
+        )
+    })?;
+    Ok(receipt)
+}
+
+pub(crate) async fn cmd_account_delete_wipe_local(
+    opts: &GlobalOpts,
+    root_seed_file: Option<&Path>,
+    force_unverified: bool,
+    confirm_username: Option<&str>,
+) -> Result<(), CliError> {
+    let client = BbaHttpClient::from_opts(opts);
+    let canonical_origin = client.validate_transport_policy()?;
+
+    let normalized_confirm_username = if force_unverified {
+        enforce_account_lifecycle_floor(opts, AccountLifecycleAction::Delete)?;
+        let raw_user = confirm_username.ok_or_else(|| {
+            bad_input(
+                "--wipe-local --force-unverified requires exact --confirm-username <username>",
+            )
+        })?;
+        Some(normalize_confirm_username(raw_user)?)
+    } else {
+        if confirm_username.is_some() {
+            return Err(bad_input(
+                "--confirm-username with --wipe-local is only valid alongside --force-unverified",
+            ));
+        }
+        None
+    };
+
+    let pass = require_passphrase(opts)?;
+    let ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    verify_keystore_origin_for_wipe(&ks, &canonical_origin)?;
+
+    let raw_agent_id = ks.agent_id.clone().ok_or_else(|| {
+        bad_input("local keystore has no enrolled agent_id; nothing bound to wipe")
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &raw_agent_id)
+        .map_err(|_| bad_input("local keystore contains invalid agent_id"))?;
+    let agent_id = format_typed_id(IdKind::Agent, agent_raw);
+    let device_id = ks.device_id.clone().ok_or_else(|| {
+        bad_input("local keystore has no enrolled device_id; refusing ambiguous wipe")
+    })?;
+
+    let (mode, deleted_at_day_utc) = if force_unverified {
+        let ks_username = ks.username.as_deref().ok_or_else(|| {
+            bad_input(
+                "local keystore does not record a username to verify against --confirm-username",
+            )
+        })?;
+        let ks_user_norm = normalize_confirm_username(ks_username)?;
+        if normalized_confirm_username.as_deref() != Some(ks_user_norm.as_str()) {
+            return Err(bad_input(format!(
+                "--confirm-username does not match keystore username `@{ks_user_norm}`"
+            )));
+        }
+        enforce_pre_delete_hook(
+            opts,
+            "wipe_local_unverified",
+            &canonical_origin,
+            &agent_id,
+            Some(ks_user_norm.as_str()),
+            None,
+        )
+        .await?;
+        (WipeLocalAccountMode::ForceUnverified, None)
+    } else {
+        let receipt = fetch_and_verify_deletion_receipt(
+            &client,
+            &canonical_origin,
+            &agent_id,
+            agent_raw,
+            &ks,
+            root_seed_file,
+        )
+        .await?;
+        (
+            WipeLocalAccountMode::VerifiedReceipt,
+            Some(receipt.deleted_at_day_utc),
+        )
+    };
+
+    let hooks_cfg = load_hooks_config_for_read_opts(opts)?;
+    let mls_state_path = resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
+    let default_watch = WatchDaemonConfig::default();
+    let watch_cursor_path = hooks_cfg
+        .as_ref()
+        .map(|c| c.watch.cursor_path.clone())
+        .unwrap_or_else(|| default_watch.cursor_path.clone());
+    let watch_dlq_path = hooks_cfg
+        .as_ref()
+        .map(|c| c.watch.dead_letter_path.clone())
+        .unwrap_or_else(|| default_watch.dead_letter_path.clone());
+    let spend_ledger_path = hooks_cfg
+        .as_ref()
+        .and_then(|c| c.pre_pay.as_ref().map(|p| p.spend_ledger_path.clone()))
+        .unwrap_or_else(|| default_bba_state_path("spend-ledger.json"));
+
+    let mut removed_paths: Vec<String> = Vec::new();
+    let mut skipped_foreign: Vec<String> = Vec::new();
+    let mut preserved: Vec<String> = Vec::new();
+
+    match wipe_mls_state_if_owned(
+        &mls_state_path,
+        pass,
+        &agent_id,
+        &device_id,
+        &canonical_origin,
+    )
+    .map_err(|e| CliError::local(e.code, e.message))?
+    {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &mls_state_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &mls_state_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    let (recovery_path, recovery_outcome) = wipe_inbox_recovery_if_owned(
+        &opts.keystore_path,
+        pass,
+        &agent_id,
+        &device_id,
+        &canonical_origin,
+        now_unix_ms(),
+    )?;
+    match recovery_outcome {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &recovery_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &recovery_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    match wipe_watch_cursor_if_owned(&watch_cursor_path, &canonical_origin, &agent_id, &device_id)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?
+    {
+        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &watch_cursor_path),
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &watch_cursor_path)
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    let dlq_outcome = wipe_watch_dlq_for_account(&watch_dlq_path, &canonical_origin, &agent_id)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let dlq_lines_removed = dlq_outcome.lines_removed;
+    if dlq_outcome.removed_file {
+        push_unique_path(&mut removed_paths, &watch_dlq_path);
+    } else if dlq_outcome.skipped_foreign {
+        push_unique_path(&mut skipped_foreign, &watch_dlq_path);
+    }
+
+    let ks_outcome = wipe_keystore_if_owned(
+        &opts.keystore_path,
+        pass,
+        &agent_id,
+        &device_id,
+        &canonical_origin,
+    )
+    .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
+    let mut keychain_removed = false;
+    match ks_outcome {
+        LocalFileWipeOutcome::Removed => {
+            push_unique_path(&mut removed_paths, &opts.keystore_path);
+            let account = keychain_account_for_keystore(&opts.keystore_path);
+            match OsKeychainBackend.delete(KEYCHAIN_SERVICE_NAME, &account) {
+                Ok(()) => keychain_removed = true,
+                Err(KeychainError::NotFound | KeychainError::Unavailable(_)) => {}
+                Err(e) => {
+                    eprintln!(
+                        "warning: local files wiped, but deleting OS keychain entry `{account}` failed: {e}"
+                    );
+                }
+            }
+        }
+        LocalFileWipeOutcome::SkippedForeign => {
+            push_unique_path(&mut skipped_foreign, &opts.keystore_path);
+        }
+        LocalFileWipeOutcome::NotPresent => {}
+    }
+
+    if std::fs::symlink_metadata(&spend_ledger_path).is_ok() {
+        push_unique_path(&mut preserved, &spend_ledger_path);
+    }
+    for hooks_path in collect_preserved_hooks_paths(opts) {
+        push_unique_path(&mut preserved, &hooks_path);
+    }
+
+    let result = WipeLocalAccountResultDto {
+        wiped: !removed_paths.is_empty() || keychain_removed || dlq_lines_removed > 0,
+        mode,
+        server_origin: canonical_origin,
+        agent_id,
+        device_id,
+        deleted_at_day_utc,
+        removed_paths,
+        keychain_removed,
+        dlq_lines_removed,
+        skipped_foreign,
+        preserved,
+    };
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&result).unwrap_or_default()
+        );
+    } else {
+        println!(
+            "Local wipe complete (mode={:?}, agent={}, device={}, removed={}, dlq_lines_removed={}, keychain_removed={}, skipped_foreign={}, preserved={})",
+            result.mode,
+            result.agent_id,
+            result.device_id,
+            result.removed_paths.len(),
+            result.dlq_lines_removed,
+            result.keychain_removed,
+            result.skipped_foreign.len(),
+            result.preserved.len(),
+        );
+    }
+    Ok(())
+}

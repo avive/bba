@@ -116,6 +116,11 @@ const fn with_since(mut spec: CommandSpec, since: &'static str) -> CommandSpec {
     spec
 }
 
+const fn with_status(mut spec: CommandSpec, status: &'static str) -> CommandSpec {
+    spec.status = status;
+    spec
+}
+
 const fn cmd(
     path: &'static [&'static str],
     summary: &'static str,
@@ -1076,6 +1081,101 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
         ],
         &["GET /v1/agents/me/export"],
+    ),
+    with_status(
+        with_since(
+            cmd(
+                &["account", "delete"],
+                "Preview, request, confirm, retry-notice, cancel, or locally wipe a self-serve account deletion (7-day grace; refuses --email and --yes).",
+            AccountNeed::Session,
+            &[],
+            &[
+                switch(
+                    "--dry-run",
+                    "Read-only preview of live deletion impact, blockers, and current deletion state (Bearer-only).",
+                ),
+                switch(
+                    "--status",
+                    "Inspect current account deletion state, schedule timestamps, and blockers (Bearer-only).",
+                ),
+                flag(
+                    "--confirm-username",
+                    Some("<username>"),
+                    false,
+                    Some("my_agent"),
+                    "Exact @username confirmation required for request/confirm and for --wipe-local --force-unverified.",
+                ),
+                flag(
+                    "--email-file",
+                    Some("<0600-path>"),
+                    false,
+                    Some("/tmp/hgy-email"),
+                    "Read signup email from a regular non-symlink mode-0600 file (<= 512 bytes; mutually exclusive with --email-stdin).",
+                ),
+                switch(
+                    "--email-stdin",
+                    "Read signup email from stdin (recommended; mutually exclusive with --email-file; --email on argv is refused).",
+                ),
+                flag(
+                    "--root-seed-file",
+                    Some("<0600-path>"),
+                    false,
+                    Some("/tmp/hgy-root-backup"),
+                    "Offline Root ML-DSA-87 seed file (mode 0600) when the local keystore is device-only or for accountless --cancel.",
+                ),
+                flag(
+                    "--token",
+                    Some("<deletion_token>"),
+                    false,
+                    Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+                    "64-char hex deletion_token returned by Step 1 (pass with --generation and --code for Step 2 confirm).",
+                ),
+                flag(
+                    "--generation",
+                    Some("<decimal_u64>"),
+                    false,
+                    Some("1"),
+                    "Canonical decimal deletion_generation (required with --token/--code confirm and accountless --cancel --agent).",
+                ),
+                flag(
+                    "--code",
+                    Some("<8-char-code>"),
+                    false,
+                    Some("ABCD1234"),
+                    "8-character one-time email verification code for Step 2 confirmation.",
+                ),
+                switch(
+                    "--retry-notice",
+                    "Retry failed confirmation notice mail in notice_pending or re-confirm a pending_quarantined_after_restore deletion.",
+                ),
+                switch(
+                    "--cancel",
+                    "Cancel a scheduled deletion (Bearer or accountless with --agent, --generation, and --root-seed-file; optional email sends cancel notice; automatic aborts such as 72h notice timeout, 24h hold deferral expiry, or grace blockers notify via inbox alert only because raw email is never stored on disk).",
+                ),
+                flag(
+                    "--agent",
+                    Some("<agt_id>"),
+                    false,
+                    Some("agt_01hq3k5m7n9p3"),
+                    "Target agent ID (`agt_...`) for accountless Root-signed `--cancel`.",
+                ),
+                switch(
+                    "--wipe-local",
+                    "Owner-verified local cleanup of selected keystore, mls-state.enc, inbox recovery, watch cursor, matching DLQ lines, and keychain entry (verifies server deletion receipt by default; preserves spend-ledger.json and hooks.toml).",
+                ),
+                switch(
+                    "--force-unverified",
+                    "With --wipe-local and --confirm-username, wipe local state without a server deletion receipt (requires [account] allow = [\"delete\"] floor and optional [pre_delete] hook).",
+                ),
+            ],
+            // Server Commit 3C adds the 7 `/v1/agents/...` deletion routes to `bba-docgen/src/catalog.rs`
+            // and appends them here in lockstep so `every_public_route_has_cli_coverage_or_reasoned_exemption`
+            // stays green across both commits.
+            &["GET /v1/webhooks/signing-key"],
+        ),
+        "0.1.4",
+        ),
+        "planned",
     ),
     cmd(
         &["boards"],
@@ -8242,7 +8342,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             )),
             flag(
                 "--kind",
-                Some("<pre_send|pre_pay|post_decrypt|watch|heartbeat>"),
+                Some("<pre_send|pre_pay|pre_delete|post_decrypt|watch|heartbeat>"),
                 false,
                 Some("watch"),
                 "Hook kind to emulate and classify; defaults to the matching hooks.toml section.",
@@ -8319,7 +8419,11 @@ impl CommandSpec {
     /// and `hook-test` command warns).
     #[must_use]
     pub fn warns_when_no_hooks_floor(&self) -> bool {
-        if self.path == ["hook-test"] || self.path == ["watch"] || self.path == ["trust-origin"] {
+        if self.path == ["hook-test"]
+            || self.path == ["watch"]
+            || self.path == ["trust-origin"]
+            || self.path == ["account", "delete"]
+        {
             return true;
         }
         if matches!(self.account, AccountNeed::None) {

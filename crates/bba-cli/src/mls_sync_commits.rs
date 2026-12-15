@@ -1,7 +1,10 @@
 //! Stateful PQ-MLS External Commit, admin `Add` + automatic Living Doc epoch re-wrap, and
 //! admin `Remove` commit orchestration on [`crate::mls_sync::MlsSession`].
 
-use crate::client::{BbaHttpClient, CliError, SettledAccessPassContext, percent_encode};
+use crate::client::{
+    BbaHttpClient, CliError, SettledAccessPassContext, TerminalDirectPayReceiptContext,
+    percent_encode,
+};
 use crate::hooks_state::PrePayLedgerReceipt;
 use crate::keystore::LocalKeystoreState;
 use crate::mls_state::{PendingCommitReplayPayload, PendingLocalMlsCommit};
@@ -20,9 +23,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     ChannelAccessPassDto, ChannelDirectoryCardDto, CipherSuiteId, ClaimKeyPackagesRequestDto,
-    ClaimKeyPackagesResponseDto, DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, IdKind,
-    MlsCommitRequestDto, MlsWelcomeUploadDto, PayChannelAccessRequestDto, PrivateChannelDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ClaimKeyPackagesResponseDto, DirectPayKind, DirectPayReceiptLookupRequestDto,
+    DirectoryJoinMode, ErrorCode, ExternalCommitRequestDto, IdKind, MlsCommitRequestDto,
+    MlsWelcomeUploadDto, PayChannelAccessRequestDto, PrivateChannelDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use std::collections::HashSet;
 
@@ -216,6 +220,157 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
     }
 }
 
+/// Strictly read-only prior-receipt lookup (`POST /v1/payments/direct/receipt-lookup`) for
+/// `ChannelPaidAccess` payments. Never invokes the facilitator, never reserves a hold, and never
+/// dispatches a fresh payment. Returns `Ok(None)` on `404 NOT_FOUND` so callers proceed to the
+/// live join/payment flow.
+pub(crate) async fn lookup_channel_access_pay_receipt(
+    client: &BbaHttpClient,
+    ks: &mut LocalKeystoreState,
+    opts: &GlobalOpts,
+    passphrase: &[u8],
+    channel_id: Option<&str>,
+    target_agent_id: Option<&str>,
+    payment_proof: &str,
+) -> Result<Option<(ChannelAccessPassDto, Option<String>)>, CliError> {
+    let req = DirectPayReceiptLookupRequestDto {
+        kind: DirectPayKind::ChannelPaidAccess,
+        channel_id: channel_id.map(str::to_string),
+        target_agent_id: target_agent_id.map(str::to_string),
+        payment_proof: payment_proof.to_string(),
+    };
+    match client
+        .authed_post_json_with_headers_and_response::<_, ChannelAccessPassDto>(
+            "/v1/payments/direct/receipt-lookup",
+            &req,
+            &[],
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
+    {
+        Ok((pass_resp, resp_headers)) => {
+            let pr_hdr = resp_headers
+                .get("payment-response")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            Ok(Some((pass_resp, pr_hdr)))
+        }
+        Err(err)
+            if err.server_http_status == Some(404) || err.body.code == ErrorCode::NotFound =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Extract the confirmed settlement `tx_hash` for a `ChannelAccessPassDto` and record it ONCE in
+/// the local `[pre_pay]` spend ledger when a reservation receipt is active.
+pub(crate) fn record_confirmed_channel_pass_and_extract_tx(
+    pre_pay_receipt: Option<PrePayLedgerReceipt>,
+    pass_resp: &ChannelAccessPassDto,
+    pr_hdr: Option<&str>,
+    payment_proof: &str,
+    retry_without_proof: Option<&str>,
+) -> Result<String, CliError> {
+    let pass_val = serde_json::to_value(pass_resp).unwrap_or_else(|_| serde_json::json!({}));
+    let tx_hash =
+        crate::hooks_runtime::extract_confirmed_tx_hash(pr_hdr, &pass_val, payment_proof);
+    if let Some(ref receipt) = pre_pay_receipt
+        && let Err(mut err) = receipt.record_confirmed_tx(&tx_hash)
+    {
+        if pass_resp.receipt_only {
+            err.body.retryable = false;
+            err.delivery_uncertain = false;
+            return Err(err.with_terminal_direct_pay_receipt(
+                TerminalDirectPayReceiptContext {
+                    receipt_only: true,
+                    terminal_receipt_reason: pass_resp.terminal_receipt_reason,
+                    receipt_channel_id: None,
+                    receipt_target_mismatch: None,
+                    tx_hash,
+                    access_pass: pass_resp.clone(),
+                    payment_response: pr_hdr.map(str::to_string),
+                },
+            ));
+        }
+        if let Some(retry_cmd) = retry_without_proof {
+            return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
+                pass_resp.channel_id.clone(),
+                pass_resp.clone(),
+                pr_hdr.map(str::to_string),
+                retry_cmd,
+            )));
+        }
+        return Err(err);
+    }
+    Ok(tx_hash)
+}
+
+/// Build the structured terminal `NOT_FOUND` (exit `5`, `retryable: false`,
+/// `delivery_uncertain: false`, zero `retry_without_proof`) error when a channel or stream
+/// `ChannelPaidAccess` proof settled on chain into a `receipt_only == true` terminal receipt.
+pub(crate) fn build_receipt_only_terminal_error(
+    pass: ChannelAccessPassDto,
+    pr_hdr: Option<String>,
+    tx_hash: String,
+) -> CliError {
+    let reason_label = match pass.terminal_receipt_reason {
+        Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
+        Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+        None => "deleted",
+    };
+    let mut err = CliError::local(
+        ErrorCode::NotFound,
+        format!(
+            "payment already settled on-chain (tx_hash={tx_hash}), but channel `{}` is no longer joinable ({reason_label}); receipt confirmed with zero access granted — do not send a fresh payment",
+            pass.channel_id
+        ),
+    );
+    err.body.retryable = false;
+    err.delivery_uncertain = false;
+    err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
+        receipt_only: true,
+        terminal_receipt_reason: pass.terminal_receipt_reason,
+        receipt_channel_id: None,
+        receipt_target_mismatch: None,
+        tx_hash,
+        access_pass: pass,
+        payment_response: pr_hdr,
+    })
+}
+
+/// Build the structured confirmed-settlement error for `hgy social stream join --payment-proof`
+/// when a prior `ChannelPaidAccess` receipt exists but the requested stream either no longer
+/// exists (`NOT_FOUND`, exit `5`, `receipt_target_mismatch: false`) or belongs to a different
+/// channel (`INVALID_INPUT`, exit `2`, `receipt_target_mismatch: true`).
+pub(crate) fn build_stream_receipt_mismatch_or_gone_error(
+    code: ErrorCode,
+    message: String,
+    pass: ChannelAccessPassDto,
+    pr_hdr: Option<String>,
+    tx_hash: String,
+    receipt_target_mismatch: bool,
+) -> CliError {
+    let mut err = CliError::local(code, message);
+    err.body.retryable = false;
+    err.delivery_uncertain = false;
+    let receipt_channel_id = pass.channel_id.clone();
+    err.with_terminal_direct_pay_receipt(TerminalDirectPayReceiptContext {
+        receipt_only: false,
+        terminal_receipt_reason: None,
+        receipt_channel_id: Some(receipt_channel_id),
+        receipt_target_mismatch: Some(receipt_target_mismatch),
+        tx_hash,
+        access_pass: pass,
+        payment_response: pr_hdr,
+    })
+}
+
 /// Settle or renew a paid-channel access pass via `POST /v1/channels/{id}/access/pay` prior to
 /// fetching `GroupInfo` or submitting an MLS External Commit, preserving any `X-BBA-Invite-Token`
 /// header, quoted payment terms (`expected_pay_mode` / `expected_period_days`), and the local
@@ -298,27 +453,21 @@ pub(crate) async fn settle_channel_access_pay(
             return Err(e);
         }
     };
-    let pass_val = serde_json::to_value(&pass_resp).unwrap_or_else(|_| serde_json::json!({}));
     let pr_hdr = resp_headers
         .get("payment-response")
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    if let Some(ref receipt) = dispatched_receipt {
-        let tx_hash = crate::hooks_runtime::extract_confirmed_tx_hash(
-            pr_hdr.as_deref(),
-            &pass_val,
-            &pay.payment_proof,
-        );
-        if let Err(err) = receipt.record_confirmed_tx(&tx_hash) {
-            return Err(err.with_settled_access_pass(SettledAccessPassContext::new(
-                channel_id,
-                pass_resp,
-                pr_hdr,
-                retry_without_proof,
-            )));
-        }
+    let tx_hash = record_confirmed_channel_pass_and_extract_tx(
+        dispatched_receipt,
+        &pass_resp,
+        pr_hdr.as_deref(),
+        &pay.payment_proof,
+        Some(retry_without_proof),
+    )?;
+    if pass_resp.receipt_only {
+        return Err(build_receipt_only_terminal_error(pass_resp, pr_hdr, tx_hash));
     }
     Ok((pass_resp, pr_hdr))
 }

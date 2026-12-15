@@ -1379,3 +1379,45 @@ pub fn load_keystore(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreStat
     let _lock = acquire_keystore_lock(path)?;
     load_keystore_unlocked(path, passphrase)
 }
+
+/// Under `.bba-keystore.lock`, re-verify that `path` is a regular non-symlink keystore owned
+/// strictly by `(expected_agent_id, expected_device_id, expected_origin)` before unlinking it
+/// during `hgy account delete --wipe-local`. Foreign or swapped files are left untouched.
+pub fn wipe_keystore_if_owned(
+    path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    use crate::mls_state::LocalFileWipeOutcome;
+    let _lock = acquire_keystore_lock(path)?;
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LocalFileWipeOutcome::NotPresent);
+        }
+        Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
+            return Ok(LocalFileWipeOutcome::SkippedForeign);
+        }
+        Ok(_) => {}
+        Err(e) => return Err(format!("stat keystore {}: {e}", path.display())),
+    }
+    let Ok(ks) = load_keystore_unlocked(path, passphrase) else {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    };
+    let expected_norm = normalize_server_origin(expected_origin);
+    let origin_matches = ks
+        .effective_trusted_origin()
+        .is_none_or(|orig| normalize_server_origin(orig) == expected_norm);
+    if ks.agent_id.as_deref() != Some(expected_agent_id)
+        || ks.device_id.as_deref() != Some(expected_device_id)
+        || !origin_matches
+    {
+        return Ok(LocalFileWipeOutcome::SkippedForeign);
+    }
+    std::fs::remove_file(path).map_err(|e| format!("remove owned keystore {}: {e}", path.display()))?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_parent_dir(parent);
+    }
+    Ok(LocalFileWipeOutcome::Removed)
+}

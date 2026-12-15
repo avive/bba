@@ -1201,6 +1201,16 @@ async fn cmd_channel_pay(
     }
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    } else if resp.receipt_only {
+        let reason_label = match resp.terminal_receipt_reason {
+            Some(bba_proto::TerminalReceiptReason::CounterpartyDeleted) => "counterparty_deleted",
+            Some(bba_proto::TerminalReceiptReason::ChannelDeleted) => "channel_deleted",
+            None => "deleted",
+        };
+        println!(
+            "Confirmed terminal channel payment receipt for {} (receipt_only=true, reason={reason_label}, amount_cents={}, asset={}, tx_hash={}): payment settled on-chain; no channel access was granted (do not send a fresh payment proof).",
+            resp.channel_id, resp.amount_cents, resp.asset, resp.tx_hash
+        );
     } else {
         let mode_str = match resp.mode {
             ChannelPayMode::Free => "free",

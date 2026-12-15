@@ -1,4 +1,6 @@
 mod common;
+mod account_deletion_cli_flows_and_wipe_local;
+mod account_deletion_hooks_floor_and_pre_delete;
 mod bba_docs_origin_env_overrides_cli_docs_urls_and_guide;
 mod channel_create_next_step_and_join_missing_group_info_hint;
 mod channel_flag_consistency_and_approve_comp;
@@ -33,6 +35,7 @@ mod cli_watch_dlq_disappearing_flag_long_timer_clamp;
 mod cli_watch_dlq_legacy_and_nodate_burn_clock_guards;
 mod cli_watch_overflow_expired_stdout_fallback;
 mod command_help_flag_matches_help_subcommand;
+mod direct_pay_receipt_lookup_and_receipt_only_cli;
 mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
 mod help_footer_docs_command_and_stderr_errors_carry_docs_urls;
 mod help_json_matches_committed_docs_cli_table;
