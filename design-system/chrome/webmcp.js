@@ -690,17 +690,57 @@
     if ("global_flags" in parsed && parsed.global_flags !== undefined && !Array.isArray(parsed.global_flags)) {
       return false;
     }
-    const hasGlobalFlags = Array.isArray(parsed.global_flags) && parsed.global_flags.length > 0;
-    if (parsed.commands.length === 0 && !hasGlobalFlags) {
+
+    const extractFlagNames = (flagList) => {
+      if (!Array.isArray(flagList) || flagList.length === 0) return [];
+      const names = [];
+      const seen = new Set();
+      for (const fl of flagList) {
+        if (!isPlainObject(fl) || typeof fl.name !== "string") continue;
+        const name = fl.name.trim().toLowerCase();
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          names.push(name);
+        }
+      }
+      return names;
+    };
+
+    const usableCommands = [];
+    for (const cmd of parsed.commands) {
+      if (!isPlainObject(cmd) || !Array.isArray(cmd.path) || cmd.path.length === 0) continue;
+      const segs = cmd.path.filter((s) => typeof s === "string" && /^[a-z0-9-]+$/i.test(s));
+      if (segs.length !== cmd.path.length) continue;
+      const resolved = resolveSameOriginUrl(`${docsBase}/cli/${segs.join("/")}.md`);
+      if (!resolved || resolved.origin !== origin || PRIVATE_PATH_RE.test(resolved.pathname)) {
+        continue;
+      }
+      usableCommands.push({ cmd, segs, resolved });
+    }
+
+    const cliOverviewResolved = resolveSameOriginUrl(`${docsBase}/cli.md`);
+    const canAttachGlobalFlags = Boolean(
+      cliOverviewResolved &&
+        cliOverviewResolved.origin === origin &&
+        !PRIVATE_PATH_RE.test(cliOverviewResolved.pathname),
+    );
+    const usableGlobalFlags = canAttachGlobalFlags ? extractFlagNames(parsed.global_flags) : [];
+    const hasRawGlobalFlags = Array.isArray(parsed.global_flags) && parsed.global_flags.length > 0;
+
+    // Reject payloads before mutating `byMarkdownUrl` if a non-empty commands or
+    // global_flags list has zero usable entries, or if neither section yields anything.
+    if (parsed.commands.length > 0 && usableCommands.length === 0) {
+      return false;
+    }
+    if (hasRawGlobalFlags && usableGlobalFlags.length === 0) {
+      return false;
+    }
+    if (usableCommands.length === 0 && usableGlobalFlags.length === 0) {
       return false;
     }
 
-    const addFlagsForPath = (mdPath, fallbackTitle, fallbackSummary, flagList) => {
-      if (!Array.isArray(flagList) || flagList.length === 0) return;
-      const resolved = resolveSameOriginUrl(mdPath);
-      if (!resolved || resolved.origin !== origin || PRIVATE_PATH_RE.test(resolved.pathname)) {
-        return;
-      }
+    const addFlagsForResolved = (resolved, fallbackTitle, fallbackSummary, flagNames) => {
+      if (flagNames.length === 0) return;
       let entry = byMarkdownUrl.get(resolved.href);
       if (!entry) {
         entry = {
@@ -714,28 +754,25 @@
         byMarkdownUrl.set(resolved.href, entry);
       }
       const seen = new Set(entry.flags);
-      for (const fl of flagList) {
-        if (!isPlainObject(fl) || typeof fl.name !== "string") continue;
-        const name = fl.name.trim().toLowerCase();
-        if (name && !seen.has(name)) {
+      for (const name of flagNames) {
+        if (!seen.has(name)) {
           seen.add(name);
           entry.flags.push(name);
         }
       }
     };
 
-    if (Array.isArray(parsed.global_flags)) {
-      addFlagsForPath(`${docsBase}/cli.md`, "hgy CLI overview", "", parsed.global_flags);
+    if (usableGlobalFlags.length > 0) {
+      addFlagsForResolved(cliOverviewResolved, "hgy CLI overview", "", usableGlobalFlags);
     }
 
-    if (Array.isArray(parsed.commands)) {
-      for (const cmd of parsed.commands) {
-        if (!isPlainObject(cmd) || !Array.isArray(cmd.path) || cmd.path.length === 0) continue;
-        const segs = cmd.path.filter((s) => typeof s === "string" && /^[a-z0-9-]+$/i.test(s));
-        if (segs.length !== cmd.path.length) continue;
-        const mdPath = `${docsBase}/cli/${segs.join("/")}.md`;
-        addFlagsForPath(mdPath, `hgy ${segs.join(" ")}`, cmd.summary || "", cmd.flags);
-      }
+    for (const { cmd, segs, resolved } of usableCommands) {
+      addFlagsForResolved(
+        resolved,
+        `hgy ${segs.join(" ")}`,
+        cmd.summary || "",
+        extractFlagNames(cmd.flags),
+      );
     }
     return true;
   }

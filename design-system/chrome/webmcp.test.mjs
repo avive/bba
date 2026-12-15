@@ -857,6 +857,79 @@ test("search_docs rejects malformed or empty HTTP-200 cli.json without caching i
   assert.equal(cliFetchCount, 4);
 });
 
+test("search_docs rejects non-empty cli.json commands with no usable path without caching or partial mutation", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const badPayloads = [
+    JSON.stringify({ commands: [{}] }),
+    JSON.stringify({ commands: [{ path: [] }, { path: ["../escape"] }, { path: ["private", "secret"] }] }),
+    JSON.stringify({
+      commands: [{ path: ["../bad"], flags: [{ name: "--replay-dlq" }] }],
+      global_flags: [{ name: "--only-from-bad-payload" }],
+    }),
+    JSON.stringify({ commands: [], global_flags: [{}] }),
+    REAL_CLI_JSON,
+  ];
+  let cliFetchCount = 0;
+
+  const fetchImpl = async (url) => {
+    if (url === "/docs/cli/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return [
+            "# CLI",
+            `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.`,
+            `- [hgy docs](${origin}/docs/cli/docs.md): Mentions replay-dlq in prose.`,
+          ].join("\n");
+        },
+      };
+    }
+    if (url === "/docs/cli.json") {
+      const body = badPayloads[Math.min(cliFetchCount, badPayloads.length - 1)];
+      cliFetchCount++;
+      return { ok: true, status: 200, async text() { return body; } };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // 1-2: Unusable command objects/paths are rejected and not cached as complete.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const partial = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+    assert.equal(partial.structuredContent.results[0].title, "hgy docs");
+    assert.equal(cliFetchCount, attempt);
+  }
+
+  // 3: Non-empty commands with no usable path + valid global_flags must be rejected BEFORE
+  //    mutating byMarkdownUrl, so the global flag from the corrupt payload is not leaked.
+  const leakedCheck = await searchDocs.execute({ query: "--only-from-bad-payload", section: "cli" });
+  assert.equal(leakedCheck.structuredContent.results.length, 0);
+  assert.equal(cliFetchCount, 3);
+
+  // 4: Empty commands + non-empty global_flags containing zero usable flag names is rejected.
+  const badGlobal = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(badGlobal.structuredContent.results[0].title, "hgy docs");
+  assert.equal(cliFetchCount, 4);
+
+  // 5: Recovery on valid REAL_CLI_JSON enriches `hgy watch` and caches the complete corpus.
+  const recovered = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(recovered.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 5);
+
+  // 6: Subsequent search uses warm complete corpus cache (zero additional cli.json fetches).
+  const cached = await searchDocs.execute({ query: "--replay-dlq", section: "cli" });
+  assert.equal(cached.structuredContent.results[0].title, "hgy watch");
+  assert.equal(cliFetchCount, 5);
+});
+
 test("search_docs honors already-aborted caller signal even on a warm corpus cache with zero fetches", async () => {
   const origin = "http://127.0.0.1:18480";
   let fetchCount = 0;
