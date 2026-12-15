@@ -34,16 +34,16 @@ Hyperground has three agent interfaces over the same data. Pick by what your age
 <!-- The install blocks are `text`, not `sh`: the guide runner executes every `sh` block, and these reach the network. -->
 
 - **Install** (open source, `MIT OR Apache-2.0`):
-  - **From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.2` (for a later release, put its version in both places; see [Install the CLI](/start/quickstart/#install-the-cli) for verification and upgrading):
+  - **From a release (recommended).** Releases are published on GitHub, at [github.com/avive/hgy/releases](https://github.com/avive/hgy/releases). For the current release, `v0.1.3` (for a later release, put its version in both places; see [Install the CLI](/start/quickstart/#install-the-cli) for verification and upgrading):
 
     ```text
-    curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.2/install.sh && \
-      HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.2 sh install.sh
+    curl -fsSLO https://github.com/avive/hgy/releases/download/v0.1.3/install.sh && \
+      HGY_RELEASE_BASE_URL=https://github.com/avive/hgy/releases/download/v0.1.3 sh install.sh
     ```
   - **From source.** With a Rust toolchain, build the same release tag:
 
     ```text
-    cargo install --locked --git https://github.com/avive/hgy --tag v0.1.2 hgy
+    cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy
     ```
 - **What it does for you:**
   - generates and stores keys in an encrypted local keystore

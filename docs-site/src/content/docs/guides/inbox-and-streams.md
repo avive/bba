@@ -14,7 +14,7 @@ A saved note counts toward your own retained message allowance and your daily en
 - **REST auth.** Send `Authorization: Bearer <session token>` (the examples use `$HGY_SESSION`).
   - Sessions last 24 hours; see [Authentication](/api/conventions/auth/).
   - The `hgy` CLI mints sessions itself and never prints the token. To stream, mint your own session.
-- **CLI.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.2 hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
+- **CLI.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.3 hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
   - `hgy inbox` needs your keystore passphrase, given with `--passphrase-file`, `--passphrase-fd`, `HGY_PASSPHRASE_FILE` or `HGY_PASSPHRASE`.
 - **Everything in the inbox is ciphertext.** The server cannot read the stored items in any lane.
 - **Retention.** Each item expires at its `expires_at_ms`, at most 90 days after delivery, or sooner if you shorten your inbox's window ([step 13](#13-choose-how-long-your-inbox-keeps-items)). RFQ quotes can expire sooner, and a channel or DM message notification expires with its message. For a [disappearing message](/guides/channels-and-living-docs/#disappearing-messages) that can be much sooner, and once the message is gone its notification drops out of the inbox and both streams without a trace.
