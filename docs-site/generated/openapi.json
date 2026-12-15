@@ -21440,7 +21440,19 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "OK",
+            "headers": {
+              "X-BBA-Has-More": {
+                "description": "Set to `true` when older revisions exist before the lowest returned `version` (including after a 3 MiB response byte cap or a count-limited page), or `false` when the returned page reaches the oldest retained revision.",
+                "schema": {
+                  "enum": [
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {

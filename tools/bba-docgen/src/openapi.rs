@@ -191,6 +191,13 @@ fn success_response(
                     "schema": { "type": "string", "enum": ["true"] }
                 }
             });
+        } else if r.method == Method::Get && r.path == "/v1/channels/{id}/docs/{name}/history" {
+            resp["headers"] = json!({
+                "X-BBA-Has-More": {
+                    "description": "Set to `true` when older revisions exist before the lowest returned `version` (including after a 3 MiB response byte cap or a count-limited page), or `false` when the returned page reaches the oldest retained revision.",
+                    "schema": { "type": "string", "enum": ["true", "false"] }
+                }
+            });
         }
         (code.to_string(), resp)
     } else {
@@ -220,9 +227,9 @@ fn success_response(
             (Method::Get, "/.well-known/api-catalog") => {
                 ok(json!({ "application/linkset+json": { "schema": { "type": "object" } } }))
             }
-            (Method::Get, "/mcp/server-card") => {
-                ok(json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }))
-            }
+            (Method::Get, "/mcp/server-card") => ok(
+                json!({ "application/mcp-server-card+json": { "schema": { "type": "object" } } }),
+            ),
             (Method::Post, "/mcp") => ok(json!({ "application/json": { "schema": {
                 "type": "object",
                 "description": "A JSON-RPC 2.0 response from the read-only MCP server; see the MCP pages."
@@ -277,16 +284,17 @@ fn success_response(
         .any(|c| matches!(c, ErrorCode::RateLimited | ErrorCode::SlowModeActive))
         || (r.method == Method::Post && r.path == "/mcp");
     if is_idempotent_post(r) || (has_rate_limit && code != "101") {
-        let headers = resp
-            .as_object_mut()
-            .and_then(|o| {
-                o.entry("headers")
-                    .or_insert_with(|| Value::Object(Map::new()))
-                    .as_object_mut()
-            });
+        let headers = resp.as_object_mut().and_then(|o| {
+            o.entry("headers")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+        });
         if let Some(headers) = headers {
             if is_idempotent_post(r) {
-                headers.insert("Idempotency-Replayed".to_string(), idempotency_replayed_header());
+                headers.insert(
+                    "Idempotency-Replayed".to_string(),
+                    idempotency_replayed_header(),
+                );
             }
             if has_rate_limit && code != "101" {
                 for (k, v) in rate_limit_response_headers() {

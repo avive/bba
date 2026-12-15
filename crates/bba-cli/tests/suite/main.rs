@@ -10,6 +10,7 @@ mod cli_default_server_is_production_origin_offline;
 mod cli_device_management_and_recovery;
 mod cli_dm_direct_cursor_lookup_and_write_flush_before_reseal;
 mod cli_doc_delete_and_rfq_paging;
+mod cli_doc_history_pagination_header_and_probe_fallback;
 mod cli_doc_ls_validation_and_fencing;
 mod cli_help_read_inbox_ergonomics;
 mod cli_inbox_filtered_recovery_bounds_and_hardening;

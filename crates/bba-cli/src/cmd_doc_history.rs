@@ -286,9 +286,17 @@ pub(crate) async fn cmd_doc_history(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
-    let revs: Vec<LivingDocViewDto> = client
-        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+    let (revs, resp_headers): (Vec<LivingDocViewDto>, _) = client
+        .authed_get_json_with_response_headers(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
+    let server_has_more: Option<bool> = resp_headers
+        .get("x-bba-has-more")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        });
 
     let decrypt_ctx = if decrypt {
         Some(open_read_only_decrypt_context(
@@ -320,10 +328,7 @@ pub(crate) async fn cmd_doc_history(
     for (idx, rev) in revs.into_iter().enumerate() {
         min_version = Some(min_version.map_or(rev.version, |m| m.min(rev.version)));
         let display_doc_name = if !opts.unsafe_raw && !is_valid_doc_name(&rev.doc_name) {
-            frame_untrusted_field(
-                &format!("{channel}:history[{idx}]:doc_name"),
-                &rev.doc_name,
-            )?
+            frame_untrusted_field(&format!("{channel}:history[{idx}]:doc_name"), &rev.doc_name)?
         } else {
             rev.doc_name.clone()
         };
@@ -354,41 +359,31 @@ pub(crate) async fn cmd_doc_history(
                         && snap.matches_envelope_b64(&rev.nonce_b64, &rev.ciphertext_b64)
                 });
 
-            let recovered: Result<(&'static str, String, bool), &'static str> =
-                if let Some(snap) = matched_snap {
-                    if crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown) {
-                        Err("quarantined_cache")
-                    } else {
-                        match sanitize_pure_text(&snap.body_markdown) {
-                            Ok(clean) => Ok(("local_cache", clean, true)),
-                            Err(_) => Ok((
-                                "local_cache",
-                                "[quarantined: living doc failed pure-text validation]".to_string(),
-                                false,
-                            )),
-                        }
+            let recovered: Result<(&'static str, String, bool), &'static str> = if let Some(snap) =
+                matched_snap
+            {
+                if crate::mls_doc_rewrap::is_quarantined_doc_placeholder(&snap.body_markdown) {
+                    Err("quarantined_cache")
+                } else {
+                    match sanitize_pure_text(&snap.body_markdown) {
+                        Ok(clean) => Ok(("local_cache", clean, true)),
+                        Err(_) => Ok((
+                            "local_cache",
+                            "[quarantined: living doc failed pure-text validation]".to_string(),
+                            false,
+                        )),
                     }
-                } else if let Some(ref key) = ctx.key
-                    && (ctx.is_explicit_key || ctx.local_epoch == Some(rev.mls_epoch))
-                {
-                    if let Some((nonce, ct)) = decoded_nonce_and_ct.as_ref() {
-                        let aad = living_doc_aead_aad(
-                            channel_raw,
-                            &clean_name,
-                            rev.version,
-                            rev.mls_epoch,
-                        );
-                        match aes256_gcm_open(key, nonce, &aad, ct) {
-                            Ok(plain) => match std::str::from_utf8(&plain) {
-                                Ok(utf8_text) => match sanitize_pure_text(utf8_text) {
-                                    Ok(clean) => Ok(("decrypted", clean, true)),
-                                    Err(_) => Ok((
-                                        "decrypted",
-                                        "[quarantined: living doc failed pure-text validation]"
-                                            .to_string(),
-                                        false,
-                                    )),
-                                },
+                }
+            } else if let Some(ref key) = ctx.key
+                && (ctx.is_explicit_key || ctx.local_epoch == Some(rev.mls_epoch))
+            {
+                if let Some((nonce, ct)) = decoded_nonce_and_ct.as_ref() {
+                    let aad =
+                        living_doc_aead_aad(channel_raw, &clean_name, rev.version, rev.mls_epoch);
+                    match aes256_gcm_open(key, nonce, &aad, ct) {
+                        Ok(plain) => match std::str::from_utf8(&plain) {
+                            Ok(utf8_text) => match sanitize_pure_text(utf8_text) {
+                                Ok(clean) => Ok(("decrypted", clean, true)),
                                 Err(_) => Ok((
                                     "decrypted",
                                     "[quarantined: living doc failed pure-text validation]"
@@ -396,20 +391,26 @@ pub(crate) async fn cmd_doc_history(
                                     false,
                                 )),
                             },
-                            Err(_) => Err("decrypt_failed"),
-                        }
-                    } else {
-                        Err("decrypt_failed")
-                    }
-                } else if let Some(cur_epoch) = ctx.local_epoch {
-                    if rev.mls_epoch < cur_epoch {
-                        Err("prior_epoch_unavailable")
-                    } else {
-                        Err("newer_epoch_unsynced")
+                            Err(_) => Ok((
+                                "decrypted",
+                                "[quarantined: living doc failed pure-text validation]".to_string(),
+                                false,
+                            )),
+                        },
+                        Err(_) => Err("decrypt_failed"),
                     }
                 } else {
-                    Err("no_local_key")
-                };
+                    Err("decrypt_failed")
+                }
+            } else if let Some(cur_epoch) = ctx.local_epoch {
+                if rev.mls_epoch < cur_epoch {
+                    Err("prior_epoch_unavailable")
+                } else {
+                    Err("newer_epoch_unsynced")
+                }
+            } else {
+                Err("no_local_key")
+            };
 
             match recovered {
                 Ok((status, text, pt_valid)) => {
@@ -465,9 +466,16 @@ pub(crate) async fn cmd_doc_history(
         });
     }
 
-    let next_before_version = match min_version {
-        Some(m) if m > 1 && fetched_len >= effective_limit => Some(m),
-        Some(m) if m > 1 && fetched_len > 0 => {
+    let next_before_version = match (min_version, server_has_more) {
+        // Authoritative server pagination header (`X-BBA-Has-More: true|false`): avoids a
+        // trailing empty page when a full last page ends above version 1, and skips the extra
+        // 1-revision probe request on byte-capped or retention-pruned short pages.
+        (Some(m), Some(true)) if m > 1 => Some(m),
+        (_, Some(true)) => None,
+        (_, Some(false)) => None,
+        // Backwards-compatible fallback for older servers that do not emit `X-BBA-Has-More`:
+        (Some(m), None) if m > 1 && fetched_len >= effective_limit => Some(m),
+        (Some(m), None) if m > 1 && fetched_len > 0 => {
             // The server caps every history response at `MAX_PRIVATE_HISTORY_JSON_BYTES` (3 MiB),
             // so a page with fewer than `effective_limit` revisions can still have older revisions
             // (including a retained pre-window admin checkpoint). Probe one older revision to
