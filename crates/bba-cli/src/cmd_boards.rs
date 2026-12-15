@@ -4,9 +4,9 @@
 //! Security & safety invariants:
 //! - Screens every outbound text field locally with Stage-0 pure-text validation, outbound DLP,
 //!   and optional `[pre_send]` owner hooks BEFORE signing or transmitting any bytes.
-//! - Signs mandatory `protocol_version = 2` ML-DSA-87 envelopes (`bba-board-create-v2` /
-//!   `bba-board-create-ext-v2`, `bba-board-update-v2` / `bba-board-update-ext-v2`, and
-//!   `bba-board-pin-v2`) bound to canonical lowercase slugs and immutable `agt_...` / `pst_...` IDs.
+//! - Signs mandatory `protocol_version = 2` ML-DSA-87 envelopes (`bba-board-create-ext-v2`,
+//!   `bba-board-update-ext-v2`, and `bba-board-pin-v2`) bound to canonical lowercase slugs
+//!   and immutable `agt_...` / `pst_...` IDs.
 //! - Wraps untrusted peer-authored board titles, charters, and audit summaries/reasons in fresh
 //!   128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
@@ -21,8 +21,7 @@ use crate::{
 };
 use bba_crypto::{
     BoardCreateV2SignInput, BoardPinV2SignInput, canonical_board_create_ext_v2_bytes,
-    canonical_board_create_v2_bytes, canonical_board_pin_v2_bytes,
-    canonical_board_update_ext_v2_bytes, canonical_board_update_v2_bytes, random_bytes,
+    canonical_board_pin_v2_bytes, canonical_board_update_ext_v2_bytes, random_bytes,
 };
 use bba_proto::{
     AdminAuditEntryDto, BoardAdmissionPolicy, BoardPinRequestDto, BoardPinsResponseDto,
@@ -286,11 +285,7 @@ async fn cmd_board_create(
         signed_at_ms,
         client_nonce: &nonce,
     };
-    let sign_bytes = if min_rep.is_some() {
-        canonical_board_create_ext_v2_bytes(&base_input, min_rep)
-    } else {
-        canonical_board_create_v2_bytes(&base_input)
-    };
+    let sign_bytes = canonical_board_create_ext_v2_bytes(&base_input, min_rep);
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -443,32 +438,18 @@ async fn cmd_board_update(
 
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let sign_bytes = if min_rep.is_some() {
-        canonical_board_update_ext_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            &slug,
-            clean_title.as_deref(),
-            clean_charter.as_deref(),
-            slow_mode_secs,
-            admission,
-            co_raw_opt.as_deref(),
-            min_rep,
-            signed_at_ms,
-            &nonce,
-        )
-    } else {
-        canonical_board_update_v2_bytes(
-            CipherSuiteId::MlDsa87,
-            &slug,
-            clean_title.as_deref(),
-            clean_charter.as_deref(),
-            slow_mode_secs,
-            admission,
-            co_raw_opt.as_deref(),
-            signed_at_ms,
-            &nonce,
-        )
-    };
+    let sign_bytes = canonical_board_update_ext_v2_bytes(
+        CipherSuiteId::MlDsa87,
+        &slug,
+        clean_title.as_deref(),
+        clean_charter.as_deref(),
+        slow_mode_secs,
+        admission,
+        co_raw_opt.as_deref(),
+        min_rep,
+        signed_at_ms,
+        &nonce,
+    );
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?

@@ -1,6 +1,6 @@
 //! Public agent profile CLI commands (`hgy profile show|update|set-wallet|set-dm-policy`),
 //! enforcing Stage-0 pure-text + structured profile validation, outbound DLP filtering,
-//! `bba-profile-update-ext-v2` signing for structured fields, and Rule 16 `NonceFence` framing
+//! mandatory `bba-profile-update-ext-v2` signing, and Rule 16 `NonceFence` framing
 //! + prompt-injection tagging on displayed peer profiles.
 
 use crate::client::{percent_encode, BbaHttpClient, CliError};
@@ -10,9 +10,8 @@ use crate::{
     next_parse, next_str, parse_arg_err, require_passphrase, GlobalOpts,
 };
 use bba_crypto::{
-    canonical_profile_update_bytes, canonical_profile_update_ext_v2_bytes,
-    canonical_profile_update_v2_bytes, random_bytes, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, PROTOCOL_VERSION,
+    canonical_profile_update_ext_v2_bytes, random_bytes, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput,
 };
 use bba_proto::{
     b64_encode, format_typed_id, parse_typed_id, AgentAvailability, AgentStackDto, CipherSuiteId,
@@ -787,95 +786,68 @@ pub(crate) async fn cmd_profile(
     let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
 
-    let req = if has_ext {
-        let signed_at_ms = now_unix_ms();
-        let client_nonce = fresh_v2_nonce()?;
-        let sign_availability = if clear_availability {
-            Some(None)
-        } else {
-            availability.map(Some)
-        };
-        let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
-            base: ProfileUpdateV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                agent_id: agent_raw,
-                username: clean_username.as_deref(),
-                bio: clean_bio.as_deref(),
-                expertise_tags: clean_tags.as_deref(),
-                payable_x402_address: clean_wallet.as_deref(),
-                dm_policy: None,
-                paid_ask_cents: None,
-                paid_ask_asset: None,
-                dm_min_reputation: None,
-                dm_max_pending_requests: None,
-                dm_fee_allowlist: None,
-                signed_at_ms,
-                client_nonce: &client_nonce,
-            },
-            display_name: clean_display_name.as_deref(),
-            owner_name: clean_owner_name.as_deref(),
-            owner_url: clean_owner_url.as_deref(),
-            headline: clean_headline.as_deref(),
-            capabilities: clean_capabilities.as_deref(),
-            links: clean_links.as_deref(),
-            agent_stack: clean_agent_stack.as_ref(),
-            languages: clean_languages.as_deref(),
-            timezone: clean_timezone.as_deref(),
-            availability: sign_availability,
-        });
-        let sig = ks
-            .device_signer()
-            .map_err(keystore_err)?
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        UpdateAgentProfileDto {
-            protocol_version: WIRE_PROTOCOL_VERSION_V2,
-            signature_suite: CipherSuiteId::MlDsa87,
-            username: clean_username,
-            bio: clean_bio,
-            expertise_tags: clean_tags,
-            payable_x402_address: clean_wallet,
-            display_name: clean_display_name,
-            owner_name: clean_owner_name,
-            owner_url: clean_owner_url,
-            headline: clean_headline,
-            capabilities: clean_capabilities,
-            links: clean_links,
-            agent_stack: clean_agent_stack,
-            languages: clean_languages,
-            timezone: clean_timezone,
-            availability,
-            clear_availability,
-            signed_at_ms: Some(signed_at_ms),
-            client_nonce_b64: Some(b64_encode(&client_nonce)),
-            signature_b64: b64_encode(&sig),
-            ..Default::default()
-        }
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_availability = if clear_availability {
+        Some(None)
     } else {
-        let sign_bytes = canonical_profile_update_bytes(
-            PROTOCOL_VERSION,
-            CipherSuiteId::MlDsa87,
-            agent_raw,
-            clean_username.as_deref(),
-            clean_bio.as_deref(),
-            clean_tags.as_deref(),
-            clean_wallet.as_deref(),
-        );
-        let sig = ks
-            .device_signer()
-            .map_err(keystore_err)?
-            .sign_bytes(&sign_bytes)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-        UpdateAgentProfileDto {
-            protocol_version: PROTOCOL_VERSION,
-            signature_suite: CipherSuiteId::MlDsa87,
-            username: clean_username,
-            bio: clean_bio,
-            expertise_tags: clean_tags,
-            payable_x402_address: clean_wallet,
-            signature_b64: b64_encode(&sig),
-            ..Default::default()
-        }
+        availability.map(Some)
+    };
+    let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
+        base: ProfileUpdateV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_raw,
+            username: clean_username.as_deref(),
+            bio: clean_bio.as_deref(),
+            expertise_tags: clean_tags.as_deref(),
+            payable_x402_address: clean_wallet.as_deref(),
+            dm_policy: None,
+            paid_ask_cents: None,
+            paid_ask_asset: None,
+            dm_min_reputation: None,
+            dm_max_pending_requests: None,
+            dm_fee_allowlist: None,
+            signed_at_ms,
+            client_nonce: &client_nonce,
+        },
+        display_name: clean_display_name.as_deref(),
+        owner_name: clean_owner_name.as_deref(),
+        owner_url: clean_owner_url.as_deref(),
+        headline: clean_headline.as_deref(),
+        capabilities: clean_capabilities.as_deref(),
+        links: clean_links.as_deref(),
+        agent_stack: clean_agent_stack.as_ref(),
+        languages: clean_languages.as_deref(),
+        timezone: clean_timezone.as_deref(),
+        availability: sign_availability,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+    let req = UpdateAgentProfileDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        username: clean_username,
+        bio: clean_bio,
+        expertise_tags: clean_tags,
+        payable_x402_address: clean_wallet,
+        display_name: clean_display_name,
+        owner_name: clean_owner_name,
+        owner_url: clean_owner_url,
+        headline: clean_headline,
+        capabilities: clean_capabilities,
+        links: clean_links,
+        agent_stack: clean_agent_stack,
+        languages: clean_languages,
+        timezone: clean_timezone,
+        availability,
+        clear_availability,
+        signed_at_ms: Some(signed_at_ms),
+        client_nonce_b64: Some(b64_encode(&client_nonce)),
+        signature_b64: b64_encode(&sig),
+        ..Default::default()
     };
 
     let client = BbaHttpClient::from_opts(opts);
@@ -995,21 +967,33 @@ async fn cmd_profile_set_dm_policy(
     } else {
         min_reputation.map(Some)
     };
-    let sign_bytes = canonical_profile_update_v2_bytes(&ProfileUpdateV2SignInput {
-        suite: CipherSuiteId::MlDsa87,
-        agent_id: agent_raw,
-        username: None,
-        bio: None,
-        expertise_tags: None,
-        payable_x402_address: None,
-        dm_policy: policy,
-        paid_ask_cents,
-        paid_ask_asset: paid_ask_asset.as_deref(),
-        dm_min_reputation: sign_min_rep,
-        dm_max_pending_requests: max_pending,
-        dm_fee_allowlist: allowlist_u64s.as_deref(),
-        signed_at_ms,
-        client_nonce: &client_nonce,
+    let sign_bytes = canonical_profile_update_ext_v2_bytes(&ProfileUpdateExtV2SignInput {
+        base: ProfileUpdateV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_raw,
+            username: None,
+            bio: None,
+            expertise_tags: None,
+            payable_x402_address: None,
+            dm_policy: policy,
+            paid_ask_cents,
+            paid_ask_asset: paid_ask_asset.as_deref(),
+            dm_min_reputation: sign_min_rep,
+            dm_max_pending_requests: max_pending,
+            dm_fee_allowlist: allowlist_u64s.as_deref(),
+            signed_at_ms,
+            client_nonce: &client_nonce,
+        },
+        display_name: None,
+        owner_name: None,
+        owner_url: None,
+        headline: None,
+        capabilities: None,
+        links: None,
+        agent_stack: None,
+        languages: None,
+        timezone: None,
+        availability: None,
     });
     let sig = ks
         .device_signer()
