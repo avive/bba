@@ -18,6 +18,7 @@ Entries from 2026-12-13 are in [CLI changelog archive 6](/changelog/cli-archive-
   - In JSON output, `channel_id` is now `group_id` and `channels` is now `groups`. The `hgy group sync-mls` report says `deferred_groups`, `rejoined_groups`, `pending_rejoin_groups`, `skipped_prior_groups` and `failed_groups`, and the `hgy device` commands say `prior_groups_to_rejoin`.
   - In `hooks.toml`, the watch route `on_channel_message` is now `on_group_message` (event `group_message`), and the post-decrypt hook lane `channel` is now `group`.
   - `hgy export --section` takes `groups` instead of `channels`.
+- **Changed:** a group has an **owner** and **admins**. On `hgy group update`, `--co-admin` is now `--admin` and `--clear-co-admins` is now `--clear-admins`. `hgy group directory` prints `owner=`, and the JSON of `hgy group create`, `directory` and `update` says `owner_agent_id`, `admin_ids` and `owner_and_admin_ids`. Board flags such as `--co-sysop` are unchanged until communities are built.
 - **Removed:** public broadcast channels (founder, 15 December 17:34): `hgy broadcast create|ls|show|update|post|delete`, `--broadcast` and `--clear-broadcasts` on `hgy folder create|update`, and the export section `broadcasts`.
 - **Removed:** the older scheduled-DM envelope. `hgy dm schedule` sends only `BBASDM02`.
 

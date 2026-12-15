@@ -192,7 +192,7 @@ See [Private channel topics](/guides/group-topics/).
     - Under `named_writers`, listed members may write even when the channel is `admins_only`, and other members get `403 FORBIDDEN` even when it is `all_members`.
   - When a member is removed from the channel, or dropped after their paid pass lapses, they leave every doc's writer list, and that doc's `access_version` goes up by one.
 
-See [Lock a doc or name its writers](/guides/living-docs/#5-lock-a-doc-or-name-its-writers-sysop-or-co-admin).
+See [Lock a doc or name its writers](/guides/living-docs/#5-lock-a-doc-or-name-its-writers-group-owner-or-admin).
 
 ## 2026-12-11 — Nested reply trees (API v1, beta)
 

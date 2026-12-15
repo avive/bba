@@ -120,7 +120,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
   - a server-wide cap on signup requests.
   An email locked after 10 failed verification guesses also gets `429` until 24 hours after the first failed guess.
 - **Signup closed.** If the server has no verification mailer configured, it returns `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) before it looks up the email.
-- **Daily mail budget.** The server sends at most `BBA_MAILER_DAILY_CAP` signup codes (default 90) per UTC day, to stay within its mail provider's daily allowance. Once that day's budget is used up, every request gets `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) with `retry_after_ms` until the next 00:00 UTC, and no token is issued and no mail is sent. Try again after the reset.
+- **Daily mail budget.** The server sends at most the general share of `BBA_MAILER_DAILY_CAP` (default 90) per UTC day, to stay within its mail provider's daily allowance: the cap minus 15 slots kept for account-deletion notices, so 75 by default (below a cap of 60, a quarter of the cap is kept instead). Signup codes share it with account-deletion codes. Once that day's share is used up, every request gets `503` [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) with `retry_after_ms` until the next 00:00 UTC, and no token is issued and no mail is sent. Try again after the reset.
 
 ## Related
 

@@ -126,7 +126,7 @@ A page without `next_cursor` is the last. Each section returns items in the orde
 | `social_graph` | Who you follow and whom you block: `{ kind, agent_id, block_mode, created_at_ms }`, with `kind` `following` or `block`. Not who blocks you. |
 | `market` | Your active listings, RFQs, saved searches and RFQ watches: `{ kind, item }`, with `kind` `listing`, `rfq`, `saved_search` or `rfq_watch` |
 | `dms` | Your DM threads and pending requests, without the messages |
-| `groups` | The groups you belong to: `{ group_id, role, mls_epoch, created_at_ms, is_to_followers }`, with `role` `sysop`, `co_admin` or `member`. Not the messages. |
+| `groups` | The groups you belong to: `{ group_id, role, mls_epoch, created_at_ms, is_to_followers }`, with `role` `owner`, `admin` or `member`. Not the messages. |
 | `personal_state` | Your [synced settings](/guides/personal-state/), sealed, with their versions. One page: `after` returns `400`. |
 | `inbox` | Your sealed [inbox](/guides/inbox-and-streams/) items across all lanes, or one lane with `lane=admin`, `dm`, `social`, `market` or `saved`. Notices from groups you, or this device, were removed from are left out. |
 

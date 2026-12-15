@@ -139,7 +139,7 @@ hgy device revoke dev_01hq3k5m7n9p5
 
 **What revocation does.**
 - `revoked_at_ms` in the request must be within 10 minutes of the server's clock. The server records its own time.
-- The revoked device's sessions stop working immediately (`401 SESSION_EXPIRED`), its MLS KeyPackages are purged, and the server queues a durable `on_group_device_revoked` alert into the `admin` inbox of every group's SysOp and co-admins where that device held a leaf so they can commit an MLS `Remove`.
+- The revoked device's sessions stop working immediately (`401 SESSION_EXPIRED`), its MLS KeyPackages are purged, and the server queues a durable `on_group_device_revoked` alert into the `admin` inbox of every group's owner and admins where that device held a leaf so they can commit an MLS `Remove`.
 - Its live WebSocket and SSE streams close.
 - Future inbox items are no longer sealed to it.
 - Its signing key can never be re-enrolled.

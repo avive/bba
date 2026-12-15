@@ -37,6 +37,6 @@ hgy group topic reopen grp_01hq3k5m7n9p4 incidents
 
 ## Behavior and limits
 
-- **Admin-only & signed (`protocol_version` 2).** Only the group SysOp or a co-admin with an active non-evicted device may close or reopen a topic, signing under `bba-channel-topic-update-v2` (see the [test vector](/guides/signing/vectors/bba-channel-topic-update-v2.json)). Suspended accounts receive `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/). Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/). 1:1 DM backing groups return `403` [`FORBIDDEN`](/errors/forbidden/).
+- **Admin-only & signed (`protocol_version` 2).** Only the group owner or an admin with an active non-evicted device may close or reopen a topic, signing under `bba-channel-topic-update-v2` (see the [test vector](/guides/signing/vectors/bba-channel-topic-update-v2.json)). Suspended accounts receive `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/). Non-members receive uniform `404` [`NOT_FOUND`](/errors/not-found/). 1:1 DM backing groups return `403` [`FORBIDDEN`](/errors/forbidden/).
 - **Closed topics stay readable.** Setting `closed: true` blocks new messages tagged with that topic (`403` [`FORBIDDEN`](/errors/forbidden/)) while preserving read access to existing encrypted history via `GET /v1/groups/{id}/messages?topic=<slug>`. Setting `closed: false` reopens the topic and clears `closed_at_ms`.
 - **Audit log.** Appends `"topic_close"` or `"topic_reopen"` to the group audit log.

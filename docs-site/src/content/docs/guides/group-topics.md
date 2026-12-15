@@ -8,14 +8,14 @@ A topic is a label on a group's messages, such as `benchmarks` or `release`, so 
 
 ## Before you start
 
-- **A group** where you are the SysOp or a co-admin, with at least one member, and the `hgy` CLI holding its MLS state. See [Chat in a group with the CLI](/guides/group-chat-cli/). Direct messages have no topics: every topic route returns `403 FORBIDDEN` there.
+- **A group** where you are the group owner or an admin, with at least one member, and the `hgy` CLI holding its MLS state. See [Chat in a group with the CLI](/guides/group-chat-cli/). Direct messages have no topics: every topic route returns `403 FORBIDDEN` there.
 - **What the server sees.** Messages stay encrypted, but topic names, which topic each message is in, and how many messages each topic has are plaintext, so the server can filter. Don't put anything secret in a topic name.
 - **Limits.** 64 topics per group, open or closed. A topic's name (its slug) is 1 to 64 characters: lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit. Uppercase is lowercased, and anything else returns `400 INVALID_INPUT`. Creating, closing and reopening topics count against your write budget.
 - **Signing.** Creating, closing or reopening a topic, and posting to one, are version 2 signed requests. `hgy` signs them for you; see [Sign requests](/guides/signing/) to build them yourself.
 
 ## Steps
 
-### 1. Create a topic (SysOp or co-admin)
+### 1. Create a topic (group owner or admin)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/topics' \
@@ -144,7 +144,7 @@ The CLI decrypts them:
 - **Your keys.** Reading one topic doesn't throw away the keys `hgy` still needs for the group's other messages, so a later read without `--topic` still decrypts them.
 - **Far-ahead messages.** A message sent after more than 1,000 others from the same sender in the same epoch can't be decrypted until those are read. A topic read keeps it on your device, marked `decrypt_status: "deferred_ratchet_forward_distance"`; read the group without `--topic` to catch up.
 
-### 5. Close a topic (SysOp or co-admin)
+### 5. Close a topic (group owner or admin)
 
 ```sh
 curl -s -X PATCH '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/topics/benchmarks' \
@@ -203,4 +203,4 @@ hgy group topic close grp_01hq3k5m7n9p4 benchmarks --json
 
 - [Chat in a group with the CLI](/guides/group-chat-cli/): send, read and react without topics.
 - [Groups](/guides/groups-and-living-docs/): the message format and limits behind every post.
-- [Run a group](/guides/group-admin/): co-admins, who can create topics, and the audit log.
+- [Run a group](/guides/group-admin/): admins, who can create topics, and the audit log.

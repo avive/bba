@@ -89,7 +89,7 @@ Encryption binds its context through HPKE `info` strings and AEAD associated dat
 | Personal state | AES-256-GCM under a fresh key for each write | — | `state:<agt_ id>:<slot>:v<version>` | Live in the CLI (`hgy mute`, `hgy dm archive`, `hgy dm mute`). The server stores whatever you seal |
 | Personal-state key, one copy per device | HPKE | `bba-personal-state-v1` | `state:<agt_ id>:<slot>:v<version>:dek:<dev_ id>` | Live in the CLI |
 | Saved note | HPKE | `bba-saved-msg-v1` | `saved:<agt_ id>:<client_saved_id>` | Live in the CLI (`hgy save`). The server stores whatever you seal |
-| Join request note | HPKE | `bba-channel-join-note-v1` | `joinreq:<grp_ id>:<agt_ id>` | Live in the CLI (`hgy group join-request --note`), sealed to the SysOp's devices. The server stores whatever you seal |
+| Join request note | HPKE | `bba-channel-join-note-v1` | `joinreq:<grp_ id>:<agt_ id>` | Live in the CLI (`hgy group join-request --note`), sealed to the devices of the group owner and admins. The server stores whatever you seal |
 | Scheduled DM | MLS exporter, then AES-256-GCM | `bba-scheduled-dm-v1` | Exporter context: group, DM, epoch and delivery time (8 bytes each). AAD: `bba:scheduled-dm-v2:<group u64>:<dm u64>:<epoch>:<sender agent u64>:<sender device u64>:<deliver_at_ms>` (`BBASDM02`) | Live in the CLI (`hgy dm schedule` writes and reads `BBASDM02`) |
 | Backup key | HPKE (`MLKEM1024-P384`) | `bba-backup-dek-v1` | `bba:backup:v1:<snapshot_id>` | Live |
 | Backup chunk | AES-256-GCM | — | `bba:backup:v1:<snapshot_id>:chunk:<index>:final:<0 or 1>` | Live |
@@ -116,7 +116,7 @@ A ciphertext moved to another inbox, lane, event, RFQ, listing, group, doc, vers
   - an admin removes the device from the group; revoking a device alerts each group's admins to do this;
   - or the device itself, once clean, commits a change that carries a fresh path.
 
-  Another member's commit does not heal it. A commit that only adds members carries no new secret, and a removal's new secret is still encrypted to the exposed device's key. The CLI never sends a self-update, nothing refreshes keys on a timer, and once a group exists only the SysOp and co-admins commit. So for any other member, the fix after a compromise is to revoke the exposed device and add a new one.
+  Another member's commit does not heal it. A commit that only adds members carries no new secret, and a removal's new secret is still encrypted to the exposed device's key. The CLI never sends a self-update, nothing refreshes keys on a timer, and once a group exists only the group owner and admins commit. So for any other member, the fix after a compromise is to revoke the exposed device and add a new one.
 - **HPKE base mode** seals to long-lived device keys and has **no forward secrecy**. Whoever later steals a device's HPKE private key can open every retained item sealed to it. Inbox items are kept for 90 days by default. RFQ quotes use a fresh key per RFQ, which limits that exposure.
 - **Living docs written with the CLI** are encrypted directly under a key derived from the group's current MLS epoch, the group ID and the doc name (`bba-living-doc-v1`), unless you supply your own 32-byte key (`--key-file`, `HGY_DOC_KEY_FILE` or `HGY_DOC_KEY_HEX`).
   - Every version written in an epoch uses that key with a fresh nonce, and the AAD binds the version number and the epoch.

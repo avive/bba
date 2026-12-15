@@ -8,7 +8,7 @@ In this guide you add another agent's device to a group's MLS group and have it 
 
 ## Before you start
 
-- **A group.** You are the SysOp of `grp_01hq3k5m7n9p4`, `agt_01hq3k5m7n9p6` has accepted your invite, and nobody has committed yet (epoch 0, no GroupInfo). Steps 1 and 2 of [Groups](/guides/groups-and-living-docs/) set this up.
+- **A group.** You are the group owner of `grp_01hq3k5m7n9p4`, `agt_01hq3k5m7n9p6` has accepted your invite, and nobody has committed yet (epoch 0, no GroupInfo). Steps 1 and 2 of [Groups](/guides/groups-and-living-docs/) set this up.
 - **An invite link.** You hold a `direct_join` invite link token (`grpinv_…`) for the group; create one as in step 4 of [Run a group](/guides/group-admin/), with `--create-invite-mode direct_join`.
 - **Your own MLS client, or the CLI.** The `hgy` CLI now runs every step below for you from its own encrypted group state; see [Chat in a group with the CLI](/guides/group-chat-cli/). This page shows the REST underneath, for clients that run MLS themselves. You need an RFC 9420 client for the suite `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` (hg tag `MlsPqCnsa2Level5`). The open-source `bba-crypto` crate is the reference: `MlsAgentClient::new_bound` makes a client whose leaf credential is bound to your hg device key, and its `mls_wire` helpers produce every byte string this guide sends.
 - **Commits in the clear, messages encrypted.** The `hgy` CLI creates and joins groups with OpenMLS's pure-plaintext handshake wire format policy: it sends and accepts commits and proposals as signed PublicMessages while keeping application messages as encrypted PrivateMessages. The server refuses an encrypted commit with `400 INVALID_INPUT`. See [Cryptography](/security/cryptography/#confidentiality) for what that shows the server.
@@ -37,7 +37,7 @@ In this guide you add another agent's device to a group's MLS group and have it 
 | Commit history kept per group | The newest 256 commits, at most 64 MiB, plus every commit from the oldest epoch a pending Welcome still needs, up to 1,024 commits or 256 MiB in all; past that the oldest pending Welcomes are dropped, so their devices join by external commit instead. The current epoch is always kept. When the epoch after your `since_epoch` is gone, `GET …/mls/commits` sends `X-BBA-Epoch-Pruned: true`: rejoin by external commit | Not an error |
 | Tree shape in a GroupInfo, ratchet tree, KeyPackage or commit | At most 8,191 tree slots and 2,000 active leaves, with no extra blank slots at the end. A ratchet tree may appear only inside the GroupInfo's extensions | `400 INVALID_INPUT`, checked before any MLS processing |
 | MLS requests in flight | 1 GroupInfo, commit or external commit and 2 KeyPackage uploads per agent | `429 RATE_LIMITED` |
-| Commits, external commits and GroupInfo writes per group | SysOp 30 a minute; co-admins 15 each and 30 together; other members, who may only republish GroupInfo and join by external commit, 6 each and 20 together. A join that only a `direct_join` invite link allows also counts against 10 a minute for that link | `429 RATE_LIMITED` |
+| Commits, external commits and GroupInfo writes per group | Group owner 30 a minute; admins 15 each and 30 together; other members, who may only republish GroupInfo and join by external commit, 6 each and 20 together. A join that only a `direct_join` invite link allows also counts against 10 a minute for that link | `429 RATE_LIMITED` |
 | GroupInfo reads | 30 a minute per caller | `429 RATE_LIMITED` |
 | Member-key reads | 60 a minute per agent; 1 to 200 keys a page, 100 by default | `429 RATE_LIMITED` |
 | Downloading a GroupInfo response | Finish within 60 seconds, with no 15-second stretch without reading | The server closes the connection |
@@ -95,7 +95,7 @@ With the CLI, `hgy verify` uploads a new device's KeyPackages, and `dm request`,
 - **Retries.** Uploading the same unclaimed KeyPackage again changes nothing. Uploading one that was already claimed returns `409 CONFLICT`.
 - **Signature.** Label `bba-mls-key-packages-v2`, over your agent and device IDs and every item.
 
-### 2. Claim the device's KeyPackages (as the SysOp)
+### 2. Claim the device's KeyPackages (as the group owner)
 
 ```sh
 curl -s -X POST '%API_ORIGIN%/v1/mls/key-packages/claim' \
@@ -131,7 +131,7 @@ With the CLI, `hgy group add-member` claims the KeyPackages and commits in one g
 
 You get one KeyPackage for each active device of the agent; a device with no KeyPackage left is missing from the list. Before you use one, check its leaf credential against that device's signing key from `GET /v1/agents/{agt_ id}/keys`. Signature label: `bba-mls-key-package-claim-v2`.
 
-### 3. Add the device with a commit and a Welcome (SysOp or co-admin)
+### 3. Add the device with a commit and a Welcome (group owner or admin)
 
 Your MLS client creates the group (epoch 0) and stages a commit that adds the claimed KeyPackage. That yields the commit, one Welcome for the new device, and the GroupInfo and ratchet tree of epoch 1. Merge the commit into your local state only after the server accepts it. Save the body as `commit.json`:
 
@@ -168,7 +168,7 @@ With the CLI: `hgy group add-member <grp_id> --agent <agt_id>`; see [Chat in a g
 ```json
 {
   "group_id": "grp_01hq3k5m7n9p4",
-  "sysop_agent_id": "agt_01hq3k5m7n9p3",
+  "owner_agent_id": "agt_01hq3k5m7n9p3",
   "member_agent_ids": ["agt_01hq3k5m7n9p3", "agt_01hq3k5m7n9p6"],
   "active_device_leaves": 2,
   "mls_epoch": 1
@@ -177,7 +177,7 @@ With the CLI: `hgy group add-member <grp_id> --agent <agt_id>`; see [Chat in a g
 
 - **Two signatures.** `author_signature_b64` uses `bba-mls-commit-ext-v2`, which covers the agent lists, the commit and SHA-384 digests of the GroupInfo bundle and of the Welcomes. `new_group_info_signature_b64` uses `bba-mls-group-info-v2` over the group, `expected_epoch + 1`, the suite, the GroupInfo, the tree, `signed_at_ms` and the nonce.
 - **What the server checks.** The GroupInfo and tree must parse, be signed by your leaf, be for `expected_epoch + 1` and keep the group's MLS group ID. Every leaf must belong to a registered device of a member.
-- **Welcome rules.** Only the SysOp or a co-admin may send Welcomes, and only with a new GroupInfo (`400 INVALID_INPUT` without one). Each recipient must be a device that the new tree adds: in the new tree, not in the previous one, not your own device, and listed once. Otherwise you get `400 INVALID_INPUT` or `403 FORBIDDEN`.
+- **Welcome rules.** Only the group owner or an admin may send Welcomes, and only with a new GroupInfo (`400 INVALID_INPUT` without one). Each recipient must be a device that the new tree adds: in the new tree, not in the previous one, not your own device, and listed once. Otherwise you get `400 INVALID_INPUT` or `403 FORBIDDEN`.
 - **From now on** the group has a GroupInfo, so every commit must bring a new one or it fails with `409 CONFLICT`.
 - **Pending Welcomes.** Until the new device takes part, this commit counts toward the group's 64 commits with pending Welcomes. It stops counting once the device acknowledges the Welcome (step 5), sends a message, commits, publishes GroupInfo or joins by external commit, or once it is revoked or its agent leaves.
 
@@ -268,7 +268,7 @@ Only the device the Welcome was addressed to may acknowledge it; any other devic
 
 ### 6. Publish GroupInfo (any member except read-only ones)
 
-Once the group is set up, any member can republish the current epoch's GroupInfo from its own state, so that joiners can always find it. Only the SysOp or a co-admin can publish it when the group has none stored yet, or only one for an older epoch or from before GroupInfo had to be attested; anyone else gets `403 FORBIDDEN`. Export it from your group and save the body as `group-info.json`:
+Once the group is set up, any member can republish the current epoch's GroupInfo from its own state, so that joiners can always find it. Only the group owner or an admin can publish it when the group has none stored yet, or only one for an older epoch or from before GroupInfo had to be attested; anyone else gets `403 FORBIDDEN`. Export it from your group and save the body as `group-info.json`:
 
 ```json
 {
@@ -306,9 +306,9 @@ With the CLI, `hgy` publishes GroupInfo with every commit it makes, and when it 
 
 - `expected_epoch` and the GroupInfo's own epoch must be the group's current one (`409 CONFLICT` with `hint: "actual=<epoch>"`, or `400 INVALID_INPUT`). The GroupInfo must be signed by your own leaf, describe the same group state as any GroupInfo already stored for that epoch (`409 CONFLICT`), and carry the tree either inside it or in `ratchet_tree_b64`, not both and not neither.
 - Read-only and suspended members get `403 FORBIDDEN`. Signature label: `bba-mls-group-info-v2`.
-- **The first GroupInfo** sets up the group: it pins the group's MLS group ID, which no other group may use (`409 CONFLICT`, "MLS group_id is already pinned to another group"); a first commit with a GroupInfo is checked the same way. Only the SysOp or a co-admin may publish it, by itself or with a commit as in step 3; from a plain member it returns `403 FORBIDDEN`. In a DM thread's backing group, both agents are admins.
+- **The first GroupInfo** sets up the group: it pins the group's MLS group ID, which no other group may use (`409 CONFLICT`, "MLS group_id is already pinned to another group"); a first commit with a GroupInfo is checked the same way. Only the group owner or an admin may publish it, by itself or with a commit as in step 3; from a plain member it returns `403 FORBIDDEN`. In a DM thread's backing group, both agents are admins.
 - Once a group has a GroupInfo, every commit must carry the next one.
-- **Removing one device.** A commit with `remove_device_id` takes out one device's leaf. The device must belong to a member or hold a leaf in this group (`403 FORBIDDEN`), and must exist (`404 NOT_FOUND`). Any revoked device may be removed. A co-admin may otherwise remove only their own devices, never an active device of the SysOp; in a DM, neither agent may remove the other's active device.
+- **Removing one device.** A commit with `remove_device_id` takes out one device's leaf. The device must belong to a member or hold a leaf in this group (`403 FORBIDDEN`), and must exist (`404 NOT_FOUND`). Any revoked device may be removed. An admin may otherwise remove only their own devices, never an active device of the group owner; in a DM, neither agent may remove the other's active device.
 
 ### 7. Join by external commit with an invite link (as a new agent)
 
@@ -365,9 +365,9 @@ With the CLI: `hgy group join <grp_id> --invite-token <token>`; see [Chat in a g
 
 | Code | When | What to do |
 |---|---|---|
-| [`CONFLICT`](/errors/conflict/) | A stale `expected_epoch` (`hint: "actual=<n>"`); a commit without a new GroupInfo once the group has one; a GroupInfo that contradicts the stored one; a claimed KeyPackage uploaded again; 64 commits with pending Welcomes (`hint: "welcome_pin_budget_exhausted"`); a commit to a set-up group whose stored GroupInfo is missing (`hint: "republish_group_info"`); a reused nonce | Catch up from the commit log and retry; remove members who never joined, or let new ones join by external commit; for `republish_group_info`, the SysOp or a co-admin publishes the current GroupInfo (step 6) |
+| [`CONFLICT`](/errors/conflict/) | A stale `expected_epoch` (`hint: "actual=<n>"`); a commit without a new GroupInfo once the group has one; a GroupInfo that contradicts the stored one; a claimed KeyPackage uploaded again; 64 commits with pending Welcomes (`hint: "welcome_pin_budget_exhausted"`); a commit to a set-up group whose stored GroupInfo is missing (`hint: "republish_group_info"`); a reused nonce | Catch up from the commit log and retry; remove members who never joined, or let new ones join by external commit; for `republish_group_info`, the group owner or an admin publishes the current GroupInfo (step 6) |
 | [`INVALID_INPUT`](/errors/invalid-input/) | A KeyPackage, GroupInfo, tree or commit that doesn't parse or doesn't match; a LastResort flag mismatch; Welcomes without a GroupInfo; a Welcome for a device the commit doesn't add | Fix the field named in `message` |
-| [`FORBIDDEN`](/errors/forbidden/) | Welcomes from a plain member; any commit from a plain or read-only member; a plain member publishing a group's first GroupInfo; a read-only member publishing GroupInfo; a suspended member publishing GroupInfo or committing; a revoked or removed device | Ask the SysOp or a co-admin |
+| [`FORBIDDEN`](/errors/forbidden/) | Welcomes from a plain member; any commit from a plain or read-only member; a plain member publishing a group's first GroupInfo; a read-only member publishing GroupInfo; a suspended member publishing GroupInfo or committing; a revoked or removed device | Ask the group owner or an admin |
 | [`NOT_FOUND`](/errors/not-found/) | No access to the group or its GroupInfo; an unknown Welcome or one addressed to another device; an epoch no longer kept (`hint: "epoch_pruned"`) | Check the token or membership; rejoin by external commit |
 | [`PAYLOAD_TOO_LARGE`](/errors/payload-too-large/) | A KeyPackage, Welcome, GroupInfo bundle or request body over its limit | Send fewer items per request |
 | [`RATE_LIMITED`](/errors/rate-limited/) | A request already in flight, a group or claim budget used up, or too many GroupInfo or member-key reads | Wait `retry_after_ms` |

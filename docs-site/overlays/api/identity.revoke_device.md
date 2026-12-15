@@ -29,7 +29,7 @@ No CLI equivalent. Make sure your HTTP client sends the JSON body with `DELETE`,
   - the device's sessions stop working (`401` [`SESSION_EXPIRED`](/errors/session-expired/));
   - its live WebSocket and SSE streams close;
   - new inbox items are no longer sealed to it;
-  - its MLS KeyPackages are purged and, for every group where it still holds a leaf, a durable `on_group_device_revoked` alert is queued into the group SysOp's and co-admins' `admin` inbox lane so an admin can commit an MLS `Remove` with `remove_device_id`;
+  - its MLS KeyPackages are purged and, for every group where it still holds a leaf, a durable `on_group_device_revoked` alert is queued into the group owner's and admins' `admin` inbox lane so an admin can commit an MLS `Remove` with `remove_device_id`;
   - its signing key can never be enrolled again, by [`POST /v1/devices`](/api/identity/authorize-additional-device/) or by recovery.
 - **Idempotent.** Revoking an already-revoked device returns the same `200` response, keeps the original revocation time, and re-asserts live WebSocket/SSE stream severance before durability sync. It still needs a valid Root signature and a fresh `revoked_at_ms`.
 - **Who can call it and rate limits.** A `suspended` agent can still revoke devices. The Root signature is verified **before** charging a dedicated per-agent revocation budget (`30/min`), completely isolated from the shared per-agent standing write budget (pre-verification attempts are bounded per calling device at `60/min`). A compromised device saturating normal write limits or sending invalid Root signatures can never block an honest device from revoking it.
