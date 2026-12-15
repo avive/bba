@@ -552,7 +552,8 @@ pub(crate) async fn cmd_channel_join(
                     if adopted == 0
                         && err.parsed_from_api_error
                         && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                        && !is_client_upgrade_required_error(&err) =>
+                        && !is_client_upgrade_required_error(&err)
+                        && !crate::mls_sync_commits::is_settlement_pending_conflict(&err) =>
                 {
                     // Local `mls-state.enc` holds a stale pre-removal or pruned-epoch state for this
                     // channel; capture any live docs at the outgoing epoch first, then rejoin cleanly

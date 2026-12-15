@@ -383,9 +383,10 @@ async fn discover_stream_pay_challenge(
         .await
     {
         Err(disc_err)
-            if disc_err.parsed_from_api_error
+            if (disc_err.parsed_from_api_error
                 && disc_err.body.code == ErrorCode::PaymentRequired
-                && disc_err.payment_required.is_some() =>
+                && disc_err.payment_required.is_some())
+                || crate::mls_sync_commits::is_settlement_pending_conflict(&disc_err) =>
         {
             Some(disc_err)
         }
@@ -637,7 +638,8 @@ async fn cmd_stream_join(
                     if adopted == 0
                         && err.parsed_from_api_error
                         && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Conflict)
-                        && !is_client_upgrade_required_error(&err) =>
+                        && !is_client_upgrade_required_error(&err)
+                        && !crate::mls_sync_commits::is_settlement_pending_conflict(&err) =>
                 {
                     let staged_doc_marks = session
                         .capture_docs_before_external_commit(

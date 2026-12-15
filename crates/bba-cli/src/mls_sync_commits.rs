@@ -67,6 +67,19 @@ pub(crate) fn channel_join_retry_without_proof_cmd(
     }
 }
 
+/// Return `true` when `err` is the server's payer-scoped retryable `409 CONFLICT`
+/// (`settlement_pending=true`) response indicating an in-flight or uncertain `x402` settlement
+/// hold for this caller.
+pub(crate) fn is_settlement_pending_conflict(err: &CliError) -> bool {
+    err.parsed_from_api_error
+        && (err.server_http_status == Some(409) || err.body.code == ErrorCode::Conflict)
+        && err
+            .body
+            .hint
+            .as_deref()
+            .is_some_and(|h| h.contains("settlement_pending=true"))
+}
+
 /// Read-only pre-payment join-eligibility check invoked by `hgy channel join --payment-proof`
 /// and `hgy social stream join --payment-proof` BEFORE calling `POST /v1/channels/{id}/access/pay`.
 ///
@@ -80,7 +93,10 @@ pub(crate) fn channel_join_retry_without_proof_cmd(
 ///
 /// Allows immediate settlement on `200 OK` (already admitted / SysOp invite / approved applicant),
 /// `402 PAYMENT_REQUIRED` (co-admin invite, co-admin `direct_join` link, lapsed subscription, or
-/// unpaid `paid_subscription` follower stream), and affirmatively verified open paid directory
+/// unpaid `paid_subscription` follower stream), payer-scoped `409 CONFLICT` with
+/// `settlement_pending=true` (so retrying with the original `--payment-proof` reaches
+/// `/access/pay` cleanly for reconciliation while competing proofs are rejected server-side before
+/// broadcast), and affirmatively verified open paid directory
 /// channels (`404` on `GroupInfo` paired with `200 OK` on `GET /directory?mode=facts_only`
 /// showing `directory_join_mode != request_to_join`, empty `admin_agent_ids`, and a non-free
 /// `pay_config`). Any directory error (`429`, `503`, transport failure) or non-qualifying `404`
@@ -120,6 +136,7 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
         {
             Ok(())
         }
+        Err(e) if is_settlement_pending_conflict(&e) => Ok(()),
         Err(e)
             if e.parsed_from_api_error
                 && (e.server_http_status == Some(404) || e.body.code == ErrorCode::NotFound) =>
