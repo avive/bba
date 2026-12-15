@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use zeroize::{Zeroize as _, Zeroizing};
 
 /// 1-byte codec prefix for JSON-encoded OpenMLS storage values (`MlsGroupJoinConfig`, whose
@@ -161,6 +162,7 @@ pub type MlsStorageEntries = Vec<MlsStorageEntry>;
 pub struct BbaMlsStorage {
     values: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
     dirty_keys: RefCell<BTreeSet<Vec<u8>>>,
+    tree_decode_count: AtomicU64,
 }
 
 impl Drop for BbaMlsStorage {
@@ -184,6 +186,7 @@ impl BbaMlsStorage {
         Self {
             values: RefCell::new(BTreeMap::new()),
             dirty_keys: RefCell::new(BTreeSet::new()),
+            tree_decode_count: AtomicU64::new(0),
         }
     }
 
@@ -197,7 +200,14 @@ impl BbaMlsStorage {
         Self {
             values: RefCell::new(map),
             dirty_keys: RefCell::new(BTreeSet::new()),
+            tree_decode_count: AtomicU64::new(0),
         }
+    }
+
+    /// Number of times this storage instance has deserialized a stored `Tree` entry.
+    #[must_use]
+    pub fn tree_decode_count(&self) -> u64 {
+        self.tree_decode_count.load(Ordering::Relaxed)
     }
 
     /// Classify which keys mutated since construction or the last [`Self::clear_dirty_keys`].
@@ -622,7 +632,11 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         &self,
         group_id: &GroupId,
     ) -> Result<Option<TreeSync>, Self::Error> {
-        self.read(TREE_LABEL, &serde_json::to_vec(group_id)?)
+        let res = self.read(TREE_LABEL, &serde_json::to_vec(group_id)?)?;
+        if res.is_some() {
+            self.tree_decode_count.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(res)
     }
 
     async fn group_context<

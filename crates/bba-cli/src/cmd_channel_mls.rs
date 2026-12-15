@@ -938,6 +938,16 @@ pub(crate) async fn cmd_channel_sync_mls(
         let paused_welcome_channels = welcome_res.paused_channels;
         let early_stop_channels = welcome_res.early_stop_channels;
         let known_channels: Vec<String> = session.channel_group_ids.keys().cloned().collect();
+        // Evict persisted clean providers adopted during Welcome sync before starting per-group
+        // catch-up so all-group sync stays bounded to one resident provider at a time.
+        for chn in &known_channels {
+            let _ = crate::mls_state::MlsGroupStore::evict_clean_group_if_indexed(
+                &session.group_index,
+                &mut session.mls,
+                &session.channel_group_ids,
+                chn,
+            );
+        }
         let mut merged_commits = 0usize;
         let mut joined_via_external_commit = false;
         let mut deferred_groups: Vec<String> = Vec::new();
@@ -987,7 +997,7 @@ pub(crate) async fn cmd_channel_sync_mls(
                     merged_commits += catch_up.merged_commits;
                     joined_via_external_commit |= catch_up.rejoined_via_external_commit;
                     if catch_up.deferred_for_unread {
-                        deferred_groups.push(chn);
+                        deferred_groups.push(chn.clone());
                     } else {
                         // Re-seal any cached living docs/policies still stuck on an earlier epoch
                         // (for example after a peer's External Commit join or a previously deferred
@@ -1009,12 +1019,18 @@ pub(crate) async fn cmd_channel_sync_mls(
                         err.body.message
                     );
                     failed_groups.push(SyncChannelFailure {
-                        group_id: chn,
+                        group_id: chn.clone(),
                         code: err.body.code,
                         message: err.body.message,
                     });
                 }
             }
+            let _ = crate::mls_state::MlsGroupStore::evict_clean_group_if_indexed(
+                &session.group_index,
+                &mut session.mls,
+                &session.channel_group_ids,
+                &chn,
+            );
         }
         // Automatically rejoin prior active memberships carried forward across an in-place rotating
         // `hgy device recover` even when no new Welcomes exist. Drop channels that return a
@@ -1086,9 +1102,16 @@ pub(crate) async fn cmd_channel_sync_mls(
                 )
                 .await
             {
-                Ok((_g, rep)) => {
+                Ok((grp, rep)) => {
+                    drop(grp);
                     session.state.pending_rejoin_groups.remove(&chn);
                     let _ = session.save(pass);
+                    let _ = crate::mls_state::MlsGroupStore::evict_clean_group_if_indexed(
+                        &session.group_index,
+                        &mut session.mls,
+                        &session.channel_group_ids,
+                        &chn,
+                    );
                     merged_commits += rep.merged_commits;
                     joined_via_external_commit |= rep.joined_via_external_commit;
                     deferred_groups.extend(rep.deferred_groups);

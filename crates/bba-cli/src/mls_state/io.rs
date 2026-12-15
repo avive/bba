@@ -482,6 +482,21 @@ impl LoadedMlsState {
         Ok(grp)
     }
 
+    /// Evict a group's in-memory OpenMLS provider when it is already persisted in `group_index`
+    /// with the same `group_id` and has no unsaved dirty keys.
+    pub fn evict_clean_channel_group(
+        &mut self,
+        channel_group_ids: &BTreeMap<String, Vec<u8>>,
+        channel_id: &str,
+    ) -> Result<bool, MlsStateError> {
+        MlsGroupStore::evict_clean_group_if_indexed(
+            &self.group_index,
+            &mut self.client,
+            channel_group_ids,
+            channel_id,
+        )
+    }
+
     /// Persist dirty groups held in an external [`MlsAgentClient`] alongside `index.enc` and
     /// `mls-state.enc` in crash-safe order under `lock`.
     pub fn persist_groups_with_client_locked(

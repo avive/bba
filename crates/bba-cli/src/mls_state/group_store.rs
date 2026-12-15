@@ -2051,102 +2051,123 @@ impl MlsGroupStore {
             },
         }
 
-        // Phase 0: Plan all dirty group file mutations in memory BEFORE writing any file on disk.
+        // Phase 0: Plan all dirty or unindexed loaded group file mutations in memory BEFORE
+        // writing any file on disk, skipping clean loaded entries before calling `load_group` so
+        // saves never deserialize untouched ratchet trees.
         let mut planned_writes: Vec<PlannedGroupWrite> = Vec::new();
-        for (chn_id, gid) in channel_group_ids {
-            if !mls.has_loaded_group(gid) {
-                continue;
-            }
-            let canon = canonical_group_id(chn_id)?;
-            let dirty = mls
-                .group_dirty_state(gid)
-                .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
-            let Some(live_grp) = mls
-                .load_group(gid)
+        let loaded_ids: BTreeSet<Vec<u8>> = mls.loaded_group_ids().into_iter().collect();
+        if !loaded_ids.is_empty() {
+            let dirty_ids: BTreeSet<Vec<u8>> = mls
+                .dirty_group_ids()
                 .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
-            else {
-                continue;
-            };
-            let live_epoch = live_grp.epoch().as_u64();
-            let live_active = live_grp.is_active();
-            let prev = index.groups.get(&canon).cloned();
-
-            if let Some(ref p) = prev
-                && p.group_id == *gid
-                && p.mls_epoch == live_epoch
-                && p.is_active == live_active
-                && dirty == Some(MlsStorageDirtyState::Clean)
-            {
-                continue;
+                .into_iter()
+                .collect();
+            let mut candidate_groups: Vec<(String, Vec<u8>)> = Vec::new();
+            for (chn_id, gid) in channel_group_ids {
+                if !loaded_ids.contains(gid) {
+                    continue;
+                }
+                let canon = canonical_group_id(chn_id)?;
+                let indexed_same_gid = index
+                    .groups
+                    .get(&canon)
+                    .is_some_and(|p| p.group_id == *gid);
+                if !dirty_ids.contains(gid) && indexed_same_gid {
+                    continue;
+                }
+                candidate_groups.push((canon, gid.clone()));
             }
+            for (canon, gid) in candidate_groups {
+                let dirty = mls
+                    .group_dirty_state(&gid)
+                    .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+                let prev = index.groups.get(&canon).cloned();
 
-            if let Some(ref p) = prev
-                && p.group_id == *gid
-                && p.mls_epoch == live_epoch
-                && p.is_active == live_active
-                && dirty == Some(MlsStorageDirtyState::MessageSecretsOnly)
-                && let Some((ms_key, ms_val)) = mls
-                    .export_group_message_secrets_entry(gid)
+                if let Some(ref p) = prev
+                    && p.group_id == gid
+                    && dirty == Some(MlsStorageDirtyState::Clean)
+                {
+                    continue;
+                }
+
+                if let Some(ref p) = prev
+                    && p.group_id == gid
+                    && dirty == Some(MlsStorageDirtyState::MessageSecretsOnly)
+                    && mls
+                        .group_epoch(&gid)
+                        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
+                        == Some(p.mls_epoch)
+                    && let Some((ms_key, ms_val)) = mls
+                        .export_group_message_secrets_entry(&gid)
+                        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
+                {
+                    let next_ratchet = p.ratchet_generation.saturating_add(1);
+                    let secrets_file = ChannelMessageSecretsFileV1 {
+                        schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+                        agent_id: self.agent_id.clone(),
+                        device_id: self.device_id.clone(),
+                        trusted_origin: self.trusted_origin.clone(),
+                        group_id_typed: canon.clone(),
+                        mls_group_id: gid.clone(),
+                        mls_epoch: p.mls_epoch,
+                        state_generation: p.state_generation,
+                        ratchet_generation: next_ratchet,
+                        updated_at_ms: now_ms,
+                        message_secrets_key: ms_key,
+                        message_secrets_value: ms_val,
+                    };
+                    planned_writes.push(PlannedGroupWrite::SecretsOverlay {
+                        canon,
+                        gid,
+                        file: secrets_file,
+                        next_ratchet,
+                    });
+                    continue;
+                }
+
+                // Full group state rewrite: epoch advance, commit stage/clear/merge, new group
+                // join, activity change, or any non-`MessageSecrets` storage key mutation.
+                let Some(live_grp) = mls
+                    .load_group(&gid)
                     .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
-            {
-                let next_ratchet = p.ratchet_generation.saturating_add(1);
-                let secrets_file = ChannelMessageSecretsFileV1 {
+                else {
+                    continue;
+                };
+                let live_epoch = live_grp.epoch().as_u64();
+                let live_active = live_grp.is_active();
+                let Some(snap) = mls
+                    .export_group_snapshot(&gid)
+                    .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
+                else {
+                    continue;
+                };
+                let next_state_gen = prev
+                    .as_ref()
+                    .map_or(1, |p| p.state_generation.saturating_add(1));
+                let group_file = ChannelGroupStateFileV1 {
                     schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
                     agent_id: self.agent_id.clone(),
                     device_id: self.device_id.clone(),
                     trusted_origin: self.trusted_origin.clone(),
                     group_id_typed: canon.clone(),
-                    mls_group_id: gid.clone(),
                     mls_epoch: live_epoch,
-                    state_generation: p.state_generation,
-                    ratchet_generation: next_ratchet,
+                    state_generation: next_state_gen,
+                    is_active: live_active,
                     updated_at_ms: now_ms,
-                    message_secrets_key: ms_key,
-                    message_secrets_value: ms_val,
+                    group: PersistedMlsGroupState {
+                        group_id: snap.group_id.clone(),
+                        entries: snap.entries.clone(),
+                    },
                 };
-                planned_writes.push(PlannedGroupWrite::SecretsOverlay {
+                planned_writes.push(PlannedGroupWrite::FullGroup {
                     canon,
-                    gid: gid.clone(),
-                    file: secrets_file,
-                    next_ratchet,
+                    gid,
+                    file: group_file,
+                    next_state_gen,
+                    live_epoch,
+                    live_active,
                 });
-                continue;
             }
-
-            // Full group state rewrite: epoch advance, commit stage/clear/merge, new group join,
-            // activity change, or any non-`MessageSecrets` storage key mutation.
-            let Some(snap) = mls
-                .export_group_snapshot(gid)
-                .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?
-            else {
-                continue;
-            };
-            let next_state_gen = prev
-                .as_ref()
-                .map_or(1, |p| p.state_generation.saturating_add(1));
-            let group_file = ChannelGroupStateFileV1 {
-                schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
-                agent_id: self.agent_id.clone(),
-                device_id: self.device_id.clone(),
-                trusted_origin: self.trusted_origin.clone(),
-                group_id_typed: canon.clone(),
-                mls_epoch: live_epoch,
-                state_generation: next_state_gen,
-                is_active: live_active,
-                updated_at_ms: now_ms,
-                group: PersistedMlsGroupState {
-                    group_id: snap.group_id.clone(),
-                    entries: snap.entries.clone(),
-                },
-            };
-            planned_writes.push(PlannedGroupWrite::FullGroup {
-                canon,
-                gid: gid.clone(),
-                file: group_file,
-                next_state_gen,
-                live_epoch,
-                live_active,
-            });
         }
 
         state.sync_core_from_client(mls)?;
@@ -2306,6 +2327,30 @@ impl MlsGroupStore {
             self.core_tx_poisoned.store(false, Ordering::Release);
         }
         Ok(())
+    }
+
+    /// Evict a finalized group's in-memory OpenMLS provider strictly when `index` already tracks
+    /// the same `group_id` and the provider has no unsaved dirty keys. Keeps memory bounded to one
+    /// active group across multi-group sync passes without risking loss of dirty or unindexed state.
+    pub fn evict_clean_group_if_indexed(
+        index: &ChannelGroupIndexFileV1,
+        mls: &mut MlsAgentClient,
+        channel_group_ids: &BTreeMap<String, Vec<u8>>,
+        channel_id: &str,
+    ) -> Result<bool, MlsStateError> {
+        let canon = canonical_group_id(channel_id)?;
+        let Some(gid) = channel_group_ids.get(&canon) else {
+            return Ok(false);
+        };
+        if !index
+            .groups
+            .get(&canon)
+            .is_some_and(|entry| entry.group_id == *gid)
+        {
+            return Ok(false);
+        }
+        mls.evict_clean_group_provider(gid)
+            .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))
     }
 
     /// Persist a staged commit replay payload into isolated

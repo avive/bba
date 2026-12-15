@@ -1464,6 +1464,40 @@ impl MlsAgentClient {
         ids
     }
 
+    /// Return sorted OpenMLS `group_id` byte keys for loaded groups with unsaved mutations.
+    pub fn dirty_group_ids(&self) -> Result<Vec<Vec<u8>>, CryptoError> {
+        let mut ids = Vec::new();
+        for (gid, prov) in &self.group_providers {
+            if prov.storage().dirty_state()? != MlsStorageDirtyState::Clean {
+                ids.push(gid.clone());
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Return the number of ratchet-tree deserializations performed for one loaded group, or `None`
+    /// if the group is not currently loaded in memory.
+    #[must_use]
+    pub fn group_tree_decode_count(&self, group_id: &[u8]) -> Option<u64> {
+        self.group_providers
+            .get(group_id)
+            .map(|p| p.storage().tree_decode_count())
+    }
+
+    /// Evict and zeroize a loaded per-group provider strictly when it has no unsaved dirty keys.
+    /// Returns `Ok(true)` if evicted, or `Ok(false)` if absent or still dirty.
+    pub fn evict_clean_group_provider(&mut self, group_id: &[u8]) -> Result<bool, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(false);
+        };
+        if prov.storage().dirty_state()? != MlsStorageDirtyState::Clean {
+            return Ok(false);
+        }
+        self.group_providers.remove(group_id);
+        Ok(true)
+    }
+
     /// Return `Some(group.is_active())` when `group_id` is loaded in memory.
     pub fn group_is_active(&self, group_id: &[u8]) -> Result<Option<bool>, CryptoError> {
         Ok(self.load_group(group_id)?.map(|g| g.is_active()))

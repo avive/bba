@@ -1123,3 +1123,231 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
         "other device's <dev1>/ directory must be preserved by wipe_mls_state_if_owned"
     );
 }
+
+#[test]
+fn save_skips_clean_and_secrets_only_ratchet_tree_decodes_and_evicts_clean_providers() {
+    let dir = TestDir::new("decode-counts-evict");
+    let state_path = dir.path().join("mls-state.enc");
+    let pass = b"decode-counts-pass-77";
+    let origin = "https://hg.decode-counts.example";
+
+    let alice_raw = 50_001u64;
+    let alice_dev_raw = 60_001u64;
+    let alice_id = format_typed_id(IdKind::Agent, alice_raw);
+    let alice_dev = format_typed_id(IdKind::Device, alice_dev_raw);
+    let alice_signer = RootIdentity::generate().expect("alice signer");
+
+    let bob_raw = 50_002u64;
+    let bob_dev_raw = 60_002u64;
+    let bob_signer = RootIdentity::generate().expect("bob signer");
+    let bob_pk = bob_signer.public_key_bytes().to_vec();
+    let bob_mls = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer).expect("bob mls");
+    let bob_kp = bob_mls.create_key_package_bytes(false).expect("bob kp");
+    let bob_expected = ExpectedMlsDeviceIdentity {
+        agent_id: bob_raw,
+        device_id: bob_dev_raw,
+        device_signing_pubkey: bob_pk,
+    };
+
+    let channels: Vec<String> = (1..=5u64)
+        .map(|i| format_typed_id(IdKind::Channel, 70_000 + i))
+        .collect();
+    let mut gmap: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+
+    // 1. Create and persist 5 groups.
+    {
+        let lock = acquire_mls_state_lock(&state_path).expect("lock init");
+        let mut loaded = load_or_init_mls_state(
+            &state_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            origin,
+            &alice_signer,
+            50_000,
+            &lock,
+        )
+        .expect("init");
+        for chn in &channels {
+            let grp = loaded.client.create_group_for_ds().expect("create group");
+            gmap.insert(chn.clone(), grp.group_id().as_slice().to_vec());
+        }
+        loaded
+            .persist_self_groups_locked(&gmap, pass, 50_000, &lock)
+            .expect("persist 5 groups");
+        assert!(
+            loaded
+                .client
+                .dirty_group_ids()
+                .expect("dirty ids")
+                .is_empty(),
+            "all 5 groups must be clean after initial persist"
+        );
+    }
+
+    // 2. Reopen in a fresh session, load ALL 5 groups into memory, and check ratchet-tree decode
+    //    counts across no-op, MessageSecretsOnly, and FullGroup saves.
+    let lock = acquire_mls_state_lock(&state_path).expect("lock reload");
+    let mut loaded = load_or_init_mls_state(
+        &state_path,
+        pass,
+        &alice_id,
+        &alice_dev,
+        origin,
+        &alice_signer,
+        50_100,
+        &lock,
+    )
+    .expect("reload");
+
+    let mut live_groups = Vec::with_capacity(channels.len());
+    for chn in &channels {
+        let grp = loaded
+            .load_channel_group(chn)
+            .expect("load group")
+            .expect("group present");
+        live_groups.push(grp);
+    }
+    assert_eq!(loaded.client.loaded_group_ids().len(), 5);
+
+    let baseline_decodes: Vec<u64> = channels
+        .iter()
+        .map(|chn| {
+            let gid = &gmap[chn];
+            loaded
+                .client
+                .group_tree_decode_count(gid)
+                .expect("loaded decode count")
+        })
+        .collect();
+    assert!(
+        baseline_decodes.iter().all(|&c| c == 1),
+        "initial lazy load should decode each group's tree once: {baseline_decodes:?}"
+    );
+
+    // 2a. Clean save must perform ZERO additional tree decodes on any loaded group.
+    loaded
+        .persist_self_groups_locked(&gmap, pass, 50_110, &lock)
+        .expect("clean save");
+    for (idx, chn) in channels.iter().enumerate() {
+        assert_eq!(
+            loaded.client.group_tree_decode_count(&gmap[chn]),
+            Some(baseline_decodes[idx]),
+            "clean save must never deserialize loaded tree for group {idx}"
+        );
+    }
+
+    // 2b. MessageSecretsOnly mutation on group 0 must perform ZERO additional tree decodes across
+    //     ALL 5 loaded groups (neither clean groups 1..5 nor secrets-only group 0).
+    let _ct = loaded
+        .client
+        .encrypt_application_bytes(&mut live_groups[0], b"fast-path-zero-tree-decode")
+        .expect("encrypt grp 0");
+    assert_eq!(
+        loaded.client.dirty_group_ids().expect("dirty ids"),
+        vec![gmap[&channels[0]].clone()]
+    );
+    loaded
+        .persist_self_groups_locked(&gmap, pass, 50_120, &lock)
+        .expect("secrets-only save");
+    for (idx, chn) in channels.iter().enumerate() {
+        assert_eq!(
+            loaded.client.group_tree_decode_count(&gmap[chn]),
+            Some(baseline_decodes[idx]),
+            "MessageSecretsOnly save must perform zero tree decodes for group {idx}"
+        );
+    }
+    let canon_0 = canonical_group_id(&channels[0]).expect("canon 0");
+    assert_eq!(loaded.group_index.groups[&canon_0].ratchet_generation, 1);
+
+    // 2c. FullGroup epoch advance on group 0 must perform ZERO additional tree decodes on clean
+    //     loaded groups 1..5.
+    let _staged = loaded
+        .client
+        .stage_add_members_from_key_package_bytes(
+            &mut live_groups[0],
+            &[(bob_kp.as_slice(), &bob_expected)],
+        )
+        .expect("stage add bob");
+    loaded
+        .client
+        .merge_pending_commit(&mut live_groups[0])
+        .expect("merge add bob");
+    assert_eq!(
+        loaded.client.dirty_group_ids().expect("dirty ids"),
+        vec![gmap[&channels[0]].clone()]
+    );
+    loaded
+        .persist_self_groups_locked(&gmap, pass, 50_130, &lock)
+        .expect("full-group save");
+    for (idx, chn) in channels.iter().enumerate().skip(1) {
+        assert_eq!(
+            loaded.client.group_tree_decode_count(&gmap[chn]),
+            Some(baseline_decodes[idx]),
+            "FullGroup save on group 0 must perform zero tree decodes on clean group {idx}"
+        );
+    }
+    assert_eq!(loaded.group_index.groups[&canon_0].state_generation, 2);
+    assert_eq!(loaded.group_index.groups[&canon_0].mls_epoch, 1);
+
+    // 3. Eviction safety: dirty providers refuse eviction until persisted; clean finalized
+    //    providers evict completely and reload their persisted state cleanly on demand.
+    let _ct2 = loaded
+        .client
+        .encrypt_application_bytes(&mut live_groups[1], b"dirty-must-not-evict")
+        .expect("encrypt grp 1");
+    assert!(
+        !loaded
+            .evict_clean_channel_group(&gmap, &channels[1])
+            .expect("evict check dirty"),
+        "dirty provider must NOT be evicted before persist"
+    );
+    assert!(loaded.client.has_loaded_group(&gmap[&channels[1]]));
+
+    loaded
+        .persist_self_groups_locked(&gmap, pass, 50_140, &lock)
+        .expect("persist grp 1");
+    for chn in &channels {
+        assert!(
+            loaded
+                .evict_clean_channel_group(&gmap, chn)
+                .expect("evict clean"),
+            "persisted clean provider for {chn} must evict"
+        );
+    }
+    assert!(
+        loaded.client.loaded_group_ids().is_empty(),
+        "all finalized clean group providers must be evicted from memory"
+    );
+
+    // Reloading group 1 after eviction restores its persisted ratchet generation cleanly and
+    // supports live encryption without re-decoding any other evicted group.
+    let canon_1 = canonical_group_id(&channels[1]).expect("canon 1");
+    assert_eq!(loaded.group_index.groups[&canon_1].ratchet_generation, 1);
+    let mut reloaded_grp_1 = loaded
+        .load_channel_group(&channels[1])
+        .expect("reload evicted grp 1")
+        .expect("grp 1 present");
+    assert_eq!(reloaded_grp_1.epoch().as_u64(), 0);
+    assert_eq!(
+        loaded.client.loaded_group_ids(),
+        vec![gmap[&channels[1]].clone()]
+    );
+    assert_eq!(
+        loaded.client.group_tree_decode_count(&gmap[&channels[1]]),
+        Some(1)
+    );
+    let _ct3 = loaded
+        .client
+        .encrypt_application_bytes(&mut reloaded_grp_1, b"post-evict-reload-ok")
+        .expect("encrypt after reload");
+    loaded
+        .persist_self_groups_locked(&gmap, pass, 50_150, &lock)
+        .expect("persist after reload");
+    assert_eq!(loaded.group_index.groups[&canon_1].ratchet_generation, 2);
+    assert_eq!(
+        loaded.client.group_tree_decode_count(&gmap[&channels[1]]),
+        Some(1),
+        "post-reload MessageSecretsOnly persist must also perform zero additional tree decodes"
+    );
+}

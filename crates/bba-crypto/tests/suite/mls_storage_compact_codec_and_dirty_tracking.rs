@@ -414,8 +414,9 @@ fn mls_storage_dirty_tracking_message_secrets_overlay_and_hkdf_derivation()
 fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
 -> Result<(), Box<dyn std::error::Error>> {
     // Build a real 33-member External Commit tree (populating real compact-v2 leaves and real
-    // ML-KEM-1024 internal parent nodes along the full tree height) so our 2,000-leaf tree uses
-    // authentic CNSA 2.0 Level-5 cryptographic key material while finishing quickly.
+    // ML-KEM-1024 internal parent nodes along the full tree height) so our 2,000-leaf synthetic
+    // sizing estimate uses authentic CNSA 2.0 Level-5 cryptographic key material while finishing
+    // quickly.
     let mut keys = HashMap::new();
     let (_alice_s, mut alice, _exp_alice) = make_bound_client(1000, 2000, &mut keys)?;
     let mut group = alice.create_group_for_ds()?;
@@ -459,10 +460,12 @@ fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
         "compact Postcard Tree ({real_33_tree_bytes} B) must be >2x smaller than JSON ({real_33_json_bytes} B)"
     );
 
-    // Construct a real 2,000-leaf (3,999-node) CNSA 2.0 Level-5 `RatchetTreeIn` populated with
-    // real compact-v2 leaves and real populated ML-KEM-1024 parent nodes from the 33-member
-    // External Commit tree, then measure TLS wire size, 0x01 Postcard `Tree` size, and sealed
-    // `BBAGRP01` container size + round-trip timing.
+    // Synthetic sizing estimate (NOT a loadable 2,000-member `<grp>.enc`): clones one real
+    // compact-v2 LeafNode and one real populated ML-KEM-1024 ParentNode from the 33-member
+    // External Commit tree across all 3,999 tree positions under a synthetic `Tree_2000` key with
+    // 33-member ancillary entries to estimate upper-bound full-tree TLS, 0x01 Postcard, and sealed
+    // `BBAGRP01` container sizes. See `mls_storage_real_2000_distinct_device_group_save_reload_roundtrip`
+    // below for a real loadable 2,000-distinct-device save/reload measurement.
     let joiner_grp = joiner.load_group(&gid)?.ok_or("missing joiner group")?;
     let real_tree = joiner_grp.export_ratchet_tree();
     let real_tree_tls = real_tree.tls_serialize_detached()?;
@@ -507,8 +510,8 @@ fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
     let postcard_tree_2000 = encode_postcard_storage_value(&tree_2000)?;
     let t_encode = t0.elapsed();
 
-    // Build a realistic sealed `BBAGRP01` binary container holding the 2,000-leaf compact Tree
-    // plus the real non-Tree group entries from `real_33_snap`.
+    // Build a synthetic sealed `BBAGRP01` estimate holding the cloned 2,000-leaf compact Tree
+    // plus the non-Tree ancillary entries from `real_33_snap`.
     let mut entries_2000: Vec<(Vec<u8>, Vec<u8>)> = real_33_snap
         .entries
         .iter()
@@ -552,7 +555,7 @@ fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
 
     const MIB: usize = 1024 * 1024;
     eprintln!(
-        "2000-leaf CNSA2 Level-5: tls_ratchet_tree={:.2} MiB, postcard_tree={:.2} MiB, sealed_grp_enc={:.2} MiB (encode={:?}, seal+open+decode={:?})",
+        "2000-leaf CNSA2 Level-5 synthetic sizing estimate (cloned leaf/parent + 33-member ancillary): tls_ratchet_tree={:.2} MiB, postcard_tree={:.2} MiB, sealed_grp_enc={:.2} MiB (encode={:?}, seal+open+decode={:?})",
         tls_2000.len() as f64 / MIB as f64,
         postcard_tree_2000.len() as f64 / MIB as f64,
         sealed_len as f64 / MIB as f64,
@@ -562,18 +565,164 @@ fn mls_storage_2000_leaf_cnsa2_compact_tree_size_and_sealed_container_bounds()
 
     assert!(
         tls_2000.len() <= 32 * MIB,
-        "2,000-leaf TLS RatchetTree exceeded 32 MiB: {} B",
+        "2,000-leaf synthetic estimate TLS RatchetTree exceeded 32 MiB: {} B",
         tls_2000.len()
     );
     assert!(
         postcard_tree_2000.len() <= 32 * MIB,
-        "2,000-leaf compact Postcard Tree exceeded 32 MiB: {} B",
+        "2,000-leaf synthetic estimate compact Postcard Tree exceeded 32 MiB: {} B",
         postcard_tree_2000.len()
     );
     assert!(
         sealed_len <= 40 * MIB,
-        "2,000-leaf sealed <grp_id>.enc exceeded 40 MiB safety margin (< 48 MiB cap): {sealed_len} B"
+        "2,000-leaf synthetic estimate sealed <grp_id>.enc exceeded 40 MiB safety margin (< 48 MiB cap): {sealed_len} B"
     );
 
+    Ok(())
+}
+
+#[test]
+#[ignore = "heavy real 2,000-distinct-device PQ-MLS group save/reload measurement; run explicitly with --run-ignored only"]
+fn mls_storage_real_2000_distinct_device_group_save_reload_roundtrip()
+-> Result<(), Box<dyn std::error::Error>> {
+    const TOTAL_DEVICES: usize = 2_000;
+    const ADD_BATCH_SIZE: usize = 200;
+
+    let t_build_start = Instant::now();
+    let mut keys = HashMap::new();
+    let (_alice_s, mut alice, _exp_alice) = make_bound_client(10_000, 20_000, &mut keys)?;
+    let mut alice_group = alice.create_group_for_ds()?;
+    let gid = alice_group.group_id().as_slice().to_vec();
+
+    // Add 1,998 distinct bound devices in batches so the group holds 1,999 distinct leaves
+    // with authentic per-device ML-DSA-87 + ML-KEM-1024 credentials and KeyPackages.
+    let mut next_idx = 1usize;
+    let mut latest_gi_bytes = Vec::new();
+    let mut latest_tree_bytes = Vec::new();
+    while next_idx < TOTAL_DEVICES - 1 {
+        let batch_end = (next_idx + ADD_BATCH_SIZE).min(TOTAL_DEVICES - 1);
+        let mut owned_batch: Vec<(Vec<u8>, ExpectedMlsDeviceIdentity)> =
+            Vec::with_capacity(batch_end - next_idx);
+        for i in next_idx..batch_end {
+            let (_s, c, exp) =
+                make_bound_client(10_000 + i as u64, 20_000 + i as u64, &mut keys)?;
+            let kp = c.create_key_package_bytes(false)?;
+            owned_batch.push((kp, exp));
+        }
+        let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = owned_batch
+            .iter()
+            .map(|(kp, exp)| (kp.as_slice(), exp))
+            .collect();
+        let staged = alice.stage_add_members_from_key_package_bytes(&mut alice_group, &kp_refs)?;
+        alice.merge_pending_commit(&mut alice_group)?;
+        latest_gi_bytes = staged.group_info_bytes;
+        latest_tree_bytes = staged.ratchet_tree_bytes;
+        next_idx = batch_end;
+    }
+    assert_eq!(alice_group.members().count(), TOTAL_DEVICES - 1);
+
+    // Join the 2,000th distinct bound device via a real External Commit, populating real
+    // ML-KEM-1024 internal parent nodes along its copath and verifying all 1,999 prior leaves.
+    let (joiner_signer, mut joiner, _exp_joiner) = make_bound_client(
+        10_000 + (TOTAL_DEVICES - 1) as u64,
+        20_000 + (TOTAL_DEVICES - 1) as u64,
+        &mut keys,
+    )?;
+    let staged_ext = joiner.stage_external_commit_bytes(
+        &latest_gi_bytes,
+        Some(&latest_tree_bytes),
+        |aid, did| keys.get(&(aid, did)).cloned(),
+    )?;
+    let ext_commit_bytes = staged_ext.commit_bytes.clone();
+    let joiner_group = joiner.promote_staged_external_commit(staged_ext)?;
+    assert_eq!(joiner_group.members().count(), TOTAL_DEVICES);
+    let t_build = t_build_start.elapsed();
+
+    // Export the real 2,000-distinct-device group snapshot, seal it into a real Postcard +
+    // AES-256-GCM container, reopen and import it into a fresh bound `MlsAgentClient`, load the
+    // group via OpenMLS, verify all 2,000 distinct members, and prove live encryption/decryption
+    // after reload!
+    let snap = joiner
+        .export_group_snapshot(&gid)?
+        .ok_or("missing real 2,000-device group snapshot")?;
+    let real_tree_bytes = snap
+        .entries
+        .iter()
+        .find(|(k, _)| k.starts_with(b"Tree"))
+        .map(|(_, v)| v.len())
+        .ok_or("missing real Tree entry in 2,000-device snapshot")?;
+    let ancillary_bytes: usize = snap
+        .entries
+        .iter()
+        .filter(|(k, _)| !k.starts_with(b"Tree"))
+        .map(|(k, v)| k.len() + v.len())
+        .sum();
+    let real_tls_tree_bytes = joiner_group
+        .export_ratchet_tree()
+        .tls_serialize_detached()?
+        .len();
+
+    let ext_key = random_bytes::<32>()?;
+    let key_fp =
+        derive_external_store_key_fingerprint(&ext_key, "agt_real", "dev_real", "https://hg.net")?;
+    let subkey = derive_external_store_subkey(
+        &ext_key,
+        b"bba-mls-group-hkdf-v1",
+        b"agt_real\0dev_real\0https://hg.net\0grp_real_2000",
+    )?;
+    let mut aad = b"bba-mls-group-v1:grp_real_2000\0".to_vec();
+    aad.extend_from_slice(&key_fp);
+
+    let t_save_start = Instant::now();
+    let plain_bytes = postcard::to_allocvec(&snap)?;
+    let (nonce, ct) = aes256_gcm_seal(&subkey, &aad, &plain_bytes)?;
+    let sealed_len = 8 + 16 + 12 + ct.len();
+    let t_save = t_save_start.elapsed();
+
+    let t_reload_start = Instant::now();
+    let opened = aes256_gcm_open(&subkey, &nonce, &aad, &ct)?;
+    let (decoded_snap, trailing) = postcard::take_from_bytes::<PersistedMlsGroupSnapshot>(&opened)?;
+    assert!(trailing.is_empty());
+    let mut reloaded_client = MlsAgentClient::new_bound(
+        10_000 + (TOTAL_DEVICES - 1) as u64,
+        20_000 + (TOTAL_DEVICES - 1) as u64,
+        &joiner_signer,
+    )?;
+    reloaded_client.insert_group_snapshot(&decoded_snap, None)?;
+    let mut reloaded_group = reloaded_client
+        .load_group(&gid)?
+        .ok_or("failed to load real 2,000-device group after reload")?;
+    let t_reload = t_reload_start.elapsed();
+
+    assert_eq!(reloaded_group.members().count(), TOTAL_DEVICES);
+    assert_eq!(reloaded_client.group_tree_decode_count(&gid), Some(1));
+
+    // Prove post-reload live messaging works with Alice after Alice processes the External Commit.
+    alice.merge_commit_bytes(&mut alice_group, &ext_commit_bytes, |aid, did| {
+        keys.get(&(aid, did)).cloned()
+    })?;
+    assert_eq!(alice_group.members().count(), TOTAL_DEVICES);
+    let ct_msg =
+        reloaded_client.encrypt_application_bytes(&mut reloaded_group, b"real-2000-device-ok")?;
+    let dec = alice.decrypt_application_with_sender_bytes(&mut alice_group, &ct_msg)?;
+    assert_eq!(dec.plaintext, b"real-2000-device-ok");
+
+    const MIB: usize = 1024 * 1024;
+    eprintln!(
+        "real 2000-distinct-device CNSA2 Level-5 group: tls_ratchet_tree={:.2} MiB, postcard_tree={:.2} MiB, ancillary={} B ({} entries), sealed_grp_enc={:.2} MiB (build={:?}, seal={:?}, open+import+load={:?})",
+        real_tls_tree_bytes as f64 / MIB as f64,
+        real_tree_bytes as f64 / MIB as f64,
+        ancillary_bytes,
+        snap.entries.len(),
+        sealed_len as f64 / MIB as f64,
+        t_build,
+        t_save,
+        t_reload,
+    );
+
+    assert!(
+        sealed_len <= 48 * MIB,
+        "real 2,000-distinct-device sealed <grp_id>.enc exceeded 48 MiB cap: {sealed_len} B"
+    );
     Ok(())
 }
