@@ -3,15 +3,17 @@
 //! strictly read-only in-memory OpenMLS decryption:
 //! - Default `hgy inbox --json` suppresses keyword-muted and `#tag`-muted MLS items from stdout,
 //!   keeps emitted unmuted items strictly lossless ciphertext JSON (zero plaintext in stdout),
-//!   leaves `mls-state.enc` untouched on disk, and persists suppressed zero-delay (`burned_on_read`)
-//!   items into encrypted `0o600` `inbox-filtered-recovery.enc` with zero plaintext on disk.
+//!   leaves persisted OpenMLS group ratchets untouched (verified by decrypting all messages again
+//!   in plain text afterwards), and persists suppressed zero-delay (`burned_on_read`) items into
+//!   encrypted `0o600` `inbox-filtered-recovery.enc` with zero plaintext on disk.
 //! - Live `hgy inbox --json --include-filtered` emits muted MLS items tagged with
 //!   `filtered: { suppressed: true, reason: "muted_keyword" | "muted_tag" | "muted_account" }`.
 //! - Recovered `burned_on_read` MLS items stay retained after `--json --include-filtered` so a
 //!   follow-up plain-text `hgy inbox --include-filtered` decrypts them inside `NonceFence` and
 //!   drains recovery.
 //! - `--no-filter` skips `/v1/state/mutes` and emits all opaque MLS items unfiltered.
-//! - Private-channel (`--lane channels`) MLS items honor `muted_accounts` in `--json` mode.
+//! - Private-channel `mls_channel` notifications (delivered on the `dm` inbox lane) honor
+//!   `muted_accounts` in `--json` mode.
 //! - Missing `mls-state.enc` fails open cleanly without losing opaque ciphertext items.
 
 use bba_cli::inbox_recovery::resolve_inbox_recovery_paths;
@@ -186,12 +188,20 @@ async fn start_mock_inbox_server(
                     None => ("404 Not Found", &not_found_body),
                 }
             } else if target.starts_with("/v1/inbox") {
-                inbox_reply_buf =
-                    serde_json::to_vec(&live_items).unwrap_or_else(|_| b"[]".to_vec());
-                if cfg.burn_on_read_on_first_get {
-                    live_items.retain(|item| item.burned_on_read != Some(true));
+                let valid_dm_lane = target
+                    .split_once('?')
+                    .map(|(_, q)| q.split('&').any(|kv| kv == "lane=dm"))
+                    .unwrap_or(false);
+                if !valid_dm_lane {
+                    ("400 Bad Request", &not_found_body)
+                } else {
+                    inbox_reply_buf =
+                        serde_json::to_vec(&live_items).unwrap_or_else(|_| b"[]".to_vec());
+                    if cfg.burn_on_read_on_first_get {
+                        live_items.retain(|item| item.burned_on_read != Some(true));
+                    }
+                    ("200 OK", &inbox_reply_buf)
                 }
-                ("200 OK", &inbox_reply_buf)
             } else if target.starts_with("/v1/dms") {
                 ("200 OK", &dms_empty_body)
             } else {
@@ -351,7 +361,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
     let bind_bob_state = |server_url: &str,
                           target_ks: &Path,
                           target_mls: &Path|
-     -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+     -> Result<(), Box<dyn std::error::Error>> {
         let mut ks = bob_ks.clone();
         ks.bind_trusted_origin(server_url, true)
             .map_err(std::io::Error::other)?;
@@ -382,13 +392,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         save_mls_state_locked(target_mls, pass.as_bytes(), &mut mls_state, &lock)
             .map_err(std::io::Error::other)?;
         drop(lock);
-        Ok(fs::read(target_mls)?)
+        Ok(())
     };
 
     // 1. Default `hgy --json inbox --lane dm`: suppresses keyword-muted `evt_2` and `#promo`
     //    tag-muted `evt_3`, emits only unmuted `evt_1` as lossless ciphertext JSON (zero plaintext),
-    //    leaves `mls-state.enc` untouched on disk, and retains suppressed `burned_on_read` `evt_2`
-    //    in `0o600` encrypted `inbox-filtered-recovery.enc` with zero plaintext on disk.
+    //    leaves persisted OpenMLS group ratchets untouched (verified in 1b when plain-text
+    //    `--include-filtered` decrypts all 3 messages), and retains suppressed `burned_on_read`
+    //    `evt_2` in `0o600` encrypted `inbox-filtered-recovery.enc` with zero plaintext on disk.
     {
         let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
         let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
@@ -397,7 +408,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             burn_on_read_on_first_get: true,
         })
         .await?;
-        let _ = bind_bob_state(&server_url, &ks_path, &mls_path)?;
+        bind_bob_state(&server_url, &ks_path, &mls_path)?;
 
         let out = run_hgy_inbox(
             &home,
@@ -530,7 +541,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             burn_on_read_on_first_get: false,
         })
         .await?;
-        let _ = bind_bob_state(&server_url, &ks2, &mls2)?;
+        bind_bob_state(&server_url, &ks2, &mls2)?;
 
         let out_inc = run_hgy_inbox(
             &sub,
@@ -615,9 +626,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
     }
 
-    // 3. Private-channel (`--lane channels`) MLS item honors `muted_accounts` in `--json` mode:
-    //    suppressed to `[]` by default and tagged `filtered.reason == "muted_account"` under
-    //    `--include-filtered`.
+    // 3. Private-channel `mls_channel` notification (delivered on `lane=dm`, matching real
+    //    `bba-server` routing) honors `muted_accounts` in `--json` mode: suppressed to `[]` by
+    //    default and tagged `filtered.reason == "muted_account"` under `--include-filtered`.
     {
         let sub = dir.join("case3");
         fs::create_dir_all(&sub)?;
@@ -632,14 +643,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         });
         let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &acct_mutes)?;
         let chn_evt = format_typed_id(IdKind::Event, 900_010);
-        let chn_item = make_mls_inbox_item(&chn_evt, "channels", &chn_id, ts, far_exp, None, &ct_1);
+        let chn_item = make_mls_inbox_item(&chn_evt, "dm", &chn_id, ts, far_exp, None, &ct_1);
         let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
             mutes_view: Some(mutes_view),
             inbox_items: vec![chn_item],
             burn_on_read_on_first_get: false,
         })
         .await?;
-        let _ = bind_bob_state(&server_url, &ks3, &mls3)?;
+        bind_bob_state(&server_url, &ks3, &mls3)?;
 
         let out_def = run_hgy_inbox(
             &sub,
@@ -647,19 +658,19 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &ks3,
             &mls3,
             &pass_file,
-            &["--json", "inbox", "--lane", "channels"],
+            &["--json", "inbox", "--lane", "dm"],
         )
         .await?;
         assert_eq!(
             out_def.status.code(),
             Some(0),
-            "channels --json muted_account failed: {}",
+            "dm --json muted_account failed: {}",
             String::from_utf8_lossy(&out_def.stderr)
         );
         let def_arr: Vec<Value> = serde_json::from_slice(&out_def.stdout)?;
         assert!(
             def_arr.is_empty(),
-            "muted account MLS channel item must be suppressed in --json: {def_arr:?}"
+            "muted account MLS item must be suppressed in --json: {def_arr:?}"
         );
 
         let out_inc = run_hgy_inbox(
@@ -668,13 +679,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &ks3,
             &mls3,
             &pass_file,
-            &[
-                "--json",
-                "inbox",
-                "--lane",
-                "channels",
-                "--include-filtered",
-            ],
+            &["--json", "inbox", "--lane", "dm", "--include-filtered"],
         )
         .await?;
         assert_eq!(out_inc.status.code(), Some(0));
@@ -688,7 +693,23 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
 
         let _ = stop_tx.send(());
-        let _ = srv_tasks.join_next().await;
+        let seen3 = match srv_tasks.join_next().await {
+            Some(Ok(p)) => p,
+            _ => Vec::new(),
+        };
+        let inbox_hits3: Vec<&String> = seen3
+            .iter()
+            .filter(|p| p.starts_with("/v1/inbox"))
+            .collect();
+        assert_eq!(
+            inbox_hits3.len(),
+            2,
+            "expected 2 inbox requests in case 3: {seen3:?}"
+        );
+        assert!(
+            inbox_hits3.iter().all(|p| p.contains("lane=dm")),
+            "expected all mock inbox requests in case 3 to query lane=dm: {inbox_hits3:?}"
+        );
     }
 
     let _ = fs::remove_dir_all(&dir);
