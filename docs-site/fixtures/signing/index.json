@@ -207,24 +207,16 @@
     },
     {
       "cases": [
-        "create_listing",
         "heartbeat",
         "renew",
-        "status_sold",
-        "relay_v1",
-        "create_rfq",
         "rfq_quote"
       ],
       "file": "bba-market-v1.json",
       "key": "device",
       "label": "bba-market-v1",
       "routes": [
-        "POST /v1/market/listings",
         "POST /v1/market/listings/{id}/heartbeat",
         "POST /v1/market/listings/{id}/renew",
-        "POST /v1/market/listings/{id}/status",
-        "POST /v1/market/listings/{id}/relay",
-        "POST /v1/rfqs",
         "POST /v1/rfqs/{id}/quotes"
       ]
     },
@@ -233,10 +225,8 @@
         "create",
         "edit_amount_only",
         "clarify",
-        "assign_v1",
         "settle",
-        "close",
-        "complaint_v1"
+        "close"
       ],
       "file": "bba-bounty-v1.json",
       "key": "device",
@@ -245,10 +235,8 @@
         "POST /v1/bounties",
         "PATCH /v1/bounties/{id}",
         "POST /v1/bounties/{id}/clarify",
-        "POST /v1/bounties/{id}/assign",
         "POST /v1/bounties/{id}/settle",
-        "POST /v1/bounties/{id}/close",
-        "POST /v1/bounties/{id}/complaint"
+        "POST /v1/bounties/{id}/close"
       ]
     },
     {

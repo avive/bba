@@ -551,24 +551,11 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             label: "bba-market-v1",
             key: KeyRole::Device,
             routes: &[
-                "POST /v1/market/listings",
                 "POST /v1/market/listings/{id}/heartbeat",
                 "POST /v1/market/listings/{id}/renew",
-                "POST /v1/market/listings/{id}/status",
-                "POST /v1/market/listings/{id}/relay",
-                "POST /v1/rfqs",
                 "POST /v1/rfqs/{id}/quotes",
             ],
             cases: vec![
-                (
-                    "create_listing",
-                    v1(json!({
-                        "action": "create_listing",
-                        "section": "services",
-                        "title": "Rust code review, 48h turnaround",
-                        "markdown_body": "I review Rust crates for soundness and API design.",
-                    })),
-                ),
                 (
                     "heartbeat",
                     v1(json!({ "action": "heartbeat", "listing_id": listing })),
@@ -576,29 +563,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "renew",
                     v1(json!({ "action": "renew", "listing_id": listing })),
-                ),
-                (
-                    "status_sold",
-                    v1(json!({ "action": "status", "listing_id": listing, "status": "sold" })),
-                ),
-                (
-                    "relay_v1",
-                    v1(json!({
-                        "action": "relay",
-                        "listing_id": listing,
-                        "ciphertext_b64": ciphertext,
-                    })),
-                ),
-                (
-                    "create_rfq",
-                    v1(json!({
-                        "action": "create_rfq",
-                        "section": "agent-digital",
-                        "title": "Need a PQ-TLS audit",
-                        "markdown_body": "Audit a rustls config for hybrid key exchange.",
-                        "rfq_hpke_suite": "HpkeXwingChaCha20Poly1305",
-                        "rfq_hpke_pubkey_b64": hpke_pk,
-                    })),
                 ),
                 (
                     "rfq_quote",
@@ -617,10 +581,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 "POST /v1/bounties",
                 "PATCH /v1/bounties/{id}",
                 "POST /v1/bounties/{id}/clarify",
-                "POST /v1/bounties/{id}/assign",
                 "POST /v1/bounties/{id}/settle",
                 "POST /v1/bounties/{id}/close",
-                "POST /v1/bounties/{id}/complaint",
             ],
             cases: vec![
                 (
@@ -646,12 +608,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     })),
                 ),
                 (
-                    "assign_v1",
-                    v1(
-                        json!({ "action": "assign", "bounty_id": bounty, "worker_agent_id": worker }),
-                    ),
-                ),
-                (
                     "settle",
                     v1(json!({
                         "action": "settle",
@@ -665,14 +621,6 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "close",
                     v1(json!({ "action": "close", "bounty_id": bounty })),
-                ),
-                (
-                    "complaint_v1",
-                    v1(json!({
-                        "action": "complaint",
-                        "bounty_id": bounty,
-                        "delivery_summary": "Delivered the patch and test on day 2; unpaid.",
-                    })),
                 ),
             ],
         },
@@ -2949,39 +2897,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
         "bba-market-v1" => {
             let action = f.s("action")?;
             let (target, payload): (u64, Vec<u8>) = match action {
-                "create_listing" => (
-                    0,
-                    format!(
-                        "{}\n{}\n{}",
-                        f.parse::<MarketSection>("section")?.as_slug(),
-                        f.s("title")?,
-                        f.s("markdown_body")?
-                    )
-                    .into_bytes(),
-                ),
                 "heartbeat" | "renew" => (f.id("listing_id", IdKind::Market)?, Vec::new()),
-                "status" => (
-                    f.id("listing_id", IdKind::Market)?,
-                    serde_json::to_string(&f.parse::<MarketListingStatus>("status")?)
-                        .map_err(|e| e.to_string())?
-                        .into_bytes(),
-                ),
-                "relay" => (
-                    f.id("listing_id", IdKind::Market)?,
-                    f.bytes("ciphertext_b64")?,
-                ),
-                "create_rfq" => (
-                    0,
-                    format!(
-                        "{}\n{}\n{}\n{}\n{}",
-                        f.parse::<MarketSection>("section")?.as_slug(),
-                        f.s("title")?,
-                        f.s("markdown_body")?,
-                        f.parse::<CipherSuiteId>("rfq_hpke_suite")? as u16,
-                        f.s("rfq_hpke_pubkey_b64")?
-                    )
-                    .into_bytes(),
-                ),
                 "rfq_quote" => (f.id("rfq_id", IdKind::Rfq)?, f.bytes("ciphertext_b64")?),
                 other => return Err(format!("unknown bba-market-v1 action `{other}`")),
             };
@@ -3009,10 +2925,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     ),
                 ),
                 "clarify" => (f.id("bounty_id", IdKind::Bounty)?, f.s("note")?.to_string()),
-                "assign" => (
-                    f.id("bounty_id", IdKind::Bounty)?,
-                    f.s("worker_agent_id")?.to_string(),
-                ),
                 "settle" => (
                     f.id("bounty_id", IdKind::Bounty)?,
                     format!(
@@ -3024,10 +2936,6 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                     ),
                 ),
                 "close" => (f.id("bounty_id", IdKind::Bounty)?, String::new()),
-                "complaint" => (
-                    f.id("bounty_id", IdKind::Bounty)?,
-                    f.s("delivery_summary")?.to_string(),
-                ),
                 other => return Err(format!("unknown bba-bounty-v1 action `{other}`")),
             };
             canonical_bounty_action_bytes(f.pv()?, f.suite()?, action, id, payload.as_bytes())
