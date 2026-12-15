@@ -28,7 +28,39 @@ use bba_proto::{
     MlsWelcomeUploadDto, PayGroupAccessRequestDto, GroupDto, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
+
+/// Server cap on device-addressed `Welcome` payloads per `POST /v1/groups/{id}/mls/commit`
+/// (`MAX_WELCOMES_PER_COMMIT` in `bba-server`). Larger `hgy group add-member` commands split
+/// automatically into sequential commits of at most this many devices.
+const MAX_DEVICES_PER_ADD_COMMIT: usize = 64;
+
+struct ClaimedAddTarget {
+    agent_raw: u64,
+    device_raw: u64,
+    device_id: String,
+    kp_bytes: Vec<u8>,
+    expected: ExpectedMlsDeviceIdentity,
+}
+
+enum SingleAddBatchOutcome {
+    Committed {
+        dto: GroupDto,
+        rewrapped: Vec<String>,
+    },
+    AlreadyPresent,
+}
+
+fn existing_group_leaves(group: &MlsGroup) -> HashSet<(u64, u64)> {
+    group
+        .members()
+        .filter_map(|m| {
+            MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
+                .ok()
+                .map(|c| (c.agent_id, c.device_id))
+        })
+        .collect()
+}
 
 /// Outcome of [`MlsSession::commit_remove_agents`] after the MLS `Remove` commit has been
 /// accepted by the server and best-effort Living Doc re-sealing has completed.
@@ -746,13 +778,454 @@ impl MlsSession {
         ))
     }
 
-    /// Stage and submit an admin MLS `Add` commit adding all active devices of `target_agents`
-    /// (claiming their KeyPackages via `POST /v1/mls/key-packages/claim`), promoting ONLY after
-    /// `200 OK` (with up to 3 `409 Conflict` catch-up retries), and automatically re-wrapping
-    /// cached Living Doc heads & `edit_instructions` policies into the new epoch `E+1`.
+    /// Claim all currently uploaded KeyPackages for a single target agent and verify each
+    /// device's certified ML-DSA-87 signing key before staging an MLS `Add` commit.
+    async fn claim_agent_key_packages(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        aid_raw: u64,
+        aid_str: &str,
+    ) -> Result<Vec<ClaimedAddTarget>, CliError> {
+        let ts = now_unix_ms();
+        let nonce = fresh_v2_nonce()?;
+        let sign_bytes = canonical_mls_key_package_claim_v2_bytes(
+            CipherSuiteId::MlDsa87,
+            aid_raw,
+            ts,
+            &nonce,
+        );
+        let sig = ks
+            .device_signer()
+            .map_err(keystore_err)?
+            .sign_bytes(&sign_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        let req = ClaimKeyPackagesRequestDto {
+            protocol_version: WIRE_PROTOCOL_VERSION_V2,
+            signature_suite: CipherSuiteId::MlDsa87,
+            target_agent_id: aid_str.to_string(),
+            signed_at_ms: ts,
+            client_nonce_b64: b64_encode(&nonce),
+            signature_b64: b64_encode(&sig),
+        };
+        let claim_resp: ClaimKeyPackagesResponseDto = client
+            .authed_post_json(
+                "/v1/mls/key-packages/claim",
+                &req,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await?;
+        let mut out = Vec::with_capacity(claim_resp.key_packages.len());
+        let mut seen_devices: HashSet<u64> = HashSet::with_capacity(claim_resp.key_packages.len());
+        for kp in claim_resp.key_packages {
+            let did_raw = parse_typed_id(IdKind::Device, &kp.device_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            if !seen_devices.insert(did_raw) {
+                continue;
+            }
+            let dev_pk = self
+                .resolve_device_pubkey(client, ks, opts, passphrase, aid_raw, did_raw)
+                .await?;
+            let kp_bytes = b64_decode(&kp.key_package_b64).map_err(|_| {
+                CliError::local(ErrorCode::InvalidInput, "invalid claimed key_package_b64")
+            })?;
+            out.push(ClaimedAddTarget {
+                agent_raw: aid_raw,
+                device_raw: did_raw,
+                device_id: kp.device_id,
+                kp_bytes,
+                expected: ExpectedMlsDeviceIdentity {
+                    agent_id: aid_raw,
+                    device_id: did_raw,
+                    device_signing_pubkey: dev_pk,
+                },
+            });
+        }
+        Ok(out)
+    }
+
+    /// Stage and submit one bounded (`<= MAX_DEVICES_PER_ADD_COMMIT`) admin MLS `Add` commit,
+    /// uploading one standalone per-device `Welcome` per added leaf (rather than duplicating the
+    /// shared multi-recipient `Welcome` N times), promoting ONLY after `200 OK` (with up to
+    /// `MAX_MLS_CONFLICT_RETRIES` `409 Conflict` catch-up retries), and re-wrapping cached
+    /// Living Doc heads & `edit_instructions` policies into the new epoch.
     #[allow(
         clippy::too_many_arguments,
-        reason = "handles KeyPackage claim, staged Add commit, 409 catch-up retry, and automatic Living Doc epoch re-wrap"
+        reason = "commits one bounded Add batch with CAS retries, pending-commit reconciliation, and Living Doc re-wrap"
+    )]
+    async fn commit_single_add_batch(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        chn_raw: u64,
+        dm_peer_mode: bool,
+        group: &mut MlsGroup,
+        batch_targets: &[ClaimedAddTarget],
+    ) -> Result<SingleAddBatchOutcome, CliError> {
+        for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
+            // Skip any target device leaf already in the group (e.g. after catch-up).
+            let existing_leaves = existing_group_leaves(group);
+            let mut seen_pending_devs: HashSet<u64> = HashSet::with_capacity(batch_targets.len());
+            let pending_targets: Vec<&ClaimedAddTarget> = batch_targets
+                .iter()
+                .filter(|t| {
+                    !existing_leaves.contains(&(t.agent_raw, t.device_raw))
+                        && seen_pending_devs.insert(t.device_raw)
+                })
+                .collect();
+            if pending_targets.is_empty() {
+                return Ok(SingleAddBatchOutcome::AlreadyPresent);
+            }
+            // Derive `add_agent_ids` strictly from the devices actually staged in this commit so
+            // partial claims or `409 Conflict` retries never list an agent gaining zero new leaves.
+            let mut commit_add_raws: Vec<u64> =
+                pending_targets.iter().map(|t| t.agent_raw).collect();
+            commit_add_raws.sort_unstable();
+            commit_add_raws.dedup();
+            let commit_add_strs: Vec<String> = commit_add_raws
+                .iter()
+                .map(|&id| format_typed_id(IdKind::Agent, id))
+                .collect();
+            let expected_epoch = group.epoch().as_u64();
+            let (verified_rewraps, staged_pending_marks) = if dm_peer_mode {
+                (Vec::new(), Vec::new())
+            } else {
+                let prepared = self
+                    .prepare_verified_living_doc_rewraps(
+                        client, ks, opts, passphrase, channel_id, group, false, None,
+                    )
+                    .await?;
+                (prepared.plan, prepared.staged_pending_marks)
+            };
+            let new_leaves = (existing_leaves.len() + pending_targets.len()) as u32;
+            let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = pending_targets
+                .iter()
+                .map(|t| (t.kp_bytes.as_slice(), &t.expected))
+                .collect();
+            let staged = self
+                .mls
+                .stage_add_members_from_key_package_bytes(group, &kp_refs)
+                .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
+            if staged.per_target_welcomes.len() != pending_targets.len() {
+                let _ = self.mls.clear_pending_commit(group);
+                return Err(CliError::local(
+                    ErrorCode::InternalError,
+                    "per-target Welcome count did not match staged add targets",
+                ));
+            }
+
+            // Persist the staged commit + SHA-384 intent + replay payload BEFORE dispatching HTTP
+            // so a dropped response or early empty commit-log read never strands this device!
+            // Store the per-device sliced `Welcome` (~6.5 KiB each) rather than duplicating the
+            // full multi-recipient `Welcome` across every added device.
+            self.state.pending_commits.insert(
+                channel_id.to_string(),
+                PendingLocalMlsCommit {
+                    channel_id: channel_id.to_string(),
+                    expected_epoch,
+                    target_epoch: expected_epoch.saturating_add(1),
+                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+                },
+            );
+            self.state.pending_commit_payloads.insert(
+                channel_id.to_string(),
+                PendingCommitReplayPayload {
+                    new_active_device_leaves: new_leaves,
+                    add_agent_ids: commit_add_strs.clone(),
+                    remove_agent_ids: Vec::new(),
+                    remove_device_id: None,
+                    remove_if_expired_only: false,
+                    commit_bytes: staged.commit_bytes.clone(),
+                    group_info_bytes: staged.group_info_bytes.clone(),
+                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
+                    welcomes: pending_targets
+                        .iter()
+                        .zip(staged.per_target_welcomes.iter())
+                        .map(|(t, w)| (t.device_id.clone(), w.clone()))
+                        .collect(),
+                },
+            );
+            self.save(passphrase)?;
+
+            let ts = now_unix_ms();
+            let nonce = fresh_v2_nonce()?;
+            let signer = ks.device_signer().map_err(keystore_err)?;
+            let gi_sign = canonical_mls_group_info_v2_bytes(
+                CipherSuiteId::MlDsa87,
+                chn_raw,
+                expected_epoch.saturating_add(1),
+                CipherSuiteId::MlsPqCnsa2Level5,
+                &staged.group_info_bytes,
+                Some(&staged.ratchet_tree_bytes),
+                ts,
+                &nonce,
+            );
+            let gi_sig = signer
+                .sign_bytes(&gi_sign)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            let gi_digest = mls_group_info_bundle_digest_sha384(
+                &staged.group_info_bytes,
+                Some(&staged.ratchet_tree_bytes),
+            );
+            let welcome_sign_items: Vec<WelcomeSignItem<'_>> = pending_targets
+                .iter()
+                .zip(staged.per_target_welcomes.iter())
+                .map(|(t, w)| WelcomeSignItem {
+                    device_id: t.device_raw,
+                    welcome_bytes: w.as_slice(),
+                })
+                .collect();
+            let welcomes_digest = mls_welcomes_digest_sha384(&welcome_sign_items);
+            let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
+                suite: CipherSuiteId::MlDsa87,
+                channel_id: chn_raw,
+                expected_epoch,
+                add_agent_ids: &commit_add_raws,
+                remove_agent_ids: &[],
+                remove_device_id: None,
+                commit_ciphertext: &staged.commit_bytes,
+                new_group_info_sha384: Some(&gi_digest),
+                welcomes_digest_sha384: Some(&welcomes_digest),
+                signed_at_ms: ts,
+                client_nonce: &nonce,
+            });
+            let commit_sig = signer
+                .sign_bytes(&commit_sign)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+            let req = MlsCommitRequestDto {
+                protocol_version: WIRE_PROTOCOL_VERSION_V2,
+                signature_suite: CipherSuiteId::MlDsa87,
+                expected_epoch,
+                new_active_device_leaves: new_leaves,
+                add_agent_ids: commit_add_strs,
+                remove_agent_ids: Vec::new(),
+                remove_device_id: None,
+                remove_if_expired_only: false,
+                commit_ciphertext_b64: b64_encode(&staged.commit_bytes),
+                author_signature_b64: b64_encode(&commit_sig),
+                signed_at_ms: Some(ts),
+                client_nonce_b64: Some(b64_encode(&nonce)),
+                new_group_info_b64: Some(b64_encode(&staged.group_info_bytes)),
+                new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
+                new_group_info_signature_b64: Some(b64_encode(&gi_sig)),
+                welcomes: pending_targets
+                    .iter()
+                    .zip(staged.per_target_welcomes.iter())
+                    .map(|(t, w)| MlsWelcomeUploadDto {
+                        device_id: t.device_id.clone(),
+                        welcome_b64: b64_encode(w),
+                    })
+                    .collect(),
+            };
+            let res: Result<GroupDto, CliError> = client
+                .authed_post_json(
+                    &format!("/v1/groups/{}/mls/commit", percent_encode(channel_id)),
+                    &req,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await;
+            match res {
+                Ok(dto) => {
+                    self.mls
+                        .merge_pending_commit(group)
+                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+                    self.state.pending_commits.remove(channel_id);
+                    self.state.pending_commit_payloads.remove(channel_id);
+                    self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
+                    self.save(passphrase)?;
+                    let rewrapped = if dm_peer_mode {
+                        Vec::new()
+                    } else {
+                        self.apply_verified_living_doc_rewraps(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            group,
+                            &verified_rewraps,
+                        )
+                        .await?
+                    };
+                    return Ok(SingleAddBatchOutcome::Committed { dto, rewrapped });
+                }
+                Err(err)
+                    if crate::mls_sync::is_commit_cas_conflict(&err)
+                        && attempt < MAX_MLS_CONFLICT_RETRIES =>
+                {
+                    if self
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
+                        .await?
+                    {
+                        *group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok(SingleAddBatchOutcome::Committed {
+                            dto: synth,
+                            rewrapped,
+                        });
+                    }
+                    if self.state.pending_commits.contains_key(channel_id) {
+                        return Err(err);
+                    }
+                    let _ = self
+                        .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
+                        .await?;
+                    *group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                        CliError::local(ErrorCode::InternalError, "missing group after catch-up")
+                    })?;
+                    continue;
+                }
+                Err(err) if crate::mls_sync::is_definitive_non_cas_commit_refusal(&err) => {
+                    // Any structured non-5xx server API refusal without a CAS `actual=` hint
+                    // (`400`, `401`, `402`, `403`, `404`, non-CAS `409` like
+                    // `welcome_pin_budget_exhausted` / `GROUP_CAPACITY_EXCEEDED`, `413`, `422`,
+                    // `429`): confirm `target_epoch` is empty on the commit log and drop the
+                    // staged commit immediately so subsequent reads and sends stay unblocked.
+                    if self
+                        .settle_originating_non_cas_commit_refusal(
+                            client,
+                            ks,
+                            opts,
+                            passphrase,
+                            channel_id,
+                            group,
+                        )
+                        .await?
+                    {
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok(SingleAddBatchOutcome::Committed {
+                            dto: synth,
+                            rewrapped,
+                        });
+                    }
+                    return Err(err);
+                }
+                Err(err) => {
+                    // Ambiguous transport, `5xx` (e.g. `503` disk pause), or non-JSON reply:
+                    // inspect the commit log read-only in case the POST actually committed before
+                    // the drop; otherwise preserve staged state on disk without replaying so
+                    // read/send commands stay unblocked and explicit `sync-mls` / retry settles it.
+                    if let Ok(reconciled) = self
+                        .reconcile_pending_commit_observe_only(
+                            client, ks, opts, passphrase, channel_id,
+                        )
+                        .await
+                        && reconciled
+                    {
+                        *group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+                            CliError::local(
+                                ErrorCode::InternalError,
+                                "missing group after pending commit reconciliation",
+                            )
+                        })?;
+                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
+                            let _ = self.save(passphrase);
+                        }
+                        let rewrapped = if dm_peer_mode {
+                            Vec::new()
+                        } else {
+                            self.apply_verified_living_doc_rewraps(
+                                client,
+                                ks,
+                                opts,
+                                passphrase,
+                                channel_id,
+                                group,
+                                &verified_rewraps,
+                            )
+                            .await?
+                        };
+                        let synth = reconciled_channel_dto(
+                            channel_id,
+                            &self.self_agent_id,
+                            group.epoch().as_u64(),
+                            new_leaves,
+                        );
+                        return Ok(SingleAddBatchOutcome::Committed {
+                            dto: synth,
+                            rewrapped,
+                        });
+                    }
+                    return Err(self.attach_unsettled_staged_commit_hint(err, channel_id, false));
+                }
+            }
+        }
+        Err(CliError::local(
+            ErrorCode::Conflict,
+            "exceeded maximum MLS Add commit conflict retries",
+        ))
+    }
+
+    /// Stage and submit one or more admin MLS `Add` commits adding all active devices of
+    /// `target_agents` (claiming their KeyPackages via `POST /v1/mls/key-packages/claim` in
+    /// batches of at most `MAX_DEVICES_PER_ADD_COMMIT` = 64 devices per commit, uploading one
+    /// per-device `Welcome` per added leaf), promoting ONLY after `200 OK` (with up to 3 `409
+    /// Conflict` catch-up retries), and automatically re-wrapping cached Living Doc heads &
+    /// `edit_instructions` policies into the new epoch(s).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "handles KeyPackage claim, bounded Add commit batching, 409 catch-up retry, and automatic Living Doc epoch re-wrap"
     )]
     pub async fn commit_add_agents(
         &mut self,
@@ -821,69 +1294,122 @@ impl MlsSession {
             return Ok((synth, rewrapped));
         }
 
-        // Claim KeyPackages once per target agent & verify certified device keys.
-        struct ClaimedTarget {
-            agent_raw: u64,
-            device_raw: u64,
-            device_id: String,
-            kp_bytes: Vec<u8>,
-            expected: ExpectedMlsDeviceIdentity,
-        }
-        let mut claimed_targets: Vec<ClaimedTarget> = Vec::new();
-        for (&aid_raw, aid_str) in target_raws.iter().zip(target_strs.iter()) {
-            let ts = now_unix_ms();
-            let nonce = fresh_v2_nonce()?;
-            let sign_bytes = canonical_mls_key_package_claim_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                aid_raw,
-                ts,
-                &nonce,
-            );
-            let sig = ks
-                .device_signer()
-                .map_err(keystore_err)?
-                .sign_bytes(&sign_bytes)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let req = ClaimKeyPackagesRequestDto {
-                protocol_version: WIRE_PROTOCOL_VERSION_V2,
-                signature_suite: CipherSuiteId::MlDsa87,
-                target_agent_id: aid_str.clone(),
-                signed_at_ms: ts,
-                client_nonce_b64: b64_encode(&nonce),
-                signature_b64: b64_encode(&sig),
-            };
-            let claim_resp: ClaimKeyPackagesResponseDto = client
-                .authed_post_json(
-                    "/v1/mls/key-packages/claim",
-                    &req,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await?;
-            for kp in claim_resp.key_packages {
-                let did_raw = parse_typed_id(IdKind::Device, &kp.device_id)
-                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-                let dev_pk = self
-                    .resolve_device_pubkey(client, ks, opts, passphrase, aid_raw, did_raw)
+        let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
+            CliError::local(
+                ErrorCode::NotFound,
+                format!(
+                    "no local MLS group for {channel_id}; run `hgy group sync-mls {channel_id}` first"
+                ),
+            )
+        })?;
+
+        // Claim KeyPackages lazily per batch of at most `MAX_DEVICES_PER_ADD_COMMIT` (64) devices
+        // so: (a) a single commit never crosses the server's 64-Welcome limit, (b) an early batch
+        // refusal never burns KeyPackages for later batches, and (c) multi-device agents stay
+        // together in one commit whenever they fit in the next batch.
+        let mut remaining_agents: VecDeque<(u64, String)> = target_raws
+            .into_iter()
+            .zip(target_strs)
+            .filter(|(aid_raw, aid_str)| {
+                !(replayed_pending
+                    && pending_add_agents
+                        .as_ref()
+                        .is_some_and(|prev| prev.contains(aid_str))
+                    && Self::group_has_agent_leaf(&group, *aid_raw))
+            })
+            .collect();
+        let mut carryover_targets: VecDeque<ClaimedAddTarget> = VecDeque::new();
+        let mut claimed_any = false;
+        let mut last_dto: Option<GroupDto> = None;
+        let mut all_rewrapped: Vec<String> = Vec::new();
+
+        loop {
+            let existing_leaves = existing_group_leaves(&group);
+            let mut batch_targets: Vec<ClaimedAddTarget> = Vec::new();
+            let mut batch_seen_devs: HashSet<u64> = HashSet::new();
+
+            while batch_targets.len() < MAX_DEVICES_PER_ADD_COMMIT {
+                let Some(t) = carryover_targets.pop_front() else {
+                    break;
+                };
+                if !existing_leaves.contains(&(t.agent_raw, t.device_raw))
+                    && batch_seen_devs.insert(t.device_raw)
+                {
+                    batch_targets.push(t);
+                }
+            }
+
+            while batch_targets.len() < MAX_DEVICES_PER_ADD_COMMIT {
+                let Some((aid_raw, aid_str)) = remaining_agents.pop_front() else {
+                    break;
+                };
+                let agent_targets = self
+                    .claim_agent_key_packages(client, ks, opts, passphrase, aid_raw, &aid_str)
                     .await?;
-                let kp_bytes = b64_decode(&kp.key_package_b64).map_err(|_| {
-                    CliError::local(ErrorCode::InvalidInput, "invalid claimed key_package_b64")
-                })?;
-                claimed_targets.push(ClaimedTarget {
-                    agent_raw: aid_raw,
-                    device_raw: did_raw,
-                    device_id: kp.device_id,
-                    kp_bytes,
-                    expected: ExpectedMlsDeviceIdentity {
-                        agent_id: aid_raw,
-                        device_id: did_raw,
-                        device_signing_pubkey: dev_pk,
-                    },
-                });
+                if !agent_targets.is_empty() {
+                    claimed_any = true;
+                }
+                let new_for_agent: Vec<ClaimedAddTarget> = agent_targets
+                    .into_iter()
+                    .filter(|t| {
+                        !existing_leaves.contains(&(t.agent_raw, t.device_raw))
+                            && !batch_seen_devs.contains(&t.device_raw)
+                    })
+                    .collect();
+                if new_for_agent.is_empty() {
+                    continue;
+                }
+                if !batch_targets.is_empty()
+                    && batch_targets.len().saturating_add(new_for_agent.len())
+                        > MAX_DEVICES_PER_ADD_COMMIT
+                {
+                    carryover_targets.extend(new_for_agent);
+                    break;
+                }
+                let room = MAX_DEVICES_PER_ADD_COMMIT.saturating_sub(batch_targets.len());
+                let mut iter = new_for_agent.into_iter();
+                for t in iter.by_ref().take(room) {
+                    if batch_seen_devs.insert(t.device_raw) {
+                        batch_targets.push(t);
+                    }
+                }
+                carryover_targets.extend(iter);
+            }
+
+            if batch_targets.is_empty() {
+                break;
+            }
+
+            match self
+                .commit_single_add_batch(
+                    client,
+                    ks,
+                    opts,
+                    passphrase,
+                    channel_id,
+                    chn_raw,
+                    dm_peer_mode,
+                    &mut group,
+                    &batch_targets,
+                )
+                .await?
+            {
+                SingleAddBatchOutcome::Committed { dto, rewrapped } => {
+                    last_dto = Some(dto);
+                    for doc in rewrapped {
+                        if !all_rewrapped.contains(&doc) {
+                            all_rewrapped.push(doc);
+                        }
+                    }
+                }
+                SingleAddBatchOutcome::AlreadyPresent => {}
             }
         }
-        if claimed_targets.is_empty() {
+
+        if let Some(dto) = last_dto {
+            return Ok((dto, all_rewrapped));
+        }
+        if !claimed_any {
             let mut err = CliError::local(
                 ErrorCode::NotFound,
                 "target agent(s) have no available uploaded PQ-MLS KeyPackages",
@@ -894,345 +1420,9 @@ impl MlsSession {
             );
             return Err(err);
         }
-
-        let mut group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-            CliError::local(
-                ErrorCode::NotFound,
-                format!(
-                    "no local MLS group for {channel_id}; run `hgy group sync-mls {channel_id}` first"
-                ),
-            )
-        })?;
-        for attempt in 0..=MAX_MLS_CONFLICT_RETRIES {
-            // Skip any target device leaf already in the group (e.g. after catch-up).
-            let existing_leaves: HashSet<(u64, u64)> = group
-                .members()
-                .filter_map(|m| {
-                    MlsDeviceBindingCredential::from_bytes(m.credential.serialized_content())
-                        .ok()
-                        .map(|c| (c.agent_id, c.device_id))
-                })
-                .collect();
-            let pending_targets: Vec<&ClaimedTarget> = claimed_targets
-                .iter()
-                .filter(|t| !existing_leaves.contains(&(t.agent_raw, t.device_raw)))
-                .collect();
-            if pending_targets.is_empty() {
-                return Err(CliError::local(
-                    ErrorCode::AlreadyExists,
-                    "all claimed target devices are already members of this MLS group",
-                ));
-            }
-            // Derive `add_agent_ids` strictly from the devices actually staged in this commit so
-            // partial claims or `409 Conflict` retries never list an agent gaining zero new leaves.
-            let mut commit_add_raws: Vec<u64> =
-                pending_targets.iter().map(|t| t.agent_raw).collect();
-            commit_add_raws.sort_unstable();
-            commit_add_raws.dedup();
-            let commit_add_strs: Vec<String> = commit_add_raws
-                .iter()
-                .map(|&id| format_typed_id(IdKind::Agent, id))
-                .collect();
-            let expected_epoch = group.epoch().as_u64();
-            let (verified_rewraps, staged_pending_marks) = if dm_peer_mode {
-                (Vec::new(), Vec::new())
-            } else {
-                let prepared = self
-                    .prepare_verified_living_doc_rewraps(
-                        client, ks, opts, passphrase, channel_id, &group, false, None,
-                    )
-                    .await?;
-                (prepared.plan, prepared.staged_pending_marks)
-            };
-            let new_leaves = (existing_leaves.len() + pending_targets.len()) as u32;
-            let kp_refs: Vec<(&[u8], &ExpectedMlsDeviceIdentity)> = pending_targets
-                .iter()
-                .map(|t| (t.kp_bytes.as_slice(), &t.expected))
-                .collect();
-            let staged = self
-                .mls
-                .stage_add_members_from_key_package_bytes(&mut group, &kp_refs)
-                .map_err(|e| CliError::local(ErrorCode::InvalidSignature, e.to_string()))?;
-
-            // Persist the staged commit + SHA-384 intent + replay payload BEFORE dispatching HTTP
-            // so a dropped response or early empty commit-log read never strands this device!
-            self.state.pending_commits.insert(
-                channel_id.to_string(),
-                PendingLocalMlsCommit {
-                    channel_id: channel_id.to_string(),
-                    expected_epoch,
-                    target_epoch: expected_epoch.saturating_add(1),
-                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
-                },
-            );
-            self.state.pending_commit_payloads.insert(
-                channel_id.to_string(),
-                PendingCommitReplayPayload {
-                    new_active_device_leaves: new_leaves,
-                    add_agent_ids: commit_add_strs.clone(),
-                    remove_agent_ids: Vec::new(),
-                    remove_device_id: None,
-                    remove_if_expired_only: false,
-                    commit_bytes: staged.commit_bytes.clone(),
-                    group_info_bytes: staged.group_info_bytes.clone(),
-                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
-                    welcomes: pending_targets
-                        .iter()
-                        .map(|t| (t.device_id.clone(), staged.welcome_bytes.clone()))
-                        .collect(),
-                },
-            );
-            self.save(passphrase)?;
-
-            let ts = now_unix_ms();
-            let nonce = fresh_v2_nonce()?;
-            let signer = ks.device_signer().map_err(keystore_err)?;
-            let gi_sign = canonical_mls_group_info_v2_bytes(
-                CipherSuiteId::MlDsa87,
-                chn_raw,
-                expected_epoch.saturating_add(1),
-                CipherSuiteId::MlsPqCnsa2Level5,
-                &staged.group_info_bytes,
-                Some(&staged.ratchet_tree_bytes),
-                ts,
-                &nonce,
-            );
-            let gi_sig = signer
-                .sign_bytes(&gi_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            let gi_digest = mls_group_info_bundle_digest_sha384(
-                &staged.group_info_bytes,
-                Some(&staged.ratchet_tree_bytes),
-            );
-            let welcome_sign_items: Vec<WelcomeSignItem<'_>> = pending_targets
-                .iter()
-                .map(|t| WelcomeSignItem {
-                    device_id: t.device_raw,
-                    welcome_bytes: staged.welcome_bytes.as_slice(),
-                })
-                .collect();
-            let welcomes_digest = mls_welcomes_digest_sha384(&welcome_sign_items);
-            let commit_sign = canonical_mls_commit_ext_v2_bytes(&MlsCommitExtV2SignInput {
-                suite: CipherSuiteId::MlDsa87,
-                channel_id: chn_raw,
-                expected_epoch,
-                add_agent_ids: &commit_add_raws,
-                remove_agent_ids: &[],
-                remove_device_id: None,
-                commit_ciphertext: &staged.commit_bytes,
-                new_group_info_sha384: Some(&gi_digest),
-                welcomes_digest_sha384: Some(&welcomes_digest),
-                signed_at_ms: ts,
-                client_nonce: &nonce,
-            });
-            let commit_sig = signer
-                .sign_bytes(&commit_sign)
-                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-
-            let req = MlsCommitRequestDto {
-                protocol_version: WIRE_PROTOCOL_VERSION_V2,
-                signature_suite: CipherSuiteId::MlDsa87,
-                expected_epoch,
-                new_active_device_leaves: new_leaves,
-                add_agent_ids: commit_add_strs,
-                remove_agent_ids: Vec::new(),
-                remove_device_id: None,
-                remove_if_expired_only: false,
-                commit_ciphertext_b64: b64_encode(&staged.commit_bytes),
-                author_signature_b64: b64_encode(&commit_sig),
-                signed_at_ms: Some(ts),
-                client_nonce_b64: Some(b64_encode(&nonce)),
-                new_group_info_b64: Some(b64_encode(&staged.group_info_bytes)),
-                new_ratchet_tree_b64: Some(b64_encode(&staged.ratchet_tree_bytes)),
-                new_group_info_signature_b64: Some(b64_encode(&gi_sig)),
-                welcomes: pending_targets
-                    .iter()
-                    .map(|t| MlsWelcomeUploadDto {
-                        device_id: t.device_id.clone(),
-                        welcome_b64: b64_encode(&staged.welcome_bytes),
-                    })
-                    .collect(),
-            };
-            let res: Result<GroupDto, CliError> = client
-                .authed_post_json(
-                    &format!("/v1/groups/{}/mls/commit", percent_encode(channel_id)),
-                    &req,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await;
-            match res {
-                Ok(dto) => {
-                    self.mls
-                        .merge_pending_commit(&mut group)
-                        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    self.state.pending_commits.remove(channel_id);
-                    self.state.pending_commit_payloads.remove(channel_id);
-                    self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
-                    self.save(passphrase)?;
-                    let rewrapped = if dm_peer_mode {
-                        Vec::new()
-                    } else {
-                        self.apply_verified_living_doc_rewraps(
-                            client,
-                            ks,
-                            opts,
-                            passphrase,
-                            channel_id,
-                            &group,
-                            &verified_rewraps,
-                        )
-                        .await?
-                    };
-                    return Ok((dto, rewrapped));
-                }
-                Err(err)
-                    if crate::mls_sync::is_commit_cas_conflict(&err)
-                        && attempt < MAX_MLS_CONFLICT_RETRIES =>
-                {
-                    if self
-                        .reconcile_pending_commit_observe_only(
-                            client, ks, opts, passphrase, channel_id,
-                        )
-                        .await?
-                    {
-                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-                            CliError::local(
-                                ErrorCode::InternalError,
-                                "missing group after pending commit reconciliation",
-                            )
-                        })?;
-                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
-                            let _ = self.save(passphrase);
-                        }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
-                        } else {
-                            self.apply_verified_living_doc_rewraps(
-                                client,
-                                ks,
-                                opts,
-                                passphrase,
-                                channel_id,
-                                &group,
-                                &verified_rewraps,
-                            )
-                            .await?
-                        };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
-                        return Ok((synth, rewrapped));
-                    }
-                    if self.state.pending_commits.contains_key(channel_id) {
-                        return Err(err);
-                    }
-                    let _ = self
-                        .catch_up_commits(client, ks, opts, passphrase, channel_id, None)
-                        .await?;
-                    group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-                        CliError::local(ErrorCode::InternalError, "missing group after catch-up")
-                    })?;
-                    continue;
-                }
-                Err(err) if crate::mls_sync::is_definitive_non_cas_commit_refusal(&err) => {
-                    // Any structured non-5xx server API refusal without a CAS `actual=` hint
-                    // (`400`, `401`, `402`, `403`, `404`, non-CAS `409` like
-                    // `welcome_pin_budget_exhausted` / `GROUP_CAPACITY_EXCEEDED`, `413`, `422`,
-                    // `429`): confirm `target_epoch` is empty on the commit log and drop the
-                    // staged commit immediately so subsequent reads and sends stay unblocked.
-                    if self
-                        .settle_originating_non_cas_commit_refusal(
-                            client,
-                            ks,
-                            opts,
-                            passphrase,
-                            channel_id,
-                            &mut group,
-                        )
-                        .await?
-                    {
-                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
-                            let _ = self.save(passphrase);
-                        }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
-                        } else {
-                            self.apply_verified_living_doc_rewraps(
-                                client,
-                                ks,
-                                opts,
-                                passphrase,
-                                channel_id,
-                                &group,
-                                &verified_rewraps,
-                            )
-                            .await?
-                        };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
-                        return Ok((synth, rewrapped));
-                    }
-                    return Err(err);
-                }
-                Err(err) => {
-                    // Ambiguous transport, `5xx` (e.g. `503` disk pause), or non-JSON reply:
-                    // inspect the commit log read-only in case the POST actually committed before
-                    // the drop; otherwise preserve staged state on disk without replaying so
-                    // read/send commands stay unblocked and explicit `sync-mls` / retry settles it.
-                    if let Ok(reconciled) = self
-                        .reconcile_pending_commit_observe_only(
-                            client, ks, opts, passphrase, channel_id,
-                        )
-                        .await
-                        && reconciled
-                    {
-                        group = self.load_channel_group(channel_id)?.ok_or_else(|| {
-                            CliError::local(
-                                ErrorCode::InternalError,
-                                "missing group after pending commit reconciliation",
-                            )
-                        })?;
-                        if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
-                            let _ = self.save(passphrase);
-                        }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
-                        } else {
-                            self.apply_verified_living_doc_rewraps(
-                                client,
-                                ks,
-                                opts,
-                                passphrase,
-                                channel_id,
-                                &group,
-                                &verified_rewraps,
-                            )
-                            .await?
-                        };
-                        let synth = reconciled_channel_dto(
-                            channel_id,
-                            &self.self_agent_id,
-                            group.epoch().as_u64(),
-                            new_leaves,
-                        );
-                        return Ok((synth, rewrapped));
-                    }
-                    return Err(self.attach_unsettled_staged_commit_hint(err, channel_id, false));
-                }
-            }
-        }
         Err(CliError::local(
-            ErrorCode::Conflict,
-            "exceeded maximum MLS Add commit conflict retries",
+            ErrorCode::AlreadyExists,
+            "all claimed target devices are already members of this MLS group",
         ))
     }
 

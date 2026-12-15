@@ -146,6 +146,10 @@ pub struct ExpectedMlsCommitTransition {
 pub struct StagedMlsAddCommit {
     pub commit_bytes: Vec<u8>,
     pub welcome_bytes: Vec<u8>,
+    /// Per-target standalone RFC 9420 `MLSMessage(Welcome)` blobs in exact 1:1 order with the
+    /// `targets` passed to [`MlsAgentClient::stage_add_members_from_key_package_bytes`], each
+    /// carrying strictly that recipient's `EncryptedGroupSecrets` plus `encrypted_group_info`.
+    pub per_target_welcomes: Vec<Vec<u8>>,
     pub group_info_bytes: Vec<u8>,
     pub ratchet_tree_bytes: Vec<u8>,
 }
@@ -443,6 +447,7 @@ impl MlsAgentClient {
         }
         let prov = self.provider_for_group(group)?;
         let mut validated = Vec::with_capacity(targets.len());
+        let mut target_kp_refs: Vec<Vec<u8>> = Vec::with_capacity(targets.len());
         for (raw, expected) in targets {
             crate::mls_inspect::validate_key_package_wire_bounds(raw)?;
             let msg_in = MlsMessageIn::tls_deserialize_exact(raw)
@@ -466,6 +471,10 @@ impl MlsAgentClient {
                 &expected.device_signing_pubkey,
                 leaf.signature_key().as_slice(),
             )?;
+            let kp_ref = kp
+                .hash_ref(prov.crypto())
+                .map_err(|e| CryptoError::Mls(format!("hash_ref KeyPackage failed: {e:?}")))?;
+            target_kp_refs.push(kp_ref.as_slice().to_vec());
             validated.push(kp);
         }
         let signer = self.sig_keys.signer(prov.crypto());
@@ -490,6 +499,9 @@ impl MlsAgentClient {
         let welcome_bytes = welcome_msg
             .tls_serialize_detached()
             .map_err(|e| CryptoError::Mls(format!("serialize welcome failed: {e:?}")))?;
+        let kp_ref_slices: Vec<&[u8]> = target_kp_refs.iter().map(Vec::as_slice).collect();
+        let per_target_welcomes =
+            crate::split_welcome_for_recipients(&welcome_bytes, &kp_ref_slices)?;
         let gi = bundle
             .group_info()
             .ok_or_else(|| CryptoError::Mls("Add commit did not produce GroupInfo".into()))?;
@@ -509,6 +521,7 @@ impl MlsAgentClient {
         Ok(StagedMlsAddCommit {
             commit_bytes,
             welcome_bytes,
+            per_target_welcomes,
             group_info_bytes,
             ratchet_tree_bytes,
         })

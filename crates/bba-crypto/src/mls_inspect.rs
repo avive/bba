@@ -13,7 +13,7 @@ use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _, Size as _, V
 use openmls::prelude::*;
 use openmls_libcrux_crypto::Provider as LibcruxMlsProvider;
 use openmls_traits::crypto::OpenMlsCrypto;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Hard upper bound on active non-blank device leaves accepted in any RFC 9420 `RatchetTree`.
 pub const MAX_MLS_TREE_ACTIVE_LEAVES: usize = 2_000;
@@ -438,6 +438,80 @@ pub fn validate_welcome_wire_bounds<'a>(raw: &'a [u8]) -> Result<ParsedWelcomeWi
         secrets,
         encrypted_group_info,
     })
+}
+
+/// Append an RFC 9420 §2.1.2 variable-length TLS vector (`opaque<V>`).
+fn push_tls_vec(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), CryptoError> {
+    let len = bytes.len();
+    if len < 0x40 {
+        out.push(len as u8);
+    } else if len < 0x4000 {
+        out.extend_from_slice(&(0x4000 | (len as u16)).to_be_bytes());
+    } else if len < 0x4000_0000 {
+        out.extend_from_slice(&(0x8000_0000 | (len as u32)).to_be_bytes());
+    } else {
+        return Err(CryptoError::Mls(
+            "TLS variable-length vector exceeds RFC 9420 30-bit length bound".into(),
+        ));
+    }
+    out.extend_from_slice(bytes);
+    Ok(())
+}
+
+/// Split a shared multi-recipient TLS-serialized RFC 9420 `MLSMessage(Welcome)` into one
+/// standalone `MLSMessage(Welcome)` per requested `KeyPackageRef` (carrying strictly that
+/// recipient's `EncryptedGroupSecrets` alongside the shared `encrypted_group_info`).
+///
+/// Uploading one ~6.5 KiB per-device Welcome rather than duplicating the full multi-recipient
+/// Welcome across N added devices keeps a 64-device add batch (~0.4 MiB decoded) well below
+/// the server's 4 MiB aggregate Welcomes cap while avoiding leaking sibling `KeyPackageRef`s.
+pub fn split_welcome_for_recipients(
+    shared_welcome: &[u8],
+    key_package_refs: &[&[u8]],
+) -> Result<Vec<Vec<u8>>, CryptoError> {
+    let parsed = validate_welcome_wire_bounds(shared_welcome)?;
+    type WelcomeSecretTuple<'a> = (&'a [u8], &'a [u8], &'a [u8]);
+    let mut by_kp_ref: HashMap<&[u8], WelcomeSecretTuple<'_>> =
+        HashMap::with_capacity(parsed.secrets.len());
+    for entry @ (new_member, _, _) in parsed.secrets {
+        if by_kp_ref.insert(new_member, entry).is_some() {
+            return Err(CryptoError::Mls(
+                "MLS Welcome contains duplicate KeyPackageRef in EncryptedGroupSecrets".into(),
+            ));
+        }
+    }
+    let mut out_welcomes = Vec::with_capacity(key_package_refs.len());
+    for &kp_ref in key_package_refs {
+        let &(new_member, kem_output, ciphertext) = by_kp_ref.get(kp_ref).ok_or_else(|| {
+            CryptoError::Mls(
+                "MLS Welcome missing EncryptedGroupSecrets for requested KeyPackageRef".into(),
+            )
+        })?;
+        let mut secret_entry = Vec::with_capacity(
+            new_member
+                .len()
+                .saturating_add(kem_output.len())
+                .saturating_add(ciphertext.len())
+                .saturating_add(16),
+        );
+        push_tls_vec(&mut secret_entry, new_member)?;
+        push_tls_vec(&mut secret_entry, kem_output)?;
+        push_tls_vec(&mut secret_entry, ciphertext)?;
+
+        let mut single = Vec::with_capacity(
+            secret_entry
+                .len()
+                .saturating_add(parsed.encrypted_group_info.len())
+                .saturating_add(16),
+        );
+        single.extend_from_slice(&0x0001u16.to_be_bytes());
+        single.extend_from_slice(&0x0003u16.to_be_bytes());
+        single.extend_from_slice(&parsed.cipher_suite_raw.to_be_bytes());
+        push_tls_vec(&mut single, &secret_entry)?;
+        push_tls_vec(&mut single, parsed.encrypted_group_info)?;
+        out_welcomes.push(single);
+    }
+    Ok(out_welcomes)
 }
 
 /// Zero-allocation pre-OpenMLS validator over TLS-serialized RFC 9420 `MLSMessage(KeyPackage)`
