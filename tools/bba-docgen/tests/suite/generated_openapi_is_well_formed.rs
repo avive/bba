@@ -167,6 +167,14 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         ));
     }
 
+    let is_valid_mcp_tool_title = |name: &str, title: &str| -> bool {
+        !title.trim().is_empty() && title.chars().count() <= 80 && title != name
+    };
+    // Multibyte UTF-8 boundary control: 80 scalar characters (160 UTF-8 bytes) passes;
+    // 81 scalar characters (162 UTF-8 bytes) fails.
+    assert!(is_valid_mcp_tool_title("sample_tool", &"é".repeat(80)));
+    assert!(!is_valid_mcp_tool_title("sample_tool", &"é".repeat(81)));
+
     for (label, raw) in [
         ("PUBLIC_MCP_TOOLS_JSON", bba_proto::PUBLIC_MCP_TOOLS_JSON),
         ("DOCS_MCP_TOOLS_JSON", bba_proto::DOCS_MCP_TOOLS_JSON),
@@ -176,7 +184,7 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         for tool in &tools {
             let name = tool["name"].as_str().unwrap_or_default();
             let title = tool["title"].as_str().unwrap_or_default();
-            if title.trim().is_empty() || title.len() > 80 || title == name {
+            if !is_valid_mcp_tool_title(name, title) {
                 problems.push(format!(
                     "{label}/{name}: missing or invalid human-readable title ({title:?})"
                 ));
@@ -306,9 +314,26 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
     for &(schema_name, val, since) in bba_docgen::planned::PLANNED_ENUM_VALUES {
-        let entry = schemas
-            .get(schema_name)
-            .and_then(|s| s.get("x-bba-planned-values"))
+        let Some(schema_val) = schemas.get(schema_name) else {
+            problems.push(format!(
+                "PLANNED_ENUM_VALUES schema {schema_name} does not exist in components.schemas"
+            ));
+            continue;
+        };
+        let allowed = bba_docgen::openapi::schema_allowed_enum_values(schema_val);
+        if !allowed.contains(val) {
+            problems.push(format!(
+                "PLANNED_ENUM_VALUES entry {schema_name}::{val} is not a real allowed value in schema ({allowed:?})"
+            ));
+        }
+        // Negative control: a wrong spelling must NOT appear in `allowed`.
+        let bogus = format!("{val}_BOGUS_SPELLING");
+        assert!(
+            !allowed.contains(&bogus),
+            "negative control failed: bogus enum value {bogus} unexpectedly matched {schema_name}"
+        );
+        let entry = schema_val
+            .get("x-bba-planned-values")
             .and_then(|m| m.get(val));
         if entry.and_then(|e| e.get("status")).and_then(Value::as_str) != Some("planned")
             || entry.and_then(|e| e.get("since")).and_then(Value::as_str) != Some(since)
@@ -317,6 +342,22 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                 "planned enum value {schema_name}::{val} missing x-bba-planned-values planned/{since}"
             ));
         }
+    }
+    // Cross-check `ErrorCode` planned enum values bidirectionally against `PLANNED_ERRORS` via `wire_name()`.
+    let planned_err_map: std::collections::BTreeMap<&str, &str> = bba_docgen::planned::PLANNED_ERRORS
+        .iter()
+        .map(|&(code, since)| (code.wire_name(), since))
+        .collect();
+    let planned_ec_enum_map: std::collections::BTreeMap<&str, &str> =
+        bba_docgen::planned::PLANNED_ENUM_VALUES
+            .iter()
+            .filter(|&&(schema, _, _)| schema == "ErrorCode")
+            .map(|&(_, val, since)| (val, since))
+            .collect();
+    if planned_err_map != planned_ec_enum_map {
+        problems.push(format!(
+            "PLANNED_ERRORS ({planned_err_map:?}) and PLANNED_ENUM_VALUES[ErrorCode] ({planned_ec_enum_map:?}) disagree"
+        ));
     }
     let errors_json = bba_docgen::machine::errors();
     for &(code, since) in bba_docgen::planned::PLANNED_ERRORS {
@@ -334,7 +375,8 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
     }
 
     // Any CLI command marked `status: "planned"` in cli.json must render with a planned badge
-    // whenever it is cross-linked from a live REST endpoint reference page.
+    // whenever it is cross-linked from a live REST endpoint reference page, while stable CLI
+    // cross-links render bare (and remain present).
     let synthetic_cli = serde_json::json!({
         "commands": [
             {
@@ -360,20 +402,108 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         &mcp_tools,
         &bba_docgen::overlays::Overlays::default(),
     );
-    let wh_page = rendered_pages
-        .iter()
-        .find(|p| p.rel_path == "api/inbox/get-webhook-signing-key.md")
-        .ok_or("missing api/inbox/get-webhook-signing-key.md in rendered pages")?;
+
+    // Inspect rendered Markdown pages directly for planned `status`/`since` frontmatter and
+    // per-field / per-enum-value planned markers, alongside stable neighboring controls.
+    let find_page = |rel: &str| -> Result<&str, String> {
+        rendered_pages
+            .iter()
+            .find(|p| p.rel_path == rel)
+            .map(|p| p.content.as_str())
+            .ok_or_else(|| format!("missing {rel} in render_all output"))
+    };
+    for &(schema_name, since) in bba_docgen::planned::PLANNED_SCHEMAS {
+        let rel = format!(
+            "api/schemas/{}.md",
+            bba_docgen::schema_docs::schema_slug(schema_name)
+        );
+        let md = find_page(&rel)?;
+        if !md.contains("\nstatus: planned\n") || !md.contains(&format!("\nsince: \"{since}\"\n")) {
+            problems.push(format!(
+                "{rel}: rendered frontmatter missing status: planned / since: \"{since}\""
+            ));
+        }
+    }
+    for &(code, since) in bba_docgen::planned::PLANNED_ERRORS {
+        let rel = format!("errors/{}.md", code.doc_slug());
+        let md = find_page(&rel)?;
+        if !md.contains("\nstatus: planned\n") || !md.contains(&format!("\nsince: \"{since}\"\n")) {
+            problems.push(format!(
+                "{rel}: rendered frontmatter missing status: planned / since: \"{since}\""
+            ));
+        }
+    }
+    for &(schema_name, field_name, since) in bba_docgen::planned::PLANNED_SCHEMA_FIELDS {
+        let rel = format!(
+            "api/schemas/{}.md",
+            bba_docgen::schema_docs::schema_slug(schema_name)
+        );
+        let md = find_page(&rel)?;
+        let expected_line_prefix = format!("- `{field_name}` (");
+        let expected_tag = format!(", planned · {since})");
+        let matched = md
+            .lines()
+            .find(|l| l.starts_with(&expected_line_prefix));
+        if matched.is_none_or(|l| !l.contains(&expected_tag)) {
+            problems.push(format!(
+                "{rel}: rendered field `{field_name}` missing `{expected_tag}` (found: {matched:?})"
+            ));
+        }
+    }
+    // Stable neighboring field controls on live DTOs carrying planned fields.
+    for (schema_name, stable_field) in [("DmViewDto", "dm_id"), ("ChannelAccessPassDto", "tx_hash")]
+    {
+        let rel = format!(
+            "api/schemas/{}.md",
+            bba_docgen::schema_docs::schema_slug(schema_name)
+        );
+        let md = find_page(&rel)?;
+        let prefix = format!("- `{stable_field}` (");
+        match md.lines().find(|l| l.starts_with(&prefix)) {
+            Some(line) if !line.contains("planned ·") => {}
+            other => problems.push(format!(
+                "{rel}: stable neighboring field `{stable_field}` missing or unexpectedly tagged planned ({other:?})"
+            )),
+        }
+    }
+    for &(schema_name, val, since) in bba_docgen::planned::PLANNED_ENUM_VALUES {
+        let rel = format!(
+            "api/schemas/{}.md",
+            bba_docgen::schema_docs::schema_slug(schema_name)
+        );
+        let md = find_page(&rel)?;
+        let expected = format!("- `{val}` *(planned · {since})*");
+        if !md.lines().any(|l| l.starts_with(&expected)) {
+            problems.push(format!(
+                "{rel}: rendered enum value missing `{expected}`"
+            ));
+        }
+    }
+    // Stable neighboring enum value control on `ErrorCode`.
+    {
+        let ec_md = find_page("api/schemas/error-code.md")?;
+        match ec_md.lines().find(|l| l.starts_with("- `NOT_FOUND`")) {
+            Some(line) if !line.contains("*(planned") => {}
+            other => problems.push(format!(
+                "api/schemas/error-code.md: stable neighboring enum value NOT_FOUND missing or unexpectedly tagged planned ({other:?})"
+            )),
+        }
+    }
+
+    let wh_page = find_page("api/inbox/get-webhook-signing-key.md")?;
     let expected_planned = "[`hgy account delete`](/cli/account/delete/) *(planned · hgy 0.1.4)*";
-    if !wh_page.content.contains(expected_planned) {
+    if !wh_page.contains(expected_planned) {
         problems.push(format!(
             "api/inbox/get-webhook-signing-key.md missing planned CLI cross-link badge `{expected_planned}`"
         ));
     }
-    if wh_page
-        .content
-        .contains("[`hgy webhook verify-key`](/cli/webhook/verify-key/) *(planned")
-    {
+    let expected_stable = "[`hgy webhook verify-key`](/cli/webhook/verify-key/)";
+    if !wh_page.contains(expected_stable) {
+        problems.push(format!(
+            "api/inbox/get-webhook-signing-key.md missing bare stable CLI cross-link `{expected_stable}`"
+        ));
+    }
+    if wh_page.contains("[`hgy webhook verify-key`](/cli/webhook/verify-key/) *(planned") {
         problems.push(
             "api/inbox/get-webhook-signing-key.md must not tag stable CLI command as planned".into(),
         );

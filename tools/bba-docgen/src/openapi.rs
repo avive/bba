@@ -4,7 +4,7 @@
 //! Origins are written as the `%API_ORIGIN%` and `%DOCS_ORIGIN%` tokens; the docs build
 //! substitutes them when it publishes the file. Planned routes are excluded.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bba_proto::{ApiErrorBody, ErrorCode};
 use schemars::SchemaGenerator;
@@ -498,6 +498,43 @@ fn operation(
     Ok(op)
 }
 
+/// Extract every string enum value permitted by a JSON Schema object, covering direct `enum`
+/// arrays, direct `const` values, and `oneOf` / `anyOf` branches carrying `const` or `enum`.
+#[must_use]
+pub fn schema_allowed_enum_values(schema: &Value) -> BTreeSet<String> {
+    let mut allowed = BTreeSet::new();
+    let collect_scalar = |v: &Value, out: &mut BTreeSet<String>| {
+        if let Some(s) = v.as_str() {
+            out.insert(s.to_string());
+        } else {
+            out.insert(v.to_string());
+        }
+    };
+    if let Some(c) = schema.get("const") {
+        collect_scalar(c, &mut allowed);
+    }
+    if let Some(arr) = schema.get("enum").and_then(Value::as_array) {
+        for item in arr {
+            collect_scalar(item, &mut allowed);
+        }
+    }
+    for key in ["oneOf", "anyOf"] {
+        if let Some(branches) = schema.get(key).and_then(Value::as_array) {
+            for branch in branches {
+                if let Some(c) = branch.get("const") {
+                    collect_scalar(c, &mut allowed);
+                }
+                if let Some(arr) = branch.get("enum").and_then(Value::as_array) {
+                    for item in arr {
+                        collect_scalar(item, &mut allowed);
+                    }
+                }
+            }
+        }
+    }
+    allowed
+}
+
 /// The complete OpenAPI 3.1.1 document (`info.version` carries the `bba-server` crate version).
 pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
     let mut generator = settings(false).into_generator();
@@ -534,8 +571,14 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
         }
         let planned_vals = crate::planned::planned_enum_values_for(schema_name);
         if !planned_vals.is_empty() {
+            let allowed = schema_allowed_enum_values(&Value::Object(obj.clone()));
             let mut map = Map::new();
             for (val, since) in planned_vals {
+                if !allowed.contains(val) {
+                    return Err(format!(
+                        "PLANNED_ENUM_VALUES entry {schema_name}::{val} is not present in schema's allowed enum values ({allowed:?})"
+                    ));
+                }
                 map.insert(
                     val.to_string(),
                     json!({ "status": "planned", "since": since }),
