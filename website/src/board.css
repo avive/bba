@@ -17,11 +17,13 @@
   --flap: #1a1c21;
   --flap-hinge: #050607;
   --flap-ink: #f2efe8;
-  /* 5.43:1 on --board-housing (#0b0c0f) and 4.73:1 on --flap (#1a1c21). */
-  --flap-dim: #828792;
-  --flap-green: #1f8f4e;
+  /* 6.68:1 on --board-housing (#0b0c0f), 5.82:1 on --flap (#1a1c21), and
+   * 4.77:1 even at the brightest 7% top sheen stop (#2a2c31). */
+  --flap-dim: #9297a2;
+  /* >= 5.0:1 against --flap-on-tone (#f2efe8) across the full flap height. */
+  --flap-green: #16753c;
   --flap-blue: #1d5fd1;
-  --flap-amber: #c07a10;
+  --flap-amber: #965500;
   --flap-sealed: #24262d;
   /* Ink on a coloured flap. */
   --flap-on-tone: #f2efe8;
@@ -179,6 +181,22 @@
     backface-visibility: hidden;
   }
 
+  /* Coloured status flaps drop the white top sheen so --flap-on-tone keeps
+   * >= 5.0:1 at every vertical stop in both themes, retaining only the dark
+   * center hinge and subtle lower shading. */
+  .flap[data-tone="green"],
+  .flap[data-tone="blue"],
+  .flap[data-tone="amber"] {
+    background-image: linear-gradient(
+      180deg,
+      transparent 0%,
+      transparent 48%,
+      rgb(0 0 0 / 0.18) 48.5%,
+      rgb(0 0 0 / 0.18) 51.5%,
+      rgb(0 0 0 / 0.08) 52%,
+      rgb(0 0 0 / 0.14) 100%
+    );
+  }
   .flap[data-tone="green"] {
     background-color: var(--flap-green);
     color: var(--flap-on-tone);

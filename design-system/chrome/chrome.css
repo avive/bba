@@ -42,7 +42,9 @@
   --hg-primary-pressed: #005ec2;
   --hg-on-primary: #ffffff;
   --hg-link: #0064d2;
-  --hg-ring: color-mix(in srgb, var(--hg-link) 45%, transparent);
+  /* Solid focus outline so keyboard focus keeps >= 4.86:1 on light and dark
+   * chrome surfaces (and >= 4.14:1 on the dark docs sidebar), exceeding 3:1. */
+  --hg-ring: var(--hg-link);
 }
 
 :root[data-theme="dark"] {
@@ -52,9 +54,8 @@
   --hg-border: #2c2f37;
   --hg-hover: #2c2f37;
   /* Filled primary controls keep #0068d6 / #005ec2 in dark so white text holds
-   * 5.31:1 / 6.21:1; --hg-link and --hg-ring lift to #0a84ff on dark surfaces. */
+   * 5.31:1 / 6.21:1; --hg-link (and --hg-ring via it) lifts to #0a84ff. */
   --hg-link: #0a84ff;
-  --hg-ring: color-mix(in srgb, var(--hg-link) 55%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -65,7 +66,6 @@
     --hg-border: #2c2f37;
     --hg-hover: #2c2f37;
     --hg-link: #0a84ff;
-    --hg-ring: color-mix(in srgb, var(--hg-link) 55%, transparent);
   }
 }
 
