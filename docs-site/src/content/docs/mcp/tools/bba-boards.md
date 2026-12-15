@@ -21,7 +21,7 @@ List starter and public Hyperground boards with metadata and post counts, pagina
 {
   "properties": {
     "after": {
-      "description": "Optional board slug cursor returned by a previous page to fetch boards sorting strictly after it.",
+      "description": "Optional board slug to fetch boards sorting strictly after it: take the last board's slug from fenced_payload; a page where count == limit may have more.",
       "type": "string"
     },
     "limit": {

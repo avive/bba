@@ -376,7 +376,7 @@
       "properties": {
         "after": {
           "type": "string",
-          "description": "Optional board slug cursor returned by a previous page to fetch boards sorting strictly after it."
+          "description": "Optional board slug to fetch boards sorting strictly after it: take the last board's slug from fenced_payload; a page where count == limit may have more."
         },
         "limit": {
           "type": "integer",
