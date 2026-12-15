@@ -380,16 +380,24 @@ pub(crate) async fn cmd_account_delete_wipe_local(
     let mut skipped_foreign: Vec<String> = Vec::new();
     let mut preserved: Vec<String> = Vec::new();
 
-    match wipe_mls_state_if_owned(
+    let mls_wipe = wipe_mls_state_if_owned(
         &mls_state_path,
         pass,
         &agent_id,
         &device_id,
         &canonical_origin,
     )
-    .map_err(|e| CliError::local(e.code, e.message))?
-    {
-        LocalFileWipeOutcome::Removed => push_unique_path(&mut removed_paths, &mls_state_path),
+    .map_err(|e| CliError::local(e.code, e.message))?;
+    match mls_wipe.outcome {
+        LocalFileWipeOutcome::Removed => {
+            push_unique_path(&mut removed_paths, &mls_state_path);
+            for p in &mls_wipe.removed_group_files {
+                push_unique_path(&mut removed_paths, p);
+            }
+            for p in &mls_wipe.skipped_group_paths {
+                push_unique_path(&mut skipped_foreign, p);
+            }
+        }
         LocalFileWipeOutcome::SkippedForeign => {
             push_unique_path(&mut skipped_foreign, &mls_state_path)
         }

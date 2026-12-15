@@ -755,27 +755,6 @@ impl MlsSession {
         Some(file.payload.clone())
     }
 
-    /// Strict read of a staged commit's persisted replay payload from `.pending.enc`, verifying
-    /// `commit_sha384 == expected_sha384` before replaying `POST /mls/commit`.
-    pub(crate) fn load_verified_pending_commit_payload(
-        &self,
-        channel_id: &str,
-        expected_sha384: &[u8],
-    ) -> Result<Option<PendingCommitReplayPayload>, CliError> {
-        let Some(file) = self.group_store.read_pending_commit(channel_id)? else {
-            return Ok(None);
-        };
-        if file.commit_sha384.as_slice() != expected_sha384 {
-            return Err(CliError::local(
-                ErrorCode::InvalidInput,
-                format!(
-                    "staged pending commit file for {channel_id} does not match pending_commits SHA-384; refusing to replay mismatched commit payload"
-                ),
-            ));
-        }
-        Ok(Some(file.payload.clone()))
-    }
-
     /// Persist a newly merged staged commit in exact crash-safe order: write `<grp>.enc` (`E+1`)
     /// FIRST, unlink `.pending.enc` and stale `.secrets.enc` SECOND, write `index.enc` THIRD, and
     /// write `mls-state.enc` (clearing `pending_commits[grp]`) FOURTH.
@@ -785,9 +764,21 @@ impl MlsSession {
         passphrase: &[u8],
         record_last_promoted: bool,
     ) -> Result<(), CliError> {
-        if record_last_promoted
-            && let Some(payload) = self.load_pending_commit_payload(channel_id)
-        {
+        let promoted_payload = if record_last_promoted {
+            self.load_pending_commit_payload(channel_id)
+        } else {
+            None
+        };
+        self.finish_merged_pending_commit_with_payload(channel_id, passphrase, promoted_payload)
+    }
+
+    fn finish_merged_pending_commit_with_payload(
+        &mut self,
+        channel_id: &str,
+        passphrase: &[u8],
+        promoted_payload: Option<PendingCommitReplayPayload>,
+    ) -> Result<(), CliError> {
+        if let Some(payload) = promoted_payload {
             self.last_promoted_pending_commits
                 .insert(channel_id.to_string(), payload);
         }
@@ -1041,8 +1032,8 @@ impl MlsSession {
         options: PendingCommitReconcileOptions<'_>,
         reason: &str,
         underlying_err: Option<CliError>,
+        staged_payload: Option<&PendingCommitReplayPayload>,
     ) -> Result<bool, CliError> {
-        let staged_payload = self.load_pending_commit_payload(channel_id);
         // Step (a): clear `pending_commits[grp]` header in `mls-state.enc` FIRST.
         if self.state.pending_commits.remove(channel_id).is_some() {
             save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
@@ -1054,13 +1045,13 @@ impl MlsSession {
         // Step (c): unlink `.pending.enc` (+ dir `fsync`) THIRD.
         let _ = self.group_store.unlink_pending_commit(channel_id)?;
 
-        if let Some(rem_desc) = describe_staged_removal(staged_payload.as_ref()) {
-            let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
+        if let Some(rem_desc) = describe_staged_removal(staged_payload) {
+            let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload);
             eprintln!(
                 "hgy mls: warning: staged removal of {rem_desc} on {channel_id} (epoch {expected_epoch} -> {target_epoch}) was NOT applied ({reason}); re-run `{rerun_cmd}`"
             );
             let caller_restages_all = options.restaging_remove_agents.is_some_and(|targets| {
-                staged_payload.as_ref().is_some_and(|p| {
+                staged_payload.is_some_and(|p| {
                     p.remove_device_id.is_none()
                         && !p.remove_agent_ids.is_empty()
                         && p.remove_agent_ids.iter().all(|id| targets.contains(id))
@@ -1229,51 +1220,310 @@ impl MlsSession {
         channel_id: &str,
         options: PendingCommitReconcileOptions<'_>,
     ) -> Result<bool, CliError> {
-        let pending = if let Some(p) = self.state.pending_commits.get(channel_id).cloned() {
-            p
-        } else {
-            // Orphan staged-commit / `.pending.enc` recovery (no `pending_commits[grp]` header in
-            // `mls-state.enc`): never assume "no header => POST never sent".
-            let orphan_file = self.group_store.read_pending_commit(channel_id)?;
-            if orphan_file.is_none() && !self.channel_group_ids.contains_key(channel_id) {
-                return Ok(false);
+        let header = self.state.pending_commits.get(channel_id).cloned();
+        let disk_file = self.group_store.read_pending_commit(channel_id)?;
+
+        if header.is_none()
+            && disk_file.is_none()
+            && !self.channel_group_ids.contains_key(channel_id)
+        {
+            return Ok(false);
+        }
+
+        // Cross-check `.pending.enc` internal integrity BEFORE any merge, clear, or unlink.
+        if let Some(ref f) = disk_file {
+            let actual_sha = sha384(&f.payload.commit_bytes);
+            if f.target_epoch != f.expected_epoch.saturating_add(1)
+                || f.commit_sha384.len() != 48
+                || f.commit_sha384.as_slice() != actual_sha.as_slice()
+            {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "corrupt or inconsistent staged pending commit file for {channel_id} (expected_epoch={}, target_epoch={}); refusing to mutate local MLS state",
+                        f.expected_epoch, f.target_epoch
+                    ),
+                ));
             }
-            let Some(mut group) = self.load_channel_group(channel_id)? else {
-                if orphan_file.is_some() {
+        }
+
+        // Cross-check `mls-state.enc` pending header internal integrity BEFORE touching anything.
+        if let Some(ref h) = header
+            && (h.target_epoch != h.expected_epoch.saturating_add(1) || h.commit_sha384.len() != 48)
+        {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "corrupt pending MLS commit header for {channel_id} (expected_epoch={}, target_epoch={}); refusing to mutate local MLS state",
+                    h.expected_epoch, h.target_epoch
+                ),
+            ));
+        }
+
+        let Some(mut group) = self.load_channel_group(channel_id)? else {
+            if disk_file.is_some() {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "staged pending commit file exists for {channel_id} while local MLS group state is absent; refusing to discard pending commit evidence"
+                    ),
+                ));
+            }
+            if header.is_some() {
+                self.state.pending_commits.remove(channel_id);
+                self.save(passphrase)?;
+            }
+            return Ok(false);
+        };
+
+        let local_ep = group.epoch().as_u64();
+        let staged_target_ep = group.pending_commit().map(|p| p.epoch().as_u64());
+        let has_staged = staged_target_ep.is_some();
+
+        if header.is_none() && disk_file.is_none() && !has_staged {
+            return Ok(false);
+        }
+
+        // Never mutate local evidence when either `.pending.enc` or the compact `mls-state.enc`
+        // header is ahead of `<grp>.enc` (partial restore / rollback mismatch).
+        if let Some(ref f) = disk_file
+            && f.expected_epoch > local_ep
+        {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "staged pending commit file for {channel_id} (expected_epoch={}, target_epoch={}) is ahead of local MLS group epoch {local_ep}; refusing to mutate local MLS state",
+                    f.expected_epoch, f.target_epoch
+                ),
+            ));
+        }
+        if let Some(ref h) = header
+            && h.expected_epoch > local_ep
+        {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "pending MLS commit header for {channel_id} (expected_epoch={}, target_epoch={}) is ahead of local MLS group epoch {local_ep}; refusing to mutate local MLS state",
+                    h.expected_epoch, h.target_epoch
+                ),
+            ));
+        }
+
+        // Case 1: OpenMLS holds NO live staged commit (`group.pending_commit().is_none()`).
+        if !has_staged {
+            let disk_at_current = disk_file
+                .as_ref()
+                .filter(|f| f.expected_epoch == local_ep);
+            let header_at_current = header
+                .as_ref()
+                .filter(|h| h.expected_epoch == local_ep);
+
+            // Both `header` and `.pending.enc` target `local_ep + 1` with conflicting digests while
+            // OpenMLS staged state is absent: ambiguous evidence — refuse fail-closed without
+            // mutating anything on disk.
+            if let (Some(h), Some(f)) = (header_at_current, disk_at_current)
+                && h.commit_sha384 != f.commit_sha384
+            {
+                return Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "conflicting pending MLS commit header and .pending.enc digest for {channel_id} at epoch {local_ep} -> {} with no local staged OpenMLS commit; refusing to mutate local MLS state",
+                        f.target_epoch
+                    ),
+                ));
+            }
+
+            // Strictly behind `local_ep` on every present marker AND zero live OpenMLS staged
+            // commit: safe to clean up already-superseded metadata.
+            if disk_at_current.is_none() && header_at_current.is_none() {
+                let had_header = header.is_some();
+                let had_disk = disk_file.is_some();
+                if had_header {
+                    self.state.pending_commits.remove(channel_id);
+                    let unlink_list: Vec<String> = if had_disk {
+                        vec![channel_id.to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    self.save_and_unlink_pending(passphrase, &unlink_list)?;
+                    return Ok(true);
+                }
+                if had_disk {
                     let _ = self.group_store.unlink_pending_commit(channel_id)?;
                 }
                 return Ok(false);
-            };
-            match (orphan_file, group.pending_commit().is_some()) {
-                (None, false) => return Ok(false),
-                (Some(file), true) => {
-                    // Case 6a: orphan `.pending.enc` AND `group.pending_commit().is_some()`.
-                    // Reconcile against `GET /mls/commits`: merge if our commit won `target_epoch`,
-                    // otherwise safely clear & unlink `.pending.enc` without replaying.
-                    let commits_path = format!(
-                        "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
-                        percent_encode(channel_id),
-                        file.expected_epoch
-                    );
-                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers_and_cap(
-                            &commits_path,
-                            &[],
-                            MAX_MLS_COMMITS_RESPONSE_BYTES,
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await?;
-                    let is_ours = commits.iter().find(|c| c.epoch == file.target_epoch).is_some_and(
-                        |at_target| {
-                            at_target.committer_device_id == self.self_device_id
-                                && b64_decode(&at_target.commit_ciphertext_b64)
-                                    .map(|raw| sha384(&raw).as_slice() == file.commit_sha384.as_slice())
-                                    .unwrap_or(false)
+            }
+
+            let (pending_ref, staged_payload_opt, had_current_header) =
+                if let Some(f) = disk_at_current {
+                    (
+                        PendingLocalMlsCommit {
+                            channel_id: channel_id.to_string(),
+                            expected_epoch: f.expected_epoch,
+                            target_epoch: f.target_epoch,
+                            commit_sha384: f.commit_sha384.clone(),
                         },
-                    );
-                    if is_ours {
+                        Some(f.payload.clone()),
+                        header.is_some(),
+                    )
+                } else if let Some(h) = header_at_current {
+                    (h.clone(), None, true)
+                } else {
+                    return Ok(false);
+                };
+
+            let commits_path = format!(
+                "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
+                percent_encode(channel_id),
+                pending_ref.expected_epoch
+            );
+            let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
+                .authed_get_json_with_response_headers_and_cap(
+                    &commits_path,
+                    &[],
+                    MAX_MLS_COMMITS_RESPONSE_BYTES,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                    return Err(err);
+                }
+            };
+            let outcome = commits
+                .iter()
+                .find(|c| c.epoch == pending_ref.target_epoch)
+                .map(|at_target| {
+                    at_target.committer_device_id == self.self_device_id
+                        && b64_decode(&at_target.commit_ciphertext_b64)
+                            .map(|raw| {
+                                sha384(&raw).as_slice() == pending_ref.commit_sha384.as_slice()
+                            })
+                            .unwrap_or(false)
+                });
+            return match outcome {
+                Some(true) => Err(CliError::local(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "our MLS commit for {channel_id} landed at epoch {} while local staged OpenMLS commit state is missing (local epoch {}); cannot merge own commit without staged state",
+                        pending_ref.target_epoch, local_ep
+                    ),
+                )),
+                Some(false) => self.clear_dropped_staged_commit(
+                    &mut group,
+                    channel_id,
+                    pending_ref.expected_epoch,
+                    pending_ref.target_epoch,
+                    passphrase,
+                    options,
+                    "a rival commit occupied the target epoch",
+                    None,
+                    staged_payload_opt.as_ref(),
+                ),
+                None if header_indicates_epoch_pruned(&commits_headers)
+                    || commits.iter().any(|c| c.epoch > pending_ref.target_epoch) =>
+                {
+                    self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        pending_ref.expected_epoch,
+                        pending_ref.target_epoch,
+                        passphrase,
+                        options,
+                        "target epoch was pruned or superseded on the server",
+                        None,
+                        staged_payload_opt.as_ref(),
+                    )
+                }
+                None => {
+                    self.state.pending_commits.remove(channel_id);
+                    let unlink_list: Vec<String> = if disk_file.is_some() {
+                        vec![channel_id.to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    if had_current_header {
+                        self.save_and_unlink_pending(passphrase, &unlink_list)?;
+                        let mut err = CliError::local(
+                            ErrorCode::ServiceUnavailable,
+                            format!(
+                                "cleared stale pending MLS commit metadata for {channel_id} (local staged OpenMLS state was absent while target epoch {} is still empty on the server); retry the command to re-stage cleanly",
+                                pending_ref.target_epoch
+                            ),
+                        );
+                        err.body.retryable = true;
+                        Err(err)
+                    } else {
+                        if disk_file.is_some() {
+                            let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                        }
+                        Ok(false)
+                    }
+                }
+            };
+        }
+
+        // Case 2: OpenMLS holds a live staged commit (`group.pending_commit().is_some()`).
+        // Verify its target epoch matches `local_ep + 1`.
+        let next_ep = local_ep.saturating_add(1);
+        if staged_target_ep != Some(next_ep) {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "inconsistent local staged OpenMLS commit epoch ({staged_target_ep:?}) for {channel_id} at epoch {local_ep}; refusing to mutate local MLS state"
+                ),
+            ));
+        }
+
+        // Check whether `.pending.enc` is present for the live staged epoch `local_ep -> next_ep`.
+        let current_disk_file = match disk_file {
+            Some(ref f) if f.expected_epoch == local_ep => Some(f),
+            _ => None,
+        };
+
+        // Case 2a: OpenMLS has a live staged commit at `local_ep -> next_ep`, while NO matching
+        // `.pending.enc` exists for `local_ep` (absent or strictly older `.pending.enc` left from
+        // a prior epoch). Never trust a stale header or blindly clear an undecided staged commit;
+        // verify any server commit at `next_ep` directly against OpenMLS's `OwnPendingCommit`
+        // confirmation tag.
+        let Some(verified_file) = current_disk_file else {
+            let commits_path = format!(
+                "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=10",
+                percent_encode(channel_id),
+            );
+            let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
+                .authed_get_json_with_response_headers_and_cap(
+                    &commits_path,
+                    &[],
+                    MAX_MLS_COMMITS_RESPONSE_BYTES,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    self.clear_doc_pins_on_commit_log_access_loss(passphrase, channel_id, &err);
+                    return Err(err);
+                }
+            };
+            match commits.iter().find(|c| c.epoch == next_ep) {
+                Some(at_next) => {
+                    let matches_staged = at_next.committer_device_id == self.self_device_id
+                        && b64_decode(&at_next.commit_ciphertext_b64)
+                            .ok()
+                            .and_then(|raw| {
+                                self.mls
+                                    .commit_matches_pending_commit(&group, &raw)
+                                    .ok()
+                            })
+                            .unwrap_or(false);
+                    if matches_staged {
                         self.mls.merge_pending_commit(&mut group).map_err(|e| {
                             CliError::local(ErrorCode::InternalError, e.to_string())
                         })?;
@@ -1281,107 +1531,94 @@ impl MlsSession {
                             channel_id,
                             group.epoch().as_u64(),
                         );
-                        self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                        self.finish_merged_pending_commit_with_payload(
+                            channel_id,
+                            passphrase,
+                            None,
+                        )?;
                         return Ok(true);
                     }
-                    let _ = self.mls.clear_pending_commit(&mut group);
-                    self.save(passphrase)?;
-                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
-                    return Ok(false);
-                }
-                (None, true) => {
-                    // Case 6b: `group.pending_commit().is_some()` AND `.pending.enc` is absent.
-                    let cur_ep = group.epoch().as_u64();
-                    let next_ep = cur_ep.saturating_add(1);
-                    let commits_path = format!(
-                        "/v1/groups/{}/mls/commits?since_epoch={cur_ep}&limit=10",
-                        percent_encode(channel_id),
-                    );
-                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers_and_cap(
-                            &commits_path,
-                            &[],
-                            MAX_MLS_COMMITS_RESPONSE_BYTES,
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await?;
-                    match commits.iter().find(|c| c.epoch == next_ep) {
-                        None => {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.save(passphrase)?;
-                            return Ok(false);
-                        }
-                        Some(at_next) if at_next.committer_device_id != self.self_device_id => {
-                            let _ = self.mls.clear_pending_commit(&mut group);
-                            self.save(passphrase)?;
-                            return Ok(false);
-                        }
-                        Some(_) => {
-                            return Err(CliError::local(
-                                ErrorCode::InvalidInput,
-                                format!(
-                                    "orphan staged MLS commit for {channel_id} at epoch {next_ep} was committed by this device without a matching .pending.enc payload; remove local group state and resync"
-                                ),
-                            ));
-                        }
-                    }
-                }
-                (Some(file), false) => {
-                    // Case 6c: `.pending.enc` exists AND `group.pending_commit().is_none()`.
-                    if group.epoch().as_u64() >= file.target_epoch {
-                        let _ = self.group_store.unlink_pending_commit(channel_id)?;
-                        return Ok(false);
-                    }
-                    let commits_path = format!(
-                        "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
-                        percent_encode(channel_id),
-                        file.expected_epoch
-                    );
-                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
-                        .authed_get_json_with_response_headers_and_cap(
-                            &commits_path,
-                            &[],
-                            MAX_MLS_COMMITS_RESPONSE_BYTES,
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await?;
-                    let is_ours = commits.iter().find(|c| c.epoch == file.target_epoch).is_some_and(
-                        |at_target| {
-                            at_target.committer_device_id == self.self_device_id
-                                && b64_decode(&at_target.commit_ciphertext_b64)
-                                    .map(|raw| sha384(&raw).as_slice() == file.commit_sha384.as_slice())
-                                    .unwrap_or(false)
-                        },
-                    );
-                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
-                    if is_ours {
+                    if at_next.committer_device_id == self.self_device_id {
                         return Err(CliError::local(
                             ErrorCode::InvalidInput,
                             format!(
-                                "our MLS commit for {channel_id} landed at epoch {} while local staged OpenMLS commit state is missing (local epoch {}); cannot merge own commit without staged state",
-                                file.target_epoch,
-                                group.epoch().as_u64()
+                                "server commit for {channel_id} at epoch {next_ep} was committed by this device but does not match local staged OpenMLS commit state; refusing to discard local evidence"
                             ),
                         ));
                     }
-                    return Ok(false);
+                    return self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        local_ep,
+                        next_ep,
+                        passphrase,
+                        options,
+                        "a rival commit occupied the target epoch",
+                        None,
+                        None,
+                    );
+                }
+                None if header_indicates_epoch_pruned(&commits_headers)
+                    || commits.iter().any(|c| c.epoch > next_ep) =>
+                {
+                    return self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        local_ep,
+                        next_ep,
+                        passphrase,
+                        options,
+                        "target epoch was pruned or superseded on the server",
+                        None,
+                        None,
+                    );
+                }
+                None => {
+                    if options.mode == PendingCommitReconcileMode::ObserveOnly {
+                        return Ok(false);
+                    }
+                    let mut err = CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "pending MLS commit at epoch {next_ep} is still undecided on {channel_id} without a matching local .pending.enc replay payload; retry sync-mls once the server settles"
+                        ),
+                    );
+                    err.body.retryable = true;
+                    return Err(err);
                 }
             }
         };
-        let Some(mut group) = self.load_channel_group(channel_id)? else {
-            self.state.pending_commits.remove(channel_id);
-            self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
-            return Ok(false);
+
+        // Case 2b: OpenMLS has a live staged commit at `local_ep -> next_ep` AND `.pending.enc`
+        // targets `local_ep -> next_ep` with verified `sha384(commit_bytes) == commit_sha384`.
+        // Cryptographically prove that `.pending.enc`'s commit matches OpenMLS's staged
+        // `pending_commit` (384-bit MLS `confirmation_tag`) BEFORE trusting it over any missing or
+        // stale `mls-state.enc` header.
+        let staged_matches_file = self
+            .mls
+            .commit_matches_pending_commit(&group, &verified_file.payload.commit_bytes)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+        if !staged_matches_file {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "staged pending commit file for {channel_id} (epoch {local_ep} -> {next_ep}) does not match OpenMLS's local staged commit state; refusing to mutate local MLS state"
+                ),
+            ));
+        }
+
+        let pending = PendingLocalMlsCommit {
+            channel_id: channel_id.to_string(),
+            expected_epoch: verified_file.expected_epoch,
+            target_epoch: verified_file.target_epoch,
+            commit_sha384: verified_file.commit_sha384.clone(),
         };
-        if group.epoch().as_u64() >= pending.target_epoch {
-            let _ = self.mls.clear_pending_commit(&mut group);
-            self.state.pending_commits.remove(channel_id);
-            self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
-            return Ok(true);
+        let verified_payload = verified_file.payload.clone();
+        if header.as_ref() != Some(&pending) {
+            eprintln!(
+                "hgy mls: warning: local mls-state.enc pending_commits header for {channel_id} is missing or stale relative to verified staged commit (epoch {} -> {}); reconciling the live staged commit against the server",
+                pending.expected_epoch, pending.target_epoch
+            );
         }
 
         let inspect_target_epoch = |commits: &[MlsCommitViewDto]| -> Option<bool> {
@@ -1416,61 +1653,6 @@ impl MlsSession {
             }
         };
 
-        // Never replay `.pending.enc` when OpenMLS holds no local staged pending commit.
-        if group.pending_commit().is_none() {
-            return match inspect_target_epoch(&commits) {
-                Some(true) => {
-                    self.state.pending_commits.remove(channel_id);
-                    self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
-                    Err(CliError::local(
-                        ErrorCode::InvalidInput,
-                        format!(
-                            "our MLS commit for {channel_id} landed at epoch {} while local staged OpenMLS commit state is missing (local epoch {}); cannot merge own commit without staged state",
-                            pending.target_epoch,
-                            group.epoch().as_u64()
-                        ),
-                    ))
-                }
-                Some(false) => self.clear_dropped_staged_commit(
-                    &mut group,
-                    channel_id,
-                    pending.expected_epoch,
-                    pending.target_epoch,
-                    passphrase,
-                    options,
-                    "a rival commit occupied the target epoch",
-                    None,
-                ),
-                None if header_indicates_epoch_pruned(&commits_headers)
-                    || commits.iter().any(|c| c.epoch > pending.target_epoch) =>
-                {
-                    self.clear_dropped_staged_commit(
-                        &mut group,
-                        channel_id,
-                        pending.expected_epoch,
-                        pending.target_epoch,
-                        passphrase,
-                        options,
-                        "target epoch was pruned or superseded on the server",
-                        None,
-                    )
-                }
-                None => {
-                    self.state.pending_commits.remove(channel_id);
-                    self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
-                    let mut err = CliError::local(
-                        ErrorCode::ServiceUnavailable,
-                        format!(
-                            "cleared stale pending MLS commit metadata for {channel_id} (local staged OpenMLS state was absent while target epoch {} is still empty on the server); retry the command to re-stage cleanly",
-                            pending.target_epoch
-                        ),
-                    );
-                    err.body.retryable = true;
-                    Err(err)
-                }
-            };
-        }
-
         match inspect_target_epoch(&commits) {
             Some(true) => {
                 self.mls
@@ -1478,7 +1660,11 @@ impl MlsSession {
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
-                self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                self.finish_merged_pending_commit_with_payload(
+                    channel_id,
+                    passphrase,
+                    Some(verified_payload),
+                )?;
                 return Ok(true);
             }
             Some(false) => {
@@ -1493,6 +1679,7 @@ impl MlsSession {
                     options,
                     "a rival commit occupied the target epoch",
                     None,
+                    Some(&verified_payload),
                 );
             }
             None if header_indicates_epoch_pruned(&commits_headers)
@@ -1508,6 +1695,7 @@ impl MlsSession {
                     options,
                     "target epoch was pruned or superseded on the server",
                     None,
+                    Some(&verified_payload),
                 );
             }
             None if options.mode == PendingCommitReconcileMode::ObserveOnly => {
@@ -1521,21 +1709,9 @@ impl MlsSession {
 
         // `target_epoch` is still empty on the server (the original in-flight POST may still be
         // executing or may have been lost before reaching the server). Under `ReplayIfUndecided`,
-        // load the verified `.pending.enc` payload and replay the exact staged commit until
-        // `target_epoch` reaches a definitive outcome.
-        let Some(replay_payload) = self.load_verified_pending_commit_payload(
-            channel_id,
-            &pending.commit_sha384,
-        )?
-        else {
-            return Err(CliError::local(
-                ErrorCode::ServiceUnavailable,
-                format!(
-                    "pending MLS commit at epoch {} is still undecided on {channel_id}; retry sync-mls",
-                    pending.target_epoch
-                ),
-            ));
-        };
+        // replay the verified `.pending.enc` payload until `target_epoch` reaches a definitive
+        // outcome.
+        let replay_payload = verified_payload;
 
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let replay_req = Self::build_replay_commit_request(
@@ -1561,7 +1737,11 @@ impl MlsSession {
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
-                self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                self.finish_merged_pending_commit_with_payload(
+                    channel_id,
+                    passphrase,
+                    Some(replay_payload),
+                )?;
                 Ok(true)
             }
             Err(err) if is_commit_cas_conflict(&err) => {
@@ -1571,8 +1751,10 @@ impl MlsSession {
                 // `X-BBA-Epoch-Pruned` header.
                 let (recheck, recheck_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) =
                     match client
-                        .authed_get_json_with_response_headers(
+                        .authed_get_json_with_response_headers_and_cap(
                             &commits_path,
+                            &[],
+                            MAX_MLS_COMMITS_RESPONSE_BYTES,
                             ks,
                             &opts.keystore_path,
                             passphrase,
@@ -1598,7 +1780,11 @@ impl MlsSession {
                             channel_id,
                             group.epoch().as_u64(),
                         );
-                        self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                        self.finish_merged_pending_commit_with_payload(
+                            channel_id,
+                            passphrase,
+                            Some(replay_payload),
+                        )?;
                         Ok(true)
                     }
                     Some(false) => self.clear_dropped_staged_commit(
@@ -1610,6 +1796,7 @@ impl MlsSession {
                         options,
                         "a rival commit occupied the target epoch",
                         None,
+                        Some(&replay_payload),
                     ),
                     None if header_indicates_epoch_pruned(&recheck_headers)
                         || recheck.iter().any(|c| c.epoch > pending.target_epoch) =>
@@ -1623,6 +1810,7 @@ impl MlsSession {
                             options,
                             "target epoch was pruned or superseded on the server",
                             None,
+                            Some(&replay_payload),
                         )
                     }
                     None => Err(err),
@@ -1636,8 +1824,10 @@ impl MlsSession {
                 // clear the staged commit and pending record so the device is never locked out of
                 // the group.
                 match client
-                    .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
+                    .authed_get_json_with_response_headers_and_cap::<Vec<MlsCommitViewDto>>(
                         &commits_path,
+                        &[],
+                        MAX_MLS_COMMITS_RESPONSE_BYTES,
                         ks,
                         &opts.keystore_path,
                         passphrase,
@@ -1653,7 +1843,11 @@ impl MlsSession {
                                 channel_id,
                                 group.epoch().as_u64(),
                             );
-                            self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                            self.finish_merged_pending_commit_with_payload(
+                                channel_id,
+                                passphrase,
+                                Some(replay_payload),
+                            )?;
                             return Ok(true);
                         }
                         Some(false) => {
@@ -1666,6 +1860,7 @@ impl MlsSession {
                                 options,
                                 "a rival commit occupied the target epoch",
                                 None,
+                                Some(&replay_payload),
                             );
                         }
                         None if header_indicates_epoch_pruned(&recheck_headers)
@@ -1680,6 +1875,7 @@ impl MlsSession {
                                 options,
                                 "target epoch was pruned or superseded on the server",
                                 None,
+                                Some(&replay_payload),
                             );
                         }
                         None => {
@@ -1692,6 +1888,7 @@ impl MlsSession {
                                 options,
                                 "server refused commit replay",
                                 Some(err),
+                                Some(&replay_payload),
                             );
                         }
                     },
@@ -1713,6 +1910,7 @@ impl MlsSession {
                                 options,
                                 "server refused commit replay",
                                 Some(err),
+                                Some(&replay_payload),
                             );
                         }
                     }

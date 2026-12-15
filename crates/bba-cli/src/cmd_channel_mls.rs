@@ -432,10 +432,14 @@ pub(crate) async fn cmd_channel_join(
             };
             (session, Some((pass_resp, pr_hdr)))
         } else {
-            // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt,
-            // locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
-            // without spending.
-            let session = MlsSession::open(opts, &ks, pass)?;
+            // Open local encrypted MLS state AND validate any already-indexed local group state
+            // (`<grp>.enc` + optional `.secrets.enc` / `.pending.enc`) under `.bba-mls-state.lock`
+            // BEFORE dispatching `/access/pay` so a missing, corrupt, wrong-key, or rolled-back
+            // local group fails locally and releases `pre_pay_guard` without spending (while
+            // keeping unindexed first-time joins valid).
+            let mut session = MlsSession::open(opts, &ks, pass)?;
+            let _ = session.load_channel_group(&channel_id)?;
+            let _ = session.group_store.read_pending_commit(&channel_id)?;
             crate::mls_sync_commits::ensure_channel_join_eligible_before_pay(
                 &client,
                 &mut ks,

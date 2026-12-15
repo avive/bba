@@ -576,10 +576,14 @@ async fn cmd_stream_join(
             (view, pass, ks, session, Some((pass_resp, pr_hdr)))
         } else {
             let view = resolve_stream_view(opts, Some(&target)).await?;
-            // Open local encrypted MLS state BEFORE dispatching `/access/pay` so a corrupt,
-            // locked, or unreadable `mls-state.enc` fails locally and releases `pre_pay_guard`
-            // without spending.
-            let session = MlsSession::open(opts, &ks, pass)?;
+            // Open local encrypted MLS state AND validate any already-indexed target stream group
+            // (`<grp>.enc` + optional `.secrets.enc` / `.pending.enc`) under `.bba-mls-state.lock`
+            // BEFORE dispatching `/access/pay` so a missing, corrupt, wrong-key, or rolled-back
+            // local group fails locally and releases `pre_pay_guard` without spending (while
+            // keeping unindexed first-time joins valid).
+            let mut session = MlsSession::open(opts, &ks, pass)?;
+            let _ = session.load_channel_group(&view.group_id)?;
+            let _ = session.group_store.read_pending_commit(&view.group_id)?;
             let channel_raw = parse_typed_id(IdKind::Channel, &view.group_id)
                 .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
             let expected_pay_mode = view

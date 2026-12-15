@@ -12,27 +12,30 @@
 
 use super::io::{
     MlsStateLock, apply_safe_secret_open_flags, save_mls_state_locked, sync_parent_dir,
+    trim_state_for_core_budget,
 };
 use super::types::{
     ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
-    ChannelMessageSecretsFileV1, ChannelPendingCommitFileV1, EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
-    HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1, HKDF_SALT_GROUP_RESET_V1,
-    HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1, LocalMlsStateV2,
-    MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1, MAGIC_GROUP_RESET_V1,
-    MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_GROUP_INDEX_FILE_BYTES,
-    MAX_GROUP_PENDING_COMMIT_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES,
+    ChannelMessageSecretsFileV1, ChannelMlsResetFileV1, ChannelPendingCommitFileV1,
+    CoreStateTxFileV1, CoreTxGroupTarget, EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+    HKDF_SALT_CORE_TX_V1, HKDF_SALT_GROUP_INDEX_V1, HKDF_SALT_GROUP_PENDING_COMMIT_V1,
+    HKDF_SALT_GROUP_RESET_V1, HKDF_SALT_GROUP_SECRETS_V1, HKDF_SALT_GROUP_STATE_V1,
+    LocalMlsStateV2, MAGIC_CORE_TX_V1, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1,
+    MAGIC_GROUP_RESET_V1, MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1, MAX_CORE_TX_FILE_BYTES,
+    MAX_GROUP_INDEX_FILE_BYTES, MAX_GROUP_PENDING_COMMIT_FILE_BYTES, MAX_GROUP_RESET_FILE_BYTES,
+    MAX_GROUP_SECRETS_FILE_BYTES, MAX_GROUP_STATE_FILE_BYTES, MLS_STATE_SCHEMA_VERSION,
     MlsStateError, PendingCommitReplayPayload, PendingLocalMlsCommit, PersistedMlsGroupState,
 };
 use bba_crypto::{
     EXTERNAL_STORE_KEY_FP_LEN, EXTERNAL_STORE_KEY_LEN, MlsAgentClient, MlsGroup,
-    MlsStorageDirtyState, PersistedMlsGroupSnapshot, aes256_gcm_open, aes256_gcm_seal,
-    constant_time_eq_bytes, derive_external_store_key_fingerprint, derive_external_store_subkey,
-    random_bytes,
+    MlsStorageDirtyState, PersistedMlsGroupSnapshot, RootIdentity, aes256_gcm_open,
+    aes256_gcm_seal, constant_time_eq_bytes, derive_external_store_key_fingerprint,
+    derive_external_store_subkey, random_bytes,
 };
 use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
@@ -55,6 +58,7 @@ const AAD_PREFIX_GROUP_PENDING_COMMIT: &[u8] = b"bba-mls-pending-commit-v1:";
     reason = "reserved for the upcoming --reset-local-state staging slice"
 )]
 const AAD_PREFIX_GROUP_RESET: &[u8] = b"bba-mls-reset-v1:";
+const AAD_PREFIX_CORE_TX: &[u8] = b"bba-mls-core-tx-v1:";
 
 /// Injective sibling root directory `<mls-state-filename>.groups/` for per-group MLS state files.
 ///
@@ -98,7 +102,7 @@ fn is_known_group_store_magic(prefix: &[u8]) -> bool {
     prefix.len() >= 8
         && matches!(
             &prefix[..8],
-            b"BBAGIX01" | b"BBAGRP01" | b"BBAMSC01" | b"BBAPCM01" | b"BBARST01"
+            b"BBAGIX01" | b"BBAGRP01" | b"BBAMSC01" | b"BBAPCM01" | b"BBARST01" | b"BBACOR01"
         )
 }
 
@@ -108,7 +112,8 @@ fn is_group_store_orphan_tmp_name(name: &str) -> bool {
             || name.starts_with(".bba-grp-")
             || name.starts_with(".bba-msc-")
             || name.starts_with(".bba-pcm-")
-            || name.starts_with(".bba-rst-"))
+            || name.starts_with(".bba-rst-")
+            || name.starts_with(".bba-cor-"))
 }
 
 /// Parse a bare `<canonical_group_id>.enc` filename (excluding `.secrets.enc`, `.pending.enc`,
@@ -176,7 +181,7 @@ fn ensure_private_dir_no_symlink(dir: &Path, label: &str) -> Result<(), MlsState
                 )
             })?;
             if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
-                sync_parent_dir(parent);
+                sync_parent_dir(parent)?;
             }
             Ok(())
         }
@@ -399,7 +404,7 @@ fn atomic_write_secret_file(
             format!("rename temp {label} -> {}: {e}", target.display()),
         ));
     }
-    sync_parent_dir(dir);
+    sync_parent_dir(dir)?;
     Ok(())
 }
 
@@ -428,7 +433,7 @@ fn unlink_regular_file_if_exists(
                     format!("unlink {label} {}: {e}", target.display()),
                 )
             })?;
-            sync_parent_dir(dir);
+            sync_parent_dir(dir)?;
             Ok(true)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -668,6 +673,18 @@ impl MlsGroupStore {
         verify_existing_dir_no_symlink(&self.device_dir, "mls-groups device")
     }
 
+    fn core_tx_path(&self) -> PathBuf {
+        self.device_dir.join("core-tx.enc")
+    }
+
+    fn core_tx_hkdf_info(&self) -> Vec<u8> {
+        format!(
+            "{}\0{}\0{}\0core-tx",
+            self.agent_id, self.device_id, self.trusted_origin
+        )
+        .into_bytes()
+    }
+
     fn index_hkdf_info(&self) -> Vec<u8> {
         format!(
             "{}\0{}\0{}",
@@ -732,7 +749,7 @@ impl MlsGroupStore {
             }
         }
         if swept_any {
-            sync_parent_dir(&self.device_dir);
+            sync_parent_dir(&self.device_dir)?;
         }
         if foreign_count > 0 {
             eprintln!(
@@ -819,7 +836,7 @@ impl MlsGroupStore {
             quarantined_bytes = quarantined_bytes.saturating_add(meta.len());
         }
         if quarantined_count > 0 {
-            sync_parent_dir(&self.device_dir);
+            sync_parent_dir(&self.device_dir)?;
         }
         Ok((quarantined_count, quarantined_bytes))
     }
@@ -892,16 +909,356 @@ impl MlsGroupStore {
         atomic_write_secret_file(&self.device_dir, &target, "gix", &sealed, "mls group index")
     }
 
-    /// Read `index.enc` read-only for device-recovery rotation (returning `Ok(None)` if absent or
-    /// mismatched key fingerprint).
-    pub(crate) fn read_index_for_rotation(&self) -> Result<Option<ChannelGroupIndexFileV1>, MlsStateError> {
-        if !self.verify_existing_device_dir()? {
+    /// Read-only active-group collection for in-place `hgy device recover` rotation without
+    /// modifying `<old_device_id>/`.
+    ///
+    /// - When `index.enc` exists, strictly enforces `key_fp`, identity, and monotonic
+    ///   `index.group_index_generation >= old_state.group_index_generation` (never silently
+    ///   dropping active groups on corrupt/wrong-key/rolled-back indexes) and also scans any
+    ///   unindexed `<grp>.enc` files read-only.
+    /// - When `index.enc` is missing, rebuilds the active group list read-only from verified
+    ///   matching-`key_fp` `<grp>.enc` files (preserving active groups and excluding inactive
+    ///   ones).
+    /// - When `<old_device_id>/` itself is missing while `old_state.group_index_generation > 0`,
+    ///   fails closed rather than silently carrying zero groups.
+    pub(crate) fn collect_active_groups_for_rotation(
+        &self,
+        old_state: &LocalMlsStateV2,
+    ) -> Result<BTreeSet<String>, MlsStateError> {
+        let dir_exists = self.verify_existing_device_dir()?;
+        if !dir_exists {
+            if old_state.group_index_generation > 0 {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "missing local MLS device group directory {} for established mls-state.enc (group_index_generation={}); refusing to rotate with zero carried groups",
+                        self.device_dir.display(),
+                        old_state.group_index_generation
+                    ),
+                ));
+            }
+            return Ok(BTreeSet::new());
+        }
+        let mut idx = match self.read_index_file_raw()? {
+            Some(ContainerOpenOutcome::Ok(mut idx)) => {
+                if idx.group_index_generation < old_state.group_index_generation {
+                    return Err(MlsStateError::new(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "detected local MLS index rollback during device recovery rotation: {} (group_index_generation={}) is behind {} (group_index_generation={}); refusing to rotate with stale group list",
+                            self.index_path().display(),
+                            idx.group_index_generation,
+                            self.mls_state_path.display(),
+                            old_state.group_index_generation
+                        ),
+                    ));
+                }
+                let _ = self.reconcile_orphan_group_files_inner(&mut idx, true)?;
+                idx
+            }
+            Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
+                if old_state.group_index_generation == 0 {
+                    return Ok(BTreeSet::new());
+                }
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "mls group index {} key fingerprint mismatch against replaced mls-state.enc (group_index_generation={}); refusing to rotate with unreadable prior group list",
+                        self.index_path().display(),
+                        old_state.group_index_generation
+                    ),
+                ));
+            }
+            None => {
+                let mut rebuilt = ChannelGroupIndexFileV1::empty(
+                    &self.agent_id,
+                    &self.device_id,
+                    &self.trusted_origin,
+                );
+                let recovered = self.reconcile_orphan_group_files_inner(&mut rebuilt, true)?;
+                if old_state.group_index_generation > 0 {
+                    eprintln!(
+                        "hgy mls: warning: {} was missing during device recovery rotation; reconstructed {recovered} group(s) read-only from {}",
+                        self.index_path().display(),
+                        self.device_dir.display()
+                    );
+                }
+                rebuilt
+            }
+        };
+        let active: BTreeSet<String> = idx
+            .groups
+            .iter()
+            .filter(|(_, entry)| entry.is_active && !entry.forgetting)
+            .map(|(chn, _)| chn.clone())
+            .collect();
+        idx.groups.clear();
+        Ok(active)
+    }
+
+    fn write_core_tx_file(&self, tx: &CoreStateTxFileV1) -> Result<(), MlsStateError> {
+        self.ensure_device_dirs()?;
+        let info = self.core_tx_hkdf_info();
+        let subkey = self.derive_subkey(HKDF_SALT_CORE_TX_V1, &info)?;
+        let aad = build_scoped_aad(AAD_PREFIX_CORE_TX, &self.device_id, &self.key_fp);
+        let sealed = seal_binary_container(
+            MAGIC_CORE_TX_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            MAX_CORE_TX_FILE_BYTES,
+            tx,
+            "mls core transaction",
+            "",
+        )?;
+        let target = self.core_tx_path();
+        atomic_write_secret_file(
+            &self.device_dir,
+            &target,
+            "cor",
+            &sealed,
+            "mls core transaction",
+        )
+    }
+
+    fn read_core_tx_file_raw(
+        &self,
+    ) -> Result<Option<ContainerOpenOutcome<CoreStateTxFileV1>>, MlsStateError> {
+        let path = self.core_tx_path();
+        let Some(raw) = read_bounded_secret_file(&path, MAX_CORE_TX_FILE_BYTES, "mls core transaction")?
+        else {
             return Ok(None);
+        };
+        let info = self.core_tx_hkdf_info();
+        let subkey = self.derive_subkey(HKDF_SALT_CORE_TX_V1, &info)?;
+        let aad = build_scoped_aad(AAD_PREFIX_CORE_TX, &self.device_id, &self.key_fp);
+        let outcome = open_binary_container::<CoreStateTxFileV1>(
+            &raw,
+            MAGIC_CORE_TX_V1,
+            &self.key_fp,
+            &subkey,
+            &aad,
+            &path,
+            "mls core transaction",
+        )?;
+        if let ContainerOpenOutcome::Ok(ref tx) = outcome {
+            if tx.schema_version != EXTERNAL_GROUP_STORE_SCHEMA_VERSION {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "unsupported mls core transaction schema_version {} at {} (expected {EXTERNAL_GROUP_STORE_SCHEMA_VERSION})",
+                        tx.schema_version,
+                        path.display()
+                    ),
+                ));
+            }
+            if tx.agent_id != self.agent_id
+                || tx.device_id != self.device_id
+                || tx.trusted_origin != self.trusted_origin
+            {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!("mls core transaction {} identity mismatch", path.display()),
+                ));
+            }
         }
-        match self.read_index_file_raw()? {
-            Some(ContainerOpenOutcome::Ok(idx)) => Ok(Some(idx)),
-            Some(ContainerOpenOutcome::WrongKeyFingerprint) | None => Ok(None),
+        Ok(Some(outcome))
+    }
+
+    fn unlink_core_tx_file(&self) -> Result<bool, MlsStateError> {
+        if !self.verify_existing_device_dir()? {
+            return Ok(false);
         }
+        let path = self.core_tx_path();
+        unlink_regular_file_if_exists(&self.device_dir, &path, "mls core transaction")
+    }
+
+    /// Finish or roll back an interrupted atomic cross-file core transaction (`core-tx.enc`) under
+    /// `.bba-mls-state.lock`.
+    ///
+    /// - If `mls-state.enc` already committed (`state.generation >= tx.target_state_generation`),
+    ///   simply unlinks the stale `core-tx.enc`.
+    /// - If `mls-state.enc` is still at `tx.base_state_generation` AND either `index.enc` or any
+    ///   touched `<grp>.enc`/`.secrets.enc` already reached its target version on disk, finishes
+    ///   the transaction: reconciles `index.enc` forward for any landed group files if needed,
+    ///   verifies credential binding of `tx.next_state` against `device_signer`, adopts
+    ///   `tx.next_state` (preserving cached decrypted ordinary messages and
+    ///   `unfiltered_read_watermarks`), persists `mls-state.enc`, and unlinks `core-tx.enc`.
+    /// - If no external file advanced yet (crash strictly after staging `core-tx.enc` and before
+    ///   any group/index rename), rolls back cleanly by unlinking `core-tx.enc`.
+    /// - If `state.generation < tx.base_state_generation` (rolled-back `mls-state.enc` relative
+    ///   to `core-tx.enc`), fails closed without mutating anything on disk.
+    pub(crate) fn recover_pending_core_tx(
+        &self,
+        state: &mut LocalMlsStateV2,
+        passphrase: &[u8],
+        device_signer: &RootIdentity,
+        lock: &MlsStateLock,
+    ) -> Result<bool, MlsStateError> {
+        if !self.verify_existing_device_dir()? {
+            return Ok(false);
+        }
+        let tx = match self.read_core_tx_file_raw()? {
+            None => return Ok(false),
+            Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
+                if state.group_index_generation == 0 {
+                    return Ok(false);
+                }
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "mls core transaction {} key fingerprint mismatch against established mls-state.enc (group_index_generation={})",
+                        self.core_tx_path().display(),
+                        state.group_index_generation
+                    ),
+                ));
+            }
+            Some(ContainerOpenOutcome::Ok(tx)) => tx,
+        };
+
+        if tx.next_state.schema_version != MLS_STATE_SCHEMA_VERSION
+            || tx.next_state.agent_id != self.agent_id
+            || tx.next_state.device_id != self.device_id
+            || tx.next_state.trusted_origin != self.trusted_origin
+            || !constant_time_eq_bytes(&tx.next_state.external_store_key, &state.external_store_key)
+            || tx.target_state_generation != tx.base_state_generation.saturating_add(1)
+            || tx.next_state.generation != tx.target_state_generation
+            || tx.next_state.group_index_generation != tx.target_group_index_generation
+        {
+            return Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "corrupt or inconsistent mls core transaction metadata at {}",
+                    self.core_tx_path().display()
+                ),
+            ));
+        }
+
+        if state.generation >= tx.target_state_generation {
+            let _ = self.unlink_core_tx_file()?;
+            return Ok(false);
+        }
+        if state.generation < tx.base_state_generation
+            || state.group_index_generation != tx.base_group_index_generation
+        {
+            return Err(MlsStateError::new(
+                ErrorCode::InvalidInput,
+                format!(
+                    "detected local MLS state rollback: {} (generation={}, group_index_generation={}) does not match staged transaction {} (base_generation={}, base_group_index_generation={})",
+                    self.mls_state_path.display(),
+                    state.generation,
+                    state.group_index_generation,
+                    self.core_tx_path().display(),
+                    tx.base_state_generation,
+                    tx.base_group_index_generation,
+                ),
+            ));
+        }
+
+        let current_index = match self.read_index_file_raw()? {
+            Some(ContainerOpenOutcome::Ok(idx)) => Some(idx),
+            Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
+                return Err(MlsStateError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "mls group index {} key fingerprint mismatch during core transaction recovery",
+                        self.index_path().display()
+                    ),
+                ));
+            }
+            None => None,
+        };
+        let index_advanced = tx.target_group_index_generation > tx.base_group_index_generation
+            && current_index
+                .as_ref()
+                .is_some_and(|idx| idx.group_index_generation >= tx.target_group_index_generation);
+
+        let mut advanced_entries: BTreeMap<String, ChannelGroupIndexEntry> = BTreeMap::new();
+        for (canon_grp, target) in &tx.touched_groups {
+            let Some(ContainerOpenOutcome::Ok(group_file)) =
+                self.read_group_state_file_raw(canon_grp)?
+            else {
+                continue;
+            };
+            let (effective_ratchet_gen, _overlay, updated_at_ms) =
+                self.inspect_secrets_overlay(canon_grp, &group_file, false)?;
+            let disk_ver = (
+                group_file.mls_epoch,
+                group_file.state_generation,
+                effective_ratchet_gen,
+            );
+            let target_ver = (
+                target.mls_epoch,
+                target.state_generation,
+                target.ratchet_generation,
+            );
+            if disk_ver >= target_ver {
+                advanced_entries.insert(
+                    canon_grp.clone(),
+                    ChannelGroupIndexEntry {
+                        group_id: group_file.group.group_id.clone(),
+                        mls_epoch: group_file.mls_epoch,
+                        state_generation: group_file.state_generation,
+                        ratchet_generation: effective_ratchet_gen,
+                        is_active: group_file.is_active,
+                        forgetting: false,
+                        updated_at_ms,
+                    },
+                );
+            }
+        }
+
+        if !index_advanced && advanced_entries.is_empty() {
+            // Crash occurred after staging `core-tx.enc` and BEFORE any external group file or
+            // `index.enc` moved on disk: roll back cleanly without adopting unapplied state.
+            let _ = self.unlink_core_tx_file()?;
+            return Ok(false);
+        }
+
+        // Verify cryptographic credential binding of `tx.next_state` BEFORE mutating any file on
+        // disk during transaction recovery.
+        let _ = tx.next_state.build_client(device_signer)?;
+
+        if !index_advanced && tx.target_group_index_generation > tx.base_group_index_generation {
+            let mut idx = current_index.unwrap_or_else(|| {
+                ChannelGroupIndexFileV1::empty(
+                    &self.agent_id,
+                    &self.device_id,
+                    &self.trusted_origin,
+                )
+            });
+            for (canon_grp, disk_entry) in advanced_entries {
+                let should_update = match idx.groups.get(&canon_grp) {
+                    None => true,
+                    Some(existing) => {
+                        let disk_ver = (
+                            disk_entry.mls_epoch,
+                            disk_entry.state_generation,
+                            disk_entry.ratchet_generation,
+                        );
+                        let existing_ver = (
+                            existing.mls_epoch,
+                            existing.state_generation,
+                            existing.ratchet_generation,
+                        );
+                        disk_ver > existing_ver || disk_entry.is_active != existing.is_active
+                    }
+                };
+                if should_update {
+                    idx.groups.insert(canon_grp, disk_entry);
+                }
+            }
+            idx.group_index_generation = idx
+                .group_index_generation
+                .max(tx.target_group_index_generation);
+            self.write_index_file(&idx)?;
+        }
+
+        *state = tx.next_state;
+        state.generation = tx.base_state_generation;
+        save_mls_state_locked(&self.mls_state_path, passphrase, state, lock)?;
+        let _ = self.unlink_core_tx_file()?;
+        Ok(true)
     }
 
     fn read_group_state_file_raw(
@@ -1062,14 +1419,16 @@ impl MlsGroupStore {
         )
     }
 
-    /// Resolve `<canon_grp>.secrets.enc` against `<canon_grp>.enc`:
-    /// - `(secrets.epoch, secrets.state_gen) < (group.epoch, group.state_gen)` -> discard & unlink stale overlay
+    /// Inspect `<canon_grp>.secrets.enc` against `<canon_grp>.enc`:
+    /// - `(secrets.epoch, secrets.state_gen) < (group.epoch, group.state_gen)` -> discard stale
+    ///   overlay (unlinking it only when `unlink_stale == true`)
     /// - `==` -> return overlay `(key, val)` and `ratchet_generation`
     /// - `>` -> fail closed (`InvalidInput`, rolled-back `<grp>.enc` relative to `.secrets.enc`)
-    fn resolve_secrets_overlay(
+    fn inspect_secrets_overlay(
         &self,
         canon_grp: &str,
         group_file: &ChannelGroupStateFileV1,
+        unlink_stale: bool,
     ) -> Result<ResolvedSecretsOverlay, MlsStateError> {
         match self.read_group_secrets_file_raw(canon_grp)? {
             None => Ok((0, None, group_file.updated_at_ms)),
@@ -1097,8 +1456,14 @@ impl MlsGroupStore {
                 let sec_ver = (secrets.mls_epoch, secrets.state_generation);
                 let grp_ver = (group_file.mls_epoch, group_file.state_generation);
                 if sec_ver < grp_ver {
-                    let path = self.device_dir.join(format!("{canon_grp}.secrets.enc"));
-                    let _ = unlink_regular_file_if_exists(&self.device_dir, &path, "stale mls group secrets")?;
+                    if unlink_stale {
+                        let path = self.device_dir.join(format!("{canon_grp}.secrets.enc"));
+                        let _ = unlink_regular_file_if_exists(
+                            &self.device_dir,
+                            &path,
+                            "stale mls group secrets",
+                        )?;
+                    }
                     Ok((0, None, group_file.updated_at_ms))
                 } else if sec_ver == grp_ver {
                     let updated = group_file.updated_at_ms.max(secrets.updated_at_ms);
@@ -1126,11 +1491,28 @@ impl MlsGroupStore {
         }
     }
 
+    /// Resolve `<canon_grp>.secrets.enc` against `<canon_grp>.enc`, unlinking any stale overlay.
+    fn resolve_secrets_overlay(
+        &self,
+        canon_grp: &str,
+        group_file: &ChannelGroupStateFileV1,
+    ) -> Result<ResolvedSecretsOverlay, MlsStateError> {
+        self.inspect_secrets_overlay(canon_grp, group_file, true)
+    }
+
     /// Scan `<dev_id>/` for valid matching-`key_fp` `<grp_id>.enc` files not already listed in
     /// `index.groups`, reconciling them upward into `index.groups`.
     fn reconcile_orphan_group_files(
         &self,
         index: &mut ChannelGroupIndexFileV1,
+    ) -> Result<usize, MlsStateError> {
+        self.reconcile_orphan_group_files_inner(index, false)
+    }
+
+    fn reconcile_orphan_group_files_inner(
+        &self,
+        index: &mut ChannelGroupIndexFileV1,
+        read_only: bool,
     ) -> Result<usize, MlsStateError> {
         if !self.verify_existing_device_dir()? {
             return Ok(0);
@@ -1161,7 +1543,7 @@ impl MlsGroupStore {
             match self.read_group_state_file_raw(&canon_grp)? {
                 Some(ContainerOpenOutcome::Ok(group_file)) => {
                     let (ratchet_generation, _overlay, updated_at_ms) =
-                        self.resolve_secrets_overlay(&canon_grp, &group_file)?;
+                        self.inspect_secrets_overlay(&canon_grp, &group_file, !read_only)?;
                     index.groups.insert(
                         canon_grp,
                         ChannelGroupIndexEntry {
@@ -1465,10 +1847,13 @@ impl MlsGroupStore {
     /// Persist dirty loaded groups (using the `<grp>.secrets.enc` fast path when strictly
     /// `MessageSecrets` mutated and full `<grp>.enc` + `.secrets.enc` unlink otherwise), unlink
     /// any completed `.pending.enc` files, write `index.enc` BEFORE `mls-state.enc`, and persist
-    /// `mls-state.enc` LAST.
+    /// `mls-state.enc` LAST — guarded by a recoverable sealed `<dev_id>/core-tx.enc` transaction
+    /// staged BEFORE any external group/index file advances and unlinked AFTER `mls-state.enc`
+    /// commits so crashes between `.secrets.enc`/`index.enc` and `mls-state.enc` never lose
+    /// cached decrypted ordinary messages or `unfiltered_read_watermarks`.
     #[allow(
         clippy::too_many_arguments,
-        reason = "coordinates crash-safe cross-file write ordering across per-group files, index.enc, and mls-state.enc"
+        reason = "coordinates crash-safe cross-file write ordering across core-tx.enc, per-group files, index.enc, and mls-state.enc"
     )]
     pub fn persist_dirty_groups_and_state(
         &self,
@@ -1482,6 +1867,25 @@ impl MlsGroupStore {
         now_ms: u64,
         lock: &MlsStateLock,
     ) -> Result<(), MlsStateError> {
+        enum PlannedGroupWrite {
+            SecretsOverlay {
+                canon: String,
+                gid: Vec<u8>,
+                file: ChannelMessageSecretsFileV1,
+                next_ratchet: u64,
+            },
+            FullGroup {
+                canon: String,
+                gid: Vec<u8>,
+                file: ChannelGroupStateFileV1,
+                next_state_gen: u64,
+                live_epoch: u64,
+                live_active: bool,
+            },
+        }
+
+        // Phase 0: Plan all dirty group file mutations in memory BEFORE writing any file on disk.
+        let mut planned_writes: Vec<PlannedGroupWrite> = Vec::new();
         for (chn_id, gid) in channel_group_ids {
             if !mls.has_loaded_group(gid) {
                 continue;
@@ -1533,14 +1937,12 @@ impl MlsGroupStore {
                     message_secrets_key: ms_key,
                     message_secrets_value: ms_val,
                 };
-                self.write_group_secrets_file(&canon, &secrets_file)?;
-                if let Some(slot) = index.groups.get_mut(&canon) {
-                    slot.ratchet_generation = next_ratchet;
-                    slot.updated_at_ms = now_ms;
-                }
-                *index_dirty = true;
-                mls.clear_group_dirty_keys(gid)
-                    .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+                planned_writes.push(PlannedGroupWrite::SecretsOverlay {
+                    canon,
+                    gid: gid.clone(),
+                    file: secrets_file,
+                    next_ratchet,
+                });
                 continue;
             }
 
@@ -1570,47 +1972,159 @@ impl MlsGroupStore {
                     entries: snap.entries.clone(),
                 },
             };
-            self.write_group_state_file(&canon, &group_file)?;
-            // Unlink any stale `.secrets.enc` AFTER `<grp>.enc` atomically advances.
-            let secrets_path = self.device_dir.join(format!("{canon}.secrets.enc"));
-            let _ = unlink_regular_file_if_exists(
-                &self.device_dir,
-                &secrets_path,
-                "stale mls group secrets",
-            )?;
-            index.groups.insert(
+            planned_writes.push(PlannedGroupWrite::FullGroup {
                 canon,
-                ChannelGroupIndexEntry {
-                    group_id: gid.clone(),
-                    mls_epoch: live_epoch,
-                    state_generation: next_state_gen,
-                    ratchet_generation: 0,
-                    is_active: live_active,
-                    forgetting: false,
-                    updated_at_ms: now_ms,
-                },
-            );
-            *index_dirty = true;
-            mls.clear_group_dirty_keys(gid)
-                .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+                gid: gid.clone(),
+                file: group_file,
+                next_state_gen,
+                live_epoch,
+                live_active,
+            });
         }
 
-        // Unlink completed `.pending.enc` files AFTER `<grp>.enc` advanced and BEFORE index/state.
+        state.sync_core_from_client(mls)?;
+        let index_will_advance = *index_dirty || !planned_writes.is_empty();
+        let target_idx_gen = if index_will_advance {
+            index
+                .group_index_generation
+                .max(state.group_index_generation)
+                .saturating_add(1)
+        } else {
+            state.group_index_generation
+        };
+
+        // Phase 1: Stage recoverable sealed `core-tx.enc` BEFORE advancing any `.secrets.enc`,
+        // `<grp>.enc`, or `index.enc` so an interruption before `mls-state.enc` commits can finish
+        // atomically on reopen without losing cached decrypted plaintexts or watermarks.
+        if index_will_advance {
+            let _ = trim_state_for_core_budget(state)?;
+            let base_state_gen = state.generation;
+            let target_state_gen = base_state_gen.saturating_add(1);
+            let mut touched_groups: BTreeMap<String, CoreTxGroupTarget> = BTreeMap::new();
+            for pw in &planned_writes {
+                match pw {
+                    PlannedGroupWrite::SecretsOverlay {
+                        canon,
+                        file,
+                        next_ratchet,
+                        ..
+                    } => {
+                        touched_groups.insert(
+                            canon.clone(),
+                            CoreTxGroupTarget {
+                                mls_epoch: file.mls_epoch,
+                                state_generation: file.state_generation,
+                                ratchet_generation: *next_ratchet,
+                            },
+                        );
+                    }
+                    PlannedGroupWrite::FullGroup {
+                        canon,
+                        next_state_gen,
+                        live_epoch,
+                        ..
+                    } => {
+                        touched_groups.insert(
+                            canon.clone(),
+                            CoreTxGroupTarget {
+                                mls_epoch: *live_epoch,
+                                state_generation: *next_state_gen,
+                                ratchet_generation: 0,
+                            },
+                        );
+                    }
+                }
+            }
+            let mut staged_next_state = state.clone();
+            staged_next_state.generation = target_state_gen;
+            staged_next_state.group_index_generation = target_idx_gen;
+            let tx = CoreStateTxFileV1 {
+                schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+                agent_id: self.agent_id.clone(),
+                device_id: self.device_id.clone(),
+                trusted_origin: self.trusted_origin.clone(),
+                base_state_generation: base_state_gen,
+                target_state_generation: target_state_gen,
+                base_group_index_generation: state.group_index_generation,
+                target_group_index_generation: target_idx_gen,
+                touched_groups,
+                next_state: staged_next_state,
+            };
+            self.write_core_tx_file(&tx)?;
+        }
+
+        // Phase 2: Write planned `.secrets.enc` / `<grp>.enc` files and update in-memory `index`.
+        for pw in planned_writes {
+            match pw {
+                PlannedGroupWrite::SecretsOverlay {
+                    canon,
+                    gid,
+                    file,
+                    next_ratchet,
+                } => {
+                    self.write_group_secrets_file(&canon, &file)?;
+                    if let Some(slot) = index.groups.get_mut(&canon) {
+                        slot.ratchet_generation = next_ratchet;
+                        slot.updated_at_ms = now_ms;
+                    }
+                    *index_dirty = true;
+                    mls.clear_group_dirty_keys(&gid)
+                        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+                }
+                PlannedGroupWrite::FullGroup {
+                    canon,
+                    gid,
+                    file,
+                    next_state_gen,
+                    live_epoch,
+                    live_active,
+                } => {
+                    self.write_group_state_file(&canon, &file)?;
+                    // Unlink any stale `.secrets.enc` AFTER `<grp>.enc` atomically advances.
+                    let secrets_path = self.device_dir.join(format!("{canon}.secrets.enc"));
+                    let _ = unlink_regular_file_if_exists(
+                        &self.device_dir,
+                        &secrets_path,
+                        "stale mls group secrets",
+                    )?;
+                    index.groups.insert(
+                        canon,
+                        ChannelGroupIndexEntry {
+                            group_id: gid.clone(),
+                            mls_epoch: live_epoch,
+                            state_generation: next_state_gen,
+                            ratchet_generation: 0,
+                            is_active: live_active,
+                            forgetting: false,
+                            updated_at_ms: now_ms,
+                        },
+                    );
+                    *index_dirty = true;
+                    mls.clear_group_dirty_keys(&gid)
+                        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+                }
+            }
+        }
+
+        // Phase 3: Unlink completed `.pending.enc` files AFTER `<grp>.enc` advanced and BEFORE
+        // index/state.
         for chn_id in unlink_pending_for {
             self.unlink_pending_commit(chn_id)?;
         }
 
-        state.sync_core_from_client(mls)?;
+        // Phase 4: Persist `index.enc` BEFORE `mls-state.enc`.
         if *index_dirty {
-            index.group_index_generation = index
-                .group_index_generation
-                .max(state.group_index_generation)
-                .saturating_add(1);
+            index.group_index_generation = target_idx_gen;
             self.write_index_file(index)?;
-            state.group_index_generation = index.group_index_generation;
+            state.group_index_generation = target_idx_gen;
             *index_dirty = false;
         }
+
+        // Phase 5: Persist `mls-state.enc` LAST, then unlink the now-committed `core-tx.enc`.
         save_mls_state_locked(&self.mls_state_path, passphrase, state, lock)?;
+        if index_will_advance {
+            let _ = self.unlink_core_tx_file()?;
+        }
         Ok(())
     }
 
@@ -1750,28 +2264,300 @@ impl MlsGroupStore {
     }
 }
 
-/// Remove ONLY the owned `<mls-state>.groups/<canonical_device_id>/` directory during
-/// `hgy account delete --wipe-local` after `mls-state.enc` ownership has already been verified
-/// under `.bba-mls-state.lock`. Other devices' subdirectories are left untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RecognizedGroupStoreFile {
+    Index,
+    CoreTx,
+    GroupState(String),
+    GroupSecrets(String),
+    GroupPendingCommit(String),
+    GroupReset(String),
+}
+
+/// Classify strictly recognized encrypted group-store filenames under `<dev_id>/`.
+/// Quarantined `*.foreign-*` files, arbitrary user/sentinel files, and temp files return `None`
+/// so `--wipe-local` never unlinks anything outside authenticated live store files.
+fn classify_recognized_group_store_file(file_name: &str) -> Option<RecognizedGroupStoreFile> {
+    if file_name == "index.enc" {
+        return Some(RecognizedGroupStoreFile::Index);
+    }
+    if file_name == "core-tx.enc" {
+        return Some(RecognizedGroupStoreFile::CoreTx);
+    }
+    if let Some(stem) = file_name.strip_suffix(".secrets.enc") {
+        if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
+            return Some(RecognizedGroupStoreFile::GroupSecrets(stem.to_string()));
+        }
+        return None;
+    }
+    if let Some(stem) = file_name.strip_suffix(".pending.enc") {
+        if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
+            return Some(RecognizedGroupStoreFile::GroupPendingCommit(
+                stem.to_string(),
+            ));
+        }
+        return None;
+    }
+    if let Some(stem) = file_name.strip_suffix(".reset.enc") {
+        if !stem.contains('.') && canonical_group_id(stem).ok().as_deref() == Some(stem) {
+            return Some(RecognizedGroupStoreFile::GroupReset(stem.to_string()));
+        }
+        return None;
+    }
+    parse_group_state_filename(file_name).map(RecognizedGroupStoreFile::GroupState)
+}
+
+impl MlsGroupStore {
+    /// Cryptographically verify that a recognized group-store file under `<dev_id>/` belongs to
+    /// this exact `MlsGroupStore` (`key_fp`, AEAD tag under derived subkey + scoped AAD,
+    /// `schema_version`, `(agent_id, device_id, normalized trusted_origin)`, and `group_id_typed`).
+    fn verify_owned_recognized_file(
+        &self,
+        path: &Path,
+        kind: &RecognizedGroupStoreFile,
+    ) -> bool {
+        let expected_origin_norm = crate::hooks_state::normalize_origin_key(&self.trusted_origin);
+        match kind {
+            RecognizedGroupStoreFile::Index => {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_GROUP_INDEX_FILE_BYTES, "mls group index")
+                else {
+                    return false;
+                };
+                let Ok(subkey) =
+                    self.derive_subkey(HKDF_SALT_GROUP_INDEX_V1, &self.index_hkdf_info())
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_INDEX, &self.device_id, &self.key_fp);
+                matches!(
+                    open_binary_container::<ChannelGroupIndexFileV1>(
+                        &raw,
+                        MAGIC_GROUP_INDEX_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group index",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(idx))
+                        if idx.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && idx.agent_id == self.agent_id
+                            && idx.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&idx.trusted_origin)
+                                == expected_origin_norm
+                )
+            }
+            RecognizedGroupStoreFile::CoreTx => {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_CORE_TX_FILE_BYTES, "mls core transaction")
+                else {
+                    return false;
+                };
+                let Ok(subkey) =
+                    self.derive_subkey(HKDF_SALT_CORE_TX_V1, &self.core_tx_hkdf_info())
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_CORE_TX, &self.device_id, &self.key_fp);
+                matches!(
+                    open_binary_container::<CoreStateTxFileV1>(
+                        &raw,
+                        MAGIC_CORE_TX_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls core transaction",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(tx))
+                        if tx.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && tx.agent_id == self.agent_id
+                            && tx.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&tx.trusted_origin)
+                                == expected_origin_norm
+                )
+            }
+            RecognizedGroupStoreFile::GroupState(canon_grp) => {
+                let Ok(Some(raw)) =
+                    read_bounded_secret_file(path, MAX_GROUP_STATE_FILE_BYTES, "mls group state")
+                else {
+                    return false;
+                };
+                let Ok(subkey) = self
+                    .derive_subkey(HKDF_SALT_GROUP_STATE_V1, &self.group_hkdf_info(canon_grp))
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_STATE, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<ChannelGroupStateFileV1>(
+                        &raw,
+                        MAGIC_GROUP_STATE_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group state",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
+            RecognizedGroupStoreFile::GroupSecrets(canon_grp) => {
+                let Ok(Some(raw)) = read_bounded_secret_file(
+                    path,
+                    MAX_GROUP_SECRETS_FILE_BYTES,
+                    "mls group secrets",
+                ) else {
+                    return false;
+                };
+                let Ok(subkey) = self
+                    .derive_subkey(HKDF_SALT_GROUP_SECRETS_V1, &self.group_hkdf_info(canon_grp))
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_SECRETS, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<ChannelMessageSecretsFileV1>(
+                        &raw,
+                        MAGIC_GROUP_SECRETS_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group secrets",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
+            RecognizedGroupStoreFile::GroupPendingCommit(canon_grp) => {
+                let Ok(Some(raw)) = read_bounded_secret_file(
+                    path,
+                    MAX_GROUP_PENDING_COMMIT_FILE_BYTES,
+                    "mls pending commit",
+                ) else {
+                    return false;
+                };
+                let Ok(subkey) = self.derive_subkey(
+                    HKDF_SALT_GROUP_PENDING_COMMIT_V1,
+                    &self.group_hkdf_info(canon_grp),
+                ) else {
+                    return false;
+                };
+                let aad =
+                    build_scoped_aad(AAD_PREFIX_GROUP_PENDING_COMMIT, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<ChannelPendingCommitFileV1>(
+                        &raw,
+                        MAGIC_GROUP_PENDING_COMMIT_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls pending commit",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
+            RecognizedGroupStoreFile::GroupReset(canon_grp) => {
+                let Ok(Some(raw)) = read_bounded_secret_file(
+                    path,
+                    MAX_GROUP_RESET_FILE_BYTES,
+                    "mls group reset",
+                ) else {
+                    return false;
+                };
+                let Ok(subkey) = self
+                    .derive_subkey(HKDF_SALT_GROUP_RESET_V1, &self.group_hkdf_info(canon_grp))
+                else {
+                    return false;
+                };
+                let aad = build_scoped_aad(AAD_PREFIX_GROUP_RESET, canon_grp, &self.key_fp);
+                matches!(
+                    open_binary_container::<ChannelMlsResetFileV1>(
+                        &raw,
+                        MAGIC_GROUP_RESET_V1,
+                        &self.key_fp,
+                        &subkey,
+                        &aad,
+                        path,
+                        "mls group reset",
+                    ),
+                    Ok(ContainerOpenOutcome::Ok(f))
+                        if f.schema_version == EXTERNAL_GROUP_STORE_SCHEMA_VERSION
+                            && f.agent_id == self.agent_id
+                            && f.device_id == self.device_id
+                            && crate::hooks_state::normalize_origin_key(&f.trusted_origin)
+                                == expected_origin_norm
+                            && f.group_id_typed == *canon_grp
+                )
+            }
+        }
+    }
+}
+
+/// Preflight and remove ONLY cryptographically verified, recognized group-store files owned by
+/// `state` inside `<mls-state>.groups/<canonical_device_id>/` during
+/// `hgy account delete --wipe-local` under `.bba-mls-state.lock`.
+///
+/// Preflights EVERY entry BEFORE unlinking any file:
+/// - Preserves all quarantined `*.foreign-*` files, foreign-key `.enc` files, symlinks, and
+///   unrecognized/sentinel entries and returns them in `skipped_paths`.
+/// - Removes `<dev_id>/` (and the outer `.groups/` root) ONLY if empty after unlinking verified
+///   owned files.
+///
+/// Returns `(removed_group_files, skipped_group_paths)`.
 pub(crate) fn remove_owned_device_groups_dir(
     mls_state_path: &Path,
-    device_id: &str,
-) -> Result<(), MlsStateError> {
+    state: &LocalMlsStateV2,
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>), MlsStateError> {
+    let store = MlsGroupStore::from_state(mls_state_path, state)?;
     let groups_root = groups_root_dir(mls_state_path);
-    if !verify_existing_dir_no_symlink(&groups_root, "mls-groups root")? {
-        return Ok(());
+    match verify_existing_dir_no_symlink(&groups_root, "mls-groups root") {
+        Ok(false) => return Ok((Vec::new(), Vec::new())),
+        Ok(true) => {}
+        Err(e) if e.code == ErrorCode::InvalidInput => {
+            return Ok((Vec::new(), vec![groups_root]));
+        }
+        Err(e) => return Err(e),
     }
-    let canon_dev = canonical_device_id(device_id)?;
-    let dev_dir = groups_root.join(canon_dev);
-    if !verify_existing_dir_no_symlink(&dev_dir, "mls-groups device")? {
-        return Ok(());
+    let dev_dir = store.device_dir().to_path_buf();
+    match verify_existing_dir_no_symlink(&dev_dir, "mls-groups device") {
+        Ok(false) => return Ok((Vec::new(), Vec::new())),
+        Ok(true) => {}
+        Err(e) if e.code == ErrorCode::InvalidInput => {
+            return Ok((Vec::new(), vec![dev_dir]));
+        }
+        Err(e) => return Err(e),
     }
+
+    // Phase 1: Preflight EVERY entry before unlinking a single file.
     let entries = std::fs::read_dir(&dev_dir).map_err(|e| {
         MlsStateError::new(
             ErrorCode::InternalError,
             format!("read_dir {}: {e}", dev_dir.display()),
         )
     })?;
+    let mut verified_owned: Vec<PathBuf> = Vec::new();
+    let mut skipped_paths: Vec<PathBuf> = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| {
             MlsStateError::new(
@@ -1787,33 +2573,45 @@ pub(crate) fn remove_owned_device_groups_dir(
             )
         })?;
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            return Err(MlsStateError::new(
-                ErrorCode::InvalidInput,
-                format!(
-                    "refusing to wipe non-regular or symlink entry {}",
-                    path.display()
-                ),
-            ));
+            skipped_paths.push(path);
+            continue;
         }
-        std::fs::remove_file(&path).map_err(|e| {
-            MlsStateError::new(
-                ErrorCode::InternalError,
-                format!("remove owned mls group file {}: {e}", path.display()),
-            )
-        })?;
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            skipped_paths.push(path);
+            continue;
+        };
+        let Some(kind) = classify_recognized_group_store_file(&name) else {
+            skipped_paths.push(path);
+            continue;
+        };
+        if store.verify_owned_recognized_file(&path, &kind) {
+            verified_owned.push(path);
+        } else {
+            skipped_paths.push(path);
+        }
     }
-    std::fs::remove_dir(&dev_dir).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("remove owned mls groups dir {}: {e}", dev_dir.display()),
-        )
-    })?;
-    sync_parent_dir(&groups_root);
-    // Remove the outer `.groups/` root only if it is now completely empty (preserving other devices).
-    if std::fs::remove_dir(&groups_root).is_ok()
-        && let Some(parent) = groups_root.parent().filter(|p| !p.as_os_str().is_empty())
-    {
-        sync_parent_dir(parent);
+    verified_owned.sort();
+    skipped_paths.sort();
+
+    // Phase 2: Unlink ONLY preflight-verified owned regular files.
+    let mut removed_paths: Vec<PathBuf> = Vec::new();
+    for path in verified_owned {
+        if unlink_regular_file_if_exists(&dev_dir, &path, "owned mls group file")? {
+            removed_paths.push(path);
+        }
     }
-    Ok(())
+
+    // Phase 3: Remove `<dev_id>/` (and `.groups/`) ONLY if empty.
+    if skipped_paths.is_empty() && std::fs::remove_dir(&dev_dir).is_ok() {
+        sync_parent_dir(&groups_root)?;
+        if std::fs::remove_dir(&groups_root).is_ok()
+            && let Some(parent) = groups_root.parent().filter(|p| !p.as_os_str().is_empty())
+        {
+            sync_parent_dir(parent)?;
+        }
+    } else if !removed_paths.is_empty() {
+        sync_parent_dir(&dev_dir)?;
+    }
+
+    Ok((removed_paths, skipped_paths))
 }

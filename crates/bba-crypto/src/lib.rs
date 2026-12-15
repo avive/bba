@@ -1488,6 +1488,46 @@ impl MlsAgentClient {
             .map(|g| g.pending_commit().is_some()))
     }
 
+    /// Cryptographically verify whether `commit_bytes` (a TLS-serialized RFC 9420 `MlsMessageOut`
+    /// Commit) matches `group`'s currently staged OpenMLS `pending_commit` via OpenMLS's
+    /// `ProcessedMessageContent::OwnPendingCommit` check (comparing the 384-bit MLS
+    /// `confirmation_tag`) on an isolated cloned single-group provider. Never mutates `group` or
+    /// its live provider storage.
+    pub fn commit_matches_pending_commit(
+        &self,
+        group: &MlsGroup,
+        commit_bytes: &[u8],
+    ) -> Result<bool, CryptoError> {
+        if group.pending_commit().is_none() {
+            return Ok(false);
+        }
+        let gid = group.group_id().as_slice();
+        let Some(snap) = self.export_group_snapshot(gid)? else {
+            return Ok(false);
+        };
+        let tmp_prov = BbaMlsProvider::from_entries(snap.entries.clone())?;
+        let Some(mut tmp_group) = MlsGroup::load(tmp_prov.storage(), group.group_id())
+            .map_err(|e| CryptoError::Mls(format!("load staged commit check clone failed: {e:?}")))?
+        else {
+            return Ok(false);
+        };
+        let Ok(msg_in) = MlsMessageIn::tls_deserialize_exact(commit_bytes) else {
+            return Ok(false);
+        };
+        let proto_msg = match msg_in.extract() {
+            MlsMessageBodyIn::PublicMessage(pm) => ProtocolMessage::from(pm),
+            MlsMessageBodyIn::PrivateMessage(pm) => ProtocolMessage::from(pm),
+            _ => return Ok(false),
+        };
+        match tmp_group.process_message(&tmp_prov, proto_msg) {
+            Ok(processed) => Ok(matches!(
+                processed.into_content(),
+                ProcessedMessageContent::OwnPendingCommit
+            )),
+            Err(_) => Ok(false),
+        }
+    }
+
     /// Export a minimal snapshot containing ONLY the target `group_id`'s storage entries (plus
     /// signing identity and default provider entries), avoiding cloning unrelated groups when
     /// running isolated single-group staging checks or topic-scoped reads.

@@ -37,6 +37,8 @@ pub const MAX_GROUP_SECRETS_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_GROUP_PENDING_COMMIT_FILE_BYTES: u64 = 48 * 1024 * 1024;
 /// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.reset.enc` (48 MiB).
 pub const MAX_GROUP_RESET_FILE_BYTES: u64 = 48 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/core-tx.enc` (64 MiB).
+pub const MAX_CORE_TX_FILE_BYTES: u64 = MAX_MLS_STATE_FILE_BYTES;
 
 /// Fixed 8-byte binary container magics for `<mls-state>.groups/<dev_id>/*`.
 pub const MAGIC_GROUP_INDEX_V1: &[u8; 8] = b"BBAGIX01";
@@ -44,6 +46,7 @@ pub const MAGIC_GROUP_STATE_V1: &[u8; 8] = b"BBAGRP01";
 pub const MAGIC_GROUP_SECRETS_V1: &[u8; 8] = b"BBAMSC01";
 pub const MAGIC_GROUP_PENDING_COMMIT_V1: &[u8; 8] = b"BBAPCM01";
 pub const MAGIC_GROUP_RESET_V1: &[u8; 8] = b"BBARST01";
+pub const MAGIC_CORE_TX_V1: &[u8; 8] = b"BBACOR01";
 
 /// Domain-separated RFC 5869 HKDF-SHA-384 salts for `<mls-state>.groups/<dev_id>/*`.
 pub const HKDF_SALT_GROUP_INDEX_V1: &[u8] = b"bba-mls-group-index-hkdf-v1";
@@ -51,6 +54,7 @@ pub const HKDF_SALT_GROUP_STATE_V1: &[u8] = b"bba-mls-group-hkdf-v1";
 pub const HKDF_SALT_GROUP_SECRETS_V1: &[u8] = b"bba-mls-secrets-hkdf-v1";
 pub const HKDF_SALT_GROUP_PENDING_COMMIT_V1: &[u8] = b"bba-mls-pending-commit-hkdf-v1";
 pub const HKDF_SALT_GROUP_RESET_V1: &[u8] = b"bba-mls-reset-staging-hkdf-v1";
+pub const HKDF_SALT_CORE_TX_V1: &[u8] = b"bba-mls-core-tx-hkdf-v1";
 
 /// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
 pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -933,6 +937,63 @@ impl std::fmt::Debug for ChannelMlsResetFileV1 {
             .field("expected_epoch", &self.expected_epoch)
             .field("target_epoch", &self.target_epoch)
             .field("staged_group", &self.staged_group)
+            .finish()
+    }
+}
+
+/// Target per-group monotonic version tuple recorded inside [`CoreStateTxFileV1`] so crash
+/// recovery can tell whether any external `<grp>.enc` or `<grp>.secrets.enc` rename landed
+/// before interruption.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreTxGroupTarget {
+    pub mls_epoch: u64,
+    pub state_generation: u64,
+    pub ratchet_generation: u64,
+}
+
+/// Encrypted atomic next-core transaction container stored temporarily at
+/// `<mls-state>.groups/<dev_id>/core-tx.enc` (`BBACOR01`, `<= 64 MiB`) strictly BEFORE advancing
+/// any external `<grp>.secrets.enc`, `<grp>.enc`, or `index.enc` and unlinked immediately AFTER
+/// `mls-state.enc` commits.
+///
+/// Ensures that an interruption between advancing a group's OpenMLS receive ratchet overlay (or
+/// `index.enc`) and committing `mls-state.enc` finishes atomically on reopen, preserving cached
+/// decrypted ordinary messages and `unfiltered_read_watermarks` without ever storing zero-delay
+/// (`delete_after_read_ms == 0`) plaintexts.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct CoreStateTxFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub base_state_generation: u64,
+    pub target_state_generation: u64,
+    pub base_group_index_generation: u64,
+    pub target_group_index_generation: u64,
+    pub touched_groups: BTreeMap<String, CoreTxGroupTarget>,
+    pub next_state: LocalMlsStateV2,
+}
+
+impl std::fmt::Debug for CoreStateTxFileV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoreStateTxFileV1")
+            .field("schema_version", &self.schema_version)
+            .field("base_state_generation", &self.base_state_generation)
+            .field("target_state_generation", &self.target_state_generation)
+            .field(
+                "base_group_index_generation",
+                &self.base_group_index_generation,
+            )
+            .field(
+                "target_group_index_generation",
+                &self.target_group_index_generation,
+            )
+            .field("touched_group_count", &self.touched_groups.len())
+            .field("next_state", &self.next_state)
             .finish()
     }
 }

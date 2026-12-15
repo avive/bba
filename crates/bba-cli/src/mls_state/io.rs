@@ -78,13 +78,25 @@ pub(crate) fn ensure_private_parent_dir(parent: &Path) -> Result<(), MlsStateErr
     Ok(())
 }
 
-pub(crate) fn sync_parent_dir(parent: &Path) {
+pub(crate) fn sync_parent_dir(parent: &Path) -> Result<(), MlsStateError> {
     #[cfg(unix)]
-    if let Ok(dir) = File::open(parent) {
-        let _ = dir.sync_all();
+    {
+        let dir = File::open(parent).map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("open directory {} for fsync: {e}", parent.display()),
+            )
+        })?;
+        dir.sync_all().map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("fsync directory {}: {e}", parent.display()),
+            )
+        })?;
     }
     #[cfg(not(unix))]
     let _ = parent;
+    Ok(())
 }
 
 /// Acquire the exclusive advisory OS lock on sibling `.bba-mls-state.lock`, refusing symlinks,
@@ -579,11 +591,17 @@ pub fn load_or_init_mls_state(
             "CONFLICT: mls-state.enc belongs to a different device or origin; never share live MLS state across machines (after rotating a device with `hgy device recover`, move or remove the old mls-state.enc — or pass --mls-state <new-path> — then run `hgy group sync-mls <grp_id>` for each prior group or `hgy group sync-mls` to upload KeyPackages and process new Welcomes)",
         ));
     }
+    let group_store = MlsGroupStore::from_state(path, &state)?;
+    // Finish or roll back any interrupted cross-file core transaction (`core-tx.enc`) BEFORE
+    // pruning caches, building `MlsAgentClient`, or reconciling `index.enc` so cached decrypted
+    // ordinary messages and `unfiltered_read_watermarks` are never lost when a crash occurred
+    // after advancing `.secrets.enc`, `<grp>.enc`, or `index.enc` and before renaming
+    // `mls-state.enc`.
+    let _ = group_store.recover_pending_core_tx(&mut state, passphrase, device_signer, lock)?;
     state.prune_cached_messages(now_ms);
     state.prune_pending_scheduled_dm_requests(now_ms);
     state.prune_expired_pending_undecrypted_messages(now_ms);
     let client = state.build_client(device_signer)?;
-    let group_store = MlsGroupStore::from_state(path, &state)?;
     let group_index =
         group_store.load_or_reconcile_index(&mut state, passphrase, now_ms, true, lock)?;
 
@@ -615,6 +633,45 @@ pub fn load_or_init_mls_state(
     })
 }
 
+/// Pre-seal disposable cache trimming shared between `core-tx.enc` staging and
+/// [`save_mls_state_locked`] so both containers carry identical bounded plaintext payloads.
+pub(crate) fn trim_state_for_core_budget(
+    state: &mut LocalMlsStateV2,
+) -> Result<(u64, Zeroizing<Vec<u8>>), MlsStateError> {
+    // Normal saves target 63 MiB, reserving 1 MiB exclusively for emergency commit headers when
+    // `pending_commits` is non-empty (up to the 64 MiB hard ceiling).
+    let effective_file_limit = if state.pending_commits.is_empty() {
+        NORMAL_MLS_STATE_FILE_BYTES
+    } else {
+        MAX_MLS_STATE_FILE_BYTES
+    };
+    // Evict disposable caches in size-aware batches (topic receive checkpoints, cached decrypted
+    // messages, refetchable priority-0 pending rows, refetchable device keys, and unpinned
+    // living-doc caches) BEFORE Argon2id sealing whenever the base64-expanded sealed JSON envelope
+    // would risk exceeding the ceiling, and repeat after sealing if exact JSON bytes still exceed
+    // it. Awaiting-rewrap docs and irreplaceable disappearing pending rows are never dropped.
+    let max_safe_plain_bytes: usize = ((effective_file_limit - 2048) * 3 / 4) as usize;
+    let mut plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+        MlsStateError::new(
+            ErrorCode::InternalError,
+            format!("serialize mls-state: {e}"),
+        )
+    })?);
+    while plain.len() > max_safe_plain_bytes {
+        let excess = plain.len() - max_safe_plain_bytes;
+        if state.evict_disposables_for_state_budget(excess) == 0 {
+            break;
+        }
+        plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+            MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("serialize mls-state: {e}"),
+            )
+        })?);
+    }
+    Ok((effective_file_limit, plain))
+}
+
 /// Atomically persist `state` into `path` via a fresh unpredictable sibling temp file
 /// (`.bba-mls-state-<16hex>.tmp`, `create_new(true)`, `0o600`, `sync_all`, atomic `rename`,
 /// parent dir `fsync`). Caller MUST hold [`MlsStateLock`].
@@ -630,134 +687,112 @@ pub fn save_mls_state_locked(
         .unwrap_or_else(|| Path::new("."));
     ensure_private_parent_dir(parent)?;
 
-    state.generation = state.generation.saturating_add(1);
-    // Normal saves target 63 MiB, reserving 1 MiB exclusively for emergency commit headers when
-    // `pending_commits` is non-empty (up to the 64 MiB hard ceiling).
-    let effective_file_limit = if state.pending_commits.is_empty() {
-        NORMAL_MLS_STATE_FILE_BYTES
-    } else {
-        MAX_MLS_STATE_FILE_BYTES
-    };
-    // Evict disposable caches in size-aware batches (topic receive checkpoints, cached decrypted
-    // messages, refetchable priority-0 pending rows, refetchable device keys, and unpinned
-    // living-doc caches) BEFORE Argon2id sealing whenever the base64-expanded sealed JSON envelope
-    // would risk exceeding the ceiling, and repeat after sealing if exact JSON bytes still exceed
-    // it. Awaiting-rewrap docs and irreplaceable disappearing pending rows are never dropped.
-    let max_safe_plain_bytes: usize = ((effective_file_limit - 2048) * 3 / 4) as usize;
-    let encoded = loop {
-        let mut plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
-            MlsStateError::new(
-                ErrorCode::InternalError,
-                format!("serialize mls-state: {e}"),
-            )
-        })?);
-        while plain.len() > max_safe_plain_bytes {
-            let excess = plain.len() - max_safe_plain_bytes;
-            if state.evict_disposables_for_state_budget(excess) == 0 {
-                break;
-            }
-            plain = Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+    let prev_generation = state.generation;
+    state.generation = prev_generation.saturating_add(1);
+    let write_and_rename = (|| -> Result<(), MlsStateError> {
+        let encoded = loop {
+            let (effective_file_limit, plain) = trim_state_for_core_budget(state)?;
+            let sealed = seal_mls_state(passphrase, &plain)
+                .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
+            let candidate = serde_json::to_vec(&sealed).map_err(|e| {
                 MlsStateError::new(
                     ErrorCode::InternalError,
-                    format!("serialize mls-state: {e}"),
+                    format!("serialize sealed mls-state envelope: {e}"),
                 )
-            })?);
-        }
-        let sealed = seal_mls_state(passphrase, &plain)
+            })?;
+            if candidate.len() as u64 <= effective_file_limit {
+                break candidate;
+            }
+            let excess_plain =
+                (((candidate.len() as u64 - effective_file_limit) * 3) / 4 + 4096) as usize;
+            if state.evict_disposables_for_state_budget(excess_plain) == 0 {
+                let pending_rows: usize = state
+                    .pending_undecrypted_messages
+                    .values()
+                    .map(Vec::len)
+                    .sum();
+                let pending_docs = state.pending_doc_rewrap_keys.len();
+                let mut drain_hints: Vec<String> = Vec::new();
+                if pending_rows > 0 {
+                    let chns: Vec<&str> = state
+                        .pending_undecrypted_messages
+                        .keys()
+                        .take(4)
+                        .map(String::as_str)
+                        .collect();
+                    drain_hints.push(format!(
+                        "drain {pending_rows} pending undecrypted message(s) via unfiltered `hgy group read` / `hgy dm read` (groups: {})",
+                        chns.join(", ")
+                    ));
+                }
+                if pending_docs > 0 {
+                    let chns = state.channels_with_pending_doc_rewraps();
+                    let preview: Vec<&str> = chns.iter().take(4).map(String::as_str).collect();
+                    drain_hints.push(format!(
+                        "settle {pending_docs} awaiting-rewrap doc(s) via `hgy group sync-mls <grp_id>` (groups: {})",
+                        preview.join(", ")
+                    ));
+                }
+                let suffix = if drain_hints.is_empty() {
+                    " (mls-state.enc ceiling reached)".to_string()
+                } else {
+                    format!("; to free space: {}", drain_hints.join("; "))
+                };
+                return Err(MlsStateError::new(
+                    ErrorCode::PayloadTooLarge,
+                    format!(
+                        "refusing to write mls-state exceeding maximum size ({} > {effective_file_limit} bytes){suffix}",
+                        candidate.len()
+                    ),
+                ));
+            }
+        };
+
+        let rand_suffix = random_bytes::<8>()
             .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
-        let candidate = serde_json::to_vec(&sealed).map_err(|e| {
+        let mut hex = String::with_capacity(16);
+        for b in rand_suffix {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        let tmp_path = parent.join(format!(".bba-mls-state-{hex}.tmp"));
+
+        let mut open_opts = OpenOptions::new();
+        open_opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            open_opts.mode(0o600);
+            apply_safe_secret_open_flags(&mut open_opts);
+        }
+        let mut file = open_opts.open(&tmp_path).map_err(|e| {
             MlsStateError::new(
                 ErrorCode::InternalError,
-                format!("serialize sealed mls-state envelope: {e}"),
+                format!("create temp mls-state {}: {e}", tmp_path.display()),
             )
         })?;
-        if candidate.len() as u64 <= effective_file_limit {
-            break candidate;
-        }
-        let excess_plain =
-            (((candidate.len() as u64 - effective_file_limit) * 3) / 4 + 4096) as usize;
-        if state.evict_disposables_for_state_budget(excess_plain) == 0 {
-            let pending_rows: usize = state
-                .pending_undecrypted_messages
-                .values()
-                .map(Vec::len)
-                .sum();
-            let pending_docs = state.pending_doc_rewrap_keys.len();
-            let mut drain_hints: Vec<String> = Vec::new();
-            if pending_rows > 0 {
-                let chns: Vec<&str> = state
-                    .pending_undecrypted_messages
-                    .keys()
-                    .take(4)
-                    .map(String::as_str)
-                    .collect();
-                drain_hints.push(format!(
-                    "drain {pending_rows} pending undecrypted message(s) via unfiltered `hgy group read` / `hgy dm read` (groups: {})",
-                    chns.join(", ")
-                ));
-            }
-            if pending_docs > 0 {
-                let chns = state.channels_with_pending_doc_rewraps();
-                let preview: Vec<&str> = chns.iter().take(4).map(String::as_str).collect();
-                drain_hints.push(format!(
-                    "settle {pending_docs} awaiting-rewrap doc(s) via `hgy group sync-mls <grp_id>` (groups: {})",
-                    preview.join(", ")
-                ));
-            }
-            let suffix = if drain_hints.is_empty() {
-                " (mls-state.enc ceiling reached)".to_string()
-            } else {
-                format!("; to free space: {}", drain_hints.join("; "))
-            };
+        if let Err(e) = file.write_all(&encoded).and_then(|()| file.sync_all()) {
+            let _ = std::fs::remove_file(&tmp_path);
             return Err(MlsStateError::new(
-                ErrorCode::PayloadTooLarge,
-                format!(
-                    "refusing to write mls-state exceeding maximum size ({} > {effective_file_limit} bytes){suffix}",
-                    candidate.len()
-                ),
+                ErrorCode::InternalError,
+                format!("write temp mls-state {}: {e}", tmp_path.display()),
             ));
         }
-    };
-
-    let rand_suffix = random_bytes::<8>()
-        .map_err(|e| MlsStateError::new(ErrorCode::InternalError, e.to_string()))?;
-    let mut hex = String::with_capacity(16);
-    for b in rand_suffix {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{b:02x}");
+        drop(file);
+        if let Err(e) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(MlsStateError::new(
+                ErrorCode::InternalError,
+                format!("rename temp mls-state -> {}: {e}", path.display()),
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(err) = write_and_rename {
+        state.generation = prev_generation;
+        return Err(err);
     }
-    let tmp_path = parent.join(format!(".bba-mls-state-{hex}.tmp"));
-
-    let mut open_opts = OpenOptions::new();
-    open_opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        open_opts.mode(0o600);
-        apply_safe_secret_open_flags(&mut open_opts);
-    }
-    let mut file = open_opts.open(&tmp_path).map_err(|e| {
-        MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("create temp mls-state {}: {e}", tmp_path.display()),
-        )
-    })?;
-    if let Err(e) = file.write_all(&encoded).and_then(|()| file.sync_all()) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("write temp mls-state {}: {e}", tmp_path.display()),
-        ));
-    }
-    drop(file);
-    if let Err(e) = std::fs::rename(&tmp_path, path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(MlsStateError::new(
-            ErrorCode::InternalError,
-            format!("rename temp mls-state -> {}: {e}", path.display()),
-        ));
-    }
-    sync_parent_dir(parent);
+    sync_parent_dir(parent)?;
     Ok(())
 }
 
@@ -831,20 +866,17 @@ pub fn rotate_mls_state_for_device_recovery(
 
     // Carry forward ONLY groups whose local OpenMLS state is still active (never auto-rejoining
     // inactive/forgetting groups the previous device had been removed from) plus any already-queued
-    // `pending_rejoin_groups` from a prior chained rotation.
+    // `pending_rejoin_groups` from a prior chained rotation. Fail closed if the previous device's
+    // group store is corrupt, wrong-key, rolled back, or missing when indexed groups existed; if
+    // only `index.enc` is missing, rebuild the active group list read-only from verified
+    // `<grp>.enc` files without mutating `<old_device_id>/`.
+    let old_store = MlsGroupStore::from_state(path, &old_state)?;
     let mut prior_channels: BTreeSet<String> = BTreeSet::new();
-    if let Ok(old_store) = MlsGroupStore::from_state(path, &old_state)
-        && let Ok(Some(old_index)) = old_store.read_index_for_rotation()
-    {
-        for (chn, entry) in &old_index.groups {
-            if !entry.is_active || entry.forgetting {
-                continue;
-            }
-            if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
-                break;
-            }
-            prior_channels.insert(canonical_channel_cache_id(chn));
+    for chn in old_store.collect_active_groups_for_rotation(&old_state)? {
+        if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
+            break;
         }
+        prior_channels.insert(canonical_channel_cache_id(&chn));
     }
     for chn in &old_state.pending_rejoin_groups {
         if prior_channels.len() >= MAX_PENDING_REJOIN_CHANNELS {
@@ -934,10 +966,8 @@ pub fn rotate_mls_state_for_device_recovery(
             ),
         ));
     }
-    if let Some(parent) = path.parent()
-        && let Ok(dir) = File::open(parent)
-    {
-        let _ = dir.sync_all();
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        sync_parent_dir(parent)?;
     }
     Ok(MlsStateRotationOutcome::Rotated {
         backup_path,
@@ -945,23 +975,46 @@ pub fn rotate_mls_state_for_device_recovery(
     })
 }
 
+/// Detailed outcome of [`wipe_mls_state_if_owned`], reporting both `mls-state.enc` disposition
+/// and every verified owned group file removed or foreign/unrecognized path preserved inside
+/// `<mls-state>.groups/<canonical_device_id>/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsStateWipeReport {
+    pub outcome: LocalFileWipeOutcome,
+    pub removed_group_files: Vec<PathBuf>,
+    pub skipped_group_paths: Vec<PathBuf>,
+}
+
 /// Under `.bba-mls-state.lock`, verify that `path` is a regular `0o600` non-symlink file owned
-/// strictly by `(expected_agent_id, expected_device_id, expected_origin)` before unlinking it
-/// together with its owned `<mls-state>.groups/<canonical_device_id>/` directory.
-/// Any foreign, un-decryptable, non-regular, or symlink path is left untouched (`SkippedForeign`).
+/// strictly by `(expected_agent_id, expected_device_id, expected_origin)` before preflighting and
+/// unlinking ONLY cryptographically verified owned group files under
+/// `<mls-state>.groups/<canonical_device_id>/` (preserving quarantined `*.foreign-*` files and any
+/// unrecognized entries) and then unlinking `path` itself.
+/// Any foreign, un-decryptable, non-regular, or symlink `mls-state.enc` is left untouched
+/// (`LocalFileWipeOutcome::SkippedForeign`).
 pub fn wipe_mls_state_if_owned(
     path: &Path,
     passphrase: &[u8],
     expected_agent_id: &str,
     expected_device_id: &str,
     expected_origin: &str,
-) -> Result<LocalFileWipeOutcome, MlsStateError> {
+) -> Result<MlsStateWipeReport, MlsStateError> {
+    let not_present = MlsStateWipeReport {
+        outcome: LocalFileWipeOutcome::NotPresent,
+        removed_group_files: Vec::new(),
+        skipped_group_paths: Vec::new(),
+    };
+    let skipped_foreign = MlsStateWipeReport {
+        outcome: LocalFileWipeOutcome::SkippedForeign,
+        removed_group_files: Vec::new(),
+        skipped_group_paths: Vec::new(),
+    };
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(LocalFileWipeOutcome::NotPresent);
+            return Ok(not_present);
         }
         Ok(m) if m.file_type().is_symlink() || !m.file_type().is_file() => {
-            return Ok(LocalFileWipeOutcome::SkippedForeign);
+            return Ok(skipped_foreign);
         }
         Ok(_) => {}
         Err(e) => {
@@ -974,20 +1027,20 @@ pub fn wipe_mls_state_if_owned(
     let _lock = acquire_mls_state_lock(path)?;
     let raw_bytes = match read_regular_mls_state_bytes(path) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Ok(LocalFileWipeOutcome::NotPresent),
+        Ok(None) => return Ok(not_present),
         Err(e) if matches!(e.code, ErrorCode::InvalidInput | ErrorCode::PayloadTooLarge) => {
-            return Ok(LocalFileWipeOutcome::SkippedForeign);
+            return Ok(skipped_foreign);
         }
         Err(e) => return Err(e),
     };
     let Ok(sealed) = serde_json::from_slice::<SealedKeystore>(&raw_bytes) else {
-        return Ok(LocalFileWipeOutcome::SkippedForeign);
+        return Ok(skipped_foreign);
     };
     let Ok(plain) = open_mls_state(passphrase, &sealed).map(Zeroizing::new) else {
-        return Ok(LocalFileWipeOutcome::SkippedForeign);
+        return Ok(skipped_foreign);
     };
     let Ok(state) = decode_mls_state_plain(path, &plain) else {
-        return Ok(LocalFileWipeOutcome::SkippedForeign);
+        return Ok(skipped_foreign);
     };
     if state.schema_version != MLS_STATE_SCHEMA_VERSION
         || state.agent_id != expected_agent_id
@@ -995,9 +1048,9 @@ pub fn wipe_mls_state_if_owned(
         || crate::hooks_state::normalize_origin_key(&state.trusted_origin)
             != crate::hooks_state::normalize_origin_key(expected_origin)
     {
-        return Ok(LocalFileWipeOutcome::SkippedForeign);
+        return Ok(skipped_foreign);
     }
-    remove_owned_device_groups_dir(path, expected_device_id)?;
+    let (removed_group_files, skipped_group_paths) = remove_owned_device_groups_dir(path, &state)?;
     std::fs::remove_file(path).map_err(|e| {
         MlsStateError::new(
             ErrorCode::InternalError,
@@ -1005,7 +1058,11 @@ pub fn wipe_mls_state_if_owned(
         )
     })?;
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        sync_parent_dir(parent);
+        sync_parent_dir(parent)?;
     }
-    Ok(LocalFileWipeOutcome::Removed)
+    Ok(MlsStateWipeReport {
+        outcome: LocalFileWipeOutcome::Removed,
+        removed_group_files,
+        skipped_group_paths,
+    })
 }

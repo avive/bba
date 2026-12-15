@@ -1110,9 +1110,11 @@ fn pending_commit_file_orphan_tmp_sweep_device_recovery_and_wipe_local_isolation
 
     // 3. `wipe_mls_state_if_owned` for `dev2` removes `mls-state.enc` AND `<dev2>/`, while
     //    leaving `<dev1>/` completely untouched!
-    let wipe_outcome = wipe_mls_state_if_owned(&state_path, pass, &agent_id, &dev2_id, origin)
+    let wipe_report = wipe_mls_state_if_owned(&state_path, pass, &agent_id, &dev2_id, origin)
         .expect("wipe dev2");
-    assert_eq!(wipe_outcome, LocalFileWipeOutcome::Removed);
+    assert_eq!(wipe_report.outcome, LocalFileWipeOutcome::Removed);
+    assert!(!wipe_report.removed_group_files.is_empty());
+    assert!(wipe_report.skipped_group_paths.is_empty());
     assert!(!state_path.exists());
     assert!(!dev2_dir.exists(), "owned <dev2>/ directory must be removed");
     assert!(
