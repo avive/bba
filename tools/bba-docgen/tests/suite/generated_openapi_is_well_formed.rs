@@ -232,6 +232,29 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         ));
     }
 
+    if let Some(wk_search_400) = paths
+        .get("/.well-known/search")
+        .and_then(|p| p.get("get"))
+        .and_then(|op| op["responses"].get("400"))
+    {
+        for media in ["application/json", "text/markdown"] {
+            if wk_search_400["content"].get(media).is_none() {
+                problems.push(format!(
+                    "GET /.well-known/search 400 response missing {media} content media type"
+                ));
+            }
+        }
+        for hdr in ["Vary", "Accept-Query"] {
+            if wk_search_400["headers"].get(hdr).is_none() {
+                problems.push(format!(
+                    "GET /.well-known/search 400 response missing {hdr} header"
+                ));
+            }
+        }
+    } else {
+        problems.push("GET /.well-known/search missing 400 response in OpenAPI".into());
+    }
+
     assert!(
         problems.is_empty(),
         "OpenAPI problems:\n  {}",

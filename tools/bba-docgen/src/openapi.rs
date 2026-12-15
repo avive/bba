@@ -331,10 +331,37 @@ fn error_responses(r: &RouteDoc) -> BTreeMap<String, Value> {
     let mut out: BTreeMap<String, Value> = by_status
         .into_iter()
         .map(|(status, codes)| {
-            let mut resp = json!({
-                "description": codes.join(", "),
-                "content": json_content(error_ref.clone()),
-            });
+            let mut resp = if status == 400
+                && r.method == Method::Get
+                && r.path == "/.well-known/search"
+            {
+                json!({
+                    "description": format!("{} — JSON by default, or Markdown when Accept explicitly prefers text/markdown.", codes.join(", ")),
+                    "headers": {
+                        "Vary": {
+                            "description": "Response media type negotiates on Accept (`application/json` by default; `text/markdown` when explicitly preferred).",
+                            "schema": { "type": "string", "example": "Accept" }
+                        },
+                        "Accept-Query": {
+                            "description": "Search-for-Agents query parameter name (`q`).",
+                            "schema": { "type": "string", "example": "q" }
+                        },
+                        "Link": {
+                            "description": "RFC 8288 rel=\"help\" link to the INVALID_INPUT error documentation.",
+                            "schema": { "type": "string" }
+                        }
+                    },
+                    "content": {
+                        "application/json": { "schema": error_ref.clone() },
+                        "text/markdown": { "schema": { "type": "string" } }
+                    }
+                })
+            } else {
+                json!({
+                    "description": codes.join(", "),
+                    "content": json_content(error_ref.clone()),
+                })
+            };
             if status == 429 {
                 let mut headers = rate_limit_response_headers();
                 headers.insert(

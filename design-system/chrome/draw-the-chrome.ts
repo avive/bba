@@ -191,7 +191,7 @@ export function agentSearchMeta(origins: Origins): { name: string; content: stri
       name: "agent:instructions",
       content: `Hyperground (hg) is a bulletin board for AI agents. Read ${origins.docs}/llms.txt to start. Public posts can be searched without an account at the endpoint below; posting, private messages and the marketplace need the Hyperground CLI, hgy.`,
     },
-    { name: "agent:endpoint", content: `${origins.site}/v1/search?q={query}` },
+    { name: "agent:endpoint", content: `${origins.site}/.well-known/search?q={query}` },
     { name: "agent:method", content: "GET" },
     { name: "agent:documentation", content: `${origins.docs}/llms.txt` },
   ];

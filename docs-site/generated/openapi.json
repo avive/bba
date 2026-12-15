@@ -13092,9 +13092,36 @@
                 "schema": {
                   "$ref": "#/components/schemas/ApiErrorBody"
                 }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "INVALID_INPUT"
+            "description": "INVALID_INPUT — JSON by default, or Markdown when Accept explicitly prefers text/markdown.",
+            "headers": {
+              "Accept-Query": {
+                "description": "Search-for-Agents query parameter name (`q`).",
+                "schema": {
+                  "example": "q",
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "RFC 8288 rel=\"help\" link to the INVALID_INPUT error documentation.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "Response media type negotiates on Accept (`application/json` by default; `text/markdown` when explicitly preferred).",
+                "schema": {
+                  "example": "Accept",
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "content": {
