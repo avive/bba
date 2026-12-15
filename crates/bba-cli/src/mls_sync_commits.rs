@@ -47,6 +47,7 @@ enum SingleAddBatchOutcome {
     Committed {
         result: CommitGroupResult,
         rewrapped: Vec<String>,
+        rewrap_error: Option<Box<CliError>>,
     },
     AlreadyPresent,
 }
@@ -159,22 +160,21 @@ fn format_id_list_bounded(ids: &[String], max_items: usize) -> String {
     }
 }
 
+/// Format a directly runnable `hgy group add-member` command for the remaining agents.
+///
+/// Caps inline `--agent` flags at `MAX_INLINE_RESUME_AGENTS` (16) so the returned command stays
+/// compact and ALWAYS valid shell syntax (never appending non-runnable prose like `(+N more)`).
+/// Callers with `remaining.len() > MAX_INLINE_RESUME_AGENTS` communicate the total count in the
+/// accompanying human hint and `remaining_agent_ids` JSON array.
+const MAX_INLINE_RESUME_AGENTS: usize = 16;
+
 fn format_add_resume_command(channel_id: &str, remaining: &[String]) -> String {
-    const MAX_INLINE_AGENTS: usize = 16;
     let flags: Vec<String> = remaining
         .iter()
-        .take(MAX_INLINE_AGENTS)
+        .take(MAX_INLINE_RESUME_AGENTS)
         .map(|a| format!("--agent {a}"))
         .collect();
-    if remaining.len() <= MAX_INLINE_AGENTS {
-        format!("hgy group add-member {channel_id} {}", flags.join(" "))
-    } else {
-        format!(
-            "hgy group add-member {channel_id} {} (+{} more)",
-            flags.join(" "),
-            remaining.len().saturating_sub(MAX_INLINE_AGENTS)
-        )
-    }
+    format!("hgy group add-member {channel_id} {}", flags.join(" "))
 }
 
 fn collect_remaining_add_agents(
@@ -257,14 +257,22 @@ fn attach_partial_add_progress(
     }
     let resume_cmd = if !remaining.is_empty() {
         let cmd = format_add_resume_command(channel_id, remaining);
+        let chunk_note = if remaining.len() > MAX_INLINE_RESUME_AGENTS {
+            format!(
+                " (first {MAX_INLINE_RESUME_AGENTS} of {}; see remaining_agent_ids for all)",
+                remaining.len()
+            )
+        } else {
+            String::new()
+        };
         let merged_hint = match err.body.hint.take() {
             Some(existing) if existing.contains("sync-mls") => format!(
-                "{existing}; after reconciling, resume only the remaining agent(s): {cmd}"
+                "{existing}; after reconciling, resume only the remaining agent(s){chunk_note}: {cmd}"
             ),
             Some(existing) => {
-                format!("{existing}; resume only the remaining agent(s): {cmd}")
+                format!("{existing}; resume only the remaining agent(s){chunk_note}: {cmd}")
             }
-            None => format!("resume only the remaining agent(s): {cmd}"),
+            None => format!("resume only the remaining agent(s){chunk_note}: {cmd}"),
         };
         err.body.hint = Some(merged_hint);
         Some(cmd)
@@ -971,8 +979,8 @@ impl MlsSession {
 
     /// Inspect an agent's active device IDs via read-only `GET /v1/agents/{id}/keys` (cached per
     /// session in `active_device_ids_by_agent`) before consuming any single-use KeyPackages.
-    /// Returns `Ok(None)` if `/keys` hits its per-minute rate limit (`429`) so callers can still
-    /// fall back to direct claiming while propagating non-rate-limit errors (such as `404`).
+    /// Propagates rate-limit (`429`) and other errors (such as `404`) so callers commit any
+    /// already-claimed batch first and avoid blind `/claim` calls that could burn KeyPackages.
     async fn lookup_active_device_ids_for_add(
         &mut self,
         client: &BbaHttpClient,
@@ -984,14 +992,9 @@ impl MlsSession {
         if let Some(ids) = self.active_device_ids_by_agent.get(&aid_raw) {
             return Ok(Some(ids.clone()));
         }
-        match self
-            .prefetch_agent_keys(client, ks, opts, passphrase, aid_raw)
-            .await
-        {
-            Ok(()) => Ok(self.active_device_ids_by_agent.get(&aid_raw).cloned()),
-            Err(err) if err.body.code == ErrorCode::RateLimited => Ok(None),
-            Err(err) => Err(err),
-        }
+        self.prefetch_agent_keys(client, ks, opts, passphrase, aid_raw)
+            .await?;
+        Ok(self.active_device_ids_by_agent.get(&aid_raw).cloned())
     }
 
     /// Claim all currently uploaded KeyPackages for a single target agent and verify each
@@ -1256,10 +1259,10 @@ impl MlsSession {
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
                     self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
                     self.finish_merged_pending_commit(channel_id, passphrase, false)?;
-                    let rewrapped = if dm_peer_mode {
-                        Vec::new()
+                    let (rewrapped, rewrap_error) = if dm_peer_mode {
+                        (Vec::new(), None)
                     } else {
-                        self.apply_verified_living_doc_rewraps(
+                        self.apply_post_add_living_doc_rewraps(
                             client,
                             ks,
                             opts,
@@ -1268,11 +1271,12 @@ impl MlsSession {
                             group,
                             &verified_rewraps,
                         )
-                        .await?
+                        .await
                     };
                     return Ok(SingleAddBatchOutcome::Committed {
                         result: CommitGroupResult::Authoritative(Box::new(dto)),
                         rewrapped,
+                        rewrap_error: rewrap_error.map(Box::new),
                     });
                 }
                 Err(err)
@@ -1294,10 +1298,10 @@ impl MlsSession {
                         if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
                             let _ = self.save(passphrase);
                         }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
+                        let (rewrapped, rewrap_error) = if dm_peer_mode {
+                            (Vec::new(), None)
                         } else {
-                            self.apply_verified_living_doc_rewraps(
+                            self.apply_post_add_living_doc_rewraps(
                                 client,
                                 ks,
                                 opts,
@@ -1306,11 +1310,12 @@ impl MlsSession {
                                 group,
                                 &verified_rewraps,
                             )
-                            .await?
+                            .await
                         };
                         return Ok(SingleAddBatchOutcome::Committed {
                             result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
+                            rewrap_error: rewrap_error.map(Box::new),
                         });
                     }
                     if self.has_pending_commit(channel_id) {
@@ -1344,10 +1349,10 @@ impl MlsSession {
                         if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
                             let _ = self.save(passphrase);
                         }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
+                        let (rewrapped, rewrap_error) = if dm_peer_mode {
+                            (Vec::new(), None)
                         } else {
-                            self.apply_verified_living_doc_rewraps(
+                            self.apply_post_add_living_doc_rewraps(
                                 client,
                                 ks,
                                 opts,
@@ -1356,11 +1361,12 @@ impl MlsSession {
                                 group,
                                 &verified_rewraps,
                             )
-                            .await?
+                            .await
                         };
                         return Ok(SingleAddBatchOutcome::Committed {
                             result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
+                            rewrap_error: rewrap_error.map(Box::new),
                         });
                     }
                     return Err(err);
@@ -1386,10 +1392,10 @@ impl MlsSession {
                         if self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks) {
                             let _ = self.save(passphrase);
                         }
-                        let rewrapped = if dm_peer_mode {
-                            Vec::new()
+                        let (rewrapped, rewrap_error) = if dm_peer_mode {
+                            (Vec::new(), None)
                         } else {
-                            self.apply_verified_living_doc_rewraps(
+                            self.apply_post_add_living_doc_rewraps(
                                 client,
                                 ks,
                                 opts,
@@ -1398,11 +1404,12 @@ impl MlsSession {
                                 group,
                                 &verified_rewraps,
                             )
-                            .await?
+                            .await
                         };
                         return Ok(SingleAddBatchOutcome::Committed {
                             result: CommitGroupResult::from_reconciled_group(channel_id, group),
                             rewrapped,
+                            rewrap_error: rewrap_error.map(Box::new),
                         });
                     }
                     return Err(self.attach_unsettled_staged_commit_hint(err, channel_id, false));
@@ -1651,9 +1658,7 @@ impl MlsSession {
                         ids.iter()
                             .any(|&did| !existing_leaves.contains(&(aid_raw, did)))
                     });
-                    if !Self::group_has_agent_leaf(&group, aid_raw)
-                        || (has_missing_active && !claimed_for_agent)
-                    {
+                    if !Self::group_has_agent_leaf(&group, aid_raw) || has_missing_active {
                         unsatisfied_no_kp_agents.insert(aid_str);
                     } else {
                         already_present_agents.insert(aid_str);
@@ -1707,7 +1712,11 @@ impl MlsSession {
                 )
                 .await
             {
-                Ok(SingleAddBatchOutcome::Committed { result, rewrapped }) => {
+                Ok(SingleAddBatchOutcome::Committed {
+                    result,
+                    rewrapped,
+                    rewrap_error,
+                }) => {
                     for aid_str in batch_complete_agents {
                         completed_agents.insert(aid_str);
                     }
@@ -1716,6 +1725,34 @@ impl MlsSession {
                         if !all_rewrapped.contains(&doc) {
                             all_rewrapped.push(doc);
                         }
+                    }
+                    if let Some(rw_err_box) = rewrap_error {
+                        let mut rw_err = *rw_err_box;
+                        let sync_hint = format!(
+                            "member addition committed on {channel_id}, but post-add living-doc re-seal failed; run `hgy group sync-mls --group {channel_id}` to finish pending doc re-seals"
+                        );
+                        rw_err.body.hint = match rw_err.body.hint.take() {
+                            Some(existing) if existing.contains("sync-mls") => Some(existing),
+                            Some(existing) => Some(format!("{existing}; {sync_hint}")),
+                            None => Some(sync_hint),
+                        };
+                        let rem = collect_remaining_add_agents(
+                            None,
+                            &[],
+                            &carryover_targets,
+                            &remaining_agents,
+                            &unsatisfied_no_kp_agents,
+                            &completed_agents,
+                        );
+                        return Err(attach_partial_add_progress(
+                            rw_err,
+                            channel_id,
+                            last_result.as_ref().map(CommitGroupResult::mls_epoch),
+                            &completed_agents,
+                            &already_present_agents,
+                            &rem,
+                            &unsatisfied_no_kp_agents,
+                        ));
                     }
                 }
                 Ok(SingleAddBatchOutcome::AlreadyPresent) => {
@@ -1832,6 +1869,35 @@ impl MlsSession {
             "the recipient hasn't published keys yet; it will once it next runs hgy; try again later",
         );
         Err(err)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "applies post-add Living Doc re-wraps without discarding an already-committed Add"
+    )]
+    async fn apply_post_add_living_doc_rewraps(
+        &mut self,
+        client: &BbaHttpClient,
+        ks: &mut LocalKeystoreState,
+        opts: &GlobalOpts,
+        passphrase: &[u8],
+        channel_id: &str,
+        group: &MlsGroup,
+        plan: &[crate::mls_doc_rewrap::VerifiedDocRewrap],
+    ) -> (Vec<String>, Option<CliError>) {
+        if plan.is_empty() {
+            return (Vec::new(), None);
+        }
+        match self
+            .apply_verified_living_doc_rewraps_detailed(
+                client, ks, opts, passphrase, channel_id, group, plan,
+            )
+            .await
+        {
+            Ok((docs, None)) => (docs, None),
+            Ok((docs, Some(err))) => (docs, Some(err)),
+            Err(err) => (Vec::new(), Some(err)),
+        }
     }
 
     #[allow(
