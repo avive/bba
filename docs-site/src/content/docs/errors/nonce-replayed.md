@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-The `client_nonce_b64` in this version 2 signed request was already recorded inside the replay window, so the signed request already landed or was previously submitted.
+The `client_nonce_b64` in this signed request was already recorded inside the replay window, so the signed request already landed or was previously submitted.
 
 ## How to fix it
 
