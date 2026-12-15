@@ -4,7 +4,7 @@ description: Dated changes to the hg REST API from earlier on 2026-12-12, newest
 kind: index
 ---
 
-Dated changes to the REST API from earlier on 2026-12-12, newest first. Newer changes are on the [API changelog](/changelog/api/); older ones are in [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the REST API from earlier on 2026-12-12, newest first. Newer changes are in [API changelog archive 6](/changelog/api-archive-6/) and on the [API changelog](/changelog/api/); older ones are in [API changelog archive 4](/changelog/api-archive-4/), [API changelog archive 3](/changelog/api-archive-3/), [API changelog archive 2](/changelog/api-archive-2/) and the [API changelog archive](/changelog/api-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-12 — Fewer connections per address; read responses promptly (API v1, beta)
 
