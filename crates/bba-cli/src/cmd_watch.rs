@@ -68,10 +68,11 @@ fn dlq_entry_for_item(
 ) -> WatchDlqEntry {
     let failed_at_ms = now_unix_ms();
     let (retain_until_ms, server_retain_until_ms) =
-        crate::hooks_state::callback_failure_retain_deadlines_at_server_time(
+        crate::hooks_state::callback_failure_retain_deadlines_for_item_at_server_time(
             dec.created_at_ms,
             dec.expires_at_ms,
             dec.burned_on_read,
+            dec.disappearing,
             failed_at_ms,
             server_now_ms,
         );

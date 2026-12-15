@@ -995,8 +995,31 @@ pub fn callback_failure_retain_until_ms_at_server_time(
 }
 
 /// Compute BOTH `(local_retain_until_ms, server_retain_until_ms)` for a `CallbackFailure` watch
-/// DLQ entry so later replays and startup/connect prunes can also enforce the server-side cutoff
-/// after a fast host clock is corrected backward via NTP.
+/// DLQ entry when `disappearing` is absent (`None`), delegating to
+/// [`callback_failure_retain_deadlines_for_item_at_server_time`].
+#[must_use]
+pub fn callback_failure_retain_deadlines_at_server_time(
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    burned_on_read: Option<bool>,
+    failed_at_ms: u64,
+    server_now_ms: Option<u64>,
+) -> (Option<u64>, Option<u64>) {
+    callback_failure_retain_deadlines_for_item_at_server_time(
+        created_at_ms,
+        expires_at_ms,
+        burned_on_read,
+        None,
+        failed_at_ms,
+        server_now_ms,
+    )
+}
+
+/// Compute BOTH `(local_retain_until_ms, server_retain_until_ms)` for a `CallbackFailure` watch
+/// DLQ entry — honoring the authoritative `v0.1.4+` wire-only `disappearing == Some(true)` flag
+/// regardless of timer length (e.g. `48h`/`7d` `delete_after_read_ms` or channel/DM
+/// `auto_delete_ttl_ms`) — so later replays and startup/connect prunes can also enforce the
+/// server-side cutoff after a fast host clock is corrected backward via NTP.
 ///
 /// - Explicit burn-on-read items (`burned_on_read == Some(true)`): when no HTTP `Date` anchor
 ///   (`server_now_ms`) was available on the response, `server_retain_until_ms` falls back to
@@ -1006,19 +1029,27 @@ pub fn callback_failure_retain_until_ms_at_server_time(
 ///   `expires_at_ms <= tier_now_ms + 5s`): ONLY uses `server_max` when HTTP `Date` was present;
 ///   without `Date`, leaves `server_retain_until_ms = None` (withheld fail-closed) because a fast
 ///   local clock can misclassify a still-future timed message into the 5-second heuristic.
-/// - Timed non-burn items (`burned_on_read == Some(false) | None`): uses
+/// - Authoritative disappearing items (`disappearing == Some(true)`) with `expires_at_ms == 0`:
+///   fail closed to `(Some(failed_at_ms + INBOX_RECOVERY_TTL_MS), server_max)` (leaving
+///   `server_retain_until_ms = None` / withheld fail-closed when HTTP `Date` was absent because
+///   the message's true server expiry is unknown).
+/// - Timed non-burn items (`burned_on_read == Some(false) | None` with `expires_at_ms > 0`) that
+///   either carry `disappearing == Some(true)`, expire within `15 min` of `tier_now_ms`, or have
+///   total lifetime strictly shorter than the minimum 24-hour `InboxRetentionTier::Hours24`: uses
 ///   `min(server_max, expires_at_ms)` when HTTP `Date` was present, or the provable server bound
 ///   `min(expires_at_ms, created_at_ms + INBOX_RECOVERY_TTL_MS)` when `Date` was absent and
 ///   `created_at_ms > 0` (leaving `None` / withheld fail-closed if `created_at_ms == 0`), so a
-///   fast-clock failure on a longer disappearing TTL (e.g. 1h) can never replay past the 15-minute
-///   callback failure window.
+///   fast-clock failure on a longer disappearing TTL (e.g. 1h, 48h, or 7d) can never replay past
+///   the 15-minute callback failure window.
 ///
-/// Ordinary non-disappearing (`24h+` / untimed) rows return `(None, None)` unchanged.
+/// Ordinary non-disappearing (`24h+` / untimed without `disappearing == Some(true)`) rows return
+/// `(None, None)` unchanged.
 #[must_use]
-pub fn callback_failure_retain_deadlines_at_server_time(
+pub fn callback_failure_retain_deadlines_for_item_at_server_time(
     created_at_ms: u64,
     expires_at_ms: u64,
     burned_on_read: Option<bool>,
+    disappearing: Option<bool>,
     failed_at_ms: u64,
     server_now_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
@@ -1043,6 +1074,7 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         ),
         None => expires_at_ms,
     };
+    let is_authoritative_disappearing = disappearing == Some(true);
     match burned_on_read {
         Some(true) => (Some(max_window), explicit_burn_server_deadline),
         None if expires_at_ms > 0
@@ -1056,14 +1088,21 @@ pub fn callback_failure_retain_deadlines_at_server_time(
         }
         Some(false) | None => {
             if expires_at_ms == 0 {
-                return (None, None);
+                return if is_authoritative_disappearing {
+                    (Some(max_window), server_max)
+                } else {
+                    (None, None)
+                };
             }
             let expires_within_recovery_window = expires_at_ms
                 <= tier_now_ms.saturating_add(crate::inbox_recovery::INBOX_RECOVERY_TTL_MS);
             let short_disappearing_ttl = created_at_ms > 0
                 && expires_at_ms.saturating_sub(created_at_ms)
                     < bba_proto::InboxRetentionTier::Hours24.retention_ms();
-            if expires_within_recovery_window || short_disappearing_ttl {
+            if is_authoritative_disappearing
+                || expires_within_recovery_window
+                || short_disappearing_ttl
+            {
                 let local_dl = max_window.min(translated_exp);
                 let server_dl = match server_max {
                     Some(m) => Some(m.min(expires_at_ms)),

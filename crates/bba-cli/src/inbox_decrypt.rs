@@ -79,6 +79,7 @@ pub struct DecryptedInboxItem {
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
     pub burned_on_read: Option<bool>,
+    pub disappearing: Option<bool>,
     pub route: &'static str,
     pub is_opaque: bool,
     pub sender_agent_id: Option<String>,
@@ -574,6 +575,7 @@ impl InboxDecryptContext {
             created_at_ms: item.created_at_ms,
             expires_at_ms: item.expires_at_ms,
             burned_on_read: item.burned_on_read,
+            disappearing: item.disappearing,
             route,
             is_opaque,
             sender_agent_id,
@@ -1364,6 +1366,11 @@ pub fn decrypted_item_to_inbox_json(
         && let Some(obj) = entry.as_object_mut()
     {
         obj.insert("burned_on_read".to_string(), Value::Bool(burned));
+    }
+    if item.disappearing == Some(true)
+        && let Some(obj) = entry.as_object_mut()
+    {
+        obj.insert("disappearing".to_string(), Value::Bool(true));
     }
     if dec.quarantined_by_hook
         && let Some(obj) = entry.as_object_mut()
