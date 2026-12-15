@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { DOCS_URL, LOCAL_API_UPSTREAM, SITE_ORIGIN } from "./src/origins.ts";
 import { X402_NETWORK } from "./src/network.ts";
 import { thePublicPages } from "./the-public-pages.ts";
+import { createLocalDocsIndexMiddleware } from "./tools/local-docs-proxy.ts";
 
 // THE WEBSITE IS BUILT ON BBA'S DESIGN SYSTEM, `open/design-system/`. `@/`
 // points at it, so `@/components/ui/button` and `@/lib/utils` here are the
@@ -39,6 +40,24 @@ const API_PATHS = {
     headers: { accept: "text/markdown" },
   },
 };
+
+// THE LOCAL DOCS INDEX PROXY REWRITE: locally `vite dev`/`vite preview` proxy
+// `/docs` to `LOCAL_API_UPSTREAM` (127.0.0.1:18480), whose `llms.txt` links
+// carry that origin. Rewrite ONLY `LOCAL_API_UPSTREAM` to the preview request's
+// loopback origin on `/docs/**/llms.txt` and `/docs/cli.json` so `/chrome/webmcp.js`
+// keeps strict same-origin filtering while `search_docs` works in local preview.
+function theLocalDocsProxyRewrite(): Plugin {
+  const middleware = createLocalDocsIndexMiddleware(LOCAL_API_UPSTREAM);
+  return {
+    name: "the-local-docs-proxy-rewrite",
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
 
 // THE 404, LOCALLY. bba-server answers a browser's miss with `404.html` and
 // status 404 (website-spec §9); the preview does the same, so a mistyped
@@ -119,7 +138,7 @@ const designSystem = fileURLToPath(
 export default defineConfig({
   // Every page is its own HTML file; there is no single-page fallback.
   appType: "mpa",
-  plugins: [react(), tailwindcss(), thePublicPages(), theNotFoundPage(), theSharedChrome()],
+  plugins: [react(), tailwindcss(), theLocalDocsProxyRewrite(), thePublicPages(), theNotFoundPage(), theSharedChrome()],
   define: {
     // The two origins, the same in every bundle (`src/origins.ts`).
     "process.env.BBA_API_ORIGIN": JSON.stringify(SITE_ORIGIN),

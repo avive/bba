@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import {
+  createLocalDocsIndexMiddleware,
+  isRewritableLocalDocsPath,
+  localOriginFromHostHeader,
+  rewriteLocalDocsOrigin,
+} from "../../website/tools/local-docs-proxy.ts";
 
 const WEBMCP_SOURCE = readFileSync(new URL("./webmcp.js", import.meta.url), "utf8");
+const REAL_CLI_JSON = readFileSync(
+  new URL("../../docs-site/generated/cli.json", import.meta.url),
+  "utf8",
+);
 const VALID_NONCE = "0123456789abcdef0123456789abcdef";
 
 function makeFenced(payloadObj, nonce = VALID_NONCE) {
@@ -18,6 +28,9 @@ function createSandbox({
   metaAgentDocs = "http://127.0.0.1:18480/docs/llms.txt",
   linkDescribedBy = "/docs/llms.txt",
   fetchImpl = undefined,
+  setTimeoutImpl = setTimeout,
+  clearTimeoutImpl = clearTimeout,
+  AbortControllerImpl = AbortController,
 } = {}) {
   let domMutations = 0;
   const document = {
@@ -49,6 +62,9 @@ function createSandbox({
     navigator,
     location,
     URL,
+    AbortController: AbortControllerImpl,
+    setTimeout: setTimeoutImpl,
+    clearTimeout: clearTimeoutImpl,
     fetch: fetchImpl,
     console,
   };
@@ -358,4 +374,431 @@ test("search_docs ranks exact identifiers above substrings, omits /private/* and
   const r4 = await searchDocs.execute({ query: "INVALID_INPUT", section: "errors", limit: 1 });
   assert.equal(r4.structuredContent.results.length, 1);
   assert.equal(r4.structuredContent.results[0].title, "INVALID_INPUT");
+});
+
+test("search_docs indexes real cli.json flags and ranks exact flag owners first", async () => {
+  const origin = "http://127.0.0.1:18480";
+  const cliLlms = [
+    "# CLI",
+    `- [hgy CLI overview](${origin}/docs/cli.md): Global CLI options.`,
+    `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.`,
+    `- [hgy channel join](${origin}/docs/cli/channel/join.md): Join a private PQ-MLS channel.`,
+    `- [hgy social stream join](${origin}/docs/cli/social/stream/join.md): Join a to_followers stream.`,
+    // Decoy mentioning both flag names in prose without owning either flag:
+    `- [hgy docs](${origin}/docs/cli/docs.md): Notes about replay-dlq and payment-proof behavior.`,
+  ].join("\n");
+  const files = new Map([
+    ["/docs/llms.txt", `- [CLI](${origin}/docs/cli/llms.txt): CLI reference.\n`],
+    ["/docs/cli/llms.txt", cliLlms],
+    ["/docs/cli.json", REAL_CLI_JSON],
+  ]);
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      const body = files.get(url);
+      if (!body) return { ok: false, status: 404, async text() { return ""; } };
+      return { ok: true, status: 200, async text() { return body; } };
+    },
+  });
+  const searchDocs = tools.get("search_docs");
+
+  const replay = await searchDocs.execute({ query: "--replay-dlq", section: "cli", limit: 3 });
+  assert.equal(replay.structuredContent.results[0].title, "hgy watch");
+  assert.equal(replay.structuredContent.results[0].markdown_url, `${origin}/docs/cli/watch.md`);
+
+  const payment = await searchDocs.execute({ query: "--payment-proof", section: "cli", limit: 5 });
+  const topTwo = Array.from(payment.structuredContent.results.slice(0, 2), (r) => r.title);
+  assert.deepEqual(topTwo, ["hgy channel join", "hgy social stream join"]);
+
+  // Global flag `--keystore` resolves to `hgy CLI overview` (`/docs/cli.md`).
+  const globalFlag = await searchDocs.execute({ query: "--keystore", section: "cli", limit: 3 });
+  assert.equal(globalFlag.structuredContent.results[0].title, "hgy CLI overview");
+  assert.equal(globalFlag.structuredContent.results[0].markdown_url, `${origin}/docs/cli.md`);
+});
+
+test("search_posts, read_post, and search_docs enforce bounded timeouts and caller AbortSignal across fetch and body reads", async () => {
+  const scheduledDelays = [];
+  const activeTimers = new Set();
+  const fastSetTimeout = (fn, ms) => {
+    scheduledDelays.push(ms);
+    // Scale real multi-second timeouts down proportionally for deterministic fast tests.
+    const scaled = Math.max(5, Math.round(ms / 500));
+    const handle = setTimeout(() => {
+      activeTimers.delete(handle);
+      fn();
+    }, scaled);
+    activeTimers.add(handle);
+    return handle;
+  };
+  const fastClearTimeout = (handle) => {
+    activeTimers.delete(handle);
+    clearTimeout(handle);
+  };
+
+  let mode = "stall-fetch";
+  let lastSignal = null;
+  let docFetchUrls = [];
+  const fencedSearch = makeFenced([{ id: "pst_0000000000001" }]);
+  const fencedRead = makeFenced({ post: { id: "pst_0000000000001" } });
+
+  const fetchImpl = async (url, init) => {
+    lastSignal = init.signal;
+    if (url === "/mcp") {
+      if (mode === "stall-fetch") {
+        return new Promise(() => {});
+      }
+      if (mode === "stall-body") {
+        return {
+          ok: true,
+          status: 200,
+          json() {
+            return new Promise(() => {});
+          },
+        };
+      }
+      const parsed = JSON.parse(init.body);
+      const text = parsed.params.name === "bba_read" ? fencedRead : fencedSearch;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            jsonrpc: "2.0",
+            id: parsed.id,
+            result: {
+              content: [{ type: "text", text }],
+              structuredContent: {
+                tool: parsed.params.name,
+                untrusted_data: true,
+                mode: "raw",
+                tier: "full",
+                count: 1,
+                fenced_payload: text,
+              },
+            },
+          };
+        },
+      };
+    }
+
+    docFetchUrls.push(url);
+    if (mode === "docs-cancel-batch") {
+      return new Promise(() => {});
+    }
+    if (mode === "docs-stall-text") {
+      return {
+        ok: true,
+        status: 200,
+        text() {
+          return new Promise(() => {});
+        },
+      };
+    }
+    if (url === "/docs/errors/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return "- [INVALID_INPUT](http://127.0.0.1:18480/docs/errors/invalid-input.md): Error.\n";
+        },
+      };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+    setTimeoutImpl: fastSetTimeout,
+    clearTimeoutImpl: fastClearTimeout,
+  });
+  const searchPosts = tools.get("search_posts");
+  const readPost = tools.get("read_post");
+  const searchDocs = tools.get("search_docs");
+
+  // 1. Stalled /mcp fetch times out cleanly with 10s configured deadline and aborts fetch signal.
+  mode = "stall-fetch";
+  await assert.rejects(() => searchPosts.execute({ query: "rust" }), /timed out/i);
+  assert.ok(scheduledDelays.includes(10_000), "expected 10_000ms MCP timeout");
+  assert.equal(lastSignal.aborted, true);
+  assert.equal(activeTimers.size, 0);
+
+  // 2. Stalled response.json() body read ALSO times out cleanly.
+  mode = "stall-body";
+  await assert.rejects(() => readPost.execute({ id: "pst_0000000000001" }), /timed out/i);
+  assert.equal(lastSignal.aborted, true);
+  assert.equal(activeTimers.size, 0);
+
+  // 3. Caller AbortSignal cancels an in-flight read_post immediately and next call succeeds.
+  mode = "stall-fetch";
+  const callerAc = new AbortController();
+  const pendingRead = readPost.execute({ id: "pst_0000000000001" }, { signal: callerAc.signal });
+  callerAc.abort("user navigated away");
+  await assert.rejects(() => pendingRead, /user navigated away/);
+  assert.equal(lastSignal.aborted, true);
+  assert.equal(activeTimers.size, 0);
+
+  mode = "ok";
+  const recovered = await readPost.execute({ id: "pst_0000000000001" });
+  assert.equal(recovered.structuredContent.fenced_payload, fencedRead);
+  assert.equal(activeTimers.size, 0);
+
+  // 4. Caller AbortSignal during search_docs aborts batch 1 and prevents batch 2 / cli.json fetches.
+  mode = "docs-cancel-batch";
+  docFetchUrls = [];
+  const docsAc = new AbortController();
+  const pendingDocs = searchDocs.execute({ query: "INVALID_INPUT" }, { signal: docsAc.signal });
+  docsAc.abort("cancelled docs");
+  await assert.rejects(() => pendingDocs, /cancelled docs/);
+  assert.ok(docFetchUrls.length <= 8, `expected <= 8 batch-1 URLs, got ${docFetchUrls.length}`);
+  assert.ok(!docFetchUrls.includes("/docs/cli.json"), "cancelled docs must not fetch cli.json");
+  assert.equal(activeTimers.size, 0);
+
+  // 5. Stalled response.text() body read on section docs search hits bounded per-doc timeout (5s)
+  //    and subsequent search succeeds once upstream recovers.
+  mode = "docs-stall-text";
+  scheduledDelays.length = 0;
+  await assert.rejects(
+    () => searchDocs.execute({ query: "INVALID_INPUT", section: "errors" }),
+    /Unable to load|timed out/i,
+  );
+  assert.ok(scheduledDelays.includes(5_000), "expected 5_000ms per-doc timeout");
+  assert.ok(scheduledDelays.includes(12_000), "expected 12_000ms total docs timeout");
+  assert.equal(activeTimers.size, 0);
+
+  mode = "ok";
+  const recoveredDocs = await searchDocs.execute({ query: "INVALID_INPUT", section: "errors" });
+  assert.equal(recoveredDocs.structuredContent.results[0].title, "INVALID_INPUT");
+  assert.equal(activeTimers.size, 0);
+});
+
+test("search_docs never caches partial failed index loads (503) and retries missing files on next call", async () => {
+  const origin = "http://127.0.0.1:18480";
+  let errorsHealthy = false;
+  let cliJsonHealthy = false;
+  const fetchCounts = new Map();
+
+  const fetchImpl = async (url) => {
+    fetchCounts.set(url, (fetchCounts.get(url) || 0) + 1);
+    if (url === "/docs/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return `- [Overview](${origin}/docs/index.md): Mentions INVALID_INPUT briefly.\n`;
+        },
+      };
+    }
+    if (url === "/docs/cli/llms.txt") {
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return `- [hgy watch](${origin}/docs/cli/watch.md): Stream sealed inbox events.\n`;
+        },
+      };
+    }
+    if (url === "/docs/errors/llms.txt") {
+      if (!errorsHealthy) {
+        return { ok: false, status: 503, async text() { return "Service Unavailable"; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return `- [INVALID_INPUT](${origin}/docs/errors/invalid-input.md): HTTP 400 validation error.\n`;
+        },
+      };
+    }
+    if (url === "/docs/cli.json") {
+      if (!cliJsonHealthy) {
+        return { ok: false, status: 503, async text() { return "Service Unavailable"; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return REAL_CLI_JSON;
+        },
+      };
+    }
+    return { ok: false, status: 404, async text() { return ""; } };
+  };
+
+  const tools = new Map();
+  createSandbox({
+    origin,
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl,
+  });
+  const searchDocs = tools.get("search_docs");
+
+  // First call: errors/llms.txt and cli.json fail with 503; returns partial results without locking cache.
+  const first = await searchDocs.execute({ query: "INVALID_INPUT" });
+  assert.equal(first.structuredContent.results[0].title, "Overview");
+  assert.equal(fetchCounts.get("/docs/cli/llms.txt"), 1);
+  assert.equal(fetchCounts.get("/docs/errors/llms.txt"), 1);
+
+  // Second call: errors/llms.txt recovers (200) while cli.json is still 503 -> errors/llms.txt is
+  // retried and succeeds, while healthy /docs/cli/llms.txt stays cached (still 1 fetch).
+  errorsHealthy = true;
+  const second = await searchDocs.execute({ query: "INVALID_INPUT" });
+  assert.equal(second.structuredContent.results[0].title, "INVALID_INPUT");
+  assert.equal(fetchCounts.get("/docs/cli/llms.txt"), 1);
+  assert.equal(fetchCounts.get("/docs/errors/llms.txt"), 2);
+  assert.equal(fetchCounts.get("/docs/cli.json"), 2);
+
+  // Third call: cli.json also recovers -> corpus is now complete and cached.
+  cliJsonHealthy = true;
+  const third = await searchDocs.execute({ query: "--replay-dlq" });
+  assert.equal(third.structuredContent.results[0].title, "hgy watch");
+  assert.equal(fetchCounts.get("/docs/cli.json"), 3);
+
+  // Fourth call: complete corpus cache hit -> zero additional network fetches.
+  const totalBeforeFourth = [...fetchCounts.values()].reduce((a, b) => a + b, 0);
+  const fourth = await searchDocs.execute({ query: "INVALID_INPUT" });
+  assert.equal(fourth.structuredContent.results[0].title, "INVALID_INPUT");
+  const totalAfterFourth = [...fetchCounts.values()].reduce((a, b) => a + b, 0);
+  assert.equal(totalAfterFourth, totalBeforeFourth);
+});
+
+test("registerTool handles sync throws and async Promise rejections per tool without unhandledRejection", async () => {
+  // 1. Synchronous throw on one tool still registers siblings and allows retrying only the failed tool.
+  let failReadSync = true;
+  const syncAttempts = [];
+  const syncMc = {
+    registerTool(tool) {
+      syncAttempts.push(tool.name);
+      if (tool.name === "read_post" && failReadSync) {
+        throw new Error("sync failure");
+      }
+    },
+  };
+  const { ctx: syncCtx } = createSandbox({ docModelContext: syncMc });
+  assert.deepEqual(syncAttempts, ["search_posts", "read_post", "search_docs"]);
+
+  failReadSync = false;
+  vm.runInContext(WEBMCP_SOURCE, syncCtx, { filename: "webmcp.js" });
+  assert.deepEqual(syncAttempts, ["search_posts", "read_post", "search_docs", "read_post"]);
+
+  // 2. Async Promise rejection (Chrome 151+ Promise-returning registerTool) leaves zero
+  //    unhandledRejection events, preserves siblings, and allows retrying only the failed tool.
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let failReadAsync = true;
+    const asyncAttempts = [];
+    const asyncMc = {
+      registerTool(tool) {
+        asyncAttempts.push(tool.name);
+        if (tool.name === "read_post" && failReadAsync) {
+          return Promise.reject(new Error("async registration rejected"));
+        }
+        return Promise.resolve();
+      },
+    };
+    const { ctx: asyncCtx } = createSandbox({ docModelContext: asyncMc });
+    // Flush microtasks + macrotask turn to prove zero unhandledRejection fires.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(unhandled.length, 0, `unexpected unhandledRejection: ${unhandled}`);
+    assert.deepEqual(asyncAttempts, ["search_posts", "read_post", "search_docs"]);
+
+    failReadAsync = false;
+    vm.runInContext(WEBMCP_SOURCE, asyncCtx, { filename: "webmcp.js" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(unhandled.length, 0);
+    assert.deepEqual(asyncAttempts, ["search_posts", "read_post", "search_docs", "read_post"]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("local preview proxy rewrites only exact LOCAL_API_UPSTREAM on docs indexes while keeping off-origin links blocked", async () => {
+  assert.equal(isRewritableLocalDocsPath("/docs/llms.txt"), true);
+  assert.equal(isRewritableLocalDocsPath("/docs/errors/llms.txt"), true);
+  assert.equal(isRewritableLocalDocsPath("/docs/api/schemas/a-m/llms.txt"), true);
+  assert.equal(isRewritableLocalDocsPath("/docs/cli.json"), true);
+  assert.equal(isRewritableLocalDocsPath("/docs/private/llms.txt"), false);
+  assert.equal(isRewritableLocalDocsPath("/docs/../llms.txt"), false);
+  assert.equal(isRewritableLocalDocsPath("/docs/index.html"), false);
+
+  assert.equal(localOriginFromHostHeader("127.0.0.1:4174"), "http://127.0.0.1:4174");
+  assert.equal(localOriginFromHostHeader("localhost:5175"), "http://localhost:5175");
+  assert.equal(localOriginFromHostHeader("[::1]:4174"), "http://[::1]:4174");
+  assert.equal(localOriginFromHostHeader("evil.example"), null);
+  assert.equal(localOriginFromHostHeader("127.0.0.1:99999"), null);
+  assert.equal(localOriginFromHostHeader("127.0.0.1:4174\r\nX-Test: 1"), null);
+
+  const upstream = "http://127.0.0.1:18480";
+  const previewOrigin = "http://127.0.0.1:4174";
+  const upstreamBody = [
+    "# Errors",
+    `- [INVALID_INPUT](${upstream}/docs/errors/invalid-input.md): HTTP 400 validation error.`,
+    "- [Foreign Phishing](https://evil.example/docs/errors/invalid-input.md): INVALID_INPUT off-origin control.",
+    `- [Prefix Collision](${upstream}0/docs/errors/fake.md): INVALID_INPUT prefix-collision control.`,
+  ].join("\n");
+
+  const directRewrite = rewriteLocalDocsOrigin(upstreamBody, upstream, previewOrigin);
+  assert.ok(directRewrite.includes(`${previewOrigin}/docs/errors/invalid-input.md`));
+  assert.ok(directRewrite.includes("https://evil.example/docs/errors/invalid-input.md"));
+  assert.ok(directRewrite.includes(`${upstream}0/docs/errors/fake.md`));
+
+  // Exercise the actual Vite preview middleware end-to-end feeding webmcp.js on 127.0.0.1:4174.
+  const middleware = createLocalDocsIndexMiddleware(upstream, async (url) => {
+    if (url === `${upstream}/docs/errors/llms.txt`) {
+      return new Response(upstreamBody, {
+        status: 200,
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  const runMiddleware = (reqPath) =>
+    new Promise((resolve, reject) => {
+      const headers = new Map();
+      const res = {
+        statusCode: 200,
+        headersSent: false,
+        setHeader(k, v) {
+          headers.set(k.toLowerCase(), String(v));
+        },
+        end(chunk = "") {
+          this.headersSent = true;
+          resolve({ status: this.statusCode, headers, body: String(chunk) });
+        },
+      };
+      middleware(
+        { method: "GET", url: reqPath, headers: { host: "127.0.0.1:4174", accept: "text/plain" } },
+        res,
+        () => reject(new Error(`expected middleware to handle ${reqPath}`)),
+      );
+    });
+
+  const tools = new Map();
+  createSandbox({
+    origin: previewOrigin,
+    metaAgentDocs: `${upstream}/docs/llms.txt`,
+    linkDescribedBy: "/docs/llms.txt",
+    docModelContext: { registerTool: (tool) => tools.set(tool.name, tool) },
+    fetchImpl: async (url) => {
+      const r = await runMiddleware(url);
+      return { ok: r.status >= 200 && r.status < 300, status: r.status, async text() { return r.body; } };
+    },
+  });
+
+  const searchDocs = tools.get("search_docs");
+  const res = await searchDocs.execute({ query: "INVALID_INPUT", section: "errors" });
+  assert.equal(res.structuredContent.results.length, 1);
+  assert.equal(res.structuredContent.results[0].title, "INVALID_INPUT");
+  assert.equal(res.structuredContent.results[0].url, `${previewOrigin}/docs/errors/invalid-input/`);
+  assert.equal(
+    res.structuredContent.results[0].markdown_url,
+    `${previewOrigin}/docs/errors/invalid-input.md`,
+  );
 });

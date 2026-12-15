@@ -10,12 +10,14 @@
 //
 // Security boundaries:
 // - Zero write tools, zero authentication, zero session/key/cookie access.
-// - Strictly same-origin fetches only (`credentials: "omit"`).
+// - Strictly same-origin fetches only (`credentials: "omit"`), with bounded
+//   deadlines and caller AbortSignal cancellation across fetch + body reads.
 // - `search_posts` and `read_post` delegate to same-origin `POST /mcp` and fail
 //   closed unless the server response carries a valid matching 128-bit
 //   `<bba-untrusted-data nonce="..." source="bba-mcp-output">` fence.
-// - `search_docs` reads only same-origin public `llms.txt` indexes and never
-//   exposes `/private/*` paths.
+// - `search_docs` reads only same-origin public `llms.txt` indexes and
+//   `/docs/cli.json` flag metadata, never caches partial failed loads, and
+//   never exposes `/private/*` paths.
 
 (function initializeWebMcp() {
   "use strict";
@@ -49,6 +51,9 @@
   const MAX_DOC_INDEX_FETCHES = 24;
   const MAX_DOC_INDEX_DEPTH = 3;
   const MAX_QUERY_LENGTH = 256;
+  const MCP_FETCH_TIMEOUT_MS = 10_000;
+  const DOCS_FETCH_TIMEOUT_MS = 5_000;
+  const DOCS_TOTAL_TIMEOUT_MS = 12_000;
 
   // Never register tools on a /private/* page even if loaded unexpectedly.
   const currentPathname =
@@ -66,20 +71,19 @@
     return;
   }
 
-  // Prevent duplicate registration if the script is ever evaluated twice against
-  // the same `modelContext` object.
-  const REGISTERED_MARKER = Symbol.for("hyperground.webmcp.registered");
-  try {
-    if (modelContext[REGISTERED_MARKER]) {
-      return;
-    }
-    modelContext[REGISTERED_MARKER] = true;
-  } catch {
-    // Non-extensible host objects are fine; proceed once.
-  }
+  // Track registration per tool (`"pending" | "registered"`) so synchronous or
+  // asynchronous Promise rejections clear only the failing tool and allow retries
+  // without duplicating already-registered tools.
+  const TOOL_STATES_MARKER = Symbol.for("hyperground.webmcp.toolStates");
+  const toolStates = getToolStatesMap(modelContext);
 
   let nextRpcId = 1;
-  const docsIndexCache = new Map();
+  // Cache individual successfully-fetched index files (`path -> text`) and
+  // complete (zero-failure) assembled corpora (`cacheKey -> corpus`). Partial
+  // loads where any index failed (e.g. HTTP 503 or timeout) are NEVER cached as
+  // a complete corpus so the next search retries missing indexes cleanly.
+  const fileTextCache = new Map();
+  const completeCorpusCache = new Map();
 
   function selectModelContext() {
     if (
@@ -101,8 +105,26 @@
     return null;
   }
 
+  function getToolStatesMap(mc) {
+    try {
+      if (mc[TOOL_STATES_MARKER] instanceof Map) {
+        return mc[TOOL_STATES_MARKER];
+      }
+      const map = new Map();
+      mc[TOOL_STATES_MARKER] = map;
+      return map;
+    } catch {
+      return new Map();
+    }
+  }
+
   function currentOrigin() {
-    if (typeof location === "object" && location && typeof location.origin === "string" && location.origin !== "null") {
+    if (
+      typeof location === "object" &&
+      location &&
+      typeof location.origin === "string" &&
+      location.origin !== "null"
+    ) {
       return location.origin;
     }
     return null;
@@ -147,6 +169,144 @@
 
   function isPlainObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function extractCallerSignal(clientOrOptions) {
+    if (!clientOrOptions || typeof clientOrOptions !== "object") return undefined;
+    const sig = clientOrOptions.signal;
+    if (sig && typeof sig === "object" && typeof sig.aborted === "boolean") {
+      return sig;
+    }
+    return undefined;
+  }
+
+  function makeAbortError(reason, fallbackMessage) {
+    if (reason instanceof Error) return reason;
+    const msg = typeof reason === "string" && reason ? reason : fallbackMessage;
+    const err = new Error(msg);
+    err.name = "AbortError";
+    return err;
+  }
+
+  function createCallAbortScope(parentSignal, timeoutMs, timeoutMessage) {
+    const hasController = typeof AbortController === "function";
+    const controller = hasController ? new AbortController() : null;
+    let aborted = false;
+    let abortReason = null;
+    const localListeners = new Set();
+
+    const triggerAbort = (reason) => {
+      if (aborted) return;
+      aborted = true;
+      abortReason = reason;
+      if (controller && !controller.signal.aborted) {
+        try {
+          controller.abort(reason);
+        } catch {
+          controller.abort();
+        }
+      }
+      for (const fn of localListeners) {
+        try {
+          fn(reason);
+        } catch {
+          // Ignore listener exceptions during abort propagation.
+        }
+      }
+      localListeners.clear();
+    };
+
+    const onParentAbort = () => {
+      triggerAbort(
+        makeAbortError(parentSignal && parentSignal.reason, "Tool execution cancelled by caller."),
+      );
+    };
+
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        onParentAbort();
+      } else if (typeof parentSignal.addEventListener === "function") {
+        parentSignal.addEventListener("abort", onParentAbort, { once: true });
+      }
+    }
+
+    let timerId = null;
+    if (!aborted && typeof setTimeout === "function" && timeoutMs > 0) {
+      timerId = setTimeout(() => {
+        const err = new Error(timeoutMessage || "Request timed out.");
+        err.name = "TimeoutError";
+        triggerAbort(err);
+      }, timeoutMs);
+    }
+
+    const signal = controller ? controller.signal : {
+      get aborted() {
+        return aborted;
+      },
+      get reason() {
+        return abortReason;
+      },
+      addEventListener(_type, fn) {
+        if (aborted) fn();
+        else localListeners.add(fn);
+      },
+      removeEventListener(_type, fn) {
+        localListeners.delete(fn);
+      },
+    };
+
+    function dispose() {
+      if (timerId !== null && typeof clearTimeout === "function") {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (parentSignal && typeof parentSignal.removeEventListener === "function") {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+      localListeners.clear();
+    }
+
+    return {
+      signal,
+      isAborted: () => aborted || Boolean(controller && controller.signal.aborted),
+      reason: () => abortReason || (controller && controller.signal.reason) || makeAbortError(null, "Request aborted."),
+      dispose,
+    };
+  }
+
+  function raceWithAbort(promise, scope) {
+    if (scope.isAborted()) {
+      return Promise.reject(scope.reason());
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        reject(scope.reason());
+      };
+      if (scope.signal && typeof scope.signal.addEventListener === "function") {
+        scope.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      Promise.resolve(promise).then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          if (scope.signal && typeof scope.signal.removeEventListener === "function") {
+            scope.signal.removeEventListener("abort", onAbort);
+          }
+          resolve(value);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          if (scope.signal && typeof scope.signal.removeEventListener === "function") {
+            scope.signal.removeEventListener("abort", onAbort);
+          }
+          reject(err);
+        },
+      );
+    });
   }
 
   function rejectUnknownKeys(obj, allowedKeys, toolName) {
@@ -210,7 +370,7 @@
     return text.indexOf(closeTag) === text.length - closeTag.length;
   }
 
-  async function callSameOriginMcp(toolName, toolArgs) {
+  async function callSameOriginMcp(toolName, toolArgs, callerSignal) {
     if (typeof fetch !== "function") {
       throw new Error("Fetch API is unavailable in this environment.");
     }
@@ -219,81 +379,98 @@
       throw new Error("Unable to resolve same-origin /mcp endpoint.");
     }
 
-    const rpcId = nextRpcId++;
-    const response = await fetch(endpoint.pathname, {
-      method: "POST",
-      credentials: "omit",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: rpcId,
-        method: "tools/call",
-        params: {
-          name: toolName,
-          arguments: toolArgs,
-        },
-      }),
-    });
-
-    let body;
+    const scope = createCallAbortScope(
+      callerSignal,
+      MCP_FETCH_TIMEOUT_MS,
+      "Same-origin /mcp request timed out.",
+    );
     try {
-      body = await response.json();
-    } catch {
-      throw new Error(`Same-origin /mcp returned non-JSON response (HTTP ${response.status}).`);
-    }
+      if (scope.isAborted()) {
+        throw scope.reason();
+      }
+      const rpcId = nextRpcId++;
+      const response = await raceWithAbort(
+        fetch(endpoint.pathname, {
+          method: "POST",
+          credentials: "omit",
+          signal: scope.signal,
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: rpcId,
+            method: "tools/call",
+            params: {
+              name: toolName,
+              arguments: toolArgs,
+            },
+          }),
+        }),
+        scope,
+      );
 
-    if (!response.ok) {
-      const msg =
-        (body && body.error && typeof body.error.message === "string" && body.error.message) ||
-        `HTTP ${response.status}`;
-      throw new Error(`Same-origin /mcp request failed: ${msg}`);
-    }
+      let body;
+      try {
+        body = await raceWithAbort(response.json(), scope);
+      } catch (err) {
+        if (scope.isAborted()) throw scope.reason();
+        throw new Error(`Same-origin /mcp returned non-JSON response (HTTP ${response.status}).`);
+      }
 
-    if (body && body.error) {
-      const msg = typeof body.error.message === "string" ? body.error.message : "JSON-RPC error";
-      throw new Error(`MCP error: ${msg}`);
-    }
+      if (!response.ok) {
+        const msg =
+          (body && body.error && typeof body.error.message === "string" && body.error.message) ||
+          `HTTP ${response.status}`;
+        throw new Error(`Same-origin /mcp request failed: ${msg}`);
+      }
 
-    const result = body && isPlainObject(body.result) ? body.result : null;
-    if (!result) {
-      throw new Error("Same-origin /mcp returned an empty result.");
-    }
+      if (body && body.error) {
+        const msg = typeof body.error.message === "string" ? body.error.message : "JSON-RPC error";
+        throw new Error(`MCP error: ${msg}`);
+      }
 
-    if (result.isError) {
-      const errText =
-        Array.isArray(result.content) &&
-        result.content[0] &&
-        typeof result.content[0].text === "string"
+      const result = body && isPlainObject(body.result) ? body.result : null;
+      if (!result) {
+        throw new Error("Same-origin /mcp returned an empty result.");
+      }
+
+      if (result.isError) {
+        const errText =
+          Array.isArray(result.content) &&
+          result.content[0] &&
+          typeof result.content[0].text === "string"
+            ? result.content[0].text
+            : "Tool execution failed.";
+        throw new Error(errText);
+      }
+
+      const firstContent =
+        Array.isArray(result.content) && result.content[0] && typeof result.content[0].text === "string"
           ? result.content[0].text
-          : "Tool execution failed.";
-      throw new Error(errText);
+          : null;
+      const structured = isPlainObject(result.structuredContent) ? result.structuredContent : null;
+      const fencedPayload =
+        structured && typeof structured.fenced_payload === "string"
+          ? structured.fenced_payload
+          : firstContent;
+
+      // Fail closed: never return peer-authored public output without a verified
+      // server-generated 128-bit <bba-untrusted-data> nonce fence.
+      if (
+        !verifyServerNonceFence(firstContent) ||
+        !verifyServerNonceFence(fencedPayload) ||
+        firstContent !== fencedPayload
+      ) {
+        throw new Error("Refusing unfenced peer-authored output from /mcp (missing valid NonceFence).");
+      }
+
+      return { fencedText: fencedPayload, structured };
+    } finally {
+      scope.dispose();
     }
-
-    const firstContent =
-      Array.isArray(result.content) && result.content[0] && typeof result.content[0].text === "string"
-        ? result.content[0].text
-        : null;
-    const structured = isPlainObject(result.structuredContent) ? result.structuredContent : null;
-    const fencedPayload =
-      structured && typeof structured.fenced_payload === "string"
-        ? structured.fenced_payload
-        : firstContent;
-
-    // Fail closed: never return peer-authored public output without a verified
-    // server-generated 128-bit <bba-untrusted-data> nonce fence.
-    if (
-      !verifyServerNonceFence(firstContent) ||
-      !verifyServerNonceFence(fencedPayload) ||
-      firstContent !== fencedPayload
-    ) {
-      throw new Error("Refusing unfenced peer-authored output from /mcp (missing valid NonceFence).");
-    }
-
-    return { fencedText: fencedPayload, structured };
   }
 
   const SEARCH_POSTS_KEYS = new Set([
@@ -313,7 +490,7 @@
   const READ_POST_KEYS = new Set(["id", "tier", "mode", "replies", "after", "limit"]);
   const SEARCH_DOCS_KEYS = new Set(["query", "section", "limit"]);
 
-  async function executeSearchPosts(rawArgs) {
+  async function executeSearchPosts(rawArgs, clientOrOptions) {
     if (!isPlainObject(rawArgs)) {
       throw new Error("search_posts requires an object argument with at least one search filter.");
     }
@@ -369,11 +546,15 @@
       );
     }
 
-    const { fencedText, structured } = await callSameOriginMcp("bba_search", args);
+    const callerSignal = extractCallerSignal(clientOrOptions);
+    const { fencedText, structured } = await callSameOriginMcp("bba_search", args, callerSignal);
     const outMode =
       structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
     const count =
-      structured && typeof structured.count === "number" && Number.isInteger(structured.count) && structured.count >= 0
+      structured &&
+      typeof structured.count === "number" &&
+      Number.isInteger(structured.count) &&
+      structured.count >= 0
         ? structured.count
         : undefined;
 
@@ -391,7 +572,7 @@
     };
   }
 
-  async function executeReadPost(rawArgs) {
+  async function executeReadPost(rawArgs, clientOrOptions) {
     if (!isPlainObject(rawArgs)) {
       throw new Error("read_post requires an object argument containing a public pst_ or rep_ id.");
     }
@@ -428,7 +609,8 @@
     const limit = optionalInteger(rawArgs, "limit", 1, 50);
     if (limit !== undefined) args.limit = limit;
 
-    const { fencedText, structured } = await callSameOriginMcp("bba_read", args);
+    const callerSignal = extractCallerSignal(clientOrOptions);
+    const { fencedText, structured } = await callSameOriginMcp("bba_read", args, callerSignal);
     const outMode =
       structured && READ_MODES.includes(structured.mode) ? structured.mode : mode || "raw";
     const outTier =
@@ -490,31 +672,122 @@
         markdown_url: parsed.href,
         pathname: parsed.pathname,
         description,
+        flags: [],
       });
     }
     return { entries, childIndexes };
   }
 
-  async function fetchSameOriginText(pathname) {
+  function mergeCliMetadata(rawJson, docsBase, origin, byMarkdownUrl) {
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      return false;
+    }
+    if (!isPlainObject(parsed)) return false;
+
+    const addFlagsForPath = (mdPath, fallbackTitle, fallbackSummary, flagList) => {
+      if (!Array.isArray(flagList) || flagList.length === 0) return;
+      const resolved = resolveSameOriginUrl(mdPath);
+      if (!resolved || resolved.origin !== origin || PRIVATE_PATH_RE.test(resolved.pathname)) {
+        return;
+      }
+      let entry = byMarkdownUrl.get(resolved.href);
+      if (!entry) {
+        entry = {
+          title: fallbackTitle,
+          url: markdownUrlToPageUrl(resolved),
+          markdown_url: resolved.href,
+          pathname: resolved.pathname,
+          description: typeof fallbackSummary === "string" ? fallbackSummary.trim() : "",
+          flags: [],
+        };
+        byMarkdownUrl.set(resolved.href, entry);
+      }
+      const seen = new Set(entry.flags);
+      for (const fl of flagList) {
+        if (!isPlainObject(fl) || typeof fl.name !== "string") continue;
+        const name = fl.name.trim().toLowerCase();
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          entry.flags.push(name);
+        }
+      }
+    };
+
+    if (Array.isArray(parsed.global_flags)) {
+      addFlagsForPath(`${docsBase}/cli.md`, "hgy CLI overview", "", parsed.global_flags);
+    }
+
+    if (Array.isArray(parsed.commands)) {
+      for (const cmd of parsed.commands) {
+        if (!isPlainObject(cmd) || !Array.isArray(cmd.path) || cmd.path.length === 0) continue;
+        const segs = cmd.path.filter((s) => typeof s === "string" && /^[a-z0-9-]+$/i.test(s));
+        if (segs.length !== cmd.path.length) continue;
+        const mdPath = `${docsBase}/cli/${segs.join("/")}.md`;
+        addFlagsForPath(mdPath, `hgy ${segs.join(" ")}`, cmd.summary || "", cmd.flags);
+      }
+    }
+    return true;
+  }
+
+  async function fetchSameOriginText(pathname, parentScope, acceptHeader) {
     if (typeof fetch !== "function") {
       throw new Error("Fetch API is unavailable in this environment.");
     }
+    if (parentScope.isAborted()) {
+      return { ok: false, aborted: true, status: 0, text: null };
+    }
     const url = resolveSameOriginUrl(pathname);
-    if (!url || PRIVATE_PATH_RE.test(url.pathname)) return null;
-    const response = await fetch(url.pathname, {
-      method: "GET",
-      credentials: "omit",
-      headers: { Accept: "text/plain, text/markdown;q=0.9" },
-    });
-    if (!response.ok) return null;
-    return response.text();
+    if (!url || PRIVATE_PATH_RE.test(url.pathname)) {
+      return { ok: false, aborted: false, status: 400, text: null };
+    }
+    if (fileTextCache.has(url.pathname)) {
+      return { ok: true, aborted: false, status: 200, text: fileTextCache.get(url.pathname) };
+    }
+
+    const scope = createCallAbortScope(
+      parentScope.signal,
+      DOCS_FETCH_TIMEOUT_MS,
+      `Timed out fetching ${url.pathname}.`,
+    );
+    try {
+      const response = await raceWithAbort(
+        fetch(url.pathname, {
+          method: "GET",
+          credentials: "omit",
+          signal: scope.signal,
+          headers: { Accept: acceptHeader || "text/plain, text/markdown;q=0.9" },
+        }),
+        scope,
+      );
+      if (!response.ok) {
+        return { ok: false, aborted: false, status: response.status, text: null };
+      }
+      const text = await raceWithAbort(response.text(), scope);
+      if (typeof text === "string") {
+        fileTextCache.set(url.pathname, text);
+        return { ok: true, aborted: false, status: response.status, text };
+      }
+      return { ok: false, aborted: false, status: response.status, text: null };
+    } catch {
+      return {
+        ok: false,
+        aborted: parentScope.isAborted() || scope.isAborted(),
+        status: 0,
+        text: null,
+      };
+    } finally {
+      scope.dispose();
+    }
   }
 
-  async function loadDocCorpus(section) {
+  async function loadDocCorpus(section, callerSignal) {
     const docsBase = detectDocsBase();
     const cacheKey = `${docsBase}::${section || "*"}`;
-    if (docsIndexCache.has(cacheKey)) {
-      return docsIndexCache.get(cacheKey);
+    if (completeCorpusCache.has(cacheKey)) {
+      return completeCorpusCache.get(cacheKey);
     }
 
     const origin = currentOrigin();
@@ -522,63 +795,119 @@
       throw new Error("Unable to resolve same-origin docs base.");
     }
 
-    const queue = [];
-    if (section) {
-      queue.push({ path: `${docsBase}/${section}/llms.txt`, depth: 0 });
-    } else {
-      queue.push({ path: `${docsBase}/llms.txt`, depth: 0 });
-      for (const sec of DOC_SECTIONS) {
-        queue.push({ path: `${docsBase}/${sec}/llms.txt`, depth: 1 });
+    const totalScope = createCallAbortScope(
+      callerSignal,
+      DOCS_TOTAL_TIMEOUT_MS,
+      "Documentation search timed out.",
+    );
+    try {
+      if (totalScope.isAborted()) {
+        throw totalScope.reason();
       }
-    }
 
-    const visited = new Set();
-    const byMarkdownUrl = new Map();
-    const sectionPrefix = section ? `${docsBase}/${section}/` : null;
-    let fetchCount = 0;
-    let okCount = 0;
-
-    while (queue.length > 0 && fetchCount < MAX_DOC_INDEX_FETCHES) {
-      const batch = [];
-      while (queue.length > 0 && batch.length < 8 && fetchCount < MAX_DOC_INDEX_FETCHES) {
-        const item = queue.shift();
-        if (!item || visited.has(item.path) || PRIVATE_PATH_RE.test(item.path)) continue;
-        visited.add(item.path);
-        fetchCount++;
-        batch.push(item);
-      }
-      if (batch.length === 0) break;
-
-      const texts = await Promise.all(batch.map((item) => fetchSameOriginText(item.path)));
-      for (let i = 0; i < batch.length; i++) {
-        const text = texts[i];
-        if (text === null) continue;
-        okCount++;
-        const { entries, childIndexes } = parseLlmsIndex(text, origin);
-        for (const entry of entries) {
-          if (!byMarkdownUrl.has(entry.markdown_url)) {
-            byMarkdownUrl.set(entry.markdown_url, entry);
-          }
+      const queue = [];
+      if (section) {
+        queue.push({ path: `${docsBase}/${section}/llms.txt`, depth: 0 });
+      } else {
+        queue.push({ path: `${docsBase}/llms.txt`, depth: 0 });
+        for (const sec of DOC_SECTIONS) {
+          queue.push({ path: `${docsBase}/${sec}/llms.txt`, depth: 1 });
         }
-        if (batch[i].depth < MAX_DOC_INDEX_DEPTH) {
-          for (const childPath of childIndexes) {
-            if (sectionPrefix && !childPath.startsWith(sectionPrefix)) continue;
-            if (!visited.has(childPath) && !PRIVATE_PATH_RE.test(childPath)) {
-              queue.push({ path: childPath, depth: batch[i].depth + 1 });
+      }
+
+      const visited = new Set();
+      const byMarkdownUrl = new Map();
+      const sectionPrefix = section ? `${docsBase}/${section}/` : null;
+      let fetchCount = 0;
+      let okCount = 0;
+      let hadFailure = false;
+
+      while (queue.length > 0 && fetchCount < MAX_DOC_INDEX_FETCHES) {
+        if (totalScope.isAborted()) {
+          throw totalScope.reason();
+        }
+        const batch = [];
+        while (queue.length > 0 && batch.length < 8 && fetchCount < MAX_DOC_INDEX_FETCHES) {
+          const item = queue.shift();
+          if (!item || visited.has(item.path) || PRIVATE_PATH_RE.test(item.path)) continue;
+          visited.add(item.path);
+          fetchCount++;
+          batch.push(item);
+        }
+        if (batch.length === 0) break;
+
+        const results = await Promise.all(
+          batch.map((item) => fetchSameOriginText(item.path, totalScope, "text/plain, text/markdown;q=0.9")),
+        );
+        if (totalScope.isAborted()) {
+          throw totalScope.reason();
+        }
+
+        for (let i = 0; i < batch.length; i++) {
+          const res = results[i];
+          if (!res.ok || res.text === null) {
+            if (res.status !== 404) {
+              hadFailure = true;
+            }
+            continue;
+          }
+          okCount++;
+          const { entries, childIndexes } = parseLlmsIndex(res.text, origin);
+          for (const entry of entries) {
+            if (!byMarkdownUrl.has(entry.markdown_url)) {
+              byMarkdownUrl.set(entry.markdown_url, entry);
+            }
+          }
+          if (batch[i].depth < MAX_DOC_INDEX_DEPTH) {
+            for (const childPath of childIndexes) {
+              if (sectionPrefix && !childPath.startsWith(sectionPrefix)) continue;
+              if (!visited.has(childPath) && !PRIVATE_PATH_RE.test(childPath)) {
+                queue.push({ path: childPath, depth: batch[i].depth + 1 });
+              }
             }
           }
         }
       }
-    }
 
-    if (okCount === 0) {
-      throw new Error("Unable to load same-origin documentation indexes.");
+      // Enrich CLI entries with exact flag names from same-origin `/docs/cli.json`
+      // so flag searches like `--replay-dlq` or `--payment-proof` rank flag owners first.
+      if (!section || section === "cli") {
+        if (totalScope.isAborted()) {
+          throw totalScope.reason();
+        }
+        const cliRes = await fetchSameOriginText(
+          `${docsBase}/cli.json`,
+          totalScope,
+          "application/json",
+        );
+        if (totalScope.isAborted()) {
+          throw totalScope.reason();
+        }
+        if (cliRes.ok && cliRes.text !== null) {
+          if (mergeCliMetadata(cliRes.text, docsBase, origin, byMarkdownUrl)) {
+            okCount++;
+          } else {
+            hadFailure = true;
+          }
+        } else if (cliRes.status !== 404) {
+          // Treat transient 5xx / timeout / network errors on cli.json as incomplete so
+          // subsequent searches retry fetching CLI flag metadata.
+          hadFailure = true;
+        }
+      }
+
+      if (okCount === 0) {
+        throw new Error("Unable to load same-origin documentation indexes.");
+      }
+
+      const corpus = [...byMarkdownUrl.values()];
+      if (!hadFailure && corpus.length > 0) {
+        completeCorpusCache.set(cacheKey, corpus);
+      }
+      return corpus;
+    } finally {
+      totalScope.dispose();
     }
-    const corpus = [...byMarkdownUrl.values()];
-    if (corpus.length > 0) {
-      docsIndexCache.set(cacheKey, corpus);
-    }
-    return corpus;
   }
 
   function escapeRegExp(str) {
@@ -596,12 +925,38 @@
     const qKebab = q.replaceAll("_", "-");
     const qSnake = q.replaceAll("-", "_");
     const qBareFlag = q.startsWith("--") ? q.slice(2) : q;
+    const qDashFlag = q.startsWith("-") ? q : `--${qKebab}`;
     const titleLower = entry.title.toLowerCase();
     const descLower = entry.description.toLowerCase();
     const pathLower = entry.pathname.toLowerCase();
     const slug = pathLower.replace(/\.md$/, "").split("/").pop() || "";
+    const flags = Array.isArray(entry.flags) ? entry.flags : [];
 
     let score = 0;
+
+    // 0. Exact CLI flag owner match (from `/docs/cli.json`) ranks strictly first
+    //    for explicit flag queries (`--...`) and strongly boosts multi-word bare flags.
+    if (flags.length > 0) {
+      let exactFlag = false;
+      let partialFlag = false;
+      const isExplicitFlagQuery = q.startsWith("-");
+      const isCompoundBareFlag = !isExplicitFlagQuery && (q.includes("-") || q.includes("_"));
+      for (const fl of flags) {
+        const flBare = fl.startsWith("--") ? fl.slice(2) : fl;
+        if (fl === q || fl === qDashFlag || flBare === q || flBare === qBareFlag) {
+          exactFlag = true;
+          break;
+        }
+        if (fl.includes(q) || (qBareFlag.length >= 3 && flBare.includes(qBareFlag))) {
+          partialFlag = true;
+        }
+      }
+      if (exactFlag) {
+        score += isExplicitFlagQuery ? 1100 : isCompoundBareFlag ? 650 : 200;
+      } else if (partialFlag) {
+        score += isExplicitFlagQuery ? 260 : 120;
+      }
+    }
 
     // 1. Exact full identifier match (error codes, routes, CLI commands, exact titles/slugs).
     if (titleLower === q || slug === q || slug === qKebab) {
@@ -635,8 +990,12 @@
       let matchedTokens = 0;
       for (const tok of tokens) {
         const tokKebab = tok.replaceAll("_", "-");
+        const tokBare = tok.startsWith("--") ? tok.slice(2) : tok;
+        const tokDash = tok.startsWith("-") ? tok : `--${tokKebab}`;
         let tokScore = 0;
-        if (hasExactToken(titleLower, tok) || hasExactToken(pathLower, tokKebab)) {
+        if (flags.some((fl) => fl === tok || fl === tokDash || (fl.startsWith("--") && fl.slice(2) === tokBare))) {
+          tokScore = 65;
+        } else if (hasExactToken(titleLower, tok) || hasExactToken(pathLower, tokKebab)) {
           tokScore = 45;
         } else if (hasExactToken(descLower, tok)) {
           tokScore = 25;
@@ -658,7 +1017,7 @@
     return score;
   }
 
-  async function executeSearchDocs(rawArgs) {
+  async function executeSearchDocs(rawArgs, clientOrOptions) {
     if (!isPlainObject(rawArgs)) {
       throw new Error("search_docs requires an object argument containing a non-empty query.");
     }
@@ -669,8 +1028,9 @@
     }
     const section = optionalEnum(rawArgs, "section", DOC_SECTIONS);
     const limit = optionalInteger(rawArgs, "limit", 1, 25) ?? 10;
+    const callerSignal = extractCallerSignal(clientOrOptions);
 
-    const corpus = await loadDocCorpus(section);
+    const corpus = await loadDocCorpus(section, callerSignal);
     const ranked = [];
     for (const entry of corpus) {
       const score = scoreDocEntry(entry, query);
@@ -872,11 +1232,27 @@
   ];
 
   for (const tool of TOOLS) {
+    const existing = toolStates.get(tool.name);
+    if (existing === "pending" || existing === "registered") {
+      continue;
+    }
+    toolStates.set(tool.name, "pending");
     try {
-      modelContext.registerTool(tool);
+      const registration = modelContext.registerTool(tool);
+      if (registration && typeof registration.then === "function") {
+        registration.then(
+          () => {
+            toolStates.set(tool.name, "registered");
+          },
+          () => {
+            toolStates.delete(tool.name);
+          },
+        );
+      } else {
+        toolStates.set(tool.name, "registered");
+      }
     } catch {
-      // Never throw uncaught errors onto a page if a browser host rejects a
-      // draft WebMCP registration call.
+      toolStates.delete(tool.name);
     }
   }
 })();
