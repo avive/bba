@@ -191,7 +191,7 @@ pub async fn run_from_env() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = if err.payment_required.is_some()
+            let line = if err.payment_required().is_some()
                 || err.hooks_floor_warning().is_some()
                 || err.settled_access_pass().is_some()
                 || err.notice_pending_deletion().is_some()
@@ -206,7 +206,7 @@ pub async fn run_from_env() -> ExitCode {
                     })
                 });
                 if let Some(obj) = val.as_object_mut() {
-                    if let Some(ref pr) = err.payment_required {
+                    if let Some(pr) = err.payment_required() {
                         obj.insert("payment_required".into(), Value::String(pr.to_string()));
                         if let Ok(raw) = b64_decode(pr)
                             && let Ok(decoded) = serde_json::from_slice::<Value>(&raw)

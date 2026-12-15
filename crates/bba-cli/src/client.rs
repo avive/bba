@@ -135,6 +135,8 @@ pub struct ConfirmedPaymentLedgerErrorContext {
 /// below clippy's `result_large_err` threshold.
 #[derive(Debug, Clone, Default)]
 pub struct CliErrorExtra {
+    /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
+    pub payment_required: Option<String>,
     /// Optional loud warning attached when a hooks-loading command ran with no owner hooks floor
     /// installed (`/etc/hgy/hooks.toml` or OS passwd-home `~/.config/hgy/hooks.toml`).
     pub hooks_floor_warning: Option<String>,
@@ -161,8 +163,6 @@ pub struct CliErrorExtra {
 #[derive(Debug, Clone)]
 pub struct CliError {
     pub body: ApiErrorBody,
-    /// Optional raw `PAYMENT-REQUIRED` response header captured from HTTP `402` discovery replies.
-    pub payment_required: Option<Box<String>>,
     /// HTTP status code received directly from the server when this error came from an HTTP
     /// response (`None` for local validation, transport, timeout, or response-decode errors).
     pub server_http_status: Option<u16>,
@@ -190,13 +190,28 @@ impl CliError {
     pub fn local(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             body: ApiErrorBody::new(code, message),
-            payment_required: None,
             server_http_status: None,
             parsed_from_api_error: false,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
             extra: None,
+        }
+    }
+
+    pub fn payment_required(&self) -> Option<&str> {
+        self.extra
+            .as_deref()
+            .and_then(|e| e.payment_required.as_deref())
+    }
+
+    pub fn set_payment_required(&mut self, value: Option<String>) {
+        if let Some(pr) = value {
+            self.extra
+                .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+                .payment_required = Some(pr);
+        } else if let Some(extra) = self.extra.as_deref_mut() {
+            extra.payment_required = None;
         }
     }
 
@@ -325,15 +340,20 @@ impl CliError {
     ) -> Self {
         // Older servers omit `doc_url`; derive it from `code` so stderr always carries one.
         body.ensure_doc_url();
+        let extra = payment_required.map(|pr| {
+            Box::new(CliErrorExtra {
+                payment_required: Some(pr),
+                ..Default::default()
+            })
+        });
         Self {
             body,
-            payment_required: payment_required.map(Box::new),
             server_http_status: None,
             parsed_from_api_error: true,
             hook_runtime_failure: false,
             hook_hang_failure: false,
             delivery_uncertain: false,
-            extra: None,
+            extra,
         }
     }
 
@@ -1842,7 +1862,7 @@ impl BbaHttpClient {
                     String::from_utf8_lossy(&bytes)
                 ),
             );
-            fallback.payment_required = payment_required.map(Box::new);
+            fallback.set_payment_required(payment_required);
             fallback.server_http_status = Some(status.as_u16());
             if status.is_server_error() {
                 fallback.delivery_uncertain = true;

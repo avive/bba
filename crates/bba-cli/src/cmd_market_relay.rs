@@ -71,7 +71,6 @@ pub(crate) fn uncertain_relay_delivery_error() -> CliError {
     body.retryable = false;
     CliError {
         body,
-        payment_required: None,
         server_http_status: None,
         parsed_from_api_error: false,
         hook_runtime_failure: false,

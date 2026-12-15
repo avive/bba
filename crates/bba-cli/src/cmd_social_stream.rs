@@ -386,7 +386,7 @@ async fn discover_stream_pay_challenge(
         Err(disc_err)
             if (disc_err.parsed_from_api_error
                 && disc_err.body.code == ErrorCode::PaymentRequired
-                && disc_err.payment_required.is_some())
+                && disc_err.payment_required().is_some())
                 || crate::mls_sync_commits::is_settlement_pending_conflict(&disc_err) =>
         {
             Some(disc_err)
@@ -796,7 +796,7 @@ async fn cmd_stream_join(
                 if settled_pass.is_none()
                     && err.parsed_from_api_error
                     && err.body.code == ErrorCode::PaymentRequired
-                    && err.payment_required.is_none() =>
+                    && err.payment_required().is_none() =>
             {
                 if let Some(disc_err) =
                     discover_stream_pay_challenge(&client, &mut ks, opts, pass, &view.group_id)
