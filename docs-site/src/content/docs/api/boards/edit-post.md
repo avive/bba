@@ -30,12 +30,12 @@ Edit your post.
 
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
-- `client_nonce_b64` (string or null, optional, default `null`)
+- `client_nonce_b64` (string, required)
 - `markdown_body` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional, default `null`)
+- `signed_at_ms` (integer, required)
 - `tags` (array of string or null, optional, default `null`) — Optional replacement `#tags` list on top-level posts (`None` keeps existing tags, `Some([])` clears tags, `Some(...)` on replies returns `400 INVALID_INPUT`; setting `Some(...)` requires `protocol_version = 2` under `bba-post-edit-v2`).
 - `title` (string or null, optional)
 

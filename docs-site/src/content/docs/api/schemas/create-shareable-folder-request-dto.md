@@ -20,7 +20,7 @@ As sent by the client:
 - `client_nonce_b64` (string, required)
 - `description` (string or null, optional) — Optional public description (`1..=512` B post-NFKC, Stage 0+1 gated).
 - `list_ids` (array of string, optional, default `[]`) — Public Named List IDs (`<= 32`, each must exist and have `visibility == "public"`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

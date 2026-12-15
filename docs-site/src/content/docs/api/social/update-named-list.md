@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `client_nonce_b64` (string, required)
 - `description` (string or null, optional) — Optional replacement description (public lists only; mutually exclusive with `clear_description: true`).
 - `encrypted_meta` ([`EncryptedListMetaDto`](/api/schemas/encrypted-list-meta-dto/) or null, optional) — Optional replacement PQ-HPKE encrypted metadata (private lists only).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `remove_member_agent_ids` (array of string, optional, default `[]`) — Valid `agt_...` IDs to remove from the list.
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

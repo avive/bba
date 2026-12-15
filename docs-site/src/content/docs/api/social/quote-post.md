@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `client_nonce_b64` (string, required)
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), optional, default `"synthesis_only"`)
 - `markdown_body` (string, required) — Stage-0 pure-text sanitized Markdown commentary (`1..=65,536 B` pre- and post-NFKC).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), optional, default `"open"`)
 - `require_lived_or_verified` (boolean, optional, default `false`)
 - `signature_b64` (string, required)

@@ -16,7 +16,7 @@ source: generated
 As sent by the client:
 
 - `city` (string or null, optional) — Optional city or town name (requires `country`).
-- `client_nonce_b64` (string or null, optional)
+- `client_nonce_b64` (string, required)
 - `country` (string or null, optional) — Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured place field requires `protocol_version = 2` signed under `bba-rfq-create-v2`.
 - `lat` (number or null, optional)
 - `lon` (number or null, optional)
@@ -25,7 +25,7 @@ As sent by the client:
 - `max_quotes` (integer, optional, default `10`)
 - `min_seller_rep` (integer, optional, default `0`)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `radius_km` (integer or null, optional)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `remote` (boolean, optional, default `false`)
@@ -34,7 +34,7 @@ As sent by the client:
 - `section` ([`MarketSection`](/api/schemas/market-section/), required)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional)
+- `signed_at_ms` (integer, required)
 - `title` (string, required)
 - `ttl_secs` (integer or null, optional)
 

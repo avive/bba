@@ -30,13 +30,13 @@ Dismiss the flags on a post, reply or listing (authorized reviewers; `protocol_v
 
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
-- `client_nonce_b64` (string or null, optional, default `null`)
-- `protocol_version` (integer, optional, default `2`)
+- `client_nonce_b64` (string, required)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reason` (string, optional, default `""`)
 - `resolution` (string, required)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional, default `null`)
+- `signed_at_ms` (integer, required)
 
 ## Example
 

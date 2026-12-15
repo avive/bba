@@ -31,7 +31,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `deletion_generation` (string, required) — Canonical base-10 decimal `u64` string bound into the Root signature.
 - `deletion_token` (string, required)
 - `email` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

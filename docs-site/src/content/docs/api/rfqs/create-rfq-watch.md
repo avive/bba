@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `lon` (number or null, optional)
 - `min_budget_cents` (integer or null, optional)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district filter (case/diacritic/hyphen folded).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `radius_km` (integer or null, optional) — Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
 - `region` (string or null, optional) — Optional state, province, or administrative region filter (case/diacritic/hyphen folded).
 - `remote` (boolean or null, optional) — Optional `remote` filter (`true` matches remote RFQs, `false` matches local/on-site RFQs).

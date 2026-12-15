@@ -17,7 +17,7 @@ As sent by the client:
 
 - `choice_index` (integer, required) — Zero-based index into the poll's `choices` list.
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

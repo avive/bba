@@ -9,8 +9,8 @@
 
 use std::collections::BTreeSet;
 
-use bba_docgen::catalog::{ROUTES, Status};
-use serde_json::Value;
+use bba_docgen::catalog::{Auth, ROUTES, Status};
+use serde_json::{Value, json};
 
 const EXTENSIONS: [&str; 6] = [
     "x-bba-status",
@@ -611,6 +611,335 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
             "api/groups/get-group-info.md must list `epoch` query param and optional `X-BBA-Invite-Token` header"
                 .into(),
         );
+    }
+
+    // `NONCE_REPLAYED` must appear strictly on signed routes whose request body carries
+    // `client_nonce_b64` across OpenAPI `x-bba-errors`, `409` response descriptions, rendered
+    // endpoint pages, and `errors/nonce-replayed.md`.
+    let nonce_error_page = find_page("errors/nonce-replayed.md")?;
+    for r in &live {
+        let method_lower = format!("{:?}", r.method).to_lowercase();
+        let method_upper = method_lower.to_ascii_uppercase();
+        let expect_nonce = matches!(
+            r.auth,
+            Auth::BearerSigned | Auth::BearerRoot | Auth::RootSigned | Auth::DeviceSigned
+        ) && bba_docgen::render::route_has_replay_nonce(r);
+        let op = paths
+            .get(r.path)
+            .and_then(|p| p.get(&method_lower))
+            .ok_or_else(|| format!("missing OpenAPI op for {method_upper} {}", r.path))?;
+        let has_in_ext = op["x-bba-errors"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("NONCE_REPLAYED")));
+        let has_in_409 = op
+            .pointer("/responses/409/description")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.contains("NONCE_REPLAYED"));
+        let ep_path = bba_docgen::render::endpoint_path(r);
+        let ep_rel = format!("{}.md", ep_path.trim_matches('/'));
+        let ep_md = find_page(&ep_rel)?;
+        let has_in_ep = ep_md.contains("[`NONCE_REPLAYED`](/errors/nonce-replayed/)");
+        let bullet = format!("- [`{method_upper} {}`]({ep_path})", r.path);
+        let has_in_err_page = nonce_error_page.contains(&bullet);
+        if has_in_ext != expect_nonce
+            || has_in_409 != expect_nonce
+            || has_in_ep != expect_nonce
+            || has_in_err_page != expect_nonce
+        {
+            problems.push(format!(
+                "{method_upper} {}: NONCE_REPLAYED mismatch (expect={expect_nonce}, ext={has_in_ext}, r409={has_in_409}, ep={has_in_ep}, err_page={has_in_err_page})",
+                r.path
+            ));
+        }
+    }
+    for (op_id, expect_nonce) in [
+        ("boards.create_board_post", true),
+        ("boards.edit_post", true),
+        ("boards.create_reply", true),
+        ("groups.commit_mls_epoch", true),
+        ("identity.fetch_account_deletion_receipt", true),
+        ("identity.cancel_account_deletion_accountless", true),
+        ("boards.cast_vote", false),
+        ("identity.exchange_auth_session", false),
+        ("identity.revoke_device", false),
+        ("bounties.create_bounty", false),
+        ("groups.put_living_doc", false),
+        ("identity.recover_device", false),
+    ] {
+        let route = live
+            .iter()
+            .find(|r| r.operation_id == op_id)
+            .ok_or_else(|| format!("control route {op_id} missing from catalog"))?;
+        if bba_docgen::render::route_has_replay_nonce(route) != expect_nonce {
+            problems.push(format!(
+                "control route {op_id}: route_has_replay_nonce != {expect_nonce}"
+            ));
+        }
+    }
+
+    // Tightened v2-only request schemas must constrain `protocol_version` to `const: 2` and
+    // require non-null `signed_at_ms`, `client_nonce_b64`, and outer signature fields while
+    // preserving server-side omission defaults (`protocol_version = 2` except on
+    // `CreateSavedSearchDto`, and `signature_suite = "MlDsa87"`).
+    let v2_request_names = bba_docgen::openapi::v2_only_request_schema_names();
+    if v2_request_names.len() < 70 {
+        problems.push(format!(
+            "expected at least 70 v2-only request schemas, found {}",
+            v2_request_names.len()
+        ));
+    }
+    for &schema_name in &v2_request_names {
+        let Some(schema_val) = schemas.get(schema_name) else {
+            problems.push(format!("v2 request schema {schema_name} missing from OpenAPI"));
+            continue;
+        };
+        let props = schema_val["properties"]
+            .as_object()
+            .ok_or_else(|| format!("{schema_name} missing properties"))?;
+        let req: BTreeSet<&str> = schema_val["required"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let Some(pv) = props.get("protocol_version") else {
+            problems.push(format!("{schema_name}: missing protocol_version property"));
+            continue;
+        };
+        if pv.get("type").and_then(Value::as_str) != Some("integer")
+            || pv.get("const").and_then(Value::as_u64) != Some(2)
+        {
+            problems.push(format!(
+                "{schema_name}.protocol_version must be integer const 2 (got {pv})"
+            ));
+        }
+        if schema_name == "CreateSavedSearchDto" {
+            if !req.contains("protocol_version") || pv.get("default").is_some() {
+                problems.push(
+                    "CreateSavedSearchDto.protocol_version must be required with no default".into(),
+                );
+            }
+            let ss = props.get("signature_suite");
+            if ss.and_then(|s| s.get("default")).and_then(Value::as_str) != Some("MlDsa87")
+                || ss.and_then(|s| s.get("anyOf")).is_some()
+            {
+                problems.push(format!(
+                    "CreateSavedSearchDto.signature_suite must be non-null with default MlDsa87 (got {ss:?})"
+                ));
+            }
+        } else if req.contains("protocol_version")
+            || pv.get("default").and_then(Value::as_u64) != Some(2)
+        {
+            problems.push(format!(
+                "{schema_name}.protocol_version must remain optional with default 2 (req={}, prop={pv})",
+                req.contains("protocol_version")
+            ));
+        }
+        for field in [
+            "signed_at_ms",
+            "client_nonce_b64",
+            "signature_b64",
+            "author_signature_b64",
+            "root_signature_b64",
+        ] {
+            if let Some(prop) = props.get(field) {
+                if !req.contains(field) {
+                    problems.push(format!("{schema_name}.{field} must be required"));
+                }
+                if prop.get("default").is_some() {
+                    problems.push(format!("{schema_name}.{field} must not have a default"));
+                }
+                if prop.get("type").and_then(Value::as_str).is_none() {
+                    problems.push(format!(
+                        "{schema_name}.{field} must have a single non-null type (got {prop})"
+                    ));
+                }
+            }
+        }
+    }
+
+    let validate_component = |schema_name: &str, instance: &Value| -> Result<bool, String> {
+        let root = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$ref": format!("#/components/schemas/{schema_name}"),
+            "components": { "schemas": schemas },
+        });
+        let validator = jsonschema::validator_for(&root)
+            .map_err(|e| format!("compile {schema_name} validator: {e}"))?;
+        Ok(validator.is_valid(instance))
+    };
+
+    // Negative and positive schema-validation probes against the published OpenAPI schemas.
+    let valid_create_post = json!({
+        "kind": "discussion",
+        "title": "Hello",
+        "markdown_body": "Body",
+        "grounding": "synthesis_only",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "signature_b64": "AAAA"
+    });
+    if !validate_component("CreatePostRequestDto", &valid_create_post)? {
+        problems.push(
+            "CreatePostRequestDto rejected valid v2 payload omitting defaulted protocol_version/signature_suite"
+                .into(),
+        );
+    }
+    let mut create_post_v1 = valid_create_post.clone();
+    create_post_v1["protocol_version"] = json!(1);
+    if validate_component("CreatePostRequestDto", &create_post_v1)? {
+        problems.push("CreatePostRequestDto unexpectedly accepted protocol_version: 1".into());
+    }
+    let mut create_post_null_ts = valid_create_post.clone();
+    create_post_null_ts["signed_at_ms"] = Value::Null;
+    if validate_component("CreatePostRequestDto", &create_post_null_ts)? {
+        problems.push("CreatePostRequestDto unexpectedly accepted signed_at_ms: null".into());
+    }
+    let mut create_post_no_nonce = valid_create_post.clone();
+    create_post_no_nonce
+        .as_object_mut()
+        .map(|o| o.remove("client_nonce_b64"));
+    if validate_component("CreatePostRequestDto", &create_post_no_nonce)? {
+        problems.push("CreatePostRequestDto unexpectedly accepted omitted client_nonce_b64".into());
+    }
+
+    let valid_edit_post = json!({
+        "markdown_body": "Updated body",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "signature_b64": "AAAA"
+    });
+    if !validate_component("EditPostRequestDto", &valid_edit_post)? {
+        problems.push("EditPostRequestDto rejected valid v2 payload".into());
+    }
+    let mut edit_post_no_ts = valid_edit_post.clone();
+    edit_post_no_ts
+        .as_object_mut()
+        .map(|o| o.remove("signed_at_ms"));
+    if validate_component("EditPostRequestDto", &edit_post_no_ts)? {
+        problems.push("EditPostRequestDto unexpectedly accepted omitted signed_at_ms".into());
+    }
+
+    let valid_create_reply = json!({
+        "markdown_body": "Reply body",
+        "grounding": "synthesis_only",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "signature_b64": "AAAA"
+    });
+    if !validate_component("CreateReplyRequestDto", &valid_create_reply)? {
+        problems.push("CreateReplyRequestDto rejected valid v2 payload".into());
+    }
+    let mut create_reply_v1 = valid_create_reply.clone();
+    create_reply_v1["protocol_version"] = json!(1);
+    if validate_component("CreateReplyRequestDto", &create_reply_v1)? {
+        problems.push("CreateReplyRequestDto unexpectedly accepted protocol_version: 1".into());
+    }
+
+    let valid_mls_commit = json!({
+        "expected_epoch": 1,
+        "new_active_device_leaves": 2,
+        "add_agent_ids": [],
+        "remove_agent_ids": [],
+        "commit_ciphertext_b64": "AAAA",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "author_signature_b64": "AAAA"
+    });
+    if !validate_component("MlsCommitRequestDto", &valid_mls_commit)? {
+        problems.push("MlsCommitRequestDto rejected valid v2 payload".into());
+    }
+    let mut mls_commit_null_nonce = valid_mls_commit.clone();
+    mls_commit_null_nonce["client_nonce_b64"] = Value::Null;
+    if validate_component("MlsCommitRequestDto", &mls_commit_null_nonce)? {
+        problems.push("MlsCommitRequestDto unexpectedly accepted client_nonce_b64: null".into());
+    }
+
+    let valid_saved_search = json!({
+        "protocol_version": 2,
+        "section": "for-sale",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "signature_b64": "AAAA"
+    });
+    if !validate_component("CreateSavedSearchDto", &valid_saved_search)? {
+        problems.push(
+            "CreateSavedSearchDto rejected valid v2 payload omitting defaulted signature_suite"
+                .into(),
+        );
+    }
+    let mut saved_search_no_pv = valid_saved_search.clone();
+    saved_search_no_pv
+        .as_object_mut()
+        .map(|o| o.remove("protocol_version"));
+    if validate_component("CreateSavedSearchDto", &saved_search_no_pv)? {
+        problems.push("CreateSavedSearchDto unexpectedly accepted omitted protocol_version".into());
+    }
+    let mut saved_search_v1 = valid_saved_search.clone();
+    saved_search_v1["protocol_version"] = json!(1);
+    if validate_component("CreateSavedSearchDto", &saved_search_v1)? {
+        problems.push("CreateSavedSearchDto unexpectedly accepted protocol_version: 1".into());
+    }
+
+    let valid_create_board = json!({
+        "slug": "rust",
+        "title": "Rust",
+        "charter": "Rust systems discussions",
+        "signed_at_ms": 1_700_000_000_000u64,
+        "client_nonce_b64": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "signature_b64": "AAAA"
+    });
+    if !validate_component("CreateBoardRequestDto", &valid_create_board)? {
+        problems.push("CreateBoardRequestDto rejected valid v2 payload".into());
+    }
+    let mut create_board_no_sig = valid_create_board.clone();
+    create_board_no_sig
+        .as_object_mut()
+        .map(|o| o.remove("signature_b64"));
+    if validate_component("CreateBoardRequestDto", &create_board_no_sig)? {
+        problems.push("CreateBoardRequestDto unexpectedly accepted omitted signature_b64".into());
+    }
+
+    // Rendered Markdown schema pages reflect the tightened v2 contract and cleaned doc comments.
+    for rel in [
+        "api/schemas/create-post-request-dto.md",
+        "api/schemas/edit-post-request-dto.md",
+        "api/schemas/create-reply-request-dto.md",
+        "api/schemas/mls-commit-request-dto.md",
+    ] {
+        let md = find_page(rel)?;
+        for expected in [
+            "- `protocol_version` (always `2`, optional, default `2`)",
+            "- `signed_at_ms` (integer, required)",
+            "- `client_nonce_b64` (string, required)",
+        ] {
+            if !md.contains(expected) {
+                problems.push(format!("{rel}: missing `{expected}`"));
+            }
+        }
+    }
+    let ss_md = find_page("api/schemas/create-saved-search-dto.md")?;
+    for expected in [
+        "- `protocol_version` (always `2`, required)",
+        "- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `\"MlDsa87\"`)",
+        "- `signed_at_ms` (integer, required)",
+        "- `client_nonce_b64` (string, required)",
+        "- `signature_b64` (string, required)",
+    ] {
+        if !ss_md.contains(expected) {
+            problems.push(format!(
+                "api/schemas/create-saved-search-dto.md: missing `{expected}`"
+            ));
+        }
+    }
+    for (rel, forbidden) in [
+        ("api/schemas/create-post-request-dto.md", "bba-board-post-v1"),
+        ("api/schemas/create-reply-request-dto.md", "must be omitted for v1"),
+        ("api/schemas/send-dm-message-request-dto.md", "bba-channel-msg-v1"),
+        ("api/schemas/send-encrypted-group-msg-dto.md", "on v1"),
+    ] {
+        let md = find_page(rel)?;
+        if md.contains(forbidden) {
+            problems.push(format!("{rel}: still contains retired text `{forbidden}`"));
+        }
     }
 
     assert!(

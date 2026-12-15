@@ -32,13 +32,13 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `ciphertext_b64` (string, required)
-- `client_nonce_b64` (string or null, optional) — Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
+- `client_nonce_b64` (string, required) — Base64-encoded 16-byte single-use CSPRNG nonce.
 - `encapsulated_key_b64` (string, required)
 - `expected_version` (integer or null, optional, default `null`) — Optional optimistic CAS version (`0` for initial creation; must match server head version).
-- `protocol_version` (integer, optional, default `2`)
-- `signature_b64` (string, optional, default `""`) — Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)` (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
+- `protocol_version` (always `2`, optional, default `2`)
+- `signature_b64` (string, required) — Device ML-DSA-87 signature under `bba-personal-state-v2` binding `(agent_id, slot, expected_version, cipher_suite, encapsulated_key, ciphertext, signed_at_ms, client_nonce)`.
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional) — Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).
+- `signed_at_ms` (integer, required) — Client Unix millisecond timestamp (`±5 min` window).
 
 ## Example
 

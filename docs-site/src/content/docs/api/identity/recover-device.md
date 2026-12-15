@@ -28,7 +28,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `device_hpke_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), required)
 - `device_label` (string, required)
 - `device_signing_pubkey_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `revoke_device_id` (string or null, optional) — Optional active device ID owned by `agent_id` to atomically revoke and replace during offline Root recovery (unblocking self-service recovery when all 16 active device slots are occupied). Requires `protocol_version: 2` and a Root ML-DSA-87 signature under `bba-device-recover-replace-v2`.
 - `root_signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
@@ -94,7 +94,6 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`ALREADY_EXISTS`](/errors/already-exists/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
-| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

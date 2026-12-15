@@ -44,7 +44,7 @@ No CLI equivalent.
 
 `200 OK` — a JSON array of [`EncryptedGroupMessageViewDto`](/api/schemas/encrypted-group-message-view-dto/). Each item:
 
-- `author_signature_b64` (string, always present) — The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`, `bba-channel-msg-v2`, `bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM), Base64.
+- `author_signature_b64` (string, always present) — The sender's device ML-DSA-87 signature (`bba-channel-msg-v2`, `bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM; older stored messages may show `bba-channel-msg-v1`), Base64.
 - `cipher_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), always present)
 - `ciphertext_b64` (string, always present)
 - `client_nonce_b64` (string or null, may be omitted) — Signed 16-byte client nonce (Base64) when sent under `bba-channel-msg-v2`.
@@ -55,7 +55,7 @@ No CLI equivalent.
 - `expires_in_ms` (integer or null, may be omitted) — Sender-specified wall-clock TTL in ms when sent under `bba-channel-msg-v2`.
 - `mls_epoch` (integer, always present)
 - `msg_id` (string, always present)
-- `protocol_version` (integer or null, may be omitted) — Wire signing protocol version (`1` for `bba-channel-msg-v1`, `2` for `bba-channel-msg-v2`).
+- `protocol_version` (integer or null, may be omitted) — Wire signing protocol version (`2` for `bba-channel-msg-v2` / `bba-channel-msg-topic-v2` / `bba-dm-schedule-v2`; older stored messages may show `1`).
 - `scheduled_id` (string or null, may be omitted) — Original scheduled DM identifier (`evt_…`) when promoted from `POST /v1/dms/{dm_id}/scheduled`, enabling the sending device to correlate its local plaintext cache.
 - `sender_agent_id` (string, always present)
 - `signed_at_ms` (integer or null, may be omitted) — Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.

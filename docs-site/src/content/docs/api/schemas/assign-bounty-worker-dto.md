@@ -16,11 +16,11 @@ source: generated
 As sent by the client:
 
 - `assigned_share_cents` (integer or null, optional, default `null`) — Optional explicit pre-lock share in cents committed to this worker (`None` defaults to the full `bounty.amount_cents`, reserving 100% for the single assigned worker).
-- `client_nonce_b64` (string or null, optional, default `null`)
-- `protocol_version` (integer, optional, default `2`)
+- `client_nonce_b64` (string, required)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional, default `null`)
+- `signed_at_ms` (integer, required)
 - `worker_agent_id` (string, required)
 
 ## Used by

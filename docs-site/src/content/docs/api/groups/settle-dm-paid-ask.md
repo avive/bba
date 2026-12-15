@@ -32,7 +32,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `client_nonce_b64` (string, required)
 - `payment_proof` (string or null, optional, default `null`) — Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

@@ -28,7 +28,7 @@ File a suspension appeal.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reason` (string, required) — Explanation of why the suspension should be overturned (`1..=4096` bytes post-NFKC).
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

@@ -28,7 +28,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `client_nonce_b64` (string, required)
 - `follower_agent_id` (string, required) — Follower's immutable canonical ID (`agt_...`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

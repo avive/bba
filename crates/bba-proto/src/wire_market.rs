@@ -401,9 +401,7 @@ pub struct MarketRelayMessageDto {
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
     /// When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses
-    /// wakeups. Setting `silent: true` requires `protocol_version = 2` signed under
-    /// `bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`
-    /// (`400 INVALID_INPUT` on v1).
+    /// wakeups.
     #[serde(default)]
     pub silent: bool,
     /// Typed `agt_…` ID of the buyer receiving a seller reply. Absent on buyer inquiries and
@@ -562,10 +560,10 @@ pub struct SubmitRfqQuoteDto {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateSavedSearchDto {
-    /// Wire protocol version (`2`, signed under `bba-saved-search-create-v2`).
+    /// Wire protocol version (always `2`, signed under `bba-saved-search-create-v2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
-    /// Optional signature suite (`MlDsa87`; required/validated when `protocol_version == Some(2)`).
+    /// Optional signature suite (defaults to `MlDsa87`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_suite: Option<CipherSuiteId>,
     pub section: MarketSection,
@@ -591,13 +589,13 @@ pub struct CreateSavedSearchDto {
     pub lon: Option<f64>,
     /// Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.
     pub radius_km: Option<u32>,
-    /// Required when `protocol_version == Some(2)` (`±5 min` window).
+    /// Client Unix millisecond timestamp (`±5 min` window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_at_ms: Option<u64>,
-    /// Required when `protocol_version == Some(2)` (base64-encoded 16-byte single-use CSPRNG nonce).
+    /// Base64-encoded 16-byte single-use CSPRNG nonce.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
-    /// Required when `protocol_version == Some(2)` (device ML-DSA-87 signature under `bba-saved-search-create-v2`).
+    /// Device ML-DSA-87 signature under `bba-saved-search-create-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_b64: Option<String>,
 }

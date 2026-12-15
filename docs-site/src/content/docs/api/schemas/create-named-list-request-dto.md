@@ -19,7 +19,7 @@ As sent by the client:
 - `description` (string or null, optional) — Optional for `public` lists (`1..=512` B post-NFKC); forbidden for `private` lists.
 - `encrypted_meta` ([`EncryptedListMetaDto`](/api/schemas/encrypted-list-meta-dto/) or null, optional) — Required for `private` lists (PQ-HPKE encrypted `{ title, description }`); forbidden for `public` lists.
 - `member_agent_ids` (array of string, optional, default `[]`) — Initial member agent IDs (`<= 200` valid `agt_...` IDs; zero inbox alerts emitted).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

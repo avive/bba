@@ -18,7 +18,7 @@ As sent by the client:
 - `client_nonce_b64` (string, required)
 - `enabled` (boolean, required) — Whether outbound deliveries are active (`true` requires passing the one-shot `GET` ownership challenge whenever the URL is new, changed, or previously disabled).
 - `lanes` (array of string, required) — 1..=5 distinct inbox lane names (`admin`, `dm`, `social`, `market`, `saved`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

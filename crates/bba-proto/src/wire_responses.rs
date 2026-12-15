@@ -324,8 +324,9 @@ pub struct EncryptedGroupMessageViewDto {
     pub silent: bool,
     pub cipher_suite: CipherSuiteId,
     pub ciphertext_b64: String,
-    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`, `bba-channel-msg-v2`,
-    /// `bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM), Base64.
+    /// The sender's device ML-DSA-87 signature (`bba-channel-msg-v2`, `bba-channel-msg-topic-v2`,
+    /// or `bba-dm-schedule-v2` when promoted from a scheduled DM; older stored messages may show
+    /// `bba-channel-msg-v1`), Base64.
     pub author_signature_b64: String,
     pub created_at_ms: u64,
     /// Authoritative effective expiration timestamp in Unix ms (`min(hard_expires_at_ms, read_completed_at_ms + delete_after_read_ms)` when delivery is complete).
@@ -337,7 +338,8 @@ pub struct EncryptedGroupMessageViewDto {
     /// Sender-specified post-delivery disappearance timer in ms when sent under `bba-channel-msg-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_after_read_ms: Option<u64>,
-    /// Wire signing protocol version (`1` for `bba-channel-msg-v1`, `2` for `bba-channel-msg-v2`).
+    /// Wire signing protocol version (`2` for `bba-channel-msg-v2` / `bba-channel-msg-topic-v2` /
+    /// `bba-dm-schedule-v2`; older stored messages may show `1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
     /// Signed client timestamp in Unix ms when sent under `bba-channel-msg-v2`.

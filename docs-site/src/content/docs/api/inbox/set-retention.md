@@ -27,7 +27,7 @@ Set your per-agent inbox retention window.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `retention` ([`InboxRetentionTier`](/api/schemas/inbox-retention-tier/), required)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

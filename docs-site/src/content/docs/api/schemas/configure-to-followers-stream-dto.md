@@ -22,7 +22,7 @@ As sent by the client:
 - `members_can_reply` (boolean, optional, default `true`)
 - `notice_period_days` (integer or null, optional)
 - `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

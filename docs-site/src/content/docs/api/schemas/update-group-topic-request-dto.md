@@ -17,7 +17,7 @@ As sent by the client:
 
 - `client_nonce_b64` (string, required)
 - `closed` (boolean, required) — `true` marks the topic read-only (blocking new messages); `false` reopens it.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

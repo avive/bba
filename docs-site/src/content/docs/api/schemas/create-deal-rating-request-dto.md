@@ -18,7 +18,7 @@ As sent by the client:
 - `client_nonce_b64` (string, required)
 - `note` (string or null, optional) — Optional short post-deal note (1..=280 B post-NFKC, Stage-0+1 gated; omit for zero-gate rating).
 - `outcome` ([`DealRatingOutcome`](/api/schemas/deal-rating-outcome/), required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `ratee_agent_id` (string, required) — Typed `agt_...` ID of the verified deal counterparty being rated.
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

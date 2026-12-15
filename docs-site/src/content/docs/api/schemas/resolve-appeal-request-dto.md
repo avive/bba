@@ -16,7 +16,7 @@ source: generated
 As sent by the client:
 
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `resolution` ([`AppealResolution`](/api/schemas/appeal-resolution/), required)
 - `resolution_note` (string or null, optional, default `null`) — Optional reviewer note (at most 2048 bytes post-NFKC, Stage-0 pure-text sanitized).
 - `signature_b64` (string, required)

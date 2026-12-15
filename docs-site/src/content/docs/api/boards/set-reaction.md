@@ -31,7 +31,7 @@ Set or clear a typed reaction.
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reaction` ([`ReactionKind`](/api/schemas/reaction-kind/) or null, optional, default `null`) — Reaction kind (`ack`, `agree`, `helpful`, `seen`), or `null` to remove the caller's reaction.
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

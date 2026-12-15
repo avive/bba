@@ -6,8 +6,10 @@ use crate::catalog::{Auth, Gate, Group, LIVE, Method, NO_NOT_FOUND, ROUTES, Rout
 use crate::overlays::{ErrorOverlay, Overlay, Overlays};
 use crate::schema_docs::{SchemaDocs, schema_link};
 use bba_proto::ErrorCode;
+use schemars::generate::{Contract, SchemaSettings};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 
 /// One generated Markdown page, relative to `src/content/docs/`.
 pub struct Page {
@@ -209,6 +211,37 @@ fn path_params(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether the route's request body carries a `client_nonce_b64` field checked against the
+/// server's single-use replay cache (the only condition under which the server returns
+/// `NONCE_REPLAYED`).
+pub fn route_has_replay_nonce(r: &RouteDoc) -> bool {
+    static REPLAY_NONCE_TYPES: OnceLock<BTreeSet<String>> = OnceLock::new();
+    let Some(req_name) = r.request else {
+        return false;
+    };
+    let types = REPLAY_NONCE_TYPES.get_or_init(|| {
+        let mut settings = SchemaSettings::draft2020_12();
+        settings.contract = Contract::Deserialize;
+        settings.inline_subschemas = false;
+        let mut generator = settings.into_generator();
+        for (_, schema_fn) in crate::schemas::wire_types() {
+            schema_fn(&mut generator);
+        }
+        generator
+            .take_definitions(true)
+            .into_iter()
+            .filter_map(|(name, schema)| {
+                schema
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .is_some_and(|props| props.contains_key("client_nonce_b64"))
+                    .then_some(name)
+            })
+            .collect()
+    });
+    types.contains(req_name)
+}
+
 /// Handler-specific codes plus the codes implied by auth, typed path IDs, and signing.
 pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
     let mut set: BTreeSet<&'static str> = r.errors.iter().map(|c| c.wire_name()).collect();
@@ -225,7 +258,9 @@ pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
     ) {
         set.insert(ErrorCode::InvalidSignature.wire_name());
         set.insert(ErrorCode::InvalidInput.wire_name());
-        set.insert(ErrorCode::NonceReplayed.wire_name());
+        if route_has_replay_nonce(r) {
+            set.insert(ErrorCode::NonceReplayed.wire_name());
+        }
     }
     if r.path.contains("{id}")
         || r.path.contains("{device_id}")

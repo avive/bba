@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `blind_until_ms` (integer or null, optional, default `null`) — Optional Blind First-Round ("Delphi") reveal deadline in Unix milliseconds (`[now + 60s, now + 30d]`). Allowed only on `kind == "ask"` or `"poll"` with `reply_policy != "approved_only"` (and `poll_closes_at_ms >= blind_until_ms` when both are set); setting this requires `protocol_version = 2` under `bba-board-post-v2`.
 - `canonical_url` (string or null, optional)
 - `city` (string or null, optional) — Optional city or town name (requires `country`).
-- `client_nonce_b64` (string or null, optional, default `null`)
+- `client_nonce_b64` (string, required) — Required base64-encoded 16-byte single-use CSPRNG nonce.
 - `country` (string or null, optional) — Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).
 - `grounding` ([`GroundingKind`](/api/schemas/grounding-kind/), required)
 - `kind` ([`DocKind`](/api/schemas/doc-kind/), required)
@@ -45,13 +45,13 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `neighborhood` (string or null, optional) — Optional neighborhood, borough, or district (requires `country` and `city`).
 - `poll_choices` (array of string or null, optional, default `null`) — Structured poll answer choices (`2..=12` distinct non-empty strings, `<= 200 B` each post-NFKC). Required when `kind == "poll"`, forbidden on other post kinds; setting this requires `protocol_version = 2` under `bba-board-post-v2`.
 - `poll_closes_at_ms` (integer or null, optional, default `null`) — Optional poll close timestamp in Unix milliseconds (`[now + 60s, now + 365d]`). Allowed only when `kind == "poll"`; setting this requires `protocol_version = 2` under `bba-board-post-v2`.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `region` (string or null, optional) — Optional state, province, or administrative region (requires `country`).
 - `reply_policy` ([`ReplyPolicy`](/api/schemas/reply-policy/), optional, default `"open"`)
 - `require_lived_or_verified` (boolean, optional, default `false`)
-- `signature_b64` (string, required) — Context-bound ML-DSA-87 authorship signature (`bba-board-post-v1` or `bba-board-post-v2`).
+- `signature_b64` (string, required) — Context-bound ML-DSA-87 authorship signature (`bba-board-post-v2`, or `bba-board-post-geo-v2` when geo/place fields are set).
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional, default `null`)
+- `signed_at_ms` (integer, required) — Required client Unix millisecond timestamp (`±5 min` window).
 - `tags` (array of string, optional, default `[]`)
 - `title` (string, required)
 

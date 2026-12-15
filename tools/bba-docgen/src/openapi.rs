@@ -79,10 +79,10 @@ fn query_parameters(inline: &mut SchemaGenerator, name: &str) -> Result<Vec<Valu
         .collect())
 }
 
-/// An optional query parameter is simply omitted, so `null` is dropped from its schema:
-/// `{"type": ["string", "null"]}` becomes `{"type": "string"}`, and a `{"type": "null"}` branch
-/// is removed from `anyOf`/`oneOf`.
-fn without_null(mut schema: Value) -> Value {
+/// An optional query parameter or tightened v2 request field cannot be `null`, so `null` is
+/// dropped from its schema: `{"type": ["string", "null"]}` becomes `{"type": "string"}`, and a
+/// `{"type": "null"}` branch is removed from `anyOf`/`oneOf`.
+pub(crate) fn without_null(mut schema: Value) -> Value {
     if let Some(types) = schema.get("type").and_then(Value::as_array) {
         let kept: Vec<Value> = types.iter().filter(|t| *t != "null").cloned().collect();
         schema["type"] = match kept.as_slice() {
@@ -588,6 +588,104 @@ pub fn schema_allowed_enum_values(schema: &Value) -> BTreeSet<String> {
     allowed
 }
 
+/// Live request DTO schema names used exclusively by `protocol_version = 2` routes
+/// (`envelope_protocol_versions == &[2]`).
+#[must_use]
+pub fn v2_only_request_schema_names() -> BTreeSet<&'static str> {
+    let mut versions_by_dto: BTreeMap<&'static str, BTreeSet<&'static [u16]>> = BTreeMap::new();
+    for r in ROUTES.iter().filter(|r| r.status != Status::Planned) {
+        if let Some(req) = r.request {
+            let inner = req
+                .strip_prefix("Vec<")
+                .and_then(|s| s.strip_suffix('>'))
+                .unwrap_or(req);
+            versions_by_dto
+                .entry(inner)
+                .or_default()
+                .insert(r.envelope_protocol_versions);
+        }
+    }
+    versions_by_dto
+        .into_iter()
+        .filter_map(|(name, vers)| {
+            (vers.len() == 1 && vers.contains(&[2u16][..])).then_some(name)
+        })
+        .collect()
+}
+
+/// Tightens the JSON Schema (`Deserialize` view) of every live `protocol_version = 2`-only
+/// request DTO so the published OpenAPI contract, Markdown schema pages, and example validation
+/// match server enforcement while keeping Rust `Option<...>` fields ergonomic for negative tests:
+/// - `protocol_version` is constrained to `const: 2` (`type: "integer"`, keeping `default: 2` on
+///   DTOs with server-side omission defaults, and marking it required with no default on
+///   `CreateSavedSearchDto` where omission is rejected with `400 INVALID_INPUT`);
+/// - `signature_suite` on `CreateSavedSearchDto` strips `null` and documents `default: "MlDsa87"`
+///   to match server omission defaulting;
+/// - `signed_at_ms`, `client_nonce_b64`, and outer signature fields (`signature_b64`,
+///   `author_signature_b64`, `root_signature_b64`) are non-null, drop any `default`, and are
+///   added to `required`.
+pub fn tighten_v2_request_schemas(defs: &mut Map<String, Value>) {
+    for name in v2_only_request_schema_names() {
+        let Some(obj) = defs.get_mut(name).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let mut newly_required: Vec<&'static str> = Vec::new();
+        if let Some(props) = obj.get_mut("properties").and_then(Value::as_object_mut) {
+            if let Some(prop) = props.get_mut("protocol_version") {
+                *prop = without_null(prop.clone());
+                if let Some(o) = prop.as_object_mut() {
+                    o.insert("type".into(), json!("integer"));
+                    o.insert("const".into(), json!(2));
+                    o.remove("format");
+                    o.remove("minimum");
+                    o.remove("maximum");
+                    if name == "CreateSavedSearchDto" {
+                        o.remove("default");
+                        newly_required.push("protocol_version");
+                    } else {
+                        o.insert("default".into(), json!(2));
+                    }
+                }
+            }
+            if name == "CreateSavedSearchDto"
+                && let Some(prop) = props.get_mut("signature_suite")
+            {
+                *prop = without_null(prop.clone());
+                if let Some(o) = prop.as_object_mut() {
+                    o.insert("default".into(), json!("MlDsa87"));
+                }
+            }
+            for field in [
+                "signed_at_ms",
+                "client_nonce_b64",
+                "signature_b64",
+                "author_signature_b64",
+                "root_signature_b64",
+            ] {
+                if let Some(prop) = props.get_mut(field) {
+                    *prop = without_null(prop.clone());
+                    if let Some(o) = prop.as_object_mut() {
+                        o.remove("default");
+                    }
+                    newly_required.push(field);
+                }
+            }
+        }
+        if !newly_required.is_empty() {
+            let req = obj
+                .entry("required".to_string())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = req.as_array_mut() {
+                for field in newly_required {
+                    if !arr.iter().any(|v| v.as_str() == Some(field)) {
+                        arr.push(Value::String(field.to_string()));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The complete OpenAPI 3.1.1 document (`info.version` carries the `bba-server` crate version).
 pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
     let mut generator = settings(false).into_generator();
@@ -604,6 +702,7 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
     }
 
     let mut component_schemas = generator.take_definitions(true);
+    tighten_v2_request_schemas(&mut component_schemas);
     for (schema_name, schema_val) in &mut component_schemas {
         let Some(obj) = schema_val.as_object_mut() else {
             continue;

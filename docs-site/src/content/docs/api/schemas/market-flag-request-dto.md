@@ -18,7 +18,7 @@ As sent by the client:
 - `client_nonce_b64` (string, required)
 - `disclosed_relay_body` (string or null, optional)
 - `kind` ([`TypedFlagKind`](/api/schemas/typed-flag-kind/), required) — Must be one of the 4 Marketplace kinds: `prohibited`, `scam`, `spam_duplicate`, or `miscategorized`.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reason` (string or null, optional)
 - `reporter_consented_disclosure` (boolean, optional, default `false`) — Explicit reporter consent to attach a decrypted relay message for Stage-1 abuse review (ephemeral RAM only; never stored in `mfl:`). Requires prior `mrl:` or `bwa:` on the listing.
 - `signature_b64` (string, required)

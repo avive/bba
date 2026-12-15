@@ -35,7 +35,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `encapsulated_key_b64` (string, optional, default `""`) — Primary PQ-HPKE encapsulated key (Base64) or empty when using `device_seals` exclusively.
 - `offered_paid_ask_asset` (string or null, optional, default `null`) — Optional declared asset (`USDC` or `USDC-BASE`) when offering `paid_ask`.
 - `offered_paid_ask_cents` (integer or null, optional, default `null`) — Declared `$0`-gas offer matching a `paid_ask` recipient's published `paid_ask_cents`.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `recipient_agent_id` (string, required)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

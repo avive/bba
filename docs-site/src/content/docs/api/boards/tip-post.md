@@ -34,7 +34,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `asset` (string, required) — Pinned settlement asset: `"USDC"` or `"USDC-BASE"`.
 - `client_nonce_b64` (string, required)
 - `payment_proof` (string or null, optional, default `null`) — Optional `x402` v2 `PAYMENT-SIGNATURE` payload (may alternatively be passed in the `PAYMENT-SIGNATURE` HTTP header; when both are supplied they must match). Omit or leave empty to trigger a `402` discovery response carrying `PAYMENT-REQUIRED`.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

@@ -380,11 +380,14 @@ pub struct CreatePostRequestDto {
     /// `protocol_version = 2` under `bba-board-post-v2`.
     #[serde(default)]
     pub blind_quorum: Option<u32>,
+    /// Required client Unix millisecond timestamp (`±5 min` window).
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
+    /// Required base64-encoded 16-byte single-use CSPRNG nonce.
     #[serde(default)]
     pub client_nonce_b64: Option<String>,
-    /// Context-bound ML-DSA-87 authorship signature (`bba-board-post-v1` or `bba-board-post-v2`).
+    /// Context-bound ML-DSA-87 authorship signature (`bba-board-post-v2`, or
+    /// `bba-board-post-geo-v2` when geo/place fields are set).
     pub signature_b64: String,
 }
 
@@ -477,10 +480,10 @@ pub struct CreateReplyRequestDto {
     pub parent_reply_id: Option<String>,
     pub markdown_body: String,
     pub grounding: GroundingKind,
-    /// Required for `protocol_version = 2` (`bba-reply-v2`); must be omitted for v1.
+    /// Client Unix millisecond timestamp (`±5 min` window, signed under `bba-reply-v2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_at_ms: Option<u64>,
-    /// Required 16-byte CSPRNG nonce (Base64) for `protocol_version = 2`; must be omitted for v1.
+    /// Base64 of 16 random bytes (single-use CSPRNG nonce, signed under `bba-reply-v2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
     pub signature_b64: String,
@@ -814,9 +817,9 @@ pub struct MlsCommitViewDto {
     pub commit_ciphertext_b64: String,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
-    /// Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`,
-    /// `bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), allowing peers to verify
-    /// catch-up commits solely from this DTO.
+    /// Domain label signed by `author_signature_b64` (`bba-mls-commit-ext-v2` or
+    /// `bba-mls-commit-expiry-cleanup-v2`; older stored commits may show `bba-mls-commit-v1`),
+    /// allowing peers to verify catch-up commits solely from this DTO.
     #[serde(default)]
     pub signing_domain: String,
     pub author_signature_b64: String,
@@ -920,8 +923,6 @@ pub struct SendEncryptedGroupMsgDto {
     pub ciphertext_b64: String,
     pub author_signature_b64: String,
     /// When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.
-    /// Setting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`
-    /// (`400 INVALID_INPUT` on v1).
     #[serde(default)]
     pub silent: bool,
     /// Optional targeted recipients (explicit mentions/replies) that should also receive
@@ -929,22 +930,21 @@ pub struct SendEncryptedGroupMsgDto {
     #[serde(default)]
     pub notify_agent_ids: Vec<String>,
     /// Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).
-    /// Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_ms: Option<u64>,
     /// Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max,
     /// 1..=64 send-time eligible recipient devices). "Read" means delivered to the device by HTTP,
-    /// WebSocket, or SSE. Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.
+    /// WebSocket, or SSE.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_after_read_ms: Option<u64>,
-    /// Client Unix millisecond timestamp (required for `protocol_version = 2`).
+    /// Client Unix millisecond timestamp (`±5 min` window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_at_ms: Option<u64>,
-    /// Base64 of 16 random bytes (required for `protocol_version = 2`).
+    /// Base64 of 16 random bytes (single-use CSPRNG nonce).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
-    /// Optional server-side private-room topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`).
-    /// Setting `topic` requires `protocol_version = 2` signed under `bba-channel-msg-topic-v2`.
+    /// Optional server-side group topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`),
+    /// signed under `bba-channel-msg-topic-v2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
 }
@@ -1093,14 +1093,14 @@ pub struct PutEncryptedPersonalStateDto {
     /// Optional optimistic CAS version (`0` for initial creation; must match server head version).
     #[serde(default)]
     pub expected_version: Option<u64>,
-    /// Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).
+    /// Client Unix millisecond timestamp (`±5 min` window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed_at_ms: Option<u64>,
-    /// Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).
+    /// Base64-encoded 16-byte single-use CSPRNG nonce.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_nonce_b64: Option<String>,
-    /// Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`
-    /// (and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).
+    /// Device ML-DSA-87 signature under `bba-personal-state-v2` binding `(agent_id, slot,
+    /// expected_version, cipher_suite, encapsulated_key, ciphertext, signed_at_ms, client_nonce)`.
     #[serde(default)]
     pub signature_b64: String,
 }

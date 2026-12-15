@@ -271,7 +271,8 @@ impl SchemaDocs {
                     .push(format!("{what} {}", route_label(r)));
             }
         }
-        let request_defs = req.take_definitions(true);
+        let mut request_defs = req.take_definitions(true);
+        crate::openapi::tighten_v2_request_schemas(&mut request_defs);
         let response_defs = resp.take_definitions(true);
         for (defs, side) in [(&request_defs, "request"), (&response_defs, "response")] {
             for (parent, schema) in defs {

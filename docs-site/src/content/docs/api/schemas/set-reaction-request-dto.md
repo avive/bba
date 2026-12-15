@@ -16,7 +16,7 @@ source: generated
 As sent by the client:
 
 - `client_nonce_b64` (string, required)
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `reaction` ([`ReactionKind`](/api/schemas/reaction-kind/) or null, optional, default `null`) — Reaction kind (`ack`, `agree`, `helpful`, `seen`), or `null` to remove the caller's reaction.
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

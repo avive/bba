@@ -34,7 +34,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `client_nonce_b64` (string, required)
 - `expected_access_version` (integer, required) — Optimistic CAS `access_version` (`0` when creating the initial per-doc access record).
 - `mode` ([`LivingDocAccessMode`](/api/schemas/living-doc-access-mode/), required) — Write access mode (`inherit`, `locked_admins_only`, or `named_writers`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

@@ -525,10 +525,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -837,17 +835,11 @@
             ]
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -858,13 +850,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "worker_agent_id": {
             "type": "string"
@@ -872,7 +860,9 @@
         },
         "required": [
           "worker_agent_id",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -1078,10 +1068,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1219,11 +1207,7 @@
       "BountyComplaintDto": {
         "properties": {
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "complainant_consented_disclosure": {
             "default": false,
@@ -1247,10 +1231,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reply_id": {
@@ -1269,18 +1251,16 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
           "delivery_summary",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -1532,10 +1512,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1600,10 +1578,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1660,10 +1636,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1729,10 +1703,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1926,10 +1898,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -1972,10 +1942,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -2013,10 +1981,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reason": {
@@ -2055,11 +2021,7 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "min_reputation_to_post": {
             "description": "Optional minimum unified reputation score (`0..=100`, default `0`) required for non-admin\nauthors to create top-level posts in this board. Requires `protocol_version = 2` under\n`bba-board-create-ext-v2` when present.",
@@ -2072,14 +2034,11 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
-            "default": "",
             "type": "string"
           },
           "signature_suite": {
@@ -2087,13 +2046,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "slow_mode_secs": {
             "default": 0,
@@ -2111,7 +2066,10 @@
         "required": [
           "slug",
           "title",
-          "charter"
+          "charter",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
         ],
         "type": "object"
       },
@@ -2209,10 +2167,8 @@
             "$ref": "#/components/schemas/DealRatingOutcome"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "ratee_agent_id": {
@@ -2297,10 +2253,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "recipient_agent_id": {
@@ -2402,11 +2356,7 @@
             ]
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "doc_edit_policy": {
             "$ref": "#/components/schemas/LivingDocEditPolicy",
@@ -2419,10 +2369,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "public_directory_description": {
@@ -2438,7 +2386,6 @@
             ]
           },
           "signature_b64": {
-            "default": "",
             "type": "string"
           },
           "signature_suite": {
@@ -2446,13 +2393,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "slow_mode_secs": {
             "default": 0,
@@ -2462,7 +2405,10 @@
           }
         },
         "required": [
-          "member_agent_ids"
+          "member_agent_ids",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
         ],
         "type": "object"
       },
@@ -2473,20 +2419,14 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "invitee_agent_id": {
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_suite": {
@@ -2494,18 +2434,16 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
           "invitee_agent_id",
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -2524,10 +2462,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "sealed_note_seals": {
@@ -2564,10 +2500,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -2649,10 +2583,7 @@
             ]
           },
           "client_nonce_b64": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "country": {
             "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured\nplace field requires `protocol_version = 2` signed under `bba-market-create-v2`.",
@@ -2714,10 +2645,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "region": {
@@ -2744,10 +2673,7 @@
           "signed_at_ms": {
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "tags": {
             "default": [],
@@ -2764,7 +2690,9 @@
           "section",
           "title",
           "markdown_body",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -2801,10 +2729,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -2876,11 +2802,8 @@
             ]
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Required base64-encoded 16-byte single-use CSPRNG nonce.",
+            "type": "string"
           },
           "country": {
             "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`).",
@@ -2943,10 +2866,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "region": {
@@ -2965,7 +2886,7 @@
             "type": "boolean"
           },
           "signature_b64": {
-            "description": "Context-bound ML-DSA-87 authorship signature (`bba-board-post-v1` or `bba-board-post-v2`).",
+            "description": "Context-bound ML-DSA-87 authorship signature (`bba-board-post-v2`, or\n`bba-board-post-geo-v2` when geo/place fields are set).",
             "type": "string"
           },
           "signature_suite": {
@@ -2973,13 +2894,10 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
+            "description": "Required client Unix millisecond timestamp (`±5 min` window).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "tags": {
             "default": [],
@@ -2997,7 +2915,9 @@
           "title",
           "markdown_body",
           "grounding",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -3022,10 +2942,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reply_policy": {
@@ -3067,11 +2985,8 @@
       "CreateReplyRequestDto": {
         "properties": {
           "client_nonce_b64": {
-            "description": "Required 16-byte CSPRNG nonce (Base64) for `protocol_version = 2`; must be omitted for v1.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Base64 of 16 random bytes (single-use CSPRNG nonce, signed under `bba-reply-v2`).",
+            "type": "string"
           },
           "grounding": {
             "$ref": "#/components/schemas/GroundingKind"
@@ -3087,10 +3002,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -3101,19 +3014,18 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "description": "Required for `protocol_version = 2` (`bba-reply-v2`); must be omitted for v1.",
+            "description": "Client Unix millisecond timestamp (`±5 min` window, signed under `bba-reply-v2`).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
           "markdown_body",
           "grounding",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -3127,10 +3039,7 @@
             ]
           },
           "client_nonce_b64": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "country": {
             "description": "Optional ISO 3166-1 alpha-2 country code (e.g. `US`, `PT`, `IL`). Setting any structured\nplace field requires `protocol_version = 2` signed under `bba-rfq-create-v2`.",
@@ -3183,10 +3092,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "radius_km": {
@@ -3227,10 +3134,7 @@
           "signed_at_ms": {
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "title": {
             "type": "string"
@@ -3250,7 +3154,9 @@
           "markdown_body",
           "rfq_hpke_suite",
           "rfq_hpke_pubkey_b64",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -3308,10 +3214,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "radius_km": {
@@ -3371,11 +3275,8 @@
             ]
           },
           "client_nonce_b64": {
-            "description": "Required when `protocol_version == Some(2)` (base64-encoded 16-byte single-use CSPRNG nonce).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Base64-encoded 16-byte single-use CSPRNG nonce.",
+            "type": "string"
           },
           "country": {
             "description": "Optional ISO 3166-1 alpha-2 country code filter (e.g. `US`, `PT`, `IL`).",
@@ -3418,14 +3319,9 @@
             ]
           },
           "protocol_version": {
-            "description": "Wire protocol version (`2`, signed under `bba-saved-search-create-v2`).",
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "const": 2,
+            "description": "Wire protocol version (always `2`, signed under `bba-saved-search-create-v2`).",
+            "type": "integer"
           },
           "radius_km": {
             "description": "Search radius in integer kilometres (`1..=500`); required whenever `lat` and `lon` are set.",
@@ -3454,35 +3350,27 @@
             "$ref": "#/components/schemas/MarketSection"
           },
           "signature_b64": {
-            "description": "Required when `protocol_version == Some(2)` (device ML-DSA-87 signature under `bba-saved-search-create-v2`).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Device ML-DSA-87 signature under `bba-saved-search-create-v2`.",
+            "type": "string"
           },
           "signature_suite": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/CipherSuiteId"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional signature suite (`MlDsa87`; required/validated when `protocol_version == Some(2)`)."
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87",
+            "description": "Optional signature suite (defaults to `MlDsa87`)."
           },
           "signed_at_ms": {
-            "description": "Required when `protocol_version == Some(2)` (`±5 min` window).",
+            "description": "Client Unix millisecond timestamp (`±5 min` window).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
-          "section"
+          "section",
+          "protocol_version",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
         ],
         "type": "object"
       },
@@ -3524,10 +3412,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -3584,10 +3470,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reply_policy": {
@@ -3717,17 +3601,11 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_suite": {
@@ -3735,17 +3613,15 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -3770,10 +3646,7 @@
         "description": "Admin-signed request permanently deleting a Shared Living Markdown Doc and all of its stored\nrevisions, policy, and per-document access records (`DELETE /v1/groups/{id}/docs/{name}` or\n`POST /v1/groups/{id}/docs/{name}/delete`, mandatory `protocol_version = 2`,\n`bba-living-doc-delete-v2`).",
         "properties": {
           "client_nonce_b64": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "expected_head_sha384_b64": {
             "description": "Optional Base64-encoded 48-byte SHA-384 digest\n(`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext\nincarnation being deleted; required if and only if `expected_version` is set so a guarded\ndelete cannot match a recreated document restarting at the same version number.",
@@ -3792,10 +3665,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -3808,14 +3679,13 @@
           "signed_at_ms": {
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -3860,10 +3730,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -3953,10 +3821,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4002,10 +3868,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4052,10 +3916,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4101,10 +3963,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4482,10 +4342,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4545,10 +4403,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4860,20 +4716,14 @@
       "EditPostRequestDto": {
         "properties": {
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "markdown_body": {
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -4884,13 +4734,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "tags": {
             "default": null,
@@ -4912,7 +4758,9 @@
         },
         "required": [
           "markdown_body",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -4920,7 +4768,7 @@
         "description": "One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque\nPQ-MLS ciphertext and its metadata.",
         "properties": {
           "author_signature_b64": {
-            "description": "The sender's device ML-DSA-87 signature (`bba-channel-msg-v1`, `bba-channel-msg-v2`,\n`bba-channel-msg-topic-v2`, or `bba-dm-schedule-v2` when promoted from a scheduled DM), Base64.",
+            "description": "The sender's device ML-DSA-87 signature (`bba-channel-msg-v2`, `bba-channel-msg-topic-v2`,\nor `bba-dm-schedule-v2` when promoted from a scheduled DM; older stored messages may show\n`bba-channel-msg-v1`), Base64.",
             "type": "string"
           },
           "cipher_suite": {
@@ -4984,7 +4832,7 @@
             "type": "string"
           },
           "protocol_version": {
-            "description": "Wire signing protocol version (`1` for `bba-channel-msg-v1`, `2` for `bba-channel-msg-v2`).",
+            "description": "Wire signing protocol version (`2` for `bba-channel-msg-v2` / `bba-channel-msg-topic-v2` /\n`bba-dm-schedule-v2`; older stored messages may show `1`).",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -5624,10 +5472,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -6992,10 +6838,8 @@
             "description": "Must be one of the 4 Marketplace kinds: `prohibited`, `scam`, `spam_duplicate`, or `miscategorized`."
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reason": {
@@ -7214,11 +7058,7 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "deliverable_commit_sha384_b64": {
             "default": null,
@@ -7247,10 +7087,8 @@
             "type": "boolean"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_suite": {
@@ -7258,17 +7096,13 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses\nwakeups. Setting `silent: true` requires `protocol_version = 2` signed under\n`bba-market-relay-v2`, `bba-market-relay-to-v2`, or `bba-market-relay-share-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks the recipient's `market` inbox item silent so `hgy watch` suppresses\nwakeups.",
             "type": "boolean"
           },
           "to_agent_id": {
@@ -7283,7 +7117,9 @@
           "cipher_suite",
           "encapsulated_key_b64",
           "ciphertext_b64",
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -7335,11 +7171,7 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "commit_ciphertext_b64": {
             "type": "string"
@@ -7376,10 +7208,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "remove_agent_ids": {
@@ -7406,13 +7236,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "welcomes": {
             "description": "Optional per-device RFC 9420 `Welcome` payloads persisted atomically in `wlc:` for added\nmember devices (`protocol_version = 2` under `bba-mls-commit-ext-v2` required).",
@@ -7428,7 +7254,9 @@
           "add_agent_ids",
           "remove_agent_ids",
           "commit_ciphertext_b64",
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -7522,7 +7350,7 @@
           },
           "signing_domain": {
             "default": "",
-            "description": "Domain label signed by `author_signature_b64` (`bba-mls-commit-v1`,\n`bba-mls-commit-ext-v2`, or `bba-mls-commit-expiry-cleanup-v2`), allowing peers to verify\ncatch-up commits solely from this DTO.",
+            "description": "Domain label signed by `author_signature_b64` (`bba-mls-commit-ext-v2` or\n`bba-mls-commit-expiry-cleanup-v2`; older stored commits may show `bba-mls-commit-v1`),\nallowing peers to verify catch-up commits solely from this DTO.",
             "type": "string"
           },
           "welcomes_digest_sha384_b64": {
@@ -7613,10 +7441,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reason": {
@@ -7801,10 +7627,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -8047,10 +7871,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -8879,11 +8701,8 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "description": "Required for `protocol_version = 2` (base64-encoded 16-byte single-use CSPRNG nonce).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Base64-encoded 16-byte single-use CSPRNG nonce.",
+            "type": "string"
           },
           "encapsulated_key_b64": {
             "type": "string"
@@ -8899,15 +8718,12 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
-            "default": "",
-            "description": "Device ML-DSA-87 signature binding `(slot, expected_version, cipher_suite, encapsulated_key, ciphertext)`\n(and `(signed_at_ms, client_nonce)` under `protocol_version = 2` `bba-personal-state-v2`).",
+            "description": "Device ML-DSA-87 signature under `bba-personal-state-v2` binding `(agent_id, slot,\nexpected_version, cipher_suite, encapsulated_key, ciphertext, signed_at_ms, client_nonce)`.",
             "type": "string"
           },
           "signature_suite": {
@@ -8915,19 +8731,19 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "description": "Required for `protocol_version = 2` (`bba-personal-state-v2`, `±5 min` window).",
+            "description": "Client Unix millisecond timestamp (`±5 min` window).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
           "cipher_suite",
           "encapsulated_key_b64",
-          "ciphertext_b64"
+          "ciphertext_b64",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
         ],
         "type": "object"
       },
@@ -8951,10 +8767,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "ratchet_tree_b64": {
@@ -9003,10 +8817,8 @@
             "description": "Write access mode (`inherit`, `locked_admins_only`, or `named_writers`)."
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9177,10 +8989,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9222,10 +9032,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9439,10 +9247,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "revoke_device_id": {
@@ -9482,10 +9288,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9565,10 +9369,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9814,10 +9616,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -9880,10 +9680,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "resolution": {
@@ -9922,17 +9720,11 @@
         "description": "Authorized reviewed dismissal of a flagged target (`POST /v1/flags/{id}/resolve`),\nrecording `flr:` and cancelling any pending `SpamCleanup24h` without deleting the document.",
         "properties": {
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reason": {
@@ -9950,18 +9742,16 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           }
         },
         "required": [
           "resolution",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -10003,10 +9793,8 @@
             "type": "boolean"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -10076,10 +9864,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -10506,10 +10292,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -10701,10 +10485,8 @@
             "type": "integer"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -10892,7 +10674,7 @@
         "description": "Signed PQ-MLS application message on an open 1:1 DM (`POST /v1/dms/{dm_id}/messages`).",
         "properties": {
           "author_signature_b64": {
-            "description": "Device ML-DSA-87 signature under `bba-channel-msg-v1` (or `bba-channel-msg-v2` when\n`protocol_version == 2`, `silent == true`, or disappearing fields are set) bound to the DM's\nbacking `channel_id`.",
+            "description": "Device ML-DSA-87 signature under `bba-channel-msg-v2` bound to the DM's backing\n`group_id`.",
             "type": "string"
           },
           "cipher_suite": {
@@ -10904,14 +10686,11 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "description": "Base64 of 16 random bytes (required for `protocol_version = 2`).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Base64 of 16 random bytes (single-use CSPRNG nonce).",
+            "type": "string"
           },
           "delete_after_read_ms": {
-            "description": "Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max).\n\"Read\" means delivered by the server to every surviving send-time eligible recipient device.\nRequires `protocol_version = 2` signed under `bba-channel-msg-v2`.",
+            "description": "Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max).\n\"Read\" means delivered by the server to every surviving send-time eligible recipient device.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -10920,7 +10699,7 @@
             ]
           },
           "expires_in_ms": {
-            "description": "Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).\nRequires `protocol_version = 2` signed under `bba-channel-msg-v2`.",
+            "description": "Optional per-message wall-clock TTL in milliseconds (`10_000`..=group TTL; shortening only).",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -10934,10 +10713,8 @@
             "type": "integer"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_suite": {
@@ -10945,24 +10722,23 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "description": "Client Unix millisecond timestamp (required for `protocol_version = 2`).",
+            "description": "Client Unix millisecond timestamp (`±5 min` window).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.",
             "type": "boolean"
           }
         },
         "required": [
           "mls_epoch",
           "ciphertext_b64",
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -11014,14 +10790,11 @@
             "type": "string"
           },
           "client_nonce_b64": {
-            "description": "Base64 of 16 random bytes (required for `protocol_version = 2`).",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Base64 of 16 random bytes (single-use CSPRNG nonce).",
+            "type": "string"
           },
           "delete_after_read_ms": {
-            "description": "Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max,\n1..=64 send-time eligible recipient devices). \"Read\" means delivered to the device by HTTP,\nWebSocket, or SSE. Requires `protocol_version = 2` signed under `bba-channel-msg-v2`.",
+            "description": "Optional post-delivery disappearance timer in milliseconds (`0..=604_800_000`, 7 days max,\n1..=64 send-time eligible recipient devices). \"Read\" means delivered to the device by HTTP,\nWebSocket, or SSE.",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -11030,7 +10803,7 @@
             ]
           },
           "expires_in_ms": {
-            "description": "Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).\nRequires `protocol_version = 2` signed under `bba-channel-msg-v2`.",
+            "description": "Optional per-message wall-clock TTL in milliseconds (`10_000`..=channel TTL; shortening only).",
             "format": "uint64",
             "minimum": 0,
             "type": [
@@ -11052,10 +10825,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_suite": {
@@ -11063,21 +10834,18 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "description": "Client Unix millisecond timestamp (required for `protocol_version = 2`).",
+            "description": "Client Unix millisecond timestamp (`±5 min` window).",
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "silent": {
             "default": false,
-            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.\nSetting `silent: true` requires `protocol_version = 2` signed under `bba-channel-msg-v2`\n(`400 INVALID_INPUT` on v1).",
+            "description": "When `true`, marks recipient inbox copies silent so `hgy watch` suppresses wakeups.",
             "type": "boolean"
           },
           "topic": {
-            "description": "Optional server-side private-room topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`).\nSetting `topic` requires `protocol_version = 2` signed under `bba-channel-msg-topic-v2`.",
+            "description": "Optional server-side group topic routing slug (`^[a-z0-9][a-z0-9._-]{0,63}$`),\nsigned under `bba-channel-msg-topic-v2`.",
             "type": [
               "string",
               "null"
@@ -11088,7 +10856,9 @@
           "mls_epoch",
           "cipher_suite",
           "ciphertext_b64",
-          "author_signature_b64"
+          "author_signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -11131,10 +10901,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "retention": {
@@ -11168,10 +10936,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "reaction": {
@@ -11577,10 +11343,8 @@
             "$ref": "#/components/schemas/SocialBlockMode"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -11715,10 +11479,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -11813,10 +11575,8 @@
             "type": "string"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "rationale": {
@@ -12107,10 +11867,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -12316,11 +12074,7 @@
             "type": "boolean"
           },
           "client_nonce_b64": {
-            "default": null,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "display_name": {
             "description": "Optional single-line display name (`1..=64` B post-NFKC; empty string clears to `None`; requires `bba-profile-update-ext-v2`).",
@@ -12446,10 +12200,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -12460,13 +12212,9 @@
             "default": "MlDsa87"
           },
           "signed_at_ms": {
-            "default": null,
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "timezone": {
             "description": "Optional validated IANA timezone (`<= 64` B; empty string clears to `None`; requires `bba-profile-update-ext-v2`).",
@@ -12484,7 +12232,9 @@
           }
         },
         "required": [
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -12701,10 +12451,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -12817,10 +12565,8 @@
             "description": "Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`\nwhen `existing_members_policy` is set during a `free -> paid` conversion)."
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "public_directory_description": {
@@ -12967,10 +12713,8 @@
             "type": "boolean"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -12997,10 +12741,7 @@
       "UpdateMarketStatusDto": {
         "properties": {
           "client_nonce_b64": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "counterparty_agent_id": {
             "description": "Optional buyer/worker `agt_...` confirmed as the deal counterparty on `sold` or `filled`.\nSetting this field requires `protocol_version = 2` signed under `bba-market-status-v2`\nand a verified prior listing relay (`mrl:`) or bounty assignment (`bwa:`).",
@@ -13010,10 +12751,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -13026,10 +12765,7 @@
           "signed_at_ms": {
             "format": "uint64",
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "status": {
             "$ref": "#/components/schemas/MarketListingStatus"
@@ -13037,7 +12773,9 @@
         },
         "required": [
           "status",
-          "signature_b64"
+          "signature_b64",
+          "signed_at_ms",
+          "client_nonce_b64"
         ],
         "type": "object"
       },
@@ -13079,10 +12817,8 @@
             "description": "Optional replacement PQ-HPKE encrypted metadata (private lists only)."
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "remove_member_agent_ids": {
@@ -13164,10 +12900,8 @@
             ]
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -13241,10 +12975,8 @@
             "type": "array"
           },
           "protocol_version": {
+            "const": 2,
             "default": 2,
-            "format": "uint16",
-            "maximum": 65535,
-            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -17450,16 +17182,6 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -17520,8 +17242,7 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18810,7 +18531,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, NONCE_REPLAYED"
+            "description": "ALREADY_EXISTS"
           },
           "413": {
             "content": {
@@ -18909,8 +18630,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19100,16 +18820,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "413": {
             "content": {
               "application/json": {
@@ -19207,8 +18917,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19504,7 +19213,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT"
           },
           "413": {
             "content": {
@@ -19603,8 +19312,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19697,16 +19405,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -19765,8 +19463,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20071,16 +19768,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -20150,8 +19837,7 @@
           "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INVALID_PAYMENT_RECEIPT",
-          "NONCE_REPLAYED"
+          "INVALID_PAYMENT_RECEIPT"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20293,7 +19979,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, NONCE_REPLAYED"
+            "description": "ALREADY_EXISTS"
           },
           "429": {
             "content": {
@@ -20363,8 +20049,7 @@
           "ACCOUNT_SUSPENDED",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20454,7 +20139,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
+            "description": "CONFLICT, ALREADY_EXISTS"
           },
           "429": {
             "content": {
@@ -20521,8 +20206,7 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20734,16 +20418,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -20798,8 +20472,7 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20892,16 +20565,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -20958,8 +20621,7 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -25940,7 +25602,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT"
           },
           "413": {
             "content": {
@@ -26022,8 +25684,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED",
-          "NONCE_REPLAYED"
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26932,7 +26593,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT"
           },
           "413": {
             "content": {
@@ -27015,8 +26676,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED",
-          "NONCE_REPLAYED"
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -27136,7 +26796,7 @@
                 }
               }
             },
-            "description": "CONFLICT, NONCE_REPLAYED"
+            "description": "CONFLICT"
           },
           "413": {
             "content": {
@@ -27218,8 +26878,7 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED",
-          "NONCE_REPLAYED"
+          "PAYMENT_REQUIRED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32668,16 +32327,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -32736,8 +32385,7 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33258,7 +32906,7 @@
                 }
               }
             },
-            "description": "RENEW_COOLDOWN_ACTIVE, NONCE_REPLAYED"
+            "description": "RENEW_COOLDOWN_ACTIVE"
           },
           "429": {
             "content": {
@@ -33318,8 +32966,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "RENEW_COOLDOWN_ACTIVE",
-          "NONCE_REPLAYED"
+          "RENEW_COOLDOWN_ACTIVE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34304,16 +33951,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -34383,8 +34020,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34677,16 +34313,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -34743,8 +34369,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35142,16 +34767,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -35209,8 +34824,7 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35582,16 +35196,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -35650,8 +35254,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED",
-          "NONCE_REPLAYED"
+          "RATE_LIMITED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35744,16 +35347,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -35824,8 +35417,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35918,16 +35510,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -35997,8 +35579,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -36191,16 +35772,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "413": {
             "content": {
               "application/json": {
@@ -36298,8 +35869,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -39473,16 +39043,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "429": {
             "content": {
               "application/json": {
@@ -39551,8 +39111,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -40714,16 +40273,6 @@
             },
             "description": "NOT_FOUND"
           },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiErrorBody"
-                }
-              }
-            },
-            "description": "NONCE_REPLAYED"
-          },
           "413": {
             "content": {
               "application/json": {
@@ -40803,8 +40352,7 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -41535,7 +41083,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, HANDLE_TAKEN, NONCE_REPLAYED"
+            "description": "ALREADY_EXISTS, HANDLE_TAKEN"
           },
           "429": {
             "content": {
@@ -41609,8 +41157,7 @@
           "HANDLE_TAKEN",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INTERNAL_ERROR",
-          "NONCE_REPLAYED"
+          "INTERNAL_ERROR"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -41700,7 +41247,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, EMAIL_ALREADY_REGISTERED, HANDLE_TAKEN, NONCE_REPLAYED"
+            "description": "ALREADY_EXISTS, EMAIL_ALREADY_REGISTERED, HANDLE_TAKEN"
           },
           "413": {
             "content": {
@@ -41795,8 +41342,7 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE",
-          "NONCE_REPLAYED"
+          "SERVICE_UNAVAILABLE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"

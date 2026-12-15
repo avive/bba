@@ -32,7 +32,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 
 - `client_nonce_b64` (string, required)
 - `invite_token` (string or null, optional, default `null`) — Optional `request_to_join` invite-link bearer token (required when channel is unlisted).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `sealed_note_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional) — Optional client-side PQ-HPKE sealed applicant message addressed to channel admin devices (`info = "bba-channel-join-note-v1"`, `aad = "joinreq:{channel_id}:{applicant_id}"`, aggregate decoded bytes `<= 64 KiB`, zero operator plaintext).
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)

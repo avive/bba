@@ -22,7 +22,7 @@ As sent by the client:
 - `deliver_at_ms` (integer, required) — Target delivery timestamp in Unix ms (`now + 60_000 ..= now + 30d`).
 - `expires_in_ms` (integer or null, optional) — Optional per-message wall-clock TTL in milliseconds (`10_000`..=DM thread TTL) measured from actual delivery time.
 - `mls_epoch` (integer, required) — Exact live MLS epoch of the DM thread's backing 2-party PQ-MLS channel.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

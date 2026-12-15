@@ -17,7 +17,7 @@ As sent by the client:
 
 - `client_nonce_b64` (string, required)
 - `comp` (boolean, optional) — Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve` only; rejected on `decline`, free channels, or co-admin calls). When `true`, must be signed under `bba-channel-join-resolve-comp-v2`.
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

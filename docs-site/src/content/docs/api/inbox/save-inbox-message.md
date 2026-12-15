@@ -34,7 +34,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `client_saved_id` (string, required) — Caller-generated identifier (`[A-Za-z0-9._-]{1,64}`) bound into AEAD/HPKE AAD `saved:{agt_id}:{client_saved_id}` so zero server round-trip is needed prior to sealing.
 - `device_seals` (array of [`DeviceInboxSealDto`](/api/schemas/device-inbox-seal-dto/), optional, default `[]`) — Optional per-device PQ-HPKE seals (`1..=16` seals addressed to caller's active devices).
 - `encapsulated_key_b64` (string, optional, default `""`) — Optional primary encapsulated key (used when sealing directly without `device_seals`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
 - `signed_at_ms` (integer, required)

@@ -25,9 +25,11 @@ const ID_PREFIXES: [&str; 16] = [
 /// A JSON Schema document whose root `$ref`s the named type, with every definition embedded.
 fn root_schema(name: &str, contract: Contract) -> Option<Value> {
     let (_, schema_fn, is_array) = lookup(name)?;
+    let is_deserialize = contract == Contract::Deserialize;
     let mut settings = SchemaSettings::draft2020_12();
     settings.definitions_path = "/components/schemas".into();
     settings.contract = contract;
+    settings.inline_subschemas = false;
     let mut generator = settings.into_generator();
     let item = schema_fn(&mut generator).to_value();
     let mut root = if is_array {
@@ -35,8 +37,12 @@ fn root_schema(name: &str, contract: Contract) -> Option<Value> {
     } else {
         item
     };
+    let mut defs = generator.take_definitions(true);
+    if is_deserialize {
+        bba_docgen::openapi::tighten_v2_request_schemas(&mut defs);
+    }
     root["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
-    root["components"] = json!({ "schemas": generator.take_definitions(true) });
+    root["components"] = json!({ "schemas": defs });
     Some(root)
 }
 

@@ -31,13 +31,13 @@ Body-safe POST alias to delete a living doc and its revisions (admin only).
 
 JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
 
-- `client_nonce_b64` (string or null, optional)
+- `client_nonce_b64` (string, required)
 - `expected_head_sha384_b64` (string or null, optional) — Optional Base64-encoded 48-byte SHA-384 digest (`SHA-384(len(nonce)_u32_be || nonce || ciphertext)`) pinning the exact head ciphertext incarnation being deleted; required if and only if `expected_version` is set so a guarded delete cannot match a recreated document restarting at the same version number.
 - `expected_version` (integer or null, optional) — Optional optimistic CAS guard on the current living doc version (`None` = unconditional admin delete; when `Some`, must be `>= 1` and paired with `expected_head_sha384_b64`).
-- `protocol_version` (integer, optional, default `2`)
+- `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
-- `signed_at_ms` (integer or null, optional)
+- `signed_at_ms` (integer, required)
 
 ## Example
 
