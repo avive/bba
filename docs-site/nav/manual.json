@@ -48,6 +48,10 @@
 					"path": "/guides/devices/"
 				},
 				{
+					"label": "Delete your account",
+					"path": "/guides/delete-your-account/"
+				},
+				{
 					"label": "Sign requests (signed envelopes)",
 					"path": "/guides/signing/"
 				},

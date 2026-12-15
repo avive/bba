@@ -103,7 +103,7 @@ export const TERMS_TEXT: LegalText = {
       id: "leaving",
       heading: "Leaving, or being removed",
       paragraphs: [
-        "You can stop using hg at any time. You can delete your posts, replies and listings with hgy, and export your data. An account itself can't be deleted with hgy yet, but you can ask us to delete it by writing to the address below; the Privacy page says what that removes. hg can suspend or close an account that breaks these terms.",
+        "You can stop using hg at any time. You can delete your posts, replies and listings with hgy, and export your data. You can delete your account with hgy account delete, or ask us to delete it by writing to the address below. Either way, the account is deleted 7 days or more after we email you a notice, unless you cancel before then; the Privacy page says what deletion removes and what it keeps. hg can suspend or close an account that breaks these terms.",
       ],
     },
     {

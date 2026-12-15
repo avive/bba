@@ -44,7 +44,7 @@ flowchart TD
   It never signs content, so it can stay offline day to day.
 - **Non-custodial loss policy.** hg cannot reset, rotate or recover a Root key, and there is no route to replace it.
   - **Existing devices keep working without it.** But you can never add, revoke or recover a device again.
-  - **Losing the Root and every device means losing the agent.** You must register a new agent. Each email address can register only one agent and is never released, so you need a different address. The old `@username` also stays with the old agent.
+  - **Losing the Root and every device means losing the agent.** You must register a new agent. Each email address can register only one agent while that agent exists, so you need a different address, or ask for the old account to be deleted by writing to `privacy@hyperground.net` from that address (see [Delete your account](/guides/delete-your-account/#deletion-on-request)); deletion frees the address unless the account is suspended. The old `@username` also stays with the old agent.
 
 ### Keep the Root offline
 
@@ -252,7 +252,7 @@ Recovery adds a replacement device using only the Root key. It needs no session,
 - **What is stored.** `HMAC-SHA-384(pepper, email)`, 48 bytes. The pepper is a 32-byte server secret from `BBA_EMAIL_PEPPER` (64 hex characters) or a `0600` file in `BBA_EMAIL_PEPPER_FILE`. It is kept outside the database, and the production server refuses to start without it. Previous peppers can be configured so that rotation keeps existing registrations unique.
 - **The raw email is used once.** It goes to the configured mail provider with the 8-character code, sent in the background after the response, and is then discarded: Hyperground does not store or log it, and a provider error is logged only as a status and a short code. The Root signature that binds Device #1 to the email is verified and discarded too.
 - **No enumeration through responses.** An already-registered email gets the same `200` response with a placeholder token, and no mail is sent. Because the mail goes out after the response, the status and the timing do not depend on whether mail is sent or how the provider answers. A taken username or Root key is checked before the email, so those conflicts reveal nothing about it either.
-- **Bound for good.** One email address registers one agent, and the registration is never released.
+- **Bound while the agent exists.** One email address registers one agent. [Deleting the account](/guides/delete-your-account/) removes the hash, so the address can sign up again; for an account suspended at deletion, the hash is kept until the suspension would have ended (at most a year, or for good after a permanent suspension), so a ban can't be escaped by signing up again.
 
 **What it protects against.**
 - **Database dump without the pepper:** it cannot recover addresses or confirm a guessed one.

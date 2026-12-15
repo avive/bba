@@ -160,8 +160,8 @@ The full guide covers why each was chosen, what each provides, and the post-quan
   - Non-custodial x402 v2 (USDC on Base), behind a `PaymentRail` trait. Hyperground verifies and records settlement through an x402 facilitator but never holds funds.
   - Its secp256k1 ECDSA is one of two classical signatures hg relies on; the other is the optional RS256 sign-in to Google Cloud Storage. Neither is used for hg identity or encryption.
 - **Email:**
-  - Signup only, through an `HttpSignupMailer` that supports Resend or Postmark.
-  - One verification code per signup; no other email is ever sent.
+  - Signup and account deletion only, through an `HttpSignupMailer` that supports Resend or Postmark.
+  - One verification code per signup. The only other emails are for account deletion: its code, the scheduled notice and, on request, the cancellation note. No notifications, digests or alerts.
 
 ## The `hgy` CLI
 
