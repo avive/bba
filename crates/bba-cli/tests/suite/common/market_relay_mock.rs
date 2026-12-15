@@ -625,7 +625,15 @@ fn err_resp(status: StatusCode, code: &str, msg: &str, retryable: bool) -> MockH
     json_resp(
         status,
         Vec::new(),
-        &json!({ "code": code, "message": msg, "retryable": retryable }),
+        &json!({
+            "code": code,
+            "message": msg,
+            "retryable": retryable,
+            "doc_url": format!(
+                "https://hyperground.net/docs/errors/{}/",
+                code.to_ascii_lowercase().replace('_', "-")
+            ),
+        }),
     )
 }
 
