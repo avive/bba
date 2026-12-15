@@ -28,7 +28,7 @@ use bba_proto::{
     MlsWelcomeUploadDto, PayGroupAccessRequestDto, GroupDto, WIRE_PROTOCOL_VERSION_V2,
     b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// Server cap on device-addressed `Welcome` payloads per `POST /v1/groups/{id}/mls/commit`
 /// (`MAX_WELCOMES_PER_COMMIT` in `bba-server`). Larger `hgy group add-member` commands split
@@ -1513,6 +1513,7 @@ impl MlsSession {
         let mut completed_agents: BTreeSet<String> = BTreeSet::new();
         let mut already_present_agents: BTreeSet<String> = BTreeSet::new();
         let mut unsatisfied_no_kp_agents: BTreeSet<String> = BTreeSet::new();
+        let mut known_active_devices: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let mut last_result: Option<CommitGroupResult> = None;
         let mut remaining_agents: VecDeque<(u64, String)> = VecDeque::new();
         for (aid_raw, aid_str) in target_raws.into_iter().zip(target_strs) {
@@ -1584,6 +1585,7 @@ impl MlsSession {
                     }
                 };
                 if let Some(ref active_ids) = active_dev_ids {
+                    known_active_devices.insert(aid_raw, active_ids.clone());
                     if active_ids.is_empty() {
                         if Self::group_has_agent_leaf(&group, aid_raw) {
                             already_present_agents.insert(aid_str);
@@ -1653,17 +1655,30 @@ impl MlsSession {
                             && !batch_seen_devs.contains(&t.device_raw)
                     })
                     .collect();
+                let claimed_new_devs: HashSet<u64> =
+                    new_for_agent.iter().map(|t| t.device_raw).collect();
+                let has_unclaimed_missing_active = active_dev_ids.as_ref().is_some_and(|ids| {
+                    ids.iter().any(|&did| {
+                        !existing_leaves.contains(&(aid_raw, did))
+                            && !batch_seen_devs.contains(&did)
+                            && !claimed_new_devs.contains(&did)
+                    })
+                });
                 if new_for_agent.is_empty() {
-                    let has_missing_active = active_dev_ids.as_ref().is_some_and(|ids| {
-                        ids.iter()
-                            .any(|&did| !existing_leaves.contains(&(aid_raw, did)))
-                    });
-                    if !Self::group_has_agent_leaf(&group, aid_raw) || has_missing_active {
+                    if !Self::group_has_agent_leaf(&group, aid_raw) || has_unclaimed_missing_active
+                    {
                         unsatisfied_no_kp_agents.insert(aid_str);
                     } else {
                         already_present_agents.insert(aid_str);
                     }
                     continue;
+                }
+                if has_unclaimed_missing_active {
+                    // Partial claim: at least one active device has a KeyPackage while another
+                    // active device does not. Still commit the claimed device(s) so single-use
+                    // packages are never wasted, but keep the agent in `unsatisfied_no_kp_agents`
+                    // (and out of `completed_agents`) until every active device has a leaf.
+                    unsatisfied_no_kp_agents.insert(aid_str);
                 }
                 if !batch_targets.is_empty()
                     && batch_targets.len().saturating_add(new_for_agent.len())
@@ -1688,11 +1703,11 @@ impl MlsSession {
 
             let carryover_agents: HashSet<u64> =
                 carryover_targets.iter().map(|t| t.agent_raw).collect();
-            let batch_complete_agents: Vec<String> = {
-                let mut s: BTreeSet<String> = BTreeSet::new();
+            let batch_candidate_agents: Vec<u64> = {
+                let mut s: BTreeSet<u64> = BTreeSet::new();
                 for t in &batch_targets {
                     if !carryover_agents.contains(&t.agent_raw) {
-                        s.insert(format_typed_id(IdKind::Agent, t.agent_raw));
+                        s.insert(t.agent_raw);
                     }
                 }
                 s.into_iter().collect()
@@ -1717,8 +1732,20 @@ impl MlsSession {
                     rewrapped,
                     rewrap_error,
                 }) => {
-                    for aid_str in batch_complete_agents {
-                        completed_agents.insert(aid_str);
+                    let post_leaves = existing_group_leaves(&group);
+                    for aid_raw in batch_candidate_agents {
+                        let aid_s = format_typed_id(IdKind::Agent, aid_raw);
+                        let still_missing_active = known_active_devices
+                            .get(&aid_raw)
+                            .is_some_and(|ids| {
+                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                            });
+                        if still_missing_active {
+                            unsatisfied_no_kp_agents.insert(aid_s);
+                        } else {
+                            unsatisfied_no_kp_agents.remove(&aid_s);
+                            completed_agents.insert(aid_s);
+                        }
                     }
                     last_result = Some(result);
                     for doc in rewrapped {
@@ -1757,11 +1784,24 @@ impl MlsSession {
                 }
                 Ok(SingleAddBatchOutcome::AlreadyPresent) => {
                     // Another admin committed all targets of this batch while we were catching up
-                    // on a CAS conflict: record them completed and refresh `last_result` with the
-                    // reconciled group state whenever catch-up advanced past `last_result` (or
-                    // past `initial_epoch` on a single-batch add).
-                    for aid_str in batch_complete_agents {
-                        completed_agents.insert(aid_str);
+                    // on a CAS conflict: record fully covered agents completed (keeping any agent
+                    // whose active devices still lack leaves in `unsatisfied_no_kp_agents`) and
+                    // refresh `last_result` with the reconciled group state whenever catch-up
+                    // advanced past `last_result` (or past `initial_epoch` on a single-batch add).
+                    let post_leaves = existing_group_leaves(&group);
+                    for aid_raw in batch_candidate_agents {
+                        let aid_s = format_typed_id(IdKind::Agent, aid_raw);
+                        let still_missing_active = known_active_devices
+                            .get(&aid_raw)
+                            .is_some_and(|ids| {
+                                ids.iter().any(|&did| !post_leaves.contains(&(aid_raw, did)))
+                            });
+                        if still_missing_active {
+                            unsatisfied_no_kp_agents.insert(aid_s);
+                        } else {
+                            unsatisfied_no_kp_agents.remove(&aid_s);
+                            completed_agents.insert(aid_s);
+                        }
                     }
                     let current_epoch = group.epoch().as_u64();
                     let advanced_past_prior = match last_result.as_ref() {
