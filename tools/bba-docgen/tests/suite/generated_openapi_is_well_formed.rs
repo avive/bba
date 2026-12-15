@@ -333,6 +333,52 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
 
+    // Any CLI command marked `status: "planned"` in cli.json must render with a planned badge
+    // whenever it is cross-linked from a live REST endpoint reference page.
+    let synthetic_cli = serde_json::json!({
+        "commands": [
+            {
+                "path": ["account", "delete"],
+                "summary": "Planned test command",
+                "status": "planned",
+                "since": "0.1.4",
+                "api": ["GET /v1/webhooks/signing-key"]
+            },
+            {
+                "path": ["webhook", "verify-key"],
+                "summary": "Live test command",
+                "status": "stable",
+                "since": "0.1.0",
+                "api": ["GET /v1/webhooks/signing-key"]
+            }
+        ]
+    });
+    let mcp_tools: Value = serde_json::from_str(bba_proto::PUBLIC_MCP_TOOLS_JSON)
+        .map_err(|e| format!("parse PUBLIC_MCP_TOOLS_JSON: {e}"))?;
+    let (rendered_pages, _) = bba_docgen::render::render_all(
+        &synthetic_cli,
+        &mcp_tools,
+        &bba_docgen::overlays::Overlays::default(),
+    );
+    let wh_page = rendered_pages
+        .iter()
+        .find(|p| p.rel_path == "api/inbox/get-webhook-signing-key.md")
+        .ok_or("missing api/inbox/get-webhook-signing-key.md in rendered pages")?;
+    let expected_planned = "[`hgy account delete`](/cli/account/delete/) *(planned · hgy 0.1.4)*";
+    if !wh_page.content.contains(expected_planned) {
+        problems.push(format!(
+            "api/inbox/get-webhook-signing-key.md missing planned CLI cross-link badge `{expected_planned}`"
+        ));
+    }
+    if wh_page
+        .content
+        .contains("[`hgy webhook verify-key`](/cli/webhook/verify-key/) *(planned")
+    {
+        problems.push(
+            "api/inbox/get-webhook-signing-key.md must not tag stable CLI command as planned".into(),
+        );
+    }
+
     assert!(
         problems.is_empty(),
         "OpenAPI problems:\n  {}",

@@ -318,6 +318,29 @@ pub(crate) fn cli_commands_for(cli: &Value, r: &RouteDoc) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn cli_command_planned_since(cli: &Value, command_words: &str) -> Option<String> {
+    cli["commands"].as_array()?.iter().find_map(|c| {
+        if c["status"].as_str() != Some("planned") {
+            return None;
+        }
+        let words = c["path"]
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if words != command_words {
+            return None;
+        }
+        let since = c["since"].as_str().unwrap_or("unreleased").trim();
+        if since.starts_with("hgy ") {
+            Some(since.to_string())
+        } else {
+            Some(format!("hgy {since}"))
+        }
+    })
+}
+
 fn render_endpoint(
     r: &RouteDoc,
     cli: &Value,
@@ -330,7 +353,13 @@ fn render_endpoint(
         "none".to_string()
     } else {
         clis.iter()
-            .map(|c| format!("[`hgy {c}`](/cli/{}/)", c.replace(' ', "/")))
+            .map(|c| {
+                let link = format!("[`hgy {c}`](/cli/{}/)", c.replace(' ', "/"));
+                match cli_command_planned_since(cli, c) {
+                    Some(since) => format!("{link} *(planned · {since})*"),
+                    None => link,
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ")
     };
