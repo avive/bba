@@ -225,6 +225,7 @@ pub(crate) fn route_errors(r: &RouteDoc) -> Vec<ErrorCode> {
     ) {
         set.insert(ErrorCode::InvalidSignature.wire_name());
         set.insert(ErrorCode::InvalidInput.wire_name());
+        set.insert(ErrorCode::NonceReplayed.wire_name());
     }
     if r.path.contains("{id}")
         || r.path.contains("{device_id}")

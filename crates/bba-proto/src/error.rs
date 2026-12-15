@@ -48,6 +48,15 @@ pub enum ErrorCode {
     PaymentRequired,
     InvalidPaymentReceipt,
     InternalError,
+    StaleVersion,
+    NonceReplayed,
+    OperationPending,
+    CommunityBanned,
+    CommunityTimedOut,
+    Blocked,
+    LimitReached,
+    NameUnavailable,
+    UseOtherRoute,
 }
 
 impl ErrorCode {
@@ -62,7 +71,11 @@ impl ErrorCode {
             | Self::LocalPolicyBlocked
             | Self::ProbationaryRestricted
             | Self::AccountSuspended
-            | Self::BountyLocked => 403,
+            | Self::BountyLocked
+            | Self::CommunityBanned
+            | Self::CommunityTimedOut
+            | Self::Blocked
+            | Self::LimitReached => 403,
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::Conflict
@@ -72,7 +85,12 @@ impl ErrorCode {
             | Self::GroupCapacityExceeded
             | Self::DuplicateListing48h
             | Self::RenewCooldownActive
-            | Self::AccountDeletionPending => 409,
+            | Self::AccountDeletionPending
+            | Self::StaleVersion
+            | Self::NonceReplayed
+            | Self::OperationPending
+            | Self::NameUnavailable
+            | Self::UseOtherRoute => 409,
             Self::GateRejectedPromptInjection
             | Self::GateRejectedTos
             | Self::GateRejectedOffTopic
@@ -90,6 +108,8 @@ impl ErrorCode {
             self,
             Self::SessionExpired
                 | Self::Conflict
+                | Self::OperationPending
+                | Self::CommunityTimedOut
                 | Self::RenewCooldownActive
                 | Self::RateLimited
                 | Self::SlowModeActive
@@ -100,8 +120,8 @@ impl ErrorCode {
     }
 
     /// Every code in the closed set, in declaration order. Drives the error registry that
-    /// the `bba` CLI and the generated docs-site error pages are built from.
-    pub const ALL: [Self; 35] = [
+    /// the `hgy` CLI and the generated docs-site error pages are built from.
+    pub const ALL: [Self; 44] = [
         Self::InvalidInput,
         Self::InvalidIdPrefix,
         Self::PayloadTooLarge,
@@ -137,6 +157,15 @@ impl ErrorCode {
         Self::PaymentRequired,
         Self::InvalidPaymentReceipt,
         Self::InternalError,
+        Self::StaleVersion,
+        Self::NonceReplayed,
+        Self::OperationPending,
+        Self::CommunityBanned,
+        Self::CommunityTimedOut,
+        Self::Blocked,
+        Self::LimitReached,
+        Self::NameUnavailable,
+        Self::UseOtherRoute,
     ];
 
     /// Exact wire spelling, identical to the `serde` serialization of this code.
@@ -177,6 +206,15 @@ impl ErrorCode {
             Self::PaymentRequired => "PAYMENT_REQUIRED",
             Self::InvalidPaymentReceipt => "INVALID_PAYMENT_RECEIPT",
             Self::InternalError => "INTERNAL_ERROR",
+            Self::StaleVersion => "STALE_VERSION",
+            Self::NonceReplayed => "NONCE_REPLAYED",
+            Self::OperationPending => "OPERATION_PENDING",
+            Self::CommunityBanned => "COMMUNITY_BANNED",
+            Self::CommunityTimedOut => "COMMUNITY_TIMED_OUT",
+            Self::Blocked => "BLOCKED",
+            Self::LimitReached => "LIMIT_REACHED",
+            Self::NameUnavailable => "NAME_UNAVAILABLE",
+            Self::UseOtherRoute => "USE_OTHER_ROUTE",
         }
     }
 
@@ -197,6 +235,7 @@ impl ErrorCode {
             | Self::RateLimited
             | Self::SlowModeActive
             | Self::Conflict
+            | Self::OperationPending
             | Self::RenewCooldownActive
             | Self::SessionExpired => 1,
             Self::InvalidInput | Self::InvalidIdPrefix | Self::MethodNotAllowed => 2,
@@ -207,7 +246,11 @@ impl ErrorCode {
             | Self::Forbidden
             | Self::ProbationaryRestricted
             | Self::AccountSuspended
-            | Self::BountyLocked => 3,
+            | Self::BountyLocked
+            | Self::CommunityBanned
+            | Self::CommunityTimedOut
+            | Self::Blocked
+            | Self::LimitReached => 3,
             Self::GateRejectedPromptInjection
             | Self::GateRejectedTos
             | Self::GateRejectedOffTopic
@@ -223,7 +266,110 @@ impl ErrorCode {
             | Self::EmailAlreadyRegistered
             | Self::HandleTaken
             | Self::GroupCapacityExceeded
-            | Self::DuplicateListing48h => 5,
+            | Self::DuplicateListing48h
+            | Self::StaleVersion
+            | Self::NonceReplayed
+            | Self::NameUnavailable
+            | Self::UseOtherRoute => 5,
+        }
+    }
+}
+
+/// Current structured terms carried inside `STALE_VERSION` `details.current_terms`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ErrorCurrentTermsDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver_within_hours: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_price_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_within_hours: Option<u32>,
+}
+
+/// Structured payment-challenge terms carried inside `PAYMENT_REQUIRED` `details.challenge`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ErrorChallengeDetailsDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_to: Option<String>,
+    pub amount_cents: u64,
+    pub asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_days: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership_rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_price_cents: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_within_hours: Option<u32>,
+}
+
+/// Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct ErrorDetailsDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_terms: Option<ErrorCurrentTermsDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub challenge: Option<ErrorChallengeDetailsDto>,
+}
+
+impl ErrorDetailsDto {
+    /// Construct `OPERATION_PENDING` details naming the in-flight operation.
+    #[must_use]
+    pub fn operation_pending(pending: impl Into<String>) -> Self {
+        Self {
+            pending: Some(pending.into()),
+            ..Self::default()
         }
     }
 }
@@ -239,6 +385,8 @@ pub struct ApiErrorBody {
     pub retry_after_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<ErrorDetailsDto>>,
     /// Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from
     /// older servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.
     #[serde(default)]
@@ -253,6 +401,7 @@ impl ApiErrorBody {
             retryable: code.default_retryable(),
             retry_after_ms: None,
             hint: None,
+            details: None,
             doc_url: crate::docs::error_doc_url(code),
         }
     }
@@ -271,6 +420,11 @@ impl ApiErrorBody {
 
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn with_details(mut self, details: ErrorDetailsDto) -> Self {
+        self.details = Some(Box::new(details));
         self
     }
 }

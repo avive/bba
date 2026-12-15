@@ -6,8 +6,8 @@
 use bba_proto::ErrorCode;
 use std::collections::HashSet;
 
-/// Wire spellings copied from `docs/api-spec.md` §2 (the closed error-code table).
-const DOCUMENTED_WIRE_SPELLINGS: [&str; 35] = [
+/// Wire spellings copied from `docs/api-spec.md` §2 and `docs/design/00-conventions.md` (44 codes).
+const DOCUMENTED_WIRE_SPELLINGS: [&str; 44] = [
     "INVALID_INPUT",
     "INVALID_ID_PREFIX",
     "PURE_TEXT_VIOLATION",
@@ -43,12 +43,21 @@ const DOCUMENTED_WIRE_SPELLINGS: [&str; 35] = [
     "CLASSIFIER_UNAVAILABLE",
     "SERVICE_UNAVAILABLE",
     "INTERNAL_ERROR",
+    "STALE_VERSION",
+    "NONCE_REPLAYED",
+    "OPERATION_PENDING",
+    "COMMUNITY_BANNED",
+    "COMMUNITY_TIMED_OUT",
+    "BLOCKED",
+    "LIMIT_REACHED",
+    "NAME_UNAVAILABLE",
+    "USE_OTHER_ROUTE",
 ];
 
 #[test]
 fn error_codes_serialize_to_their_documented_wire_spelling() {
     let documented: HashSet<&str> = DOCUMENTED_WIRE_SPELLINGS.into_iter().collect();
-    assert_eq!(documented.len(), 35, "documented spellings must be unique");
+    assert_eq!(documented.len(), 44, "documented spellings must be unique");
 
     let mut seen_wire = HashSet::new();
     let mut seen_slugs = HashSet::new();
@@ -91,4 +100,22 @@ fn error_codes_serialize_to_their_documented_wire_spelling() {
     // Legacy spelling still decodes so older peers keep working.
     let legacy: ErrorCode = serde_json::from_str("\"DUPLICATE_LISTING48H\"").expect("legacy alias");
     assert_eq!(legacy, ErrorCode::DuplicateListing48h);
+
+    // Structured `details` field serializes cleanly when set and is omitted when absent.
+    let plain = bba_proto::ApiErrorBody::new(ErrorCode::NonceReplayed, "replayed nonce");
+    assert!(!plain.retryable);
+    let plain_val = serde_json::to_value(&plain).expect("serialize plain ApiErrorBody");
+    assert!(plain_val.get("details").is_none());
+
+    let pending = bba_proto::ApiErrorBody::new(ErrorCode::OperationPending, "waiting")
+        .with_details(bba_proto::ErrorDetailsDto::operation_pending(
+            "hold_reconciliation",
+        ))
+        .with_retry_after_ms(1_000);
+    assert!(pending.retryable);
+    let pending_val = serde_json::to_value(&pending).expect("serialize pending ApiErrorBody");
+    assert_eq!(pending_val["code"], "OPERATION_PENDING");
+    assert_eq!(pending_val["details"]["pending"], "hold_reconciliation");
+    assert_eq!(pending_val["retry_after_ms"], 1_000);
+    assert!(pending_val["details"].as_object().unwrap().len() == 1);
 }

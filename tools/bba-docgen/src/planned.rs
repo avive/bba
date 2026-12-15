@@ -23,8 +23,17 @@ pub struct PlannedRow {
 pub const PLANNED: &[PlannedRow] = &[];
 
 /// Error codes present in `bba-proto` ahead of the server release that emits them.
-pub const PLANNED_ERRORS: &[(ErrorCode, &str)] =
-    &[(ErrorCode::AccountDeletionPending, "server v0.1.5")];
+pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
+    (ErrorCode::AccountDeletionPending, "server v0.1.5"),
+    (ErrorCode::OperationPending, "server v0.1.5"),
+    (ErrorCode::StaleVersion, "communities"),
+    (ErrorCode::CommunityBanned, "communities"),
+    (ErrorCode::CommunityTimedOut, "communities"),
+    (ErrorCode::Blocked, "communities"),
+    (ErrorCode::LimitReached, "communities"),
+    (ErrorCode::NameUnavailable, "communities"),
+    (ErrorCode::UseOtherRoute, "communities"),
+];
 
 /// Wire schemas present in `bba-proto` ahead of the server release that populates them.
 pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[("TerminalReceiptReason", "server v0.1.5")];
@@ -44,8 +53,17 @@ pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[
 ];
 
 /// Individual enum values added to an existing wire enum ahead of their target server release.
-pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] =
-    &[("ErrorCode", "ACCOUNT_DELETION_PENDING", "server v0.1.5")];
+pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
+    ("ErrorCode", "ACCOUNT_DELETION_PENDING", "server v0.1.5"),
+    ("ErrorCode", "OPERATION_PENDING", "server v0.1.5"),
+    ("ErrorCode", "STALE_VERSION", "communities"),
+    ("ErrorCode", "COMMUNITY_BANNED", "communities"),
+    ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),
+    ("ErrorCode", "BLOCKED", "communities"),
+    ("ErrorCode", "LIMIT_REACHED", "communities"),
+    ("ErrorCode", "NAME_UNAVAILABLE", "communities"),
+    ("ErrorCode", "USE_OTHER_ROUTE", "communities"),
+];
 
 /// Target release label when `code` is not yet emitted by the live server.
 #[must_use]
