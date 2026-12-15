@@ -129,7 +129,7 @@ fn open_read_only_decrypt_context(
         });
     }
 
-    let Some(session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
+    let Some(mut session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
         return Ok(ReadOnlyDocDecryptContext {
             key: None,
             local_epoch: None,

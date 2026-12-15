@@ -25,7 +25,7 @@ use bba_cli::inbox_recovery::{
     save_suppressed_mls_messages,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, HpkePublicKey, MlsAgentClient, PqHpkeBox, RootIdentity,
     WelcomeJoinOutcome,
@@ -549,7 +549,7 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
     save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
 
     let mls_lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
+    let mut loaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &bob_id,
@@ -557,15 +557,14 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         &base_url,
         &bob_signer,
         setup_now,
+        &mls_lock,
     )
     .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     let mut gmap = BTreeMap::new();
     gmap.insert(chn_id.clone(), joined_gid);
-    mls_state
-        .sync_from_client(&bob_mls, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &mls_lock)
+    loaded
+        .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), setup_now, &mls_lock)
         .map_err(std::io::Error::other)?;
     drop(mls_lock);
 
@@ -1154,7 +1153,7 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
     // Step 2: Sync Bob's `mls-state.enc` with the group and retry plain-text `--include-filtered`:
     // MUST decrypt usable plaintext AND drain/unlink the recovery file!
     let mls_lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
+    let mut loaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &bob_id,
@@ -1162,15 +1161,14 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
         &base_url,
         &bob_signer,
         now,
+        &mls_lock,
     )
     .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     let mut gmap = BTreeMap::new();
     gmap.insert(chn_id.clone(), joined_gid);
-    mls_state
-        .sync_from_client(&bob_mls, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &mls_lock)
+    loaded
+        .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), now, &mls_lock)
         .map_err(std::io::Error::other)?;
     drop(mls_lock);
 

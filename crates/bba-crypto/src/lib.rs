@@ -609,6 +609,75 @@ pub fn open_mls_state(passphrase: &[u8], sealed: &SealedKeystore) -> Result<Vec<
     open_passphrase_blob(passphrase, b"bba-mls-state-v1", sealed)
 }
 
+/// Byte length of the random per-device `external_store_key` stored inside `mls-state.enc` and
+/// derived HKDF-SHA-384 AES-256-GCM subkeys for `.groups/` and `.docs/` encrypted containers.
+pub const EXTERNAL_STORE_KEY_LEN: usize = 32;
+
+/// Byte length of the plaintext header `key_fp` authenticated in AAD for `.groups/` and `.docs/`
+/// encrypted containers so wrong-key files are distinguished from AEAD tampering before decrypt.
+pub const EXTERNAL_STORE_KEY_FP_LEN: usize = 16;
+
+/// Domain-separated HKDF-SHA-384 salt for deriving the 16-byte external-store header `key_fp`.
+pub const EXTERNAL_STORE_FP_HKDF_SALT: &[u8] = b"bba-external-store-fp-v1";
+
+struct HkdfOutputLen<const N: usize>;
+
+impl<const N: usize> hkdf::KeyType for HkdfOutputLen<N> {
+    fn len(&self) -> usize {
+        N
+    }
+}
+
+/// Derive the 16-byte domain-separated header key fingerprint `key_fp` for local external
+/// encrypted stores (`.groups/` and `.docs/`):
+/// `HKDF-SHA-384(ikm = external_store_key, salt = b"bba-external-store-fp-v1", info = "{agent_id}\0{device_id}\0{trusted_origin}", L = 16)`.
+pub fn derive_external_store_key_fingerprint(
+    external_store_key: &[u8; EXTERNAL_STORE_KEY_LEN],
+    agent_id: &str,
+    device_id: &str,
+    trusted_origin: &str,
+) -> Result<[u8; EXTERNAL_STORE_KEY_FP_LEN], CryptoError> {
+    let salt = hkdf::Salt::new(hkdf::HKDF_SHA384, EXTERNAL_STORE_FP_HKDF_SALT);
+    let prk = salt.extract(external_store_key);
+    let info = format!("{agent_id}\0{device_id}\0{trusted_origin}");
+    let info_slices = [info.as_bytes()];
+    let okm = prk
+        .expand(&info_slices, HkdfOutputLen::<EXTERNAL_STORE_KEY_FP_LEN>)
+        .map_err(|_| {
+            CryptoError::Mls("HKDF-SHA-384 external store key fingerprint expansion failed".into())
+        })?;
+    let mut fp = [0u8; EXTERNAL_STORE_KEY_FP_LEN];
+    okm.fill(&mut fp).map_err(|_| {
+        CryptoError::Mls("HKDF-SHA-384 external store key fingerprint fill failed".into())
+    })?;
+    Ok(fp)
+}
+
+/// Derive a 32-byte zeroizing AES-256-GCM subkey for an external encrypted store file via
+/// RFC 5869 HKDF-SHA-384 (`aws-lc-rs`).
+pub fn derive_external_store_subkey(
+    external_store_key: &[u8; EXTERNAL_STORE_KEY_LEN],
+    salt: &[u8],
+    info: &[u8],
+) -> Result<Zeroizing<[u8; EXTERNAL_STORE_KEY_LEN]>, CryptoError> {
+    let hkdf_salt = hkdf::Salt::new(hkdf::HKDF_SHA384, salt);
+    let prk = hkdf_salt.extract(external_store_key);
+    let info_slices = [info];
+    let okm = prk
+        .expand(&info_slices, HkdfOutputLen::<EXTERNAL_STORE_KEY_LEN>)
+        .map_err(|_| CryptoError::Mls("HKDF-SHA-384 external store subkey expansion failed".into()))?;
+    let mut subkey = Zeroizing::new([0u8; EXTERNAL_STORE_KEY_LEN]);
+    okm.fill(&mut *subkey)
+        .map_err(|_| CryptoError::Mls("HKDF-SHA-384 external store subkey fill failed".into()))?;
+    Ok(subkey)
+}
+
+/// Constant-time byte-slice equality check backed by `aws-lc-rs`.
+#[must_use]
+pub fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    aws_lc_rs::constant_time::verify_slices_are_equal(a, b).is_ok()
+}
+
 /// RFC 9180 One-Shot PQ-HPKE sealed box (`hpke-rs` + formally verified `libcrux`)
 /// for Masked Reverse RFQ Quotes, Initial DM Requests, and `Saved Messages`.
 pub struct PqHpkeBox {
@@ -1292,6 +1361,133 @@ impl MlsAgentClient {
         })
     }
 
+    /// Export only this client's core non-group state (signing keypair, bound credential,
+    /// unconsumed KeyPackages, and Welcome receipts) with `groups: Vec::new()`, avoiding cloning
+    /// any loaded per-group ratchet trees when groups are stored in separate per-group files.
+    pub fn export_client_core_snapshot(&self) -> Result<PersistedMlsClientSnapshot, CryptoError> {
+        let sig_keys_bytes = self
+            .sig_keys
+            .tls_serialize_detached()
+            .map_err(|e| CryptoError::Mls(format!("serialize MLS SignatureKeyPair failed: {e:?}")))?;
+        let credential_identity_bytes = self
+            .credential_with_key
+            .credential
+            .serialized_content()
+            .to_vec();
+        let default_storage_entries = self.provider.storage().export_entries()?;
+        let welcome_receipts = self
+            .welcome_receipts
+            .iter()
+            .map(|r| PersistedWelcomeReceipt {
+                welcome_sha384: r.welcome_sha384.to_vec(),
+                group_id: r.group_id.clone(),
+                epoch: r.epoch,
+            })
+            .collect();
+        Ok(PersistedMlsClientSnapshot {
+            sig_keys_bytes,
+            credential_identity_bytes,
+            default_storage_entries,
+            groups: Vec::new(),
+            welcome_receipts,
+        })
+    }
+
+    /// Lazily load one persisted group snapshot (plus an optional `<grp_id>.secrets.enc`
+    /// `MessageSecrets` overlay) into this client's isolated per-group provider table, restoring
+    /// `sig_keys` and clearing `dirty_keys` so the freshly loaded group starts `Clean`.
+    pub fn insert_group_snapshot(
+        &mut self,
+        snapshot: &PersistedMlsGroupSnapshot,
+        message_secrets_overlay: Option<(&[u8], &[u8])>,
+    ) -> Result<(), CryptoError> {
+        let grp_prov = BbaMlsProvider::from_entries(snapshot.entries.clone())?;
+        self.sig_keys
+            .store(grp_prov.storage())
+            .map_err(|e| CryptoError::Mls(format!("restore group MLS sig_keys failed: {e:?}")))?;
+        if let Some((ms_key, ms_val)) = message_secrets_overlay {
+            grp_prov
+                .storage()
+                .overlay_message_secrets_entry(ms_key.to_vec(), ms_val.to_vec())?;
+        }
+        grp_prov.storage().clear_dirty_keys()?;
+        self.group_providers
+            .insert(snapshot.group_id.clone(), grp_prov);
+        Ok(())
+    }
+
+    /// Export strictly one loaded group's [`PersistedMlsGroupSnapshot`] without cloning unrelated
+    /// groups or default KeyPackage storage.
+    pub fn export_group_snapshot(
+        &self,
+        group_id: &[u8],
+    ) -> Result<Option<PersistedMlsGroupSnapshot>, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(None);
+        };
+        Ok(Some(PersistedMlsGroupSnapshot {
+            group_id: group_id.to_vec(),
+            entries: prov.storage().export_entries()?,
+        }))
+    }
+
+    /// Export strictly the `MessageSecrets` `(key, encoded_value)` entry for one loaded group so
+    /// routine chat sends/reads can persist `<grp_id>.secrets.enc` without touching `<grp_id>.enc`.
+    pub fn export_group_message_secrets_entry(
+        &self,
+        group_id: &[u8],
+    ) -> Result<Option<MlsStorageEntry>, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(None);
+        };
+        prov.storage().export_message_secrets_entry()
+    }
+
+    /// Return the dirty-key classification for one loaded group, or `Ok(None)` if not loaded.
+    pub fn group_dirty_state(
+        &self,
+        group_id: &[u8],
+    ) -> Result<Option<MlsStorageDirtyState>, CryptoError> {
+        let Some(prov) = self.group_providers.get(group_id) else {
+            return Ok(None);
+        };
+        prov.storage().dirty_state().map(Some)
+    }
+
+    /// Clear recorded dirty keys for one loaded group after persisting it to disk.
+    pub fn clear_group_dirty_keys(&self, group_id: &[u8]) -> Result<(), CryptoError> {
+        if let Some(prov) = self.group_providers.get(group_id) {
+            prov.storage().clear_dirty_keys()?;
+        }
+        Ok(())
+    }
+
+    /// Return `true` when `group_id` is currently loaded in `self.group_providers`.
+    #[must_use]
+    pub fn has_loaded_group(&self, group_id: &[u8]) -> bool {
+        self.group_providers.contains_key(group_id)
+    }
+
+    /// Return sorted OpenMLS `group_id` byte keys for all groups currently loaded in memory.
+    #[must_use]
+    pub fn loaded_group_ids(&self) -> Vec<Vec<u8>> {
+        let mut ids: Vec<Vec<u8>> = self.group_providers.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    /// Return `Some(group.is_active())` when `group_id` is loaded in memory.
+    pub fn group_is_active(&self, group_id: &[u8]) -> Result<Option<bool>, CryptoError> {
+        Ok(self.load_group(group_id)?.map(|g| g.is_active()))
+    }
+
+    /// Return `Some(group.pending_commit().is_some())` when `group_id` is loaded in memory.
+    pub fn group_has_pending_commit(&self, group_id: &[u8]) -> Result<Option<bool>, CryptoError> {
+        Ok(self
+            .load_group(group_id)?
+            .map(|g| g.pending_commit().is_some()))
+    }
+
     /// Export a minimal snapshot containing ONLY the target `group_id`'s storage entries (plus
     /// signing identity and default provider entries), avoiding cloning unrelated groups when
     /// running isolated single-group staging checks or topic-scoped reads.
@@ -1349,12 +1545,14 @@ impl MlsAgentClient {
         sig_keys
             .store(provider.storage())
             .map_err(|e| CryptoError::Mls(format!("restore default MLS sig_keys failed: {e:?}")))?;
+        provider.storage().clear_dirty_keys()?;
         let mut group_providers = HashMap::with_capacity(snapshot.groups.len());
         for grp in &snapshot.groups {
             let grp_prov = BbaMlsProvider::from_entries(grp.entries.clone())?;
             sig_keys
                 .store(grp_prov.storage())
                 .map_err(|e| CryptoError::Mls(format!("restore group MLS sig_keys failed: {e:?}")))?;
+            grp_prov.storage().clear_dirty_keys()?;
             group_providers.insert(grp.group_id.clone(), grp_prov);
         }
         let mut welcome_receipts = VecDeque::with_capacity(

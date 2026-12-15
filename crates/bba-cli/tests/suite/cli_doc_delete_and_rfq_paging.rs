@@ -12,7 +12,6 @@
 use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{
     acquire_mls_state_lock, living_doc_envelope_sha384, load_or_init_mls_state,
-    save_mls_state_locked,
 };
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, LivingDocDeleteV2SignInput, MlsAgentClient, RootIdentity,
@@ -901,7 +900,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     // - a VALID digest-matched cached v1 snapshot for `paged.md` at epoch 0 (on page 3 of history)!
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
-        let (mut mls_state, _, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &agent_str,
@@ -909,12 +908,12 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             &server_url,
             &dev_signer,
             1_770_000_000_000,
+            &lock,
         )?;
         let (client, gmap) = epoch1_group_ready;
-        mls_state.key_packages_uploaded = true;
-        mls_state.sync_from_client(&client, &gmap)?;
+        loaded.state.key_packages_uploaded = true;
         let stale_digest = living_doc_envelope_sha384(&[0x99u8; 12], b"old-deleted-v1-ciphertext");
-        mls_state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &chn_str,
             "recreated.md",
             1,
@@ -923,7 +922,7 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             1_770_000_000_000,
             Some(stale_digest),
         );
-        mls_state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &chn_str,
             "paged.md",
             1,
@@ -932,7 +931,13 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             1_770_000_000_000,
             Some(paged_v1_digest),
         );
-        save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
+        loaded.persist_groups_with_client_locked(
+            &client,
+            &gmap,
+            pass_str.as_bytes(),
+            1_770_000_000_000,
+            &lock,
+        )?;
     }
 
     // 1. Positional unconditional `hgy doc delete <chn_id> <doc_name> --json` -> DELETE with verified v2 signature.
@@ -1153,8 +1158,8 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
     );
     // Verify `hgy doc delete` evicted `recreated.md` from local `mls-state.enc`!
     {
-        let _lock = acquire_mls_state_lock(&mls_path)?;
-        let (reloaded, _, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let reloaded = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &agent_str,
@@ -1162,7 +1167,9 @@ async fn doc_delete_v2_signing_and_rfq_list_before_paging_e2e()
             &server_url,
             &dev_signer,
             1_770_000_000_500,
-        )?;
+            &lock,
+        )?
+        .state;
         assert!(
             reloaded.get_doc_snapshot(&chn_str, "recreated.md", 1).is_none(),
             "bba doc delete must evict deleted doc from local mls-state.enc"

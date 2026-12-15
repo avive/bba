@@ -578,7 +578,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     let dev_signer_a = load_keystore(&ks_a, pass_str.as_bytes())?.device_signer()?;
     {
         let lock = acquire_mls_state_lock(&mls_a)?;
-        let (mut st, client, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_a,
             pass_str.as_bytes(),
             &agent_a,
@@ -586,12 +586,13 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_a,
             &dev_signer_a,
             1_770_000_000_000,
+            &lock,
         )?;
-        let _ = client.create_key_package_bytes(false)?;
-        let _ = client.create_key_package_bytes(true)?;
-        st.key_packages_uploaded = true;
-        st.sync_from_client(&client, &BTreeMap::new())?;
-        save_mls_state_locked(&mls_a, pass_str.as_bytes(), &mut st, &lock)?;
+        let _ = loaded.client.create_key_package_bytes(false)?;
+        let _ = loaded.client.create_key_package_bytes(true)?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.state.sync_core_from_client(&loaded.client)?;
+        save_mls_state_locked(&mls_a, pass_str.as_bytes(), &mut loaded.state, &lock)?;
     }
 
     // Attempt 1 (under 503 outage): renewal generates 5 fresh bundles (local pool 2 -> 7), saves
@@ -614,7 +615,8 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         .unwrap_or_default()
         .as_secs();
     {
-        let (st, client, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_a)?;
+        let loaded = load_or_init_mls_state(
             &mls_a,
             pass_str.as_bytes(),
             &agent_a,
@@ -622,7 +624,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_a,
             &dev_signer_a,
             now_secs * 1_000,
+            &lock,
         )?;
+        let st = loaded.state;
+        let client = loaded.client;
         let Some(pending) = st.pending_key_packages_upload.as_ref() else {
             return Err("failed renewal must persist pending_key_packages_upload".into());
         };
@@ -668,7 +673,8 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     );
 
     {
-        let (st, client, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_a)?;
+        let loaded = load_or_init_mls_state(
             &mls_a,
             pass_str.as_bytes(),
             &agent_a,
@@ -676,7 +682,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_a,
             &dev_signer_a,
             now_secs * 1_000,
+            &lock,
         )?;
+        let st = loaded.state;
+        let client = loaded.client;
         assert!(st.pending_key_packages_upload.is_none());
         assert!(st.key_packages_uploaded);
         assert_eq!(
@@ -774,7 +783,8 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
 
     let dev_signer_b = load_keystore(&ks_b, pass_str.as_bytes())?.device_signer()?;
     {
-        let (st, client, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_b)?;
+        let loaded = load_or_init_mls_state(
             &mls_b,
             pass_str.as_bytes(),
             &agent_b,
@@ -782,7 +792,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_b,
             &dev_signer_b,
             now_secs * 1_000,
+            &lock,
         )?;
+        let st = loaded.state;
+        let client = loaded.client;
         assert!(!st.key_packages_uploaded);
         let Some(pending) = st.pending_key_packages_upload.as_ref() else {
             return Err("pending batch must remain persisted during outage".into());
@@ -798,7 +811,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     let chn_b = format_typed_id(IdKind::Channel, 880_001);
     {
         let lock = acquire_mls_state_lock(&mls_b)?;
-        let (mut st, mut client, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_b,
             pass_str.as_bytes(),
             &agent_b,
@@ -806,15 +819,15 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_b,
             &dev_signer_b,
             now_secs * 1_000,
+            &lock,
         )?;
-        let grp = client.create_group_for_ds()?;
+        let grp = loaded.client.create_group_for_ds()?;
         let mut gmap = BTreeMap::new();
         gmap.insert(chn_b.clone(), grp.group_id().as_slice().to_vec());
-        if let Some(p) = st.pending_key_packages_upload.as_mut() {
+        if let Some(p) = loaded.state.pending_key_packages_upload.as_mut() {
             p.next_retry_after_ms = 0;
         }
-        st.sync_from_client(&client, &gmap)?;
-        save_mls_state_locked(&mls_b, pass_str.as_bytes(), &mut st, &lock)?;
+        loaded.persist_self_groups_locked(&gmap, pass_str.as_bytes(), now_secs * 1_000, &lock)?;
     }
     let out_read_under_503 = run_bba(
         &home_b,
@@ -848,7 +861,8 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
         String::from_utf8_lossy(&out_b5.stderr)
     );
     {
-        let (st, client, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_b)?;
+        let loaded = load_or_init_mls_state(
             &mls_b,
             pass_str.as_bytes(),
             &agent_b,
@@ -856,7 +870,10 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_b,
             &dev_signer_b,
             now_secs * 1_000,
+            &lock,
         )?;
+        let st = loaded.state;
+        let client = loaded.client;
         assert!(st.pending_key_packages_upload.is_none());
         assert!(st.key_packages_uploaded);
         assert_eq!(
@@ -924,7 +941,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     // C1: `key_packages_uploaded == true`, NO pending batch, ZERO stored bundles (`total_stored == 0`).
     {
         let lock = acquire_mls_state_lock(&mls_c)?;
-        let (mut st, client, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_c,
             pass_str.as_bytes(),
             &agent_c,
@@ -932,12 +949,13 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_c,
             &dev_signer_c,
             now_secs * 1_000,
+            &lock,
         )?;
-        st.key_packages_uploaded = true;
-        st.pending_key_packages_upload = None;
-        st.sync_from_client(&client, &BTreeMap::new())?;
-        assert_eq!(client.local_key_package_inventory_at(now_secs), (0, 0, 0));
-        save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut st, &lock)?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.state.pending_key_packages_upload = None;
+        loaded.state.sync_core_from_client(&loaded.client)?;
+        assert_eq!(loaded.client.local_key_package_inventory_at(now_secs), (0, 0, 0));
+        save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut loaded.state, &lock)?;
     }
     let out_c1 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
     assert_eq!(out_c1.status.code(), Some(0));
@@ -954,7 +972,7 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
     fs::remove_file(&mls_c)?;
     {
         let lock = acquire_mls_state_lock(&mls_c)?;
-        let (mut st, client, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_c,
             pass_str.as_bytes(),
             &agent_c,
@@ -962,24 +980,25 @@ async fn failed_kp_renewal_recovers_after_restart_and_outage_bounds_local_pool()
             &server_c,
             &dev_signer_c,
             now_secs * 1_000,
+            &lock,
         )?;
         for _ in 0..4 {
-            let _ = client.create_key_package_with_lifetime_bytes(
+            let _ = loaded.client.create_key_package_with_lifetime_bytes(
                 false,
                 now_secs.saturating_sub(3_600),
                 now_secs.saturating_sub(60),
             )?;
         }
-        let _ = client.create_key_package_with_lifetime_bytes(
+        let _ = loaded.client.create_key_package_with_lifetime_bytes(
             true,
             now_secs.saturating_sub(3_600),
             now_secs.saturating_sub(60),
         )?;
-        st.key_packages_uploaded = true;
-        st.pending_key_packages_upload = None;
-        st.sync_from_client(&client, &BTreeMap::new())?;
-        assert_eq!(client.local_key_package_inventory_at(now_secs), (5, 0, 0));
-        save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut st, &lock)?;
+        loaded.state.key_packages_uploaded = true;
+        loaded.state.pending_key_packages_upload = None;
+        loaded.state.sync_core_from_client(&loaded.client)?;
+        assert_eq!(loaded.client.local_key_package_inventory_at(now_secs), (5, 0, 0));
+        save_mls_state_locked(&mls_c, pass_str.as_bytes(), &mut loaded.state, &lock)?;
     }
     let out_c2 = run_bba(&home_c, &server_c, &ks_c, &pass_file, &["dm", "list"]).await?;
     assert_eq!(out_c2.status.code(), Some(0));

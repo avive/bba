@@ -4,7 +4,7 @@ use bba_cli::hooks_state::{
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore, wipe_keystore_if_owned};
 use bba_cli::mls_state::{
-    LocalFileWipeOutcome, LocalMlsStateV1, acquire_mls_state_lock, save_mls_state_locked,
+    LocalFileWipeOutcome, LocalMlsStateV2, acquire_mls_state_lock, save_mls_state_locked,
 };
 use bba_cli::{save_watch_cursor, wipe_watch_cursor_if_owned};
 use bba_proto::{IdKind, WipeLocalAccountMode, WipeLocalAccountResultDto, format_typed_id};
@@ -73,7 +73,7 @@ async fn wipe_local_rejects_unbound_legacy_keystore_and_accepts_session_origin_o
     let mls_path = hgy_dir.join("mls-state.enc");
     let dev_signer = unbound_ks.device_signer().map_err(|e| e.to_string())?;
     let (mut mls_state, _) =
-        LocalMlsStateV1::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
+        LocalMlsStateV2::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
             .map_err(|e| e.to_string())?;
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(|e| e.to_string())?;
@@ -229,7 +229,7 @@ async fn wipe_local_force_unverified_rejects_unbound_legacy_keystore_and_accepts
     let mls_path = hgy_dir.join("mls-state.enc");
     let dev_signer = unbound_ks.device_signer().map_err(|e| e.to_string())?;
     let (mut mls_state, _) =
-        LocalMlsStateV1::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
+        LocalMlsStateV2::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
             .map_err(|e| e.to_string())?;
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(|e| e.to_string())?;

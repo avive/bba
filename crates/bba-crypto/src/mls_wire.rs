@@ -378,7 +378,7 @@ impl MlsAgentClient {
         self.provider
             .storage()
             .visit_key_package_values(|raw| {
-                if let Ok(bundle) = serde_json::from_slice::<KeyPackageBundle>(raw) {
+                if let Ok(bundle) = crate::mls_storage::decode_tagged_storage_value::<KeyPackageBundle>(raw) {
                     total_stored = total_stored.saturating_add(1);
                     let kp = bundle.key_package();
                     if kp.life_time().validate_with_time(check_time).is_ok() {

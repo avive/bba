@@ -16,7 +16,7 @@ use bba_cli::hooks_state::{
     claim_watch_dlq_batch_at_server_time, commit_watch_dlq_replay_at_server_time,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
 #[cfg(all(unix, feature = "test-doubles"))]
 use bba_cli::run_watch_with_clock_and_shutdown;
 use bba_crypto::{
@@ -1467,7 +1467,7 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
     save_keystore(&ks_path, pass.as_bytes(), &alice_ks).map_err(std::io::Error::other)?;
 
     let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
+    let mut loaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &alice_id,
@@ -1475,15 +1475,14 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
         &base_url,
         &alice_signer,
         start_now,
+        &lock,
     )
     .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     let mut gmap = BTreeMap::new();
     gmap.insert(chn_id.clone(), gid);
-    mls_state
-        .sync_from_client(&alice_mls, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+    loaded
+        .persist_groups_with_client_locked(&alice_mls, &gmap, pass.as_bytes(), start_now, &lock)
         .map_err(std::io::Error::other)?;
     drop(lock);
 
@@ -1639,7 +1638,7 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
     );
 
     let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (reloaded, _, _) = load_or_init_mls_state(
+    let reloaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &alice_id,
@@ -1647,8 +1646,10 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
         &base_url,
         &alice_signer,
         now_unix_ms(),
+        &lock,
     )
-    .map_err(std::io::Error::other)?;
+    .map_err(std::io::Error::other)?
+    .state;
     drop(lock);
 
     let cached = reloaded

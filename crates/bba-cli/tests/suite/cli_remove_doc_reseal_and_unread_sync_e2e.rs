@@ -12,11 +12,27 @@
 
 use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{
-    acquire_mls_state_lock, living_doc_envelope_sha384, load_or_init_mls_state,
-    resolve_mls_state_path, save_mls_state_locked,
+    LoadedMlsState, LocalMlsStateV2, MlsStateLock, acquire_mls_state_lock,
+    living_doc_envelope_sha384, load_or_init_mls_state, resolve_mls_state_path,
+    save_mls_state_locked,
 };
+
+fn load_mls_state_for_test(
+    path: &Path,
+    passphrase: &[u8],
+    agent_id: &str,
+    device_id: &str,
+    origin: &str,
+    signer: &RootIdentity,
+    now_ms: u64,
+) -> Result<LoadedMlsState, Box<dyn std::error::Error>> {
+    let lock = acquire_mls_state_lock(path)?;
+    Ok(load_or_init_mls_state(
+        path, passphrase, agent_id, device_id, origin, signer, now_ms, &lock,
+    )?)
+}
 use bba_crypto::{
-    ChannelMsgTopicV2SignInput, DmScheduleV2SignInput, MlsAgentClient, RootIdentity,
+    ChannelMsgTopicV2SignInput, DmScheduleV2SignInput, RootIdentity,
     ScheduledDmCryptoContext, aes256_gcm_seal, canonical_auth_challenge_bytes,
     canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
     canonical_dm_schedule_v2_bytes, canonical_living_doc_policy_bytes,
@@ -1511,6 +1527,7 @@ async fn spawn_mock_server(
 }
 
 struct AgentFixture {
+    #[allow(dead_code, reason = "fixture numeric agent id retained for readability")]
     aid: u64,
     did: u64,
     aid_str: String,
@@ -1819,7 +1836,7 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
         let bob_ks = load_keystore(&bob.ks_path, pass.as_bytes())?;
         let bob_dev_signer = bob_ks.device_signer()?;
         let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
-        let (bob_state, _, _) = load_or_init_mls_state(
+        let mut bob_loaded = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -1828,18 +1845,10 @@ async fn remove_member_captures_and_reseals_unread_living_doc_and_preserves_roll
             &bob_dev_signer,
             1_770_000_000_000,
         )?;
-        let bob_mls = MlsAgentClient::from_bound_snapshot(
-            bob.aid,
-            bob.did,
-            &bob_dev_signer,
-            &bob_state.to_client_snapshot(),
-        )?;
-        let gid = &bob_state
-            .groups
-            .get(&chn_str)
-            .ok_or("missing bob group state")?
-            .group_id;
-        let grp = bob_mls.load_group(gid)?.ok_or("missing bob group")?;
+        let grp = bob_loaded
+            .load_channel_group(&chn_str)?
+            .ok_or("missing bob group")?;
+        let bob_mls = &bob_loaded.client;
 
         let make_signed_doc = |doc_name: &str, raw_bytes: &[u8]| -> Result<LivingDocViewDto, Box<dyn std::error::Error>> {
             let key = bob_mls.derive_living_doc_key(&grp, chn_raw, doc_name)?;
@@ -2914,7 +2923,7 @@ async fn intervening_ext_commit_and_departing_only_doc_captured_and_resealed_on_
         // Verify Alice's local MLS epoch stayed at 1 (epoch 1 NOT retired prematurely!).
         let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let alice_signer = alice_ks.device_signer()?;
-        let (alice_st, _, _) = load_or_init_mls_state(
+        let mut alice_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -2923,14 +2932,9 @@ async fn intervening_ext_commit_and_departing_only_doc_captured_and_resealed_on_
             &alice_signer,
             1_770_000_000_000,
         )?;
-        let alice_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did,
-            &alice_signer,
-            &alice_st.to_client_snapshot(),
-        )?;
-        let gid = &alice_st.groups[&chn_s].group_id;
-        let grp = alice_mls.load_group(gid)?.ok_or("missing alice group")?;
+        let grp = alice_loaded
+            .load_channel_group(&chn_s)?
+            .ok_or("missing alice group")?;
         assert_eq!(
             grp.epoch().as_u64(),
             1,
@@ -3098,7 +3102,7 @@ async fn dm_deferred_sync_hint_and_channel_read_preserves_burned_scheduled_dm_e2
         let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let alice_signer = alice_ks.device_signer()?;
         let alice_mls_path = resolve_mls_state_path(None, &alice.ks_path);
-        let (alice_st, _, _) = load_or_init_mls_state(
+        let mut alice_loaded = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -3107,14 +3111,10 @@ async fn dm_deferred_sync_hint_and_channel_read_preserves_burned_scheduled_dm_e2
             &alice_signer,
             1_770_000_000_000,
         )?;
-        let alice_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &alice_signer,
-            &alice_st.to_client_snapshot(),
-        )?;
-        let gid = &alice_st.groups[&chn_s].group_id;
-        let grp = alice_mls.load_group(gid)?.ok_or("missing alice group")?;
+        let grp = alice_loaded
+            .load_channel_group(&chn_s)?
+            .ok_or("missing alice group")?;
+        let alice_mls = &alice_loaded.client;
         let deliver_at_ms = 1_770_000_005_000u64;
         let signed_at_ms = 1_770_000_001_000u64;
         let nonce = [0x5Au8; 16];
@@ -3504,7 +3504,7 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
     {
         let bob_ks = load_keystore(&bob.ks_path, pass.as_bytes())?;
         let bob_dev_signer = bob_ks.device_signer()?;
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &resolve_mls_state_path(None, &bob.ks_path),
             pass.as_bytes(),
             &bob.aid_str,
@@ -3512,7 +3512,8 @@ async fn channel_join_and_sync_mls_preserve_unread_and_disappearing_messages_e2e
             &server_url,
             &bob_dev_signer,
             1_770_000_000_000,
-        )?;
+        )?
+        .state;
         let std_cached = bob_st.cached_messages.values().any(|m| {
             String::from_utf8_lossy(&m.raw_payload_bytes).contains("join-ep1-standard-unread")
         });
@@ -3913,7 +3914,7 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
         let alice_signer = alice_ks.device_signer()?;
         let alice_mls_path = resolve_mls_state_path(None, &alice.ks_path);
         let lock = acquire_mls_state_lock(&alice_mls_path)?;
-        let (mut alice_st, _, _) = load_or_init_mls_state(
+        let mut alice_st = load_or_init_mls_state(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -3921,7 +3922,9 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
             &server_url,
             &alice_signer,
             1_770_000_000_000,
-        )?;
+            &lock,
+        )?
+        .state;
         // Age `keep-me.md` to timestamp 1 and insert 62 newer unrelated cross-channel docs so the
         // global cache sits right at 64 docs (`recreate.md` + `keep-me.md` + 62 dummy docs).
         if let Some(list) = alice_st.living_doc_snapshots.get_mut(&format!("{chn_s}/keep-me.md")) {
@@ -4032,7 +4035,7 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
         // Verify Alice's local cached snapshot for `keep-me.md` was NOT evicted!
         let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let alice_signer = alice_ks.device_signer()?;
-        let (alice_st, _, _) = load_or_init_mls_state(
+        let alice_st = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -4040,7 +4043,8 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
             &server_url,
             &alice_signer,
             1_770_000_000_000,
-        )?;
+        )?
+        .state;
         assert!(
             alice_st.cached_doc_names_for_channel(&chn_s).contains(&"keep-me.md".to_string()),
             "{label} must never evict cached snapshots for keep-me.md"
@@ -4104,7 +4108,7 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
     {
         let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let alice_signer = alice_ks.device_signer()?;
-        let (alice_st, _, _) = load_or_init_mls_state(
+        let alice_st = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -4112,7 +4116,8 @@ async fn same_epoch_recreate_lru_pinning_and_docs_list_error_handling_e2e()
             &server_url,
             &alice_signer,
             1_770_000_000_000,
-        )?;
+        )?
+        .state;
         assert!(
             alice_st
                 .cached_doc_names_for_channel(&chn_s)
@@ -4542,7 +4547,7 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
     {
         let alice_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let alice_signer = alice_ks.device_signer()?;
-        let (alice_st, _, _) = load_or_init_mls_state(
+        let mut alice_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -4551,14 +4556,10 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
             &alice_signer,
             1_770_000_000_000,
         )?;
-        let alice_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &alice_signer,
-            &alice_st.to_client_snapshot(),
-        )?;
-        let gid = &alice_st.groups[&chn_dm_s].group_id;
-        let grp = alice_mls.load_group(gid)?.ok_or("missing alice group")?;
+        let grp = alice_loaded
+            .load_channel_group(&chn_dm_s)?
+            .ok_or("missing alice group")?;
+        let alice_mls = &alice_loaded.client;
         let deliver_at_ms = 1_770_000_005_000u64;
         let signed_at_ms = 1_770_000_001_000u64;
         let nonce = [0x6Bu8; 16];
@@ -4634,7 +4635,7 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
     {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -4643,14 +4644,10 @@ async fn scheduled_dm_large_page_retention_and_bare_sync_welcome_503_e2e()
             &a2_signer,
             1_770_000_000_000,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_dm_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_dm_s)?
+            .ok_or("missing a2 group")?;
+        let a2_mls = &a2_loaded.client;
         let mut ep2_msgs = Vec::with_capacity(260);
         for i in 0..260u64 {
             let body_json = json!({
@@ -5062,7 +5059,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
     {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -5071,14 +5068,10 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_topic_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 topic group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_topic_s)?
+            .ok_or("missing a2 topic group")?;
+        let a2_mls = &a2_loaded.client;
         let mut alpha_msgs = Vec::with_capacity(160);
         for i in 0..160u64 {
             let body_json = json!({
@@ -5276,7 +5269,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
     {
         let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
         let c_signer = c_ks.device_signer()?;
-        let (c_st, _, _) = load_or_init_mls_state(
+        let mut c_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &carol.ks_path),
             pass.as_bytes(),
             &carol.aid_str,
@@ -5285,14 +5278,10 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             &c_signer,
             now_ms,
         )?;
-        let c_mls = MlsAgentClient::from_bound_snapshot(
-            carol_aid,
-            carol_did,
-            &c_signer,
-            &c_st.to_client_snapshot(),
-        )?;
-        let gid = &c_st.groups[&chn_topic_s].group_id;
-        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol group")?;
+        let mut grp = c_loaded
+            .load_channel_group(&chn_topic_s)?
+            .ok_or("missing carol group")?;
+        let c_mls = &c_loaded.client;
         let pad_60k = "Z".repeat(60_000);
         let mut big_msgs = Vec::with_capacity(26);
         for i in 0..26u64 {
@@ -5506,7 +5495,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
     {
         let bob_ks = load_keystore(&bob.ks_path, pass.as_bytes())?;
         let bob_signer = bob_ks.device_signer()?;
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &resolve_mls_state_path(None, &bob.ks_path),
             pass.as_bytes(),
             &bob.aid_str,
@@ -5514,7 +5503,8 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+        )?
+        .state;
         assert!(
             bob_st
                 .pending_undecrypted_for_channel(&chn_topic_s, now_ms)
@@ -5553,7 +5543,7 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
     {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -5562,19 +5552,15 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_drain_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 drain group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_drain_s)?
+            .ok_or("missing a2 drain group")?;
+        let a2_mls = &a2_loaded.client;
         let bob_ks = load_keystore(&bob.ks_path, pass.as_bytes())?;
         let bob_signer = bob_ks.device_signer()?;
         let bob_mls_path = resolve_mls_state_path(None, &bob.ks_path);
         let lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -5582,7 +5568,9 @@ async fn pending_topic_reserve_large_60k_burn_on_read_and_garbage_dos_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         for i in 0..256u64 {
             let body_json = json!({
                 "schema": "bba.mls.payload.v1",
@@ -5919,7 +5907,7 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
     {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -5928,14 +5916,10 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_ratchet_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 ratchet group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_ratchet_s)?
+            .ok_or("missing a2 ratchet group")?;
+        let a2_mls = &a2_loaded.client;
         let mut msgs = Vec::with_capacity(13);
         for i in 1..=13u64 {
             let (topic, dar, body) = if i <= 12 {
@@ -6075,7 +6059,7 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
     {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -6084,14 +6068,10 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_wm_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 wm group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_wm_s)?
+            .ok_or("missing a2 wm group")?;
+        let a2_mls = &a2_loaded.client;
         for i in 0..101u64 {
             let (dar, body) = if i < 100 {
                 (Some(0), format!("wm-ep2-beta-{i:03}"))
@@ -6150,7 +6130,7 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
     {
         let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
         let c_signer = c_ks.device_signer()?;
-        let (c_st, _, _) = load_or_init_mls_state(
+        let mut c_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &carol.ks_path),
             pass.as_bytes(),
             &carol.aid_str,
@@ -6159,14 +6139,10 @@ async fn paginated_same_epoch_ratchet_and_drain_only_epoch_watermark_e2e()
             &c_signer,
             now_ms,
         )?;
-        let c_mls = MlsAgentClient::from_bound_snapshot(
-            carol_aid,
-            carol_did,
-            &c_signer,
-            &c_st.to_client_snapshot(),
-        )?;
-        let gid = &c_st.groups[&chn_wm_s].group_id;
-        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol wm group")?;
+        let mut grp = c_loaded
+            .load_channel_group(&chn_wm_s)?
+            .ok_or("missing carol wm group")?;
+        let c_mls = &c_loaded.client;
         for i in 0..156u64 {
             let body_json = json!({
                 "schema": "bba.mls.payload.v1",
@@ -6602,20 +6578,17 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let bob_signer = bob_ks.device_signer()?;
     let bob_dev_s = format_typed_id(IdKind::Device, bob_did);
 
-    // Helper: write Bob's state in exact pre-watermark on-disk format (without trailing
-    // `unfiltered_read_watermarks` Postcard field).
-    let write_pre_watermark_bob_state = |st: &bba_cli::mls_state::LocalMlsStateV1| -> Result<(), Box<dyn std::error::Error>> {
-        assert!(
-            st.unfiltered_read_watermarks.is_empty(),
-            "pre-watermark state helper requires empty unfiltered_read_watermarks"
-        );
-        let mut plain = postcard::to_allocvec(st)?;
-        assert_eq!(plain.pop(), Some(0u8));
-        let sealed = bba_crypto::seal_mls_state(pass.as_bytes(), &plain)?;
-        let encoded = serde_json::to_vec(&sealed)?;
-        write_mode(&bob_mls_path, &encoded, 0o600)?;
-        Ok(())
-    };
+    // Helper: save Bob's state with cleared `unfiltered_read_watermarks` so unwatermarked bounded
+    // probe behavior can be tested cleanly on `schema_version = 2`.
+    let write_pre_watermark_bob_state =
+        |st: &mut LocalMlsStateV2, lock: &MlsStateLock| -> Result<(), Box<dyn std::error::Error>> {
+            assert!(
+                st.unfiltered_read_watermarks.is_empty(),
+                "unwatermarked state helper requires empty unfiltered_read_watermarks"
+            );
+            save_mls_state_locked(&bob_mls_path, pass.as_bytes(), st, lock)?;
+            Ok(())
+        };
 
     // -------------------------------------------------------------------------
     // 1) Sparse `--topic alpha` after 1,050 same-epoch `beta` messages (> 1,000
@@ -6627,7 +6600,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     {
         let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let a_signer = a_ks.device_signer()?;
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -6636,14 +6609,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &a_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let gid = &a_st.groups[&chn_gap_s].group_id;
-        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice gap group")?;
+        let mut grp = a_loaded
+            .load_channel_group(&chn_gap_s)?
+            .ok_or("missing alice gap group")?;
+        let a_mls = &a_loaded.client;
         let mut gap_msgs = Vec::with_capacity(1_052);
         for i in 0..1_051u64 {
             let (topic, dar, body) = if i < 1_050 {
@@ -6780,7 +6749,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         "corrupted garbage row must still report decryption_failed: {gap_topic_json}"
     );
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -6788,7 +6757,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms + 5_000,
-        )?;
+        )?
+        .state;
         let retained = bob_st.pending_undecrypted_for_channel(&chn_gap_s, now_ms + 5_000);
         assert_eq!(
             retained.len(),
@@ -6850,7 +6820,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     {
         let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let a_signer = a_ks.device_signer()?;
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -6859,14 +6829,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &a_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let gid = &a_st.groups[&chn_gap_s].group_id;
-        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice forged-gen group")?;
+        let mut grp = a_loaded
+            .load_channel_group(&chn_gap_s)?
+            .ok_or("missing alice forged-gen group")?;
+        let a_mls = &a_loaded.client;
         // Advance Alice's sender ratchet past Bob's 1,051 + 1,050 (>1,000 gap).
         for _ in 0..2_110 {
             let _ = a_mls.encrypt_application_bytes(&mut grp, b"discarded-unposted")?;
@@ -6918,7 +6884,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         }
         // Prove the forged ciphertext genuinely triggers `MlsGenerationTooDistantInFuture` on Bob.
         {
-            let (bob_st, _, _) = load_or_init_mls_state(
+            let mut bob_loaded = load_mls_state_for_test(
                 &bob_mls_path,
                 pass.as_bytes(),
                 &bob.aid_str,
@@ -6927,15 +6893,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
                 &bob_signer,
                 now_ms + 5_000,
             )?;
-            let bob_mls = MlsAgentClient::from_bound_snapshot(
-                bob_aid,
-                bob_did,
-                &bob_signer,
-                &bob_st.to_client_snapshot(),
-            )?;
-            let mut bob_grp = bob_mls
-                .load_group(&bob_st.groups[&chn_gap_s].group_id)?
+            let mut bob_grp = bob_loaded
+                .load_channel_group(&chn_gap_s)?
                 .ok_or("missing bob gap group")?;
+            let bob_mls = &bob_loaded.client;
             let probe_ct = b64_decode(&forged_msgs[0].ciphertext_b64)?;
             let probe_err = bob_mls.decrypt_application_with_sender_bytes(&mut bob_grp, &probe_ct);
             assert!(
@@ -6994,7 +6955,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         );
     }
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7002,7 +6963,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms + 6_000,
-        )?;
+        )?
+        .state;
         assert_eq!(
             bob_st
                 .pending_undecrypted_for_channel(&chn_gap_s, now_ms + 6_000)
@@ -7025,7 +6987,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let (mix_e2_burned, mix_e2_unseen) = {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -7034,14 +6996,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_upg_mix_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 upg_mix group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_upg_mix_s)?
+            .ok_or("missing a2 upg_mix group")?;
+        let a2_mls = &a2_loaded.client;
         let mut burned = Vec::with_capacity(100);
         let mut unseen = None;
         for i in 0..101u64 {
@@ -7101,7 +7059,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let mix_e3_burned = {
         let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
         let c_signer = c_ks.device_signer()?;
-        let (c_st, _, _) = load_or_init_mls_state(
+        let mut c_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &carol.ks_path),
             pass.as_bytes(),
             &carol.aid_str,
@@ -7110,14 +7068,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &c_signer,
             now_ms,
         )?;
-        let c_mls = MlsAgentClient::from_bound_snapshot(
-            carol_aid,
-            carol_did,
-            &c_signer,
-            &c_st.to_client_snapshot(),
-        )?;
-        let gid = &c_st.groups[&chn_upg_mix_s].group_id;
-        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol upg_mix group")?;
+        let mut grp = c_loaded
+            .load_channel_group(&chn_upg_mix_s)?
+            .ok_or("missing carol upg_mix group")?;
+        let c_mls = &c_loaded.client;
         let mut rows = Vec::with_capacity(156);
         for i in 0..156u64 {
             let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("upg-mix-e3-alpha-{i:03}")}).to_string();
@@ -7177,8 +7131,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         drx.await?;
     }
     {
-        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7186,7 +7140,9 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         for dto in &mix_e2_burned {
             bob_st.record_pending_undecrypted_message(&chn_upg_mix_s, dto, now_ms);
         }
@@ -7195,7 +7151,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         }
         bob_st.unfiltered_read_watermarks.clear();
         assert_eq!(bob_st.pending_undecrypted_for_channel(&chn_upg_mix_s, now_ms).len(), 256);
-        write_pre_watermark_bob_state(&bob_st)?;
+        write_pre_watermark_bob_state(&mut bob_st, &lock)?;
     }
     let upg_mix_p1 = run_bba(
         &bob.dir,
@@ -7250,7 +7206,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let alle3_e2_unseen = {
         let a2_ks = load_keystore(&alice2_ks, pass.as_bytes())?;
         let a2_signer = a2_ks.device_signer()?;
-        let (a2_st, _, _) = load_or_init_mls_state(
+        let mut a2_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice2_ks),
             pass.as_bytes(),
             &alice.aid_str,
@@ -7259,14 +7215,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a2_signer,
             now_ms,
         )?;
-        let a2_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did2,
-            &a2_signer,
-            &a2_st.to_client_snapshot(),
-        )?;
-        let gid = &a2_st.groups[&chn_upg_alle3_s].group_id;
-        let mut grp = a2_mls.load_group(gid)?.ok_or("missing a2 alle3 group")?;
+        let mut grp = a2_loaded
+            .load_channel_group(&chn_upg_alle3_s)?
+            .ok_or("missing a2 alle3 group")?;
+        let a2_mls = &a2_loaded.client;
         let mut rows = Vec::with_capacity(12);
         for i in 0..12u64 {
             let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("alle3-unseen-e2-{i:02}")}).to_string();
@@ -7314,7 +7266,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let alle3_e3_burned = {
         let c_ks = load_keystore(&carol.ks_path, pass.as_bytes())?;
         let c_signer = c_ks.device_signer()?;
-        let (c_st, _, _) = load_or_init_mls_state(
+        let mut c_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &carol.ks_path),
             pass.as_bytes(),
             &carol.aid_str,
@@ -7323,14 +7275,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &c_signer,
             now_ms,
         )?;
-        let c_mls = MlsAgentClient::from_bound_snapshot(
-            carol_aid,
-            carol_did,
-            &c_signer,
-            &c_st.to_client_snapshot(),
-        )?;
-        let gid = &c_st.groups[&chn_upg_alle3_s].group_id;
-        let mut grp = c_mls.load_group(gid)?.ok_or("missing carol alle3 group")?;
+        let mut grp = c_loaded
+            .load_channel_group(&chn_upg_alle3_s)?
+            .ok_or("missing carol alle3 group")?;
+        let c_mls = &c_loaded.client;
         let mut rows = Vec::with_capacity(256);
         for i in 0..256u64 {
             let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("alle3-burned-e3-{i:03}")}).to_string();
@@ -7390,8 +7338,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         drx.await?;
     }
     {
-        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7399,12 +7347,14 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         for dto in &alle3_e3_burned {
             bob_st.record_pending_undecrypted_message(&chn_upg_alle3_s, dto, now_ms);
         }
         bob_st.unfiltered_read_watermarks.clear();
-        write_pre_watermark_bob_state(&bob_st)?;
+        write_pre_watermark_bob_state(&mut bob_st, &lock)?;
     }
     let a3_p1 = run_bba(&bob.dir, &server_url, &bob.ks_path, &bob.pass_file, &["--json", "group", "read", &chn_upg_alle3_s]).await?;
     assert!(a3_p1.status.success(), "alle3 probe 1 failed: {}", String::from_utf8_lossy(&a3_p1.stderr));
@@ -7439,7 +7389,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     let big_e1_burned = {
         let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let a_signer = a_ks.device_signer()?;
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -7448,14 +7398,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &a_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let gid = &a_st.groups[&chn_upg_bytes_s].group_id;
-        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice upg_bytes group")?;
+        let mut grp = a_loaded
+            .load_channel_group(&chn_upg_bytes_s)?
+            .ok_or("missing alice upg_bytes group")?;
+        let a_mls = &a_loaded.client;
         let pad = "M".repeat(60 * 1024);
         let mut rows = Vec::with_capacity(85);
         for i in 0..85u64 {
@@ -7501,8 +7447,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         rows
     };
     {
-        let _lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7510,7 +7456,9 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         for dto in &big_e1_burned {
             bob_st.record_pending_undecrypted_message(&chn_upg_bytes_s, dto, now_ms);
         }
@@ -7521,7 +7469,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             "byte-cap fixture must exceed 7 MiB and leave < 384 KiB under 8 MiB: {usage:?}"
         );
         bob_st.unfiltered_read_watermarks.clear();
-        write_pre_watermark_bob_state(&bob_st)?;
+        write_pre_watermark_bob_state(&mut bob_st, &lock)?;
     }
     let big_rd = run_bba(
         &bob.dir,
@@ -7550,7 +7498,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     {
         let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let a_signer = a_ks.device_signer()?;
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -7559,16 +7507,12 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &a_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let gid = &a_st.groups[&chn_back_s].group_id;
-        let mut grp = a_mls.load_group(gid)?.ok_or("missing alice back group")?;
+        let mut grp = a_loaded
+            .load_channel_group(&chn_back_s)?
+            .ok_or("missing alice back group")?;
+        let a_mls = &a_loaded.client;
         let lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7576,7 +7520,9 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         for i in 0..256u64 {
             let body_json = json!({"schema":"bba.mls.payload.v1","kind":"message","body":format!("back-e1-{i:03}")}).to_string();
             let ct = a_mls.encrypt_application_bytes(&mut grp, body_json.as_bytes())?;
@@ -7672,7 +7618,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         // Pre-fill Bob's local state with 11.9 MiB of awaiting-rewrap docs on `chn_holder_s` so
         // only ~100 KiB of the 12 MiB local doc cache remains free.
         let lock = acquire_mls_state_lock(&bob_mls_path)?;
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7680,7 +7626,9 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lock,
+        )?
+        .state;
         let one_mib = "H".repeat(1024 * 1024);
         for i in 0..11u64 {
             let name = format!("holder-{i:02}.md");
@@ -7706,7 +7654,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         // (~240 KiB total > ~104 KiB free budget -> `cap-doc-00.md` fits, `01..03` overflow!).
         let a_ks = load_keystore(&alice.ks_path, pass.as_bytes())?;
         let a_signer = a_ks.device_signer()?;
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &resolve_mls_state_path(None, &alice.ks_path),
             pass.as_bytes(),
             &alice.aid_str,
@@ -7715,14 +7663,10 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &a_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did1,
-            &a_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let gid = &a_st.groups[&chn_doccap_s].group_id;
-        let grp = a_mls.load_group(gid)?.ok_or("missing alice doccap group")?;
+        let grp = a_loaded
+            .load_channel_group(&chn_doccap_s)?
+            .ok_or("missing alice doccap group")?;
+        let a_mls = &a_loaded.client;
         let doc_body = "D".repeat(60 * 1024);
         let mut docs_map = HashMap::new();
         for i in 0..4u64 {
@@ -7816,7 +7760,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
     // Refused capture on `chn_doccap_s` MUST NOT leave `cur_epoch` docs pinned in
     // `pending_doc_rewrap_keys` (so a wedged channel never starves other channels!).
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7824,7 +7768,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms + 9_500,
-        )?;
+        )?
+        .state;
         assert_eq!(
             bob_st.channels_with_pending_doc_rewraps(),
             vec![chn_holder_s.clone()],
@@ -7858,7 +7803,7 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
         "--skip-unread JSON must surface canonical <chn>/<doc> skipped_capture_docs: {doccap_skip_json}"
     );
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -7866,7 +7811,8 @@ async fn sparse_topic_distance_legacy_upgrade_and_doc_budget_e2e()
             &server_url,
             &bob_signer,
             now_ms + 10_000,
-        )?;
+        )?
+        .state;
         for i in 0..11u64 {
             assert!(
                 bob_st
@@ -8170,7 +8116,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         "PRIVATE KEY-----\n"
     );
     {
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -8179,15 +8125,10 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &alice_signer,
             now_ms,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did,
-            &alice_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let grp_a = a_mls
-            .load_group(&a_st.groups[&chn_a_s].group_id)?
+        let grp_a = a_loaded
+            .load_channel_group(&chn_a_s)?
             .ok_or("missing alice grp_a group")?;
+        let a_mls = &a_loaded.client;
         let ep_a = grp_a.epoch().as_u64();
         let doc_key = a_mls.derive_living_doc_key(&grp_a, chn_a, "poison.md")?;
         let aad = living_doc_aead_aad(chn_a, "poison.md", 1, ep_a);
@@ -8298,7 +8239,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         "DLP-refused re-wrap must print recovery naming `hgy doc put` and `hgy doc delete`: {sync_a_stderr}"
     );
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -8306,7 +8247,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &bob_signer,
             now_ms + 1_000,
-        )?;
+        )?
+        .state;
         assert!(
             bob_st.channels_with_pending_doc_rewraps().is_empty(),
             "DLP-refused doc in Channel A must be unpinned immediately after settlement, left: {:?}",
@@ -8355,7 +8297,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         String::from_utf8_lossy(&sync_both.stderr)
     );
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -8363,7 +8305,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &bob_signer,
             now_ms + 2_000,
-        )?;
+        )?
+        .state;
         assert!(
             !bob_st
                 .pending_doc_rewrap_keys
@@ -8467,7 +8410,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
     .await?;
     assert!(!failed_add.status.success(), "injected 403 add-member must fail");
     {
-        let (a_st, _, _) = load_or_init_mls_state(
+        let a_st = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -8475,7 +8418,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &alice_signer,
             now_ms + 3_000,
-        )?;
+        )?
+        .state;
         assert!(
             !a_st
                 .pending_doc_rewrap_keys
@@ -8517,7 +8461,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
     .await?;
     assert!(!failed_rm.status.success(), "injected 403 remove-member must fail");
     {
-        let (mut a_st, _, _) = load_or_init_mls_state(
+        let lk = acquire_mls_state_lock(&alice_mls_path)?;
+        let mut a_st = load_or_init_mls_state(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -8525,7 +8470,9 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &alice_signer,
             now_ms + 3_500,
-        )?;
+            &lk,
+        )?
+        .state;
         assert!(
             !a_st
                 .pending_doc_rewrap_keys
@@ -8535,7 +8482,6 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         );
         // Simulate a legacy stale current-epoch pin on `x-doc.md` and prove `sync-mls` self-heals it.
         a_st.mark_doc_pending_rewrap(&chn_x_s, "x-doc.md", false);
-        let lk = acquire_mls_state_lock(&alice_mls_path)?;
         save_mls_state_locked(&alice_mls_path, pass.as_bytes(), &mut a_st, &lk)?;
     }
     assert!(
@@ -8551,7 +8497,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         .success()
     );
     {
-        let (a_st, _, _) = load_or_init_mls_state(
+        let a_st = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -8559,7 +8505,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &alice_signer,
             now_ms + 4_000,
-        )?;
+        )?
+        .state;
         assert!(
             !a_st
                 .pending_doc_rewrap_keys
@@ -8610,7 +8557,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
         .success()
     );
     {
-        let (a_st, _, _) = load_or_init_mls_state(
+        let mut a_loaded = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -8619,15 +8566,10 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &alice_signer,
             now_ms + 5_000,
         )?;
-        let a_mls = MlsAgentClient::from_bound_snapshot(
-            alice_aid,
-            alice_did,
-            &alice_signer,
-            &a_st.to_client_snapshot(),
-        )?;
-        let mut grp = a_mls
-            .load_group(&a_st.groups[&chn_t_s].group_id)?
+        let mut grp = a_loaded
+            .load_channel_group(&chn_t_s)?
             .ok_or("missing alice grp_t group")?;
+        let a_mls = &a_loaded.client;
         let ep_t = grp.epoch().as_u64();
         for _ in 0..1_050 {
             let _ = a_mls.encrypt_application_bytes(&mut grp, b"skip")?;
@@ -8733,7 +8675,7 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -8741,7 +8683,8 @@ async fn cf1_cf2_cf3_doc_pin_settlement_failed_commit_and_topic_forged_gen_e2e()
             &server_url,
             &bob_signer,
             check_now,
-        )?;
+        )?
+        .state;
         let retained = bob_st
             .pending_undecrypted_messages
             .get(&chn_t_s)
@@ -8914,7 +8857,8 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
     // Fill Bob's local doc cache to ~11.98 MiB of pinned awaiting-rewrap docs across A1 (8 MiB)
     // and A2 (~3.98 MiB) so Channel B's 60 KiB doc cannot fit while A1 + A2 remain pinned!
     {
-        let (mut bob_st, _, _) = load_or_init_mls_state(
+        let lk = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut bob_st = load_or_init_mls_state(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -8922,7 +8866,9 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             &server_url,
             &bob_signer,
             now_ms,
-        )?;
+            &lk,
+        )?
+        .state;
         let one_mib = "A".repeat(1024 * 1024);
         for i in 0..8u64 {
             let name = format!("a1-{i}.md");
@@ -8940,7 +8886,6 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
         let dig = living_doc_envelope_sha384(&[99u8; 12], b"a2-3");
         bob_st.record_doc_snapshot(&chn_a2_s, "a2-3.md", 1, 0, almost_mib, now_ms + 13, Some(dig));
         bob_st.mark_doc_pending_rewrap(&chn_a2_s, "a2-3.md", false);
-        let lk = acquire_mls_state_lock(&bob_mls_path)?;
         save_mls_state_locked(&bob_mls_path, pass.as_bytes(), &mut bob_st, &lk)?;
     }
 
@@ -9006,7 +8951,7 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
     assert!(!sync_a2.status.success(), "402 on lapsed A2 must still surface error");
 
     {
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -9014,7 +8959,8 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             &server_url,
             &bob_signer,
             now_ms + 2_000,
-        )?;
+        )?
+        .state;
         assert!(
             bob_st.channels_with_pending_doc_rewraps().is_empty(),
             "structured 404/402 on commit-log GET must release A1 and A2 doc pins: {:?}",
@@ -9108,7 +9054,7 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             "malformed hook stdout during re-wrap must fail closed: {}",
             String::from_utf8_lossy(&sync_broken.stderr)
         );
-        let (bob_st, _, _) = load_or_init_mls_state(
+        let bob_st = load_mls_state_for_test(
             &bob_mls_path,
             pass.as_bytes(),
             &bob.aid_str,
@@ -9116,7 +9062,8 @@ async fn cf4_removed_channel_unpins_doc_budget_and_hook_runtime_failure_keeps_pi
             &server_url,
             &bob_signer,
             now_ms + 3_000,
-        )?;
+        )?
+        .state;
         assert!(
             bob_st
                 .pending_doc_rewrap_keys
@@ -9344,7 +9291,7 @@ async fn c1_persistent_commit_refusals_do_not_lock_out_read_or_send_e2e()
             "C1 case `{label}` commit must fail as injected"
         );
 
-        let (st_after, _, _) = load_or_init_mls_state(
+        let st_after = load_mls_state_for_test(
             &alice_mls_path,
             pass.as_bytes(),
             &alice.aid_str,
@@ -9352,7 +9299,8 @@ async fn c1_persistent_commit_refusals_do_not_lock_out_read_or_send_e2e()
             &server_url,
             &alice_signer,
             now_ms + (idx as u64) * 1_000,
-        )?;
+        )?
+        .state;
         assert!(
             !st_after.pending_commits.contains_key(&chn_s),
             "C1 case `{label}` MUST clear pending_commits immediately (got {:?})",
@@ -9422,7 +9370,7 @@ async fn c1_persistent_commit_refusals_do_not_lock_out_read_or_send_e2e()
     .await?;
     assert_eq!(add_503.status.code(), Some(1), "503 disk pause must exit 1");
 
-    let (st_503, _, _) = load_or_init_mls_state(
+    let st_503 = load_mls_state_for_test(
         &alice_mls_path,
         pass.as_bytes(),
         &alice.aid_str,
@@ -9430,7 +9378,8 @@ async fn c1_persistent_commit_refusals_do_not_lock_out_read_or_send_e2e()
         &server_url,
         &alice_signer,
         now_ms + 10_000,
-    )?;
+    )?
+    .state;
     assert!(
         st_503.pending_commits.contains_key(&chn_s),
         "503 disk pause must keep staged pending_commit intact for explicit sync-mls recovery"
@@ -9854,7 +9803,7 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    let (st_after_503, _, _) = load_or_init_mls_state(
+    let loaded_after_503 = load_mls_state_for_test(
         &alice_mls_path,
         pass.as_bytes(),
         &alice.aid_str,
@@ -9864,15 +9813,15 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
         now_ms + 10_000,
     )?;
     assert!(
-        st_after_503.pending_commits.contains_key(&chn_s),
+        loaded_after_503.state.pending_commits.contains_key(&chn_s),
         "503 remove-member must keep pending_commits entry"
     );
     assert!(
-        st_after_503
-            .pending_commit_payloads
-            .get(&chn_s)
-            .is_some_and(|p| !p.remove_agent_ids.is_empty()),
-        "staged removal payload must record remove_agent_ids"
+        loaded_after_503
+            .group_store
+            .read_pending_commit(&chn_s)?
+            .is_some_and(|f| !f.payload.remove_agent_ids.is_empty()),
+        "staged removal payload in .pending.enc must record remove_agent_ids"
     );
 
     // 3. Every send-class command MUST fail closed (retryable exit 1, naming `sync-mls`) without
@@ -10005,7 +9954,7 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
         "429 during sync-mls replay must exit 1 (retryable): {}",
         String::from_utf8_lossy(&sync_429.stderr)
     );
-    let (st_after_429, _, _) = load_or_init_mls_state(
+    let st_after_429 = load_mls_state_for_test(
         &alice_mls_path,
         pass.as_bytes(),
         &alice.aid_str,
@@ -10013,7 +9962,8 @@ async fn r1_unsettled_staged_removal_refuses_sends_preserves_429_and_recovers_cl
         &server_url,
         &alice_signer,
         now_ms + 20_000,
-    )?;
+    )?
+    .state;
     assert!(
         st_after_429.pending_commits.contains_key(&chn_s),
         "429 on sync-mls replay MUST preserve staged removal instead of dropping it"

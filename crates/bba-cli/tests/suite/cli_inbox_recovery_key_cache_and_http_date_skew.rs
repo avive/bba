@@ -35,7 +35,7 @@ use bba_cli::inbox_recovery::{
     tighten_existing_recovered_mls_deadlines_cached, translate_server_deadline_to_local,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, HpkePublicKey, InboxRecoveryKeyCache, MlsAgentClient,
     PersonalStateDeviceKey, PqHpkeBox, RootIdentity, WelcomeJoinOutcome,
@@ -1255,7 +1255,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
     save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
 
     let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
+    let mut loaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &bob_id,
@@ -1263,15 +1263,14 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
         &base_url,
         &bob_signer,
         local_now,
+        &lock,
     )
     .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     let mut gmap = BTreeMap::new();
     gmap.insert(chn_id.clone(), joined_gid);
-    mls_state
-        .sync_from_client(&bob_mls, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+    loaded
+        .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), local_now, &lock)
         .map_err(std::io::Error::other)?;
     drop(lock);
 
@@ -1320,7 +1319,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
 
     // Unit-check `pending_undecrypted` under +2h skew using `msg_30`:
     {
-        let mut pending_state = mls_state.clone();
+        let mut pending_state = loaded.state.clone();
         pending_state.record_pending_undecrypted_message_with_headroom_at_server_time(
             &chn_id,
             &msg_30,
@@ -1502,7 +1501,7 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
     // local expiry strictly > `now_unix_ms()`.
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-        let (reloaded, _, _) = load_or_init_mls_state(
+        let reloaded = load_or_init_mls_state(
             &mls_path,
             pass.as_bytes(),
             &bob_id,
@@ -1510,8 +1509,10 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
             &base_url,
             &bob_signer,
             now_unix_ms(),
+            &lock,
         )
-        .map_err(std::io::Error::other)?;
+        .map_err(std::io::Error::other)?
+        .state;
         drop(lock);
         let cached_30 = reloaded
             .cached_messages
@@ -1643,7 +1644,7 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
     let grp = bob_mls_mut.create_group_for_ds()?;
     let gid = grp.group_id().as_slice().to_vec();
     let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    let (mut mls_state, _, _) = load_or_init_mls_state(
+    let mut loaded = load_or_init_mls_state(
         &mls_path,
         pass.as_bytes(),
         &bob_id,
@@ -1651,15 +1652,14 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
         &base_url,
         &bob_signer,
         local_now,
+        &lock,
     )
     .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     let mut gmap = BTreeMap::new();
     gmap.insert(chn_id.clone(), gid);
-    mls_state
-        .sync_from_client(&bob_mls_mut, &gmap)
-        .map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+    loaded
+        .persist_groups_with_client_locked(&bob_mls_mut, &gmap, pass.as_bytes(), local_now, &lock)
         .map_err(std::io::Error::other)?;
     drop(lock);
 

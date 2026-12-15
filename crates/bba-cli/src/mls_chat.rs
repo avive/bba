@@ -1307,7 +1307,7 @@ pub(crate) async fn run_mls_read(
     let mut ratchet_distance_deferred: BTreeSet<usize> = BTreeSet::new();
 
     let drain_epoch = |mls: &bba_crypto::MlsAgentClient,
-                       state: &mut crate::mls_state::LocalMlsStateV1,
+                       state: &mut crate::mls_state::LocalMlsStateV2,
                        grp: &mut bba_crypto::MlsGroup,
                        out: &mut [Option<(Vec<u8>, Option<String>)>],
                        mutated: &mut bool,

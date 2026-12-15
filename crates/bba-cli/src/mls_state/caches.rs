@@ -1,0 +1,2337 @@
+//! Bounded local caches, rollback protection, pending-undecrypted queues, watermarks, and
+//! size-aware disposable eviction helpers on [`LocalMlsStateV2`].
+
+use super::types::{
+    CachedMlsMessage, DocCacheOverflowReason, IrreplaceablePendingUsage, LocalDocPolicySnapshot,
+    LocalDocRollbackSnapshot, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGE_BYTES,
+    MAX_CACHED_MLS_MESSAGES, MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS,
+    MAX_LOCAL_DOC_TOTAL_BYTES, MAX_LOCAL_SNAPSHOTS_PER_DOC,
+    MAX_PENDING_SCHEDULED_DM_REQUESTS, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+    MAX_TRACKED_WELCOME_FAILURES, MAX_UNFILTERED_READ_WATERMARKS, PENDING_SCHEDULED_DM_TTL_MS,
+    PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingScheduledDmRequest, PersistedMlsGroupState,
+    PersistedPendingUndecryptedMessage, PersistedTopicReceiveState, UnfilteredReadWatermark,
+    canonical_channel_cache_id,
+};
+use bba_proto::EncryptedGroupMessageViewDto;
+use std::collections::{BTreeMap, BTreeSet};
+use zeroize::Zeroize as _;
+
+fn doc_cache_key(channel_id: &str, doc_name: &str) -> String {
+    format!("{}/{doc_name}", canonical_channel_cache_id(channel_id))
+}
+
+fn doc_cache_key_channel(key: &str) -> String {
+    key.split_once('/')
+        .map(|(chn, _)| canonical_channel_cache_id(chn))
+        .unwrap_or_default()
+}
+
+impl LocalMlsStateV2 {
+    /// Record a decrypted Shared Living Markdown Doc snapshot into the bounded rollback cache
+    /// (`<= 64` docs/channel, `<= 10` versions/doc, `<= 12 MiB` aggregate UTF-8), bound to its
+    /// exact `ciphertext_sha384` envelope digest and LRU-evicting oldest non-pending entries
+    /// without ever evicting another channel's awaiting-rewrap docs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records version, epoch, plaintext, timestamp, and envelope digest for a Living Doc snapshot"
+    )]
+    pub fn record_doc_snapshot(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+    ) {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return;
+        }
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut candidate_list: Vec<LocalDocRollbackSnapshot> =
+            self.living_doc_snapshots.get(&key).cloned().unwrap_or_default();
+        if raw_key != key
+            && let Some(legacy) = self.living_doc_snapshots.get(&raw_key)
+        {
+            candidate_list.extend(legacy.iter().cloned());
+        }
+        // If this live head's digest differs from an existing cached entry at the same version,
+        // the server doc was deleted and recreated as a new incarnation; clear all prior entries.
+        let incarnation_changed = ciphertext_sha384.as_deref().is_some_and(|new_digest| {
+            candidate_list.iter().any(|s| {
+                s.version == version
+                    && s.ciphertext_sha384
+                        .as_deref()
+                        .is_some_and(|old_digest| old_digest != new_digest)
+            })
+        });
+        if incarnation_changed {
+            candidate_list.clear();
+        }
+        // Recording a live head at `version` proves any cached versions strictly above `version`
+        // belong to a deleted prior incarnation and must be evicted so they cannot shadow it.
+        candidate_list.retain(|s| s.version <= version);
+        if let Some(existing) = candidate_list.iter_mut().find(|s| s.version == version) {
+            existing.mls_epoch = mls_epoch;
+            existing.body_markdown = body_markdown;
+            existing.saved_at_ms = saved_at_ms;
+            existing.ciphertext_sha384 = ciphertext_sha384;
+        } else {
+            candidate_list.push(LocalDocRollbackSnapshot {
+                version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+                ciphertext_sha384,
+            });
+        }
+        candidate_list.sort_by_key(|s| (s.version, s.saved_at_ms));
+        while candidate_list.len() > MAX_LOCAL_SNAPSHOTS_PER_DOC {
+            let _ = candidate_list.remove(0);
+        }
+        let mut protect_keys = BTreeSet::new();
+        protect_keys.insert(key.clone());
+        let candidate_head_bytes = candidate_list
+            .last()
+            .map(|s| s.body_markdown.len())
+            .unwrap_or(0);
+        if self
+            .projected_protected_doc_footprint_fit(
+                &protect_keys,
+                Some((&key, &raw_key, candidate_head_bytes)),
+                None,
+            )
+            .is_err()
+        {
+            return;
+        }
+        if raw_key != key {
+            let _ = self.living_doc_snapshots.remove(&raw_key);
+        }
+        self.living_doc_snapshots.insert(key, candidate_list);
+        self.enforce_doc_cache_bounds_with_pinned(&protect_keys);
+    }
+
+    /// Same as [`Self::record_doc_snapshot`], while pinning every `(channel_id, name)` in
+    /// `pinned_doc_names` AND every awaiting-rewrap doc/policy in `self.pending_doc_rewrap_keys`
+    /// across all channels against LRU eviction during outgoing-epoch capture.
+    ///
+    /// Returns `true` when the snapshot fits within local cache bounds (`MAX_LOCAL_DOC_DOCS` per
+    /// channel, `MAX_LOCAL_DOC_TOTAL_BYTES` aggregate), or `false` (WITHOUT mutating `self` or
+    /// evicting any channel's awaiting-rewrap entries) if the protected set would exceed the local
+    /// doc cache ceiling.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records snapshot version, epoch, plaintext, timestamp, digest, and active capture pin set"
+    )]
+    pub fn record_doc_snapshot_pinned(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+        pinned_doc_names: &BTreeSet<String>,
+    ) -> bool {
+        self.record_doc_snapshot_pinned_checked(
+            channel_id,
+            doc_name,
+            version,
+            mls_epoch,
+            body_markdown,
+            saved_at_ms,
+            ciphertext_sha384,
+            pinned_doc_names,
+        )
+        .is_ok()
+    }
+
+    /// Checked variant of [`Self::record_doc_snapshot_pinned`] returning the exact
+    /// [`DocCacheOverflowReason`] when a protected write does not fit.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records snapshot version, epoch, plaintext, timestamp, digest, and active capture pin set"
+    )]
+    pub fn record_doc_snapshot_pinned_checked(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+        pinned_doc_names: &BTreeSet<String>,
+    ) -> Result<(), DocCacheOverflowReason> {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return Err(DocCacheOverflowReason::TotalByteLimit);
+        }
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut pinned_keys: BTreeSet<String> = BTreeSet::new();
+        for n in pinned_doc_names {
+            pinned_keys.insert(doc_cache_key(channel_id, n));
+            pinned_keys.insert(format!("{channel_id}/{n}"));
+        }
+        pinned_keys.insert(key.clone());
+
+        // Non-destructive pre-check: project the post-insert footprint of `pinned_keys` UNION all
+        // cross-channel `pending_doc_rewrap_keys` (existing protected heads + existing protected
+        // policies + this proposed snapshot) BEFORE evicting a single entry. If the protected set
+        // cannot fit inside `MAX_LOCAL_DOC_DOCS` per channel / `MAX_LOCAL_DOC_TOTAL_BYTES`, refuse
+        // cleanly without disturbing any other channel's rollback or awaiting-rewrap cache!
+        let mut candidate_list: Vec<LocalDocRollbackSnapshot> =
+            self.living_doc_snapshots.get(&key).cloned().unwrap_or_default();
+        if raw_key != key
+            && let Some(legacy) = self.living_doc_snapshots.get(&raw_key)
+        {
+            candidate_list.extend(legacy.iter().cloned());
+        }
+        let incarnation_changed = ciphertext_sha384.as_deref().is_some_and(|new_digest| {
+            candidate_list.iter().any(|s| {
+                s.version == version
+                    && s.ciphertext_sha384
+                        .as_deref()
+                        .is_some_and(|old_digest| old_digest != new_digest)
+            })
+        });
+        if incarnation_changed {
+            candidate_list.clear();
+        }
+        candidate_list.retain(|s| s.version <= version);
+        if let Some(existing) = candidate_list.iter_mut().find(|s| s.version == version) {
+            existing.mls_epoch = mls_epoch;
+            existing.body_markdown = body_markdown;
+            existing.saved_at_ms = saved_at_ms;
+            existing.ciphertext_sha384 = ciphertext_sha384;
+        } else {
+            candidate_list.push(LocalDocRollbackSnapshot {
+                version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+                ciphertext_sha384,
+            });
+        }
+        candidate_list.sort_by_key(|s| (s.version, s.saved_at_ms));
+        while candidate_list.len() > MAX_LOCAL_SNAPSHOTS_PER_DOC {
+            let _ = candidate_list.remove(0);
+        }
+        let candidate_head_bytes = candidate_list
+            .last()
+            .map(|s| s.body_markdown.len())
+            .unwrap_or(0);
+        self.projected_protected_doc_footprint_fit(
+            &pinned_keys,
+            Some((&key, &raw_key, candidate_head_bytes)),
+            None,
+        )?;
+
+        if raw_key != key {
+            let _ = self.living_doc_snapshots.remove(&raw_key);
+        }
+        self.living_doc_snapshots.insert(key, candidate_list);
+        self.enforce_doc_cache_bounds_with_pinned(&pinned_keys);
+        Ok(())
+    }
+
+    /// Refresh the LRU timestamp of a matched cached snapshot so live documents in an active
+    /// channel stay fresh relative to older cross-channel caches.
+    pub fn touch_doc_snapshot_saved_at(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+        saved_at_ms: u64,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        for k in [key, raw_key] {
+            if let Some(list) = self.living_doc_snapshots.get_mut(&k)
+                && let Some(snap) = list.iter_mut().find(|s| s.version == version)
+            {
+                if snap.saved_at_ms < saved_at_ms {
+                    snap.saved_at_ms = saved_at_ms;
+                    return true;
+                }
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Prune cached Living Doc snapshots that contradict a live server head `(live_version,
+    /// live_digest)`: drops any entries above `live_version`, and clears the doc's snapshot list
+    /// if the entry at `live_version` carries a different SHA-384 envelope digest.
+    pub fn prune_stale_doc_snapshots_for_live_head(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        live_version: u64,
+        live_digest: Option<&[u8]>,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut changed = false;
+        if raw_key != key
+            && let Some(mut legacy_list) = self.living_doc_snapshots.remove(&raw_key)
+        {
+            self.living_doc_snapshots
+                .entry(key.clone())
+                .or_default()
+                .append(&mut legacy_list);
+            changed = true;
+        }
+        let Some(list) = self.living_doc_snapshots.get_mut(&key) else {
+            return changed;
+        };
+        let incarnation_changed = live_digest.is_some_and(|new_d| {
+            list.iter().any(|s| {
+                s.version == live_version
+                    && s.ciphertext_sha384
+                        .as_deref()
+                        .is_some_and(|old_d| old_d != new_d)
+            })
+        });
+        if incarnation_changed {
+            list.clear();
+            changed = true;
+        } else {
+            let before = list.len();
+            list.retain(|s| s.version <= live_version);
+            if list.len() < before {
+                changed = true;
+            }
+        }
+        if list.is_empty() {
+            let _ = self.living_doc_snapshots.remove(&key);
+            let _ = self.pending_doc_rewrap_keys.remove(&key);
+            if raw_key != key {
+                let _ = self.pending_doc_rewrap_keys.remove(&raw_key);
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Record a decrypted admin `edit_instructions` policy snapshot for automatic epoch re-wrap,
+    /// bound to its exact `ciphertext_sha384` envelope digest, without evicting awaiting-rewrap
+    /// docs or policies belonging to any channel.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records policy version, epoch, plaintext, timestamp, and envelope digest"
+    )]
+    pub fn record_doc_policy(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        policy_version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+    ) {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return;
+        }
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut protect_keys = BTreeSet::new();
+        protect_keys.insert(key.clone());
+        if self
+            .projected_protected_doc_footprint_fit(
+                &protect_keys,
+                None,
+                Some((&key, &raw_key, body_markdown.len())),
+            )
+            .is_err()
+        {
+            return;
+        }
+        if raw_key != key {
+            let _ = self.living_doc_policies.remove(&raw_key);
+        }
+        self.living_doc_policies.insert(
+            key,
+            LocalDocPolicySnapshot {
+                policy_version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+                ciphertext_sha384,
+            },
+        );
+        self.enforce_doc_cache_bounds_with_pinned(&protect_keys);
+    }
+
+    /// Same as [`Self::record_doc_policy`], while pinning every `(channel_id, name)` in
+    /// `pinned_doc_names` AND every awaiting-rewrap doc/policy in `self.pending_doc_rewrap_keys`
+    /// across all channels against LRU eviction during outgoing-epoch capture.
+    ///
+    /// Returns `true` when the policy fits within local cache bounds, or `false` (WITHOUT
+    /// mutating `self` or evicting any channel's awaiting-rewrap entries) if the protected set
+    /// would exceed the local doc cache cap.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records policy version, epoch, plaintext, timestamp, digest, and active capture pin set"
+    )]
+    pub fn record_doc_policy_pinned(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        policy_version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+        pinned_doc_names: &BTreeSet<String>,
+    ) -> bool {
+        self.record_doc_policy_pinned_checked(
+            channel_id,
+            doc_name,
+            policy_version,
+            mls_epoch,
+            body_markdown,
+            saved_at_ms,
+            ciphertext_sha384,
+            pinned_doc_names,
+        )
+        .is_ok()
+    }
+
+    /// Checked variant of [`Self::record_doc_policy_pinned`] returning the exact
+    /// [`DocCacheOverflowReason`] when a protected write does not fit.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records policy version, epoch, plaintext, timestamp, digest, and active capture pin set"
+    )]
+    pub fn record_doc_policy_pinned_checked(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        policy_version: u64,
+        mls_epoch: u64,
+        body_markdown: String,
+        saved_at_ms: u64,
+        ciphertext_sha384: Option<Vec<u8>>,
+        pinned_doc_names: &BTreeSet<String>,
+    ) -> Result<(), DocCacheOverflowReason> {
+        if body_markdown.len() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return Err(DocCacheOverflowReason::TotalByteLimit);
+        }
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut pinned_keys: BTreeSet<String> = BTreeSet::new();
+        for n in pinned_doc_names {
+            pinned_keys.insert(doc_cache_key(channel_id, n));
+            pinned_keys.insert(format!("{channel_id}/{n}"));
+        }
+        pinned_keys.insert(key.clone());
+
+        // Non-destructive pre-check BEFORE mutating or evicting any other channel's entries.
+        self.projected_protected_doc_footprint_fit(
+            &pinned_keys,
+            None,
+            Some((&key, &raw_key, body_markdown.len())),
+        )?;
+
+        if raw_key != key {
+            let _ = self.living_doc_policies.remove(&raw_key);
+        }
+        self.living_doc_policies.insert(
+            key,
+            LocalDocPolicySnapshot {
+                policy_version,
+                mls_epoch,
+                body_markdown,
+                saved_at_ms,
+                ciphertext_sha384,
+            },
+        );
+        self.enforce_doc_cache_bounds_with_pinned(&pinned_keys);
+        Ok(())
+    }
+
+    /// Refresh the LRU timestamp of a matched cached admin policy so live policies in an active
+    /// channel stay fresh relative to older cross-channel caches.
+    pub fn touch_doc_policy_saved_at(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        saved_at_ms: u64,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        for k in [key, raw_key] {
+            if let Some(pol) = self.living_doc_policies.get_mut(&k) {
+                if pol.saved_at_ms < saved_at_ms {
+                    pol.saved_at_ms = saved_at_ms;
+                    return true;
+                }
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Return `true` when all persisted Living Doc snapshot and policy caches fit within per-channel
+    /// count (`MAX_LOCAL_DOC_DOCS`) and aggregate byte (`MAX_LOCAL_DOC_TOTAL_BYTES`) bounds.
+    #[must_use]
+    pub fn doc_cache_within_bounds(&self) -> bool {
+        if self.total_doc_cache_bytes() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            return false;
+        }
+        let mut snap_per_chn: BTreeMap<String, usize> = BTreeMap::new();
+        for k in self.living_doc_snapshots.keys() {
+            let c = snap_per_chn.entry(doc_cache_key_channel(k)).or_insert(0);
+            *c += 1;
+            if *c > MAX_LOCAL_DOC_DOCS {
+                return false;
+            }
+        }
+        let mut pol_per_chn: BTreeMap<String, usize> = BTreeMap::new();
+        for k in self.living_doc_policies.keys() {
+            let c = pol_per_chn.entry(doc_cache_key_channel(k)).or_insert(0);
+            *c += 1;
+            if *c > MAX_LOCAL_DOC_DOCS {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Evict all cached rollback snapshots and admin policy snapshots for `(channel_id, doc_name)`
+    /// (for example after `hgy doc delete` succeeds on the server or a live `GET` returns `404`),
+    /// returning `true` if any cached entry was removed.
+    pub fn evict_doc_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let pol_key = format!("{key}#policy");
+        let mut removed = self.living_doc_snapshots.remove(&key).is_some()
+            | self.living_doc_policies.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&key);
+        let _ = self.doc_rewrap_settled_epochs.remove(&pol_key);
+        let _ = self.pending_doc_rewrap_keys.remove(&key);
+        let _ = self.pending_doc_rewrap_keys.remove(&pol_key);
+        if raw_key != key {
+            removed |= self.living_doc_snapshots.remove(&raw_key).is_some()
+                | self.living_doc_policies.remove(&raw_key).is_some();
+        }
+        removed
+    }
+
+    /// Evict only cached living-doc head/rollback snapshots for `(channel_id, doc_name)` while
+    /// keeping any admin policy cache entry intact (for example when `GET /docs/{name}` returns
+    /// `404` on a policy-only doc that has no head yet), returning `true` if removed.
+    pub fn evict_doc_snapshots_only(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let mut removed = self.living_doc_snapshots.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&key);
+        let _ = self.pending_doc_rewrap_keys.remove(&key);
+        if raw_key != key {
+            removed |= self.living_doc_snapshots.remove(&raw_key).is_some();
+            let _ = self.pending_doc_rewrap_keys.remove(&raw_key);
+        }
+        removed
+    }
+
+    /// Evict only the cached admin policy snapshot for `(channel_id, doc_name)` (for example when
+    /// `GET /docs/{name}/policy` returns `404 NotFound`), returning `true` if removed.
+    pub fn evict_doc_policy_cache(&mut self, channel_id: &str, doc_name: &str) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        let pol_key = format!("{key}#policy");
+        let mut removed = self.living_doc_policies.remove(&key).is_some();
+        let _ = self.doc_rewrap_settled_epochs.remove(&pol_key);
+        let _ = self.pending_doc_rewrap_keys.remove(&pol_key);
+        if raw_key != key {
+            removed |= self.living_doc_policies.remove(&raw_key).is_some();
+        }
+        removed
+    }
+
+    /// Return `true` when automatic re-seal for `(channel_id, doc_name)` (doc head or policy) has
+    /// already been settled at `>= cur_epoch` (live server record already at `cur_epoch`, newer
+    /// edit superseded the cached revision, or structured `403 FORBIDDEN` already observed at
+    /// `cur_epoch`).
+    #[must_use]
+    pub fn is_doc_rewrap_settled_at_epoch(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+        cur_epoch: u64,
+    ) -> bool {
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        self.doc_rewrap_settled_epochs
+            .get(&key)
+            .is_some_and(|&settled| settled >= cur_epoch)
+    }
+
+    /// Mark automatic re-seal for `(channel_id, doc_name)` (doc head or policy) settled through
+    /// `cur_epoch` (bounded to `<= 4096` entries), unpinning any pending re-wrap mark even if the
+    /// settled epoch was already `>= cur_epoch`. Returns `true` when state changed.
+    pub fn mark_doc_rewrap_settled_at_epoch(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+        cur_epoch: u64,
+    ) -> bool {
+        const MAX_DOC_REWRAP_SETTLED: usize = 4096;
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        let cleared_pending = self.pending_doc_rewrap_keys.remove(&key);
+        if self
+            .doc_rewrap_settled_epochs
+            .get(&key)
+            .is_some_and(|&settled| settled >= cur_epoch)
+        {
+            return cleared_pending;
+        }
+        self.doc_rewrap_settled_epochs.insert(key.clone(), cur_epoch);
+        while self.doc_rewrap_settled_epochs.len() > MAX_DOC_REWRAP_SETTLED {
+            let victim = self
+                .doc_rewrap_settled_epochs
+                .keys()
+                .find(|k| k.as_str() != key.as_str())
+                .cloned();
+            match victim {
+                Some(k) => {
+                    let _ = self.doc_rewrap_settled_epochs.remove(&k);
+                }
+                None => break,
+            }
+        }
+        true
+    }
+
+    /// Persistently mark a cached living-doc head or policy as awaiting re-wrap into a newer epoch
+    /// so cross-call and cross-channel LRU evictions preserve it until re-wrapped or settled.
+    pub fn mark_doc_pending_rewrap(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+    ) -> bool {
+        const MAX_PENDING_DOC_REWRAP_KEYS: usize = 4096;
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        let inserted = self.pending_doc_rewrap_keys.insert(key.clone());
+        if self.pending_doc_rewrap_keys.len() > MAX_PENDING_DOC_REWRAP_KEYS {
+            // First drop stale keys whose cached snapshot/policy no longer exists so active
+            // awaiting-rewrap keys are never evicted by stale entries or alphabetical order.
+            self.pending_doc_rewrap_keys.retain(|k| {
+                if let Some(base_k) = k.strip_suffix("#policy") {
+                    self.living_doc_policies.contains_key(base_k)
+                } else {
+                    self.living_doc_snapshots
+                        .get(k)
+                        .is_some_and(|v| !v.is_empty())
+                }
+            });
+            while self.pending_doc_rewrap_keys.len() > MAX_PENDING_DOC_REWRAP_KEYS {
+                let oldest = self
+                    .pending_doc_rewrap_keys
+                    .iter()
+                    .filter(|k| k.as_str() != key.as_str())
+                    .min_by_key(|k| {
+                        let ts = if let Some(base_k) = k.strip_suffix("#policy") {
+                            self.living_doc_policies
+                                .get(base_k)
+                                .map(|p| p.saved_at_ms)
+                                .unwrap_or(0)
+                        } else {
+                            self.living_doc_snapshots
+                                .get(k.as_str())
+                                .and_then(|v| v.last().map(|s| s.saved_at_ms))
+                                .unwrap_or(0)
+                        };
+                        (ts, k.as_str())
+                    })
+                    .cloned();
+                match oldest {
+                    Some(k) => {
+                        let _ = self.pending_doc_rewrap_keys.remove(&k);
+                    }
+                    None => break,
+                }
+            }
+        }
+        inserted
+    }
+
+    /// Clear a prior per-epoch re-seal settlement mark for `(channel_id, doc_name)` once an
+    /// explicit targeted retry (`ignore_settled = true`) passes both live GET and local screening,
+    /// so a subsequent transient PUT failure (e.g. `429`, `5xx`, or proxy HTML `403`) remains
+    /// retryable by bare `hgy group sync-mls`.
+    pub fn clear_doc_rewrap_settled(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+    ) -> bool {
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        self.doc_rewrap_settled_epochs.remove(&key).is_some()
+    }
+
+    /// Clear the persistent awaiting-rewrap flag for `(channel_id, doc_name)` once re-wrapped,
+    /// replaced, or deleted.
+    pub fn clear_doc_pending_rewrap(
+        &mut self,
+        channel_id: &str,
+        doc_name: &str,
+        is_policy: bool,
+    ) -> bool {
+        let base = doc_cache_key(channel_id, doc_name);
+        let key = if is_policy {
+            format!("{base}#policy")
+        } else {
+            base
+        };
+        self.pending_doc_rewrap_keys.remove(&key)
+    }
+
+    /// Record a verified `(agent_raw, device_raw) -> ML-DSA-87 signing public key` entry in the
+    /// bounded persisted key cache (`<= 4096` entries), returning `true` when inserted or updated.
+    pub fn record_device_key(
+        &mut self,
+        agent_raw: u64,
+        device_raw: u64,
+        pubkey: Vec<u8>,
+    ) -> bool {
+        const MAX_CACHED_DEVICE_KEYS: usize = 4096;
+        if pubkey.is_empty() || pubkey.len() > 4096 {
+            return false;
+        }
+        let key = (agent_raw, device_raw);
+        if self.cached_device_keys.get(&key) == Some(&pubkey) {
+            return false;
+        }
+        self.cached_device_keys.insert(key, pubkey);
+        while self.cached_device_keys.len() > MAX_CACHED_DEVICE_KEYS {
+            let victim = self
+                .cached_device_keys
+                .keys()
+                .find(|&&k| k != key)
+                .copied();
+            match victim {
+                Some(k) => {
+                    let _ = self.cached_device_keys.remove(&k);
+                }
+                None => break,
+            }
+        }
+        true
+    }
+
+    /// Increment and return the consecutive transient failure counter for `welcome_id`, bounded to
+    /// [`MAX_TRACKED_WELCOME_FAILURES`] entries.
+    pub fn record_welcome_transient_failure(&mut self, welcome_id: &str) -> u8 {
+        let entry = self
+            .welcome_transient_failures
+            .entry(welcome_id.to_string())
+            .or_insert(0);
+        *entry = entry.saturating_add(1);
+        let count = *entry;
+        while self.welcome_transient_failures.len() > MAX_TRACKED_WELCOME_FAILURES {
+            let victim = self
+                .welcome_transient_failures
+                .keys()
+                .find(|k| k.as_str() != welcome_id)
+                .cloned();
+            match victim {
+                Some(k) => {
+                    let _ = self.welcome_transient_failures.remove(&k);
+                }
+                None => break,
+            }
+        }
+        count
+    }
+
+    /// Clear any persisted transient failure counter for `welcome_id`.
+    pub fn clear_welcome_transient_failure(&mut self, welcome_id: &str) -> bool {
+        self.welcome_transient_failures.remove(welcome_id).is_some()
+    }
+
+    /// Look up a cached Living Doc snapshot by exact `(channel_id, doc_name, version)`.
+    #[must_use]
+    pub fn get_doc_snapshot(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        version: u64,
+    ) -> Option<&LocalDocRollbackSnapshot> {
+        let key = doc_cache_key(channel_id, doc_name);
+        self.living_doc_snapshots
+            .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
+            .and_then(|list| list.iter().find(|s| s.version == version))
+    }
+
+    /// Return `true` when the newest cached rollback snapshot for `(channel_id, doc_name)` is at
+    /// an epoch strictly older than `epoch` (avoiding redundant live head fetches for docs whose
+    /// latest cached head is already at `epoch`).
+    #[must_use]
+    pub fn has_doc_snapshot_below_epoch(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+        epoch: u64,
+    ) -> bool {
+        let key = doc_cache_key(channel_id, doc_name);
+        let raw_key = format!("{channel_id}/{doc_name}");
+        self.living_doc_snapshots
+            .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&raw_key))
+            .is_some_and(|list| {
+                list.iter()
+                    .max_by_key(|s| s.version)
+                    .is_some_and(|newest| newest.mls_epoch < epoch)
+            })
+    }
+
+    /// Return `(doc_name, doc_needs_digest, policy_needs_digest)` for every cached doc/policy on
+    /// `channel_id` at `cur_epoch` whose cached snapshot lacks a SHA-384 envelope digest.
+    #[must_use]
+    pub fn cached_docs_needing_digest_refresh_at_epoch(
+        &self,
+        channel_id: &str,
+        cur_epoch: u64,
+    ) -> Vec<(String, bool, bool)> {
+        let mut out = Vec::new();
+        for doc_name in self.cached_doc_names_for_channel(channel_id) {
+            let key = doc_cache_key(channel_id, &doc_name);
+            let raw_key = format!("{channel_id}/{doc_name}");
+            let doc_needs = self
+                .living_doc_snapshots
+                .get(&key)
+                .or_else(|| self.living_doc_snapshots.get(&raw_key))
+                .is_some_and(|list| {
+                    list.iter()
+                        .any(|s| s.mls_epoch == cur_epoch && s.ciphertext_sha384.is_none())
+                });
+            let pol_needs = self
+                .living_doc_policies
+                .get(&key)
+                .or_else(|| self.living_doc_policies.get(&raw_key))
+                .is_some_and(|p| p.mls_epoch == cur_epoch && p.ciphertext_sha384.is_none());
+            if doc_needs || pol_needs {
+                out.push((doc_name, doc_needs, pol_needs));
+            }
+        }
+        out
+    }
+
+    /// Return the newest cached Living Doc snapshot for `(channel_id, doc_name)`.
+    #[must_use]
+    pub fn latest_doc_snapshot(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+    ) -> Option<&LocalDocRollbackSnapshot> {
+        let key = doc_cache_key(channel_id, doc_name);
+        self.living_doc_snapshots
+            .get(&key)
+            .or_else(|| self.living_doc_snapshots.get(&format!("{channel_id}/{doc_name}")))
+            .and_then(|list| list.iter().max_by_key(|s| s.version))
+    }
+
+    /// Return the cached admin policy snapshot for `(channel_id, doc_name)`.
+    #[must_use]
+    pub fn get_doc_policy(
+        &self,
+        channel_id: &str,
+        doc_name: &str,
+    ) -> Option<&LocalDocPolicySnapshot> {
+        let key = doc_cache_key(channel_id, doc_name);
+        self.living_doc_policies
+            .get(&key)
+            .or_else(|| self.living_doc_policies.get(&format!("{channel_id}/{doc_name}")))
+    }
+
+    /// List all distinct cached Living Doc names belonging to `channel_id` (across both doc
+    /// snapshots and policies) for automatic `E -> E+1` epoch re-wrap on member `Add`.
+    #[must_use]
+    pub fn cached_doc_names_for_channel(&self, channel_id: &str) -> Vec<String> {
+        let canon = canonical_channel_cache_id(channel_id);
+        let canon_prefix = format!("{canon}/");
+        let raw_prefix = format!("{channel_id}/");
+        let mut names = BTreeSet::new();
+        for k in self.living_doc_snapshots.keys() {
+            if let Some(name) = k
+                .strip_prefix(&canon_prefix)
+                .or_else(|| k.strip_prefix(&raw_prefix))
+            {
+                names.insert(name.to_string());
+            }
+        }
+        for k in self.living_doc_policies.keys() {
+            if let Some(name) = k
+                .strip_prefix(&canon_prefix)
+                .or_else(|| k.strip_prefix(&raw_prefix))
+            {
+                names.insert(name.to_string());
+            }
+        }
+        names.into_iter().collect()
+    }
+
+    /// Clear all `pending_doc_rewrap_keys` marks belonging to `channel_id` (demoting any cached
+    /// snapshots/policies back to normal evictable rollback cache — e.g. after leaving, being
+    /// removed from, or receiving `403`/`404` on a deleted group). Returns `true` if any mark
+    /// was removed.
+    pub fn clear_channel_pending_doc_rewraps(&mut self, channel_id: &str) -> bool {
+        let canon = format!("{}/", canonical_channel_cache_id(channel_id));
+        let raw = format!("{channel_id}/");
+        let before = self.pending_doc_rewrap_keys.len();
+        self.pending_doc_rewrap_keys
+            .retain(|k| !k.starts_with(&canon) && !k.starts_with(&raw));
+        self.pending_doc_rewrap_keys.len() < before
+    }
+
+    /// Demote any `pending_doc_rewrap_keys` marks whose canonical group ID is NOT present in
+    /// `active_channels` (groups with an active local MLS group), so groups the device left,
+    /// was kicked from, or that were deleted can never keep doc cache capacity pinned forever.
+    /// Returns the number of stale marks cleared.
+    pub fn clear_pending_doc_rewraps_for_inactive_channels(
+        &mut self,
+        active_channels: &BTreeSet<String>,
+    ) -> usize {
+        let before = self.pending_doc_rewrap_keys.len();
+        self.pending_doc_rewrap_keys.retain(|k| {
+            k.split_once('/')
+                .is_some_and(|(chn, _)| active_channels.contains(&canonical_channel_cache_id(chn)))
+        });
+        before.saturating_sub(self.pending_doc_rewrap_keys.len())
+    }
+
+    /// Drop any `pending_doc_rewrap_keys` mark on `channel_id` whose newest cached snapshot or
+    /// policy is already at `>= cur_epoch` (or no longer exists in cache) whenever `channel_id`
+    /// has NO in-flight `pending_commits` entry, self-healing stale pins left by refused commits
+    /// or failed External Commit resyncs. Returns the number of stale marks removed.
+    pub fn clear_stale_current_epoch_pending_doc_rewraps(
+        &mut self,
+        channel_id: &str,
+        cur_epoch: u64,
+    ) -> usize {
+        if self.pending_commits.contains_key(channel_id) {
+            return 0;
+        }
+        let canon = canonical_channel_cache_id(channel_id);
+        let canon_prefix = format!("{canon}/");
+        let raw_prefix = format!("{channel_id}/");
+        let stale: Vec<String> = self
+            .pending_doc_rewrap_keys
+            .iter()
+            .filter(|k| k.starts_with(&canon_prefix) || k.starts_with(&raw_prefix))
+            .filter(|k| {
+                if let Some(base) = k.strip_suffix("#policy") {
+                    let doc_name = base
+                        .strip_prefix(&canon_prefix)
+                        .or_else(|| base.strip_prefix(&raw_prefix))
+                        .unwrap_or("");
+                    self.get_doc_policy(channel_id, doc_name)
+                        .is_none_or(|p| p.mls_epoch >= cur_epoch)
+                } else {
+                    let doc_name = k
+                        .strip_prefix(&canon_prefix)
+                        .or_else(|| k.strip_prefix(&raw_prefix))
+                        .unwrap_or("");
+                    self.latest_doc_snapshot(channel_id, doc_name)
+                        .is_none_or(|s| s.mls_epoch >= cur_epoch)
+                }
+            })
+            .cloned()
+            .collect();
+        let count = stale.len();
+        for k in stale {
+            let _ = self.pending_doc_rewrap_keys.remove(&k);
+        }
+        count
+    }
+
+    /// Mark any cached, unsettled living-doc snapshot or policy on `channel_id` whose newest
+    /// cached revision is strictly below `new_epoch` as awaiting re-wrap (used when
+    /// `reconcile_pending_commit` promotes an in-flight local commit across a restart).
+    pub fn mark_cached_docs_pending_rewrap_below_epoch(
+        &mut self,
+        channel_id: &str,
+        new_epoch: u64,
+    ) -> usize {
+        let mut marked = 0usize;
+        for doc_name in self.cached_doc_names_for_channel(channel_id) {
+            if self.has_doc_snapshot_below_epoch(channel_id, &doc_name, new_epoch)
+                && !self.is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, false, new_epoch)
+                && self.mark_doc_pending_rewrap(channel_id, &doc_name, false)
+            {
+                marked += 1;
+            }
+            if self
+                .get_doc_policy(channel_id, &doc_name)
+                .is_some_and(|p| p.mls_epoch < new_epoch)
+                && !self.is_doc_rewrap_settled_at_epoch(channel_id, &doc_name, true, new_epoch)
+                && self.mark_doc_pending_rewrap(channel_id, &doc_name, true)
+            {
+                marked += 1;
+            }
+        }
+        marked
+    }
+
+    /// Return distinct group IDs currently holding awaiting-rewrap living docs or policies so
+    /// capacity errors direct the user to settle those groups via `hgy group sync-mls`.
+    #[must_use]
+    pub fn channels_with_pending_doc_rewraps(&self) -> Vec<String> {
+        let mut chns = BTreeSet::new();
+        for k in &self.pending_doc_rewrap_keys {
+            if let Some((chn, _)) = k.split_once('/') {
+                chns.insert(canonical_channel_cache_id(chn));
+            }
+        }
+        chns.into_iter().collect()
+    }
+
+    fn is_pending_doc_snap_key(&self, k: &str) -> bool {
+        self.pending_doc_rewrap_keys.contains(k)
+    }
+
+    fn is_pending_doc_policy_key(&self, k: &str) -> bool {
+        self.pending_doc_rewrap_keys
+            .contains(&format!("{k}#policy"))
+    }
+
+    /// Project the minimum irreducible per-channel count and global aggregate byte footprint of
+    /// `pinned_keys` UNION every cross-channel awaiting-rewrap entry in
+    /// `self.pending_doc_rewrap_keys`, plus an optional proposed snapshot or policy write,
+    /// returning `Ok(())` iff every channel fits strictly inside `MAX_LOCAL_DOC_DOCS` (64) and
+    /// total aggregate bytes fit inside `MAX_LOCAL_DOC_TOTAL_BYTES` (12 MiB).
+    fn projected_protected_doc_footprint_fit(
+        &self,
+        pinned_keys: &BTreeSet<String>,
+        proposed_snap: Option<(&str, &str, usize)>,
+        proposed_pol: Option<(&str, &str, usize)>,
+    ) -> Result<(), DocCacheOverflowReason> {
+        let mut protected_snap_keys_by_chn: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        let mut protected_pol_keys_by_chn: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+        let mut projected_bytes: usize = 0;
+        let mut current_protected_bytes: usize = 0;
+        let mut replacing_existing_protected_bytes: Option<usize> = None;
+        for (k, list) in &self.living_doc_snapshots {
+            let is_existing_protected =
+                pinned_keys.contains(k.as_str()) || self.is_pending_doc_snap_key(k);
+            if is_existing_protected && let Some(head) = list.last() {
+                current_protected_bytes =
+                    current_protected_bytes.saturating_add(head.body_markdown.len());
+            }
+            if proposed_snap.is_some_and(|(pk, rk, _)| k == pk || k == rk) {
+                if self.is_pending_doc_snap_key(k) {
+                    replacing_existing_protected_bytes =
+                        Some(list.last().map(|s| s.body_markdown.len()).unwrap_or(0));
+                }
+                continue;
+            }
+            if is_existing_protected {
+                protected_snap_keys_by_chn
+                    .entry(doc_cache_key_channel(k))
+                    .or_default()
+                    .insert(k.as_str());
+                // Older versions of a protected doc can be trimmed down to the latest head
+                // snapshot during enforcement, so the irreducible footprint is the latest head.
+                if let Some(head) = list.last() {
+                    projected_bytes = projected_bytes.saturating_add(head.body_markdown.len());
+                }
+            }
+        }
+        if let Some((pk, _, bytes)) = proposed_snap {
+            protected_snap_keys_by_chn
+                .entry(doc_cache_key_channel(pk))
+                .or_default()
+                .insert(pk);
+            projected_bytes = projected_bytes.saturating_add(bytes);
+        }
+        for (k, pol) in &self.living_doc_policies {
+            let is_existing_protected =
+                pinned_keys.contains(k.as_str()) || self.is_pending_doc_policy_key(k);
+            if is_existing_protected {
+                current_protected_bytes =
+                    current_protected_bytes.saturating_add(pol.body_markdown.len());
+            }
+            if proposed_pol.is_some_and(|(pk, rk, _)| k == pk || k == rk) {
+                if self.is_pending_doc_policy_key(k) {
+                    replacing_existing_protected_bytes = Some(pol.body_markdown.len());
+                }
+                continue;
+            }
+            if is_existing_protected {
+                protected_pol_keys_by_chn
+                    .entry(doc_cache_key_channel(k))
+                    .or_default()
+                    .insert(k.as_str());
+                projected_bytes = projected_bytes.saturating_add(pol.body_markdown.len());
+            }
+        }
+        if let Some((pk, _, bytes)) = proposed_pol {
+            protected_pol_keys_by_chn
+                .entry(doc_cache_key_channel(pk))
+                .or_default()
+                .insert(pk);
+            projected_bytes = projected_bytes.saturating_add(bytes);
+        }
+        if protected_snap_keys_by_chn
+            .values()
+            .any(|s| s.len() > MAX_LOCAL_DOC_DOCS)
+            || protected_pol_keys_by_chn
+                .values()
+                .any(|s| s.len() > MAX_LOCAL_DOC_DOCS)
+        {
+            return Err(DocCacheOverflowReason::PerChannelDocLimit);
+        }
+        if projected_bytes <= MAX_LOCAL_DOC_TOTAL_BYTES {
+            return Ok(());
+        }
+        // If a loaded state carries > 12 MiB solely from active awaiting-rewrap docs, still
+        // allow non-growing in-place refreshes of an already-protected entry until `sync-mls`
+        // settles the excess.
+        if replacing_existing_protected_bytes.is_some()
+            && projected_bytes <= current_protected_bytes
+        {
+            Ok(())
+        } else {
+            Err(DocCacheOverflowReason::TotalByteLimit)
+        }
+    }
+
+    /// Trim unpinned, non-awaiting-rewrap local doc snapshots/policies (and excess older rollback
+    /// versions) down toward `MAX_LOCAL_DOC_DOCS` / `MAX_LOCAL_DOC_TOTAL_BYTES`, strictly
+    /// preserving the head snapshot and policy of every key in `self.pending_doc_rewrap_keys`.
+    /// Returns the number of cached snapshot/policy entries removed.
+    pub fn prune_unpinned_doc_cache_to_bounds(&mut self) -> usize {
+        let before = self
+            .living_doc_snapshots
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            + self.living_doc_policies.len();
+        self.enforce_doc_cache_bounds_with_pinned(&BTreeSet::new());
+        let after = self
+            .living_doc_snapshots
+            .values()
+            .map(Vec::len)
+            .sum::<usize>()
+            + self.living_doc_policies.len();
+        before.saturating_sub(after)
+    }
+
+    fn total_doc_cache_bytes(&self) -> usize {
+        let snap_bytes: usize = self
+            .living_doc_snapshots
+            .values()
+            .flat_map(|v| v.iter())
+            .map(|s| s.body_markdown.len())
+            .sum();
+        let pol_bytes: usize = self
+            .living_doc_policies
+            .values()
+            .map(|p| p.body_markdown.len())
+            .sum();
+        snap_bytes.saturating_add(pol_bytes)
+    }
+
+    fn enforce_doc_cache_bounds_with_pinned(&mut self, pinned_keys: &BTreeSet<String>) {
+        // Enforce `MAX_LOCAL_DOC_DOCS` (64) per channel on snapshots (matching the server's
+        // per-channel limit so one channel's small docs never evict another channel's slots).
+        loop {
+            let mut per_chn: BTreeMap<String, usize> = BTreeMap::new();
+            for k in self.living_doc_snapshots.keys() {
+                *per_chn.entry(doc_cache_key_channel(k)).or_insert(0) += 1;
+            }
+            let over_chns: BTreeSet<String> = per_chn
+                .into_iter()
+                .filter(|(_, count)| *count > MAX_LOCAL_DOC_DOCS)
+                .map(|(chn, _)| chn)
+                .collect();
+            if over_chns.is_empty() {
+                break;
+            }
+            // Never evict active `pinned_keys` OR any channel's awaiting-rewrap head in
+            // `pending_doc_rewrap_keys`.
+            let victim = self
+                .living_doc_snapshots
+                .iter()
+                .filter(|(k, _)| {
+                    over_chns.contains(&doc_cache_key_channel(k))
+                        && !pinned_keys.contains(k.as_str())
+                        && !self.is_pending_doc_snap_key(k)
+                })
+                .min_by_key(|(_, list)| list.iter().map(|s| s.saved_at_ms).max().unwrap_or(0))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.living_doc_snapshots.remove(&k);
+                }
+                None => break,
+            }
+        }
+        // Enforce `MAX_LOCAL_DOC_DOCS` (64) per channel on policies.
+        loop {
+            let mut per_chn: BTreeMap<String, usize> = BTreeMap::new();
+            for k in self.living_doc_policies.keys() {
+                *per_chn.entry(doc_cache_key_channel(k)).or_insert(0) += 1;
+            }
+            let over_chns: BTreeSet<String> = per_chn
+                .into_iter()
+                .filter(|(_, count)| *count > MAX_LOCAL_DOC_DOCS)
+                .map(|(chn, _)| chn)
+                .collect();
+            if over_chns.is_empty() {
+                break;
+            }
+            let victim = self
+                .living_doc_policies
+                .iter()
+                .filter(|(k, _)| {
+                    over_chns.contains(&doc_cache_key_channel(k))
+                        && !pinned_keys.contains(k.as_str())
+                        && !self.is_pending_doc_policy_key(k)
+                })
+                .min_by_key(|(_, p)| p.saved_at_ms)
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.living_doc_policies.remove(&k);
+                }
+                None => break,
+            }
+        }
+        while self.total_doc_cache_bytes() > MAX_LOCAL_DOC_TOTAL_BYTES {
+            // Evict oldest snapshot first:
+            // - priority 0: non-pinned, non-pending docs
+            // - priority 1: older historical versions (`list.len() > 1`) of awaiting-rewrap or
+            //   active `pinned_keys` docs (ALWAYS keeping the newest head intact!)
+            let victim_snap = self
+                .living_doc_snapshots
+                .iter()
+                .filter_map(|(k, list)| {
+                    if list.is_empty() {
+                        return None;
+                    }
+                    let is_protected =
+                        pinned_keys.contains(k.as_str()) || self.is_pending_doc_snap_key(k);
+                    if is_protected && list.len() <= 1 {
+                        return None;
+                    }
+                    let oldest = list.first()?;
+                    let prio: u8 = u8::from(is_protected);
+                    Some((prio, oldest.saved_at_ms, oldest.version, k.clone()))
+                })
+                .min();
+            if let Some((_, _, _, k)) = victim_snap {
+                if let Some(list) = self.living_doc_snapshots.get_mut(&k) {
+                    if !list.is_empty() {
+                        let _ = list.remove(0);
+                    }
+                    if list.is_empty() {
+                        let _ = self.living_doc_snapshots.remove(&k);
+                    }
+                }
+                continue;
+            }
+            let victim_pol = self
+                .living_doc_policies
+                .iter()
+                .filter(|(k, _)| {
+                    !pinned_keys.contains(k.as_str()) && !self.is_pending_doc_policy_key(k)
+                })
+                .min_by_key(|(_, p)| p.saved_at_ms)
+                .map(|(k, _)| k.clone());
+            match victim_pol {
+                Some(k) => {
+                    let _ = self.living_doc_policies.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Prune expired cached decrypted messages (`expires_at_ms <= now_ms`) and enforce
+    /// bounded count (`<= 512`) and total payload bytes (`<= 4 MiB`).
+    pub fn prune_cached_messages(&mut self, now_ms: u64) {
+        self.cached_messages
+            .retain(|_, m| m.expires_at_ms.is_none_or(|exp| exp > now_ms));
+        while self.cached_messages.len() > MAX_CACHED_MLS_MESSAGES
+            || self
+                .cached_messages
+                .values()
+                .map(|m| m.raw_payload_bytes.len())
+                .sum::<usize>()
+                > MAX_CACHED_MLS_MESSAGE_BYTES
+        {
+            let victim = self
+                .cached_messages
+                .iter()
+                .min_by_key(|(_, m)| (m.created_at_ms, m.event_id.clone()))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.cached_messages.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Cache a decrypted MLS application message (never calling this for burn-on-read
+    /// `delete_after_read_ms = 0` messages) and enforce bounds.
+    pub fn record_cached_message(&mut self, msg: CachedMlsMessage, now_ms: u64) {
+        if msg.raw_payload_bytes.len() > MAX_CACHED_MLS_MESSAGE_BYTES {
+            return;
+        }
+        self.cached_messages.insert(msg.event_id.clone(), msg);
+        self.prune_cached_messages(now_ms);
+    }
+
+    /// Remove one cached message entry (for example when cancelling a pending scheduled DM).
+    pub fn remove_cached_message(&mut self, event_id: &str) -> bool {
+        self.cached_messages.remove(event_id).is_some()
+    }
+
+    fn pending_scheduled_dm_key(dm_id: &str, idempotency_key: &str) -> String {
+        format!("{dm_id}:{idempotency_key}")
+    }
+
+    /// Prune expired pending idempotent scheduled-DM requests and enforce bounded count.
+    pub fn prune_pending_scheduled_dm_requests(&mut self, now_ms: u64) {
+        self.pending_scheduled_dm_requests
+            .retain(|_, req| req.expires_at_ms > now_ms);
+        while self.pending_scheduled_dm_requests.len() > MAX_PENDING_SCHEDULED_DM_REQUESTS {
+            let victim = self
+                .pending_scheduled_dm_requests
+                .iter()
+                .min_by_key(|(_, r)| (r.created_at_ms, r.idempotency_key.clone()))
+                .map(|(k, _)| k.clone());
+            match victim {
+                Some(k) => {
+                    let _ = self.pending_scheduled_dm_requests.remove(&k);
+                }
+                None => break,
+            }
+        }
+    }
+
+    /// Persist an in-flight signed scheduled-DM request envelope for byte-identical retry under
+    /// `--idempotency-key` before transmitting it to the server.
+    pub fn record_pending_scheduled_dm_request(
+        &mut self,
+        req: PendingScheduledDmRequest,
+        now_ms: u64,
+    ) {
+        let key = Self::pending_scheduled_dm_key(&req.dm_id, &req.idempotency_key);
+        self.pending_scheduled_dm_requests.insert(key, req);
+        self.prune_pending_scheduled_dm_requests(now_ms);
+    }
+
+    /// Look up a non-expired persisted signed scheduled-DM request for `(dm_id, idempotency_key)`.
+    #[must_use]
+    pub fn get_pending_scheduled_dm_request(
+        &self,
+        dm_id: &str,
+        idempotency_key: &str,
+        now_ms: u64,
+    ) -> Option<&PendingScheduledDmRequest> {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        self.pending_scheduled_dm_requests
+            .get(&key)
+            .filter(|req| req.expires_at_ms > now_ms)
+    }
+
+    /// Remove a definitively rejected pending scheduled-DM request.
+    pub fn remove_pending_scheduled_dm_request(
+        &mut self,
+        dm_id: &str,
+        idempotency_key: &str,
+    ) -> bool {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        self.pending_scheduled_dm_requests.remove(&key).is_some()
+    }
+
+    /// Mark an idempotent scheduled-DM request completed after the server returns `201 Created`:
+    /// immediately zeroizes and clears `request_json_bytes` (leaving zero decryptable ciphertext
+    /// or plaintext on disk) while retaining the non-sensitive `ScheduledDmViewDto` receipt and
+    /// `payload_sha384` commitment for the 24 h idempotency window.
+    pub fn mark_scheduled_dm_request_completed(
+        &mut self,
+        dm_id: &str,
+        idempotency_key: &str,
+        receipt_json: Vec<u8>,
+        now_ms: u64,
+    ) {
+        let key = Self::pending_scheduled_dm_key(dm_id, idempotency_key);
+        if let Some(entry) = self.pending_scheduled_dm_requests.get_mut(&key) {
+            entry.request_json_bytes.zeroize();
+            entry.request_json_bytes.clear();
+            entry.completed_receipt_json = Some(receipt_json);
+            entry.expires_at_ms = entry
+                .created_at_ms
+                .saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        }
+        self.prune_pending_scheduled_dm_requests(now_ms);
+    }
+
+    fn topic_receive_key(channel_id: &str, topic: &str) -> String {
+        format!("{channel_id}/{topic}")
+    }
+
+    /// Look up the persisted advancing receive-ratchet snapshot for `(channel_id, topic)` strictly
+    /// when its stored `mls_epoch` matches `expected_epoch`.
+    #[must_use]
+    pub fn get_topic_receive_state(
+        &self,
+        channel_id: &str,
+        topic: &str,
+        expected_epoch: u64,
+    ) -> Option<&PersistedTopicReceiveState> {
+        let key = Self::topic_receive_key(channel_id, topic);
+        self.topic_receive_snapshots
+            .get(&key)
+            .filter(|s| s.mls_epoch == expected_epoch)
+    }
+
+    /// Estimated aggregate serialized bytes across all persisted per-topic receive-ratchet snapshots.
+    #[must_use]
+    pub fn total_topic_receive_snapshot_bytes(&self) -> usize {
+        self.topic_receive_snapshots
+            .iter()
+            .map(|(k, v)| {
+                k.len()
+                    .saturating_add(16)
+                    .saturating_add(v.group.estimated_encoded_bytes())
+            })
+            .sum()
+    }
+
+    /// Evict the single oldest disposable per-topic receive-ratchet snapshot (optionally
+    /// protecting `protect_key`), returning `true` if an entry was removed.
+    pub fn evict_oldest_topic_receive_snapshot(&mut self, protect_key: Option<&str>) -> bool {
+        let victim = self
+            .topic_receive_snapshots
+            .iter()
+            .filter(|(k, _)| protect_key.is_none_or(|p| k.as_str() != p))
+            .min_by_key(|(k, s)| (s.updated_at_ms, k.as_str()))
+            .map(|(k, _)| k.clone());
+        match victim {
+            Some(k) => self.topic_receive_snapshots.remove(&k).is_some(),
+            None => false,
+        }
+    }
+
+    /// Persist an updated same-epoch per-topic receive-ratchet snapshot, bounding both total count
+    /// (`<= MAX_TOPIC_RECEIVE_SNAPSHOTS`) and aggregate serialized footprint
+    /// (`<= MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES`) via LRU eviction.
+    pub fn put_topic_receive_state(
+        &mut self,
+        channel_id: &str,
+        topic: &str,
+        mls_epoch: u64,
+        group: PersistedMlsGroupState,
+        now_ms: u64,
+    ) {
+        let key = Self::topic_receive_key(channel_id, topic);
+        if key
+            .len()
+            .saturating_add(16)
+            .saturating_add(group.estimated_encoded_bytes())
+            > MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES
+        {
+            return;
+        }
+        self.topic_receive_snapshots.insert(
+            key.clone(),
+            PersistedTopicReceiveState {
+                mls_epoch,
+                updated_at_ms: now_ms,
+                group,
+            },
+        );
+        while self.topic_receive_snapshots.len() > MAX_TOPIC_RECEIVE_SNAPSHOTS
+            || self.total_topic_receive_snapshot_bytes() > MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES
+        {
+            if !self.evict_oldest_topic_receive_snapshot(Some(key.as_str())) {
+                break;
+            }
+        }
+    }
+
+    /// Prune and zeroize every per-topic receive-ratchet snapshot for `channel_id` whose epoch
+    /// differs from `keep_epoch` (`None` removes all topic snapshots for the group), preserving
+    /// strict `max_past_epochs(0)` forward secrecy on every epoch advance.
+    pub fn prune_topic_receive_states_for_channel(
+        &mut self,
+        channel_id: &str,
+        keep_epoch: Option<u64>,
+    ) {
+        let prefix = format!("{channel_id}/");
+        self.topic_receive_snapshots.retain(|k, v| {
+            if !k.starts_with(&prefix) {
+                return true;
+            }
+            keep_epoch == Some(v.mls_epoch)
+        });
+    }
+
+    /// Clear all in-`mls-state.enc` ephemeral caches belonging to a forgotten group while leaving
+    /// Living Doc snapshots/policies untouched.
+    pub fn clear_ephemeral_group_caches(&mut self, channel_id: &str) {
+        let canon = canonical_channel_cache_id(channel_id);
+        let _ = self.pending_commits.remove(channel_id);
+        let _ = self.pending_commits.remove(&canon);
+        let _ = self.pending_undecrypted_messages.remove(channel_id);
+        let _ = self.pending_undecrypted_messages.remove(&canon);
+        self.prune_stale_forward_distance_ids();
+        self.prune_topic_receive_states_for_channel(channel_id, None);
+        if canon != channel_id {
+            self.prune_topic_receive_states_for_channel(&canon, None);
+        }
+        self.cached_messages
+            .retain(|_, m| m.channel_id != channel_id && m.channel_id != canon);
+        let _ = self.unfiltered_read_watermarks.remove(channel_id);
+        let _ = self.unfiltered_read_watermarks.remove(&canon);
+        let _ = self.pending_rejoin_groups.remove(channel_id);
+        let _ = self.pending_rejoin_groups.remove(&canon);
+    }
+
+    /// Return `true` when `msg_id` was retained solely due to a `--topic`-filtered OpenMLS
+    /// `TooDistantInTheFuture` forward-distance deferral.
+    #[must_use]
+    pub fn is_forward_distance_pending(&self, msg_id: &str) -> bool {
+        self.pending_forward_distance_msg_ids.contains(msg_id)
+    }
+
+    /// Return `true` when `m` is a genuinely irreplaceable disappearing delivery (never a
+    /// `--topic`-deferred forward-distance row, which stays bounded and evictable so forged
+    /// far-generation rows can never exhaust topic read allowances).
+    fn is_irreplaceable_pending(&self, m: &PersistedPendingUndecryptedMessage) -> bool {
+        !self.is_forward_distance_pending(&m.msg_id) && m.retention_priority() > 0
+    }
+
+    /// Eviction ordering rank for pending undecrypted rows:
+    /// - `0`: `--topic`-deferred forward-distance row (evict FIRST!)
+    /// - `1`: refetchable ordinary row (`delete_after_read_ms == None`)
+    /// - `2`: genuine timed disappearing row (`delete_after_read_ms > 0`)
+    /// - `3`: genuine zero-delay burn-on-read (`delete_after_read_ms == Some(0)`)
+    fn pending_eviction_priority_with(
+        fd_ids: &BTreeSet<String>,
+        m: &PersistedPendingUndecryptedMessage,
+    ) -> u8 {
+        if fd_ids.contains(&m.msg_id) {
+            0
+        } else {
+            m.retention_priority().saturating_add(1)
+        }
+    }
+
+    fn prune_stale_forward_distance_ids(&mut self) {
+        if self.pending_forward_distance_msg_ids.is_empty() {
+            return;
+        }
+        let live_ids: BTreeSet<&str> = self
+            .pending_undecrypted_messages
+            .values()
+            .flat_map(|v| v.iter().map(|m| m.msg_id.as_str()))
+            .collect();
+        self.pending_forward_distance_msg_ids
+            .retain(|id| live_ids.contains(id.as_str()));
+    }
+
+    /// Evict all `--topic`-deferred forward-distance pending rows on `channel_id` (used before
+    /// ever refusing a `--topic` read), returning how many rows were removed.
+    pub fn evict_forward_distance_pending_for_channel(&mut self, channel_id: &str) -> usize {
+        if self.pending_forward_distance_msg_ids.is_empty() {
+            return 0;
+        }
+        let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) else {
+            return 0;
+        };
+        let before = list.len();
+        let fd_ids = &mut self.pending_forward_distance_msg_ids;
+        list.retain(|m| !fd_ids.remove(&m.msg_id));
+        let removed = before.saturating_sub(list.len());
+        if list.is_empty() {
+            let _ = self.pending_undecrypted_messages.remove(channel_id);
+        }
+        removed
+    }
+
+    /// Return detailed irreplaceable (`delete_after_read_ms.is_some()` and NOT a `--topic`-deferred
+    /// forward-distance row) pending-undecrypted slot and byte usage for `channel_id` and globally
+    /// across `mls-state.enc` after excluding expired entries (`retain_until_ms <= now_ms`) and
+    /// evictable ordinary/forward-distance entries.
+    #[must_use]
+    pub fn irreplaceable_pending_usage(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> IrreplaceablePendingUsage {
+        let (used_channel_slots, used_channel_bytes) = self
+            .pending_undecrypted_messages
+            .get(channel_id)
+            .map(|list| {
+                list.iter()
+                    .filter(|m| m.retain_until_ms > now_ms && self.is_irreplaceable_pending(m))
+                    .fold((0usize, 0usize), |(c, b), m| {
+                        (c + 1, b.saturating_add(m.wire_dto_json.len()))
+                    })
+            })
+            .unwrap_or((0, 0));
+        let used_global_bytes: usize = self
+            .pending_undecrypted_messages
+            .values()
+            .flat_map(|v| v.iter())
+            .filter(|m| m.retain_until_ms > now_ms && self.is_irreplaceable_pending(m))
+            .map(|m| m.wire_dto_json.len())
+            .sum();
+        let avail_channel_slots =
+            MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_sub(used_channel_slots);
+        let avail_channel_bytes =
+            MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES.saturating_sub(used_channel_bytes);
+        let avail_global_bytes =
+            MAX_PENDING_UNDECRYPTED_TOTAL_BYTES.saturating_sub(used_global_bytes);
+        IrreplaceablePendingUsage {
+            used_channel_slots,
+            used_channel_bytes,
+            used_global_bytes,
+            avail_channel_slots,
+            avail_channel_bytes,
+            avail_global_bytes,
+        }
+    }
+
+    /// Return `(available_slots_for_channel, available_global_bytes)` remaining for irreplaceable
+    /// (`delete_after_read_ms.is_some()`) retained messages after accounting for non-expired
+    /// irreplaceable entries already stored (refetchable `delete_after_read_ms == None` entries
+    /// yield freely to irreplaceable entries).
+    #[must_use]
+    pub fn available_irreplaceable_pending_capacity(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> (usize, usize) {
+        let u = self.irreplaceable_pending_usage(channel_id, now_ms);
+        (
+            u.avail_channel_slots,
+            u.avail_channel_bytes.min(u.avail_global_bytes),
+        )
+    }
+
+    /// Return the persisted unfiltered `GET /messages` watermark for `channel_id`, if any.
+    #[must_use]
+    pub fn unfiltered_read_watermark(&self, channel_id: &str) -> Option<UnfilteredReadWatermark> {
+        self.unfiltered_read_watermarks.get(channel_id).copied()
+    }
+
+    /// Monotonically advance the unfiltered `GET /messages` watermark for `channel_id`, returning
+    /// `true` if the persisted watermark changed.
+    pub fn record_unfiltered_read_watermark(
+        &mut self,
+        channel_id: &str,
+        max_epoch: u64,
+        max_event_id: u64,
+    ) -> bool {
+        let prev = self.unfiltered_read_watermarks.get(channel_id).copied();
+        let next = match prev {
+            Some(old) => UnfilteredReadWatermark {
+                max_epoch: old.max_epoch.max(max_epoch),
+                max_event_id: old.max_event_id.max(max_event_id),
+            },
+            None => UnfilteredReadWatermark {
+                max_epoch,
+                max_event_id,
+            },
+        };
+        if prev == Some(next) {
+            return false;
+        }
+        self.unfiltered_read_watermarks
+            .insert(channel_id.to_string(), next);
+        while self.unfiltered_read_watermarks.len() > MAX_UNFILTERED_READ_WATERMARKS {
+            let victim = self
+                .unfiltered_read_watermarks
+                .keys()
+                .find(|k| {
+                    k.as_str() != channel_id
+                        && !self.pending_undecrypted_messages.contains_key(k.as_str())
+                })
+                .or_else(|| {
+                    self.unfiltered_read_watermarks
+                        .keys()
+                        .find(|k| k.as_str() != channel_id)
+                })
+                .cloned();
+            let Some(k) = victim else {
+                break;
+            };
+            let _ = self.unfiltered_read_watermarks.remove(&k);
+        }
+        true
+    }
+
+    /// Evict disposable entries in a single size-aware pass until at least `target_plain_bytes`
+    /// of estimated serialized plaintext have been reclaimed (or zero disposables remain), strictly
+    /// preserving live MLS group state, awaiting-rewrap docs, and irreplaceable disappearing
+    /// pending messages (`delete_after_read_ms.is_some()`):
+    /// 1. Disposable per-topic receive-ratchet snapshots (oldest first)
+    /// 2. Already-decrypted `cached_messages` (oldest first)
+    /// 3. Refetchable priority-0 (`delete_after_read_ms == None`) `pending_undecrypted_messages`
+    /// 4. Refetchable `cached_device_keys` (evicted before docs since pubkeys can always be refetched)
+    /// 5. Unpinned, non-awaiting-rewrap `living_doc_snapshots` / `living_doc_policies` (oldest first)
+    ///
+    /// Returns the estimated plaintext bytes reclaimed (`0` when no disposable entries remain).
+    pub fn evict_disposables_for_state_budget(&mut self, target_plain_bytes: usize) -> usize {
+        if target_plain_bytes == 0 {
+            return 0;
+        }
+        let mut freed: usize = 0;
+
+        // Stage 1: disposable per-topic receive-ratchet snapshots (oldest first).
+        while freed < target_plain_bytes {
+            let Some(oldest_key) = self
+                .topic_receive_snapshots
+                .iter()
+                .min_by_key(|(k, v)| (v.updated_at_ms, k.as_str()))
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.topic_receive_snapshots.remove(&oldest_key) {
+                let entry_bytes = oldest_key
+                    .len()
+                    .saturating_add(removed.group.group_id.len())
+                    .saturating_add(
+                        removed
+                            .group
+                            .entries
+                            .iter()
+                            .map(|(k, v)| k.len().saturating_add(v.len()))
+                            .sum::<usize>(),
+                    )
+                    .max(1);
+                freed = freed.saturating_add(entry_bytes);
+            } else {
+                break;
+            }
+        }
+        if freed >= target_plain_bytes {
+            return freed;
+        }
+
+        // Stage 2: already-decrypted `cached_messages` (oldest first).
+        if !self.cached_messages.is_empty() {
+            let mut order: Vec<(u64, String)> = self
+                .cached_messages
+                .iter()
+                .map(|(k, m)| (m.created_at_ms, k.clone()))
+                .collect();
+            order.sort();
+            for (_, k) in order {
+                if freed >= target_plain_bytes {
+                    return freed;
+                }
+                if let Some(m) = self.cached_messages.remove(&k) {
+                    freed = freed.saturating_add(
+                        m.raw_payload_bytes
+                            .len()
+                            .saturating_add(m.event_id.len())
+                            .saturating_add(64),
+                    );
+                }
+            }
+        }
+        if freed >= target_plain_bytes {
+            return freed;
+        }
+
+        // Stage 3: evictable (`--topic` forward-distance first, then refetchable ordinary
+        // `delete_after_read_ms == None`) pending undecrypted rows only — NEVER drop genuine
+        // irreplaceable burn-on-read / disappearing deliveries.
+        let fd_ref = &self.pending_forward_distance_msg_ids;
+        let mut prio0: Vec<(u8, u64, u64, String, String)> = Vec::new();
+        for (chn, list) in &self.pending_undecrypted_messages {
+            for m in list {
+                let is_fd = fd_ref.contains(&m.msg_id);
+                if is_fd || m.retention_priority() == 0 {
+                    let prio = Self::pending_eviction_priority_with(fd_ref, m);
+                    prio0.push((
+                        prio,
+                        m.retain_until_ms,
+                        m.created_at_ms,
+                        chn.clone(),
+                        m.msg_id.clone(),
+                    ));
+                }
+            }
+        }
+        prio0.sort();
+        for (_, _, _, chn_k, msg_id) in prio0 {
+            if freed >= target_plain_bytes {
+                return freed;
+            }
+            if let Some(list) = self.pending_undecrypted_messages.get_mut(&chn_k)
+                && let Some(pos) = list.iter().position(|m| m.msg_id == msg_id)
+            {
+                let removed = list.remove(pos);
+                let _ = self.pending_forward_distance_msg_ids.remove(&removed.msg_id);
+                freed = freed.saturating_add(removed.wire_dto_json.len().saturating_add(48));
+                if list.is_empty() {
+                    let _ = self.pending_undecrypted_messages.remove(&chn_k);
+                }
+            }
+        }
+        if freed >= target_plain_bytes {
+            return freed;
+        }
+
+        // Stage 4: refetchable `cached_device_keys` (always refetchable from `/devices`, so drop
+        // before unpinned local living-doc snapshots that may be the only local rollback copy).
+        while freed < target_plain_bytes {
+            let Some(first_key) = self.cached_device_keys.keys().next().copied() else {
+                break;
+            };
+            if let Some(pk) = self.cached_device_keys.remove(&first_key) {
+                freed = freed.saturating_add(pk.len().saturating_add(24));
+            } else {
+                break;
+            }
+        }
+        if freed >= target_plain_bytes {
+            return freed;
+        }
+
+        // Stage 5: unpinned, non-awaiting-rewrap `living_doc_snapshots` and `living_doc_policies`
+        // (oldest first), never touching entries in `pending_doc_rewrap_keys`.
+        while freed < target_plain_bytes {
+            let victim = self
+                .living_doc_snapshots
+                .iter()
+                .filter(|(k, list)| !list.is_empty() && !self.is_pending_doc_snap_key(k))
+                .map(|(k, list)| {
+                    (
+                        list.first().map(|s| s.saved_at_ms).unwrap_or(0),
+                        k.as_str(),
+                        false,
+                    )
+                })
+                .chain(
+                    self.living_doc_policies
+                        .iter()
+                        .filter(|(k, _)| !self.is_pending_doc_policy_key(k))
+                        .map(|(k, p)| (p.saved_at_ms, k.as_str(), true)),
+                )
+                .min()
+                .map(|(_, k, is_pol)| (k.to_string(), is_pol));
+            let Some((k, is_policy)) = victim else {
+                break;
+            };
+            if is_policy {
+                if let Some(pol) = self.living_doc_policies.remove(&k) {
+                    freed = freed.saturating_add(pol.body_markdown.len().saturating_add(64));
+                }
+            } else if let Some(list) = self.living_doc_snapshots.get_mut(&k) {
+                if !list.is_empty() {
+                    let removed = list.remove(0);
+                    freed = freed.saturating_add(removed.body_markdown.len().saturating_add(64));
+                }
+                if list.is_empty() {
+                    let _ = self.living_doc_snapshots.remove(&k);
+                }
+            }
+        }
+        freed
+    }
+
+    /// Evict a single disposable entry to reclaim serialized space in `mls-state.enc`.
+    pub fn evict_one_disposable_for_state_budget(&mut self) -> bool {
+        self.evict_disposables_for_state_budget(1) > 0
+    }
+
+    /// Return the group IDs currently holding non-expired irreplaceable pending messages so an
+    /// operator hitting global capacity knows which group/DM to read to free space.
+    #[must_use]
+    pub fn channels_with_irreplaceable_pending(&self, now_ms: u64) -> Vec<String> {
+        self.pending_undecrypted_messages
+            .iter()
+            .filter(|(_, list)| {
+                list.iter()
+                    .any(|m| m.retain_until_ms > now_ms && self.is_irreplaceable_pending(m))
+            })
+            .map(|(chn, _)| chn.clone())
+            .collect()
+    }
+
+    /// Drop ONLY expired retained undecrypted encrypted wire envelopes (`retain_until_ms <= now_ms`)
+    /// without evicting any live irreplaceable rows (used on `mls-state.enc` load so loaded states
+    /// never lose live retained burn-on-read deliveries before recovery).
+    pub fn prune_expired_pending_undecrypted_messages(&mut self, now_ms: u64) {
+        for list in self.pending_undecrypted_messages.values_mut() {
+            list.retain(|m| m.retain_until_ms > now_ms);
+        }
+        self.pending_undecrypted_messages
+            .retain(|_, list| !list.is_empty());
+        self.prune_stale_forward_distance_ids();
+    }
+
+    /// Prune expired retained undecrypted encrypted wire envelopes (`retain_until_ms <= now_ms`)
+    /// and enforce per-channel count (`<= MAX_PENDING_UNDECRYPTED_PER_CHANNEL`), per-channel byte
+    /// (`<= MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES`), and aggregate byte
+    /// (`<= MAX_PENDING_UNDECRYPTED_TOTAL_BYTES`) caps, ALWAYS evicting `--topic`-deferred
+    /// forward-distance rows (`rank 0`) and refetchable ordinary messages (`rank 1`) before timed
+    /// disappearing (`rank 2`) and zero-delay burn-on-read (`rank 3`) copies.
+    pub fn prune_pending_undecrypted_messages(&mut self, now_ms: u64) {
+        self.prune_pending_undecrypted_messages_with_headroom(None, now_ms, 0, 0);
+    }
+
+    fn prune_pending_undecrypted_messages_with_headroom(
+        &mut self,
+        only_channel: Option<&str>,
+        now_ms: u64,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
+        self.prune_expired_pending_undecrypted_messages(now_ms);
+        let cap_ch_slots = MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_add(extra_slots);
+        let cap_ch_bytes = MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES.saturating_add(extra_bytes);
+        // Keep the global irreplaceable byte ceiling strictly at `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES`
+        // (24 MiB) even during a bounded legacy probe so no probe can ever lift global bytes above
+        // 24 MiB and cause another channel's write to evict disappearing rows.
+        let cap_global_bytes = MAX_PENDING_UNDECRYPTED_TOTAL_BYTES;
+        let fd_ids = &mut self.pending_forward_distance_msg_ids;
+        let trim_channel_list = |list: &mut Vec<PersistedPendingUndecryptedMessage>,
+                                 fd_set: &mut BTreeSet<String>,
+                                 max_slots: usize,
+                                 max_bytes: usize| {
+            // Always cap `--topic`-deferred forward-distance rows per channel (oldest dropped)
+            // before checking aggregate slot/byte ceilings.
+            while list
+                .iter()
+                .filter(|m| fd_set.contains(&m.msg_id))
+                .count()
+                > MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL
+            {
+                let victim_idx = list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| fd_set.contains(&m.msg_id))
+                    .min_by_key(|(idx, m)| (m.retain_until_ms, m.created_at_ms, *idx))
+                    .map(|(idx, _)| idx);
+                match victim_idx {
+                    Some(idx) => {
+                        let removed = list.remove(idx);
+                        let _ = fd_set.remove(&removed.msg_id);
+                    }
+                    None => break,
+                }
+            }
+            while list.len() > max_slots
+                || list.iter().map(|m| m.wire_dto_json.len()).sum::<usize>() > max_bytes
+            {
+                let victim_idx = list
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(idx, m)| {
+                        let prio = Self::pending_eviction_priority_with(fd_set, m);
+                        (prio, m.retain_until_ms, m.created_at_ms, *idx)
+                    })
+                    .map(|(idx, _)| idx)
+                    .unwrap_or(0);
+                let removed = list.remove(victim_idx);
+                let _ = fd_set.remove(&removed.msg_id);
+            }
+        };
+        if let Some(chn) = only_channel {
+            if let Some(list) = self.pending_undecrypted_messages.get_mut(chn) {
+                trim_channel_list(list, fd_ids, cap_ch_slots, cap_ch_bytes);
+            }
+        } else {
+            for list in self.pending_undecrypted_messages.values_mut() {
+                trim_channel_list(list, fd_ids, cap_ch_slots, cap_ch_bytes);
+            }
+        }
+        self.pending_undecrypted_messages
+            .retain(|_, list| !list.is_empty());
+        while self
+            .pending_undecrypted_messages
+            .values()
+            .flat_map(|v| v.iter())
+            .map(|m| m.wire_dto_json.len())
+            .sum::<usize>()
+            > cap_global_bytes
+        {
+            let fd_ref = &self.pending_forward_distance_msg_ids;
+            let victim = self
+                .pending_undecrypted_messages
+                .iter()
+                .flat_map(|(chn, list)| {
+                    list.iter().enumerate().map(move |(idx, m)| {
+                        let prio = Self::pending_eviction_priority_with(fd_ref, m);
+                        (prio, m.retain_until_ms, m.created_at_ms, chn.clone(), idx)
+                    })
+                })
+                .min();
+            match victim {
+                Some((_, _, _, chn, idx)) => {
+                    if let Some(list) = self.pending_undecrypted_messages.get_mut(&chn) {
+                        if idx < list.len() {
+                            let removed = list.remove(idx);
+                            let _ = self.pending_forward_distance_msg_ids.remove(&removed.msg_id);
+                        }
+                        if list.is_empty() {
+                            let _ = self.pending_undecrypted_messages.remove(&chn);
+                        }
+                    }
+                }
+                None => break,
+            }
+        }
+        self.prune_stale_forward_distance_ids();
+    }
+
+    /// Retain a transiently undecrypted encrypted wire DTO (`EncryptedGroupMessageViewDto`,
+    /// strictly ciphertext/metadata with zero plaintext) so a subsequent `hgy dm read` or
+    /// `hgy group read` can decrypt it after a transient key-lookup or `/mls/commits` failure
+    /// even if the server already burned a `delete_after_read_ms = 0` copy.
+    ///
+    /// Refetchable ordinary messages (`delete_after_read_ms == None`) NEVER evict irreplaceable
+    /// consumed/disappearing messages (`delete_after_read_ms.is_some()`).
+    pub fn record_pending_undecrypted_message(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+    ) {
+        self.record_pending_undecrypted_message_inner(channel_id, dto, now_ms, None, 0, 0, false);
+    }
+
+    /// Variant of [`Self::record_pending_undecrypted_message`] granting bounded temporary
+    /// `(extra_slots, extra_bytes)` headroom on `channel_id` (used strictly during bounded legacy
+    /// recovery probes and subsequent local drain-only retries so a transient failure on the probe
+    /// page never evicts previously retained burn-on-read deliveries).
+    pub fn record_pending_undecrypted_message_with_headroom(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
+        self.record_pending_undecrypted_message_with_headroom_at_server_time(
+            channel_id,
+            dto,
+            now_ms,
+            None,
+            extra_slots,
+            extra_bytes,
+        );
+    }
+
+    /// Server-clock-aware variant of [`Self::record_pending_undecrypted_message_with_headroom`]
+    /// that translates server-stamped `dto.expires_at_ms` into local wall-clock time via
+    /// `server_now_ms` without altering wire timestamps inside `wire_dto_json`.
+    pub fn record_pending_undecrypted_message_with_headroom_at_server_time(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
+        self.record_pending_undecrypted_message_inner(
+            channel_id,
+            dto,
+            now_ms,
+            server_now_ms,
+            extra_slots,
+            extra_bytes,
+            false,
+        );
+    }
+
+    /// Retain a `--topic`-filtered `TooDistantInTheFuture` forward-distance wire envelope under
+    /// strict DoS bounds: fixed 15-minute first-receipt window regardless of
+    /// `delete_after_read_ms`, per-channel cap (`MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL = 8`,
+    /// oldest dropped), priority-0 evictability, and zero impact on irreplaceable topic-read
+    /// capacity.
+    pub fn record_pending_forward_distance_message_with_headroom(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
+        self.record_pending_forward_distance_message_with_headroom_at_server_time(
+            channel_id,
+            dto,
+            now_ms,
+            None,
+            extra_slots,
+            extra_bytes,
+        );
+    }
+
+    /// Server-clock-aware variant of [`Self::record_pending_forward_distance_message_with_headroom`].
+    pub fn record_pending_forward_distance_message_with_headroom_at_server_time(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+        extra_slots: usize,
+        extra_bytes: usize,
+    ) {
+        self.record_pending_undecrypted_message_inner(
+            channel_id,
+            dto,
+            now_ms,
+            server_now_ms,
+            extra_slots,
+            extra_bytes,
+            true,
+        );
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal single choke-point combining server-clock translation, headroom bounds, and forward-distance eviction policy"
+    )]
+    fn record_pending_undecrypted_message_inner(
+        &mut self,
+        channel_id: &str,
+        dto: &EncryptedGroupMessageViewDto,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+        extra_slots: usize,
+        extra_bytes: usize,
+        forward_distance: bool,
+    ) {
+        let Ok(wire_dto_json) = serde_json::to_vec(dto) else {
+            return;
+        };
+        let cap_ch_slots = MAX_PENDING_UNDECRYPTED_PER_CHANNEL.saturating_add(extra_slots);
+        let cap_ch_bytes = MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES.saturating_add(extra_bytes);
+        // Keep the global irreplaceable byte ceiling strictly at `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES`
+        // (24 MiB) even during a bounded legacy probe so no probe can ever lift global bytes above
+        // 24 MiB and cause another channel's write to evict disappearing rows.
+        let cap_global_bytes = MAX_PENDING_UNDECRYPTED_TOTAL_BYTES;
+        if wire_dto_json.len() > cap_ch_bytes {
+            return;
+        }
+        // Drop expired rows first so capacity checks reflect live entries accurately without
+        // disturbing live entries held by other channels.
+        self.prune_expired_pending_undecrypted_messages(now_ms);
+        if forward_distance || dto.delete_after_read_ms.is_none() {
+            let usage = self.irreplaceable_pending_usage(channel_id, now_ms);
+            let irrep_slots = cap_ch_slots.saturating_sub(usage.used_channel_slots);
+            let irrep_bytes = cap_ch_bytes
+                .saturating_sub(usage.used_channel_bytes)
+                .min(cap_global_bytes.saturating_sub(usage.used_global_bytes));
+            let already_present = self
+                .pending_undecrypted_messages
+                .get(channel_id)
+                .is_some_and(|l| l.iter().any(|m| m.msg_id == dto.msg_id));
+            if !already_present && (irrep_slots == 0 || wire_dto_json.len() > irrep_bytes) {
+                return;
+            }
+        }
+        let max_retain = now_ms.saturating_add(PENDING_SCHEDULED_DM_TTL_MS);
+        let local_dto_exp = (dto.expires_at_ms > 0).then(|| match server_now_ms {
+            Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+                dto.expires_at_ms,
+                srv_now,
+                now_ms,
+            ),
+            None => dto.expires_at_ms,
+        });
+        let retain_until_ms = if forward_distance {
+            // Forward-distance `--topic` deferrals ALWAYS get one fixed non-sliding 15-minute
+            // first-receipt window regardless of `delete_after_read_ms` (clamped tighter when
+            // server expiry or short `delete_after_read_ms` is shorter) so forged high-generation
+            // rows with `delete_after_read_ms = 24h` can never linger for 24 h.
+            let mut effective_exp = now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS);
+            if dto.delete_after_read_ms != Some(0) {
+                if let Some(exp) = local_dto_exp {
+                    effective_exp = effective_exp.min(exp);
+                }
+                if let Some(dar_ms) = dto.delete_after_read_ms
+                    && dar_ms > 0
+                {
+                    effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
+                }
+                if effective_exp <= now_ms {
+                    let _ = self.remove_pending_undecrypted_message(channel_id, &dto.msg_id);
+                    return;
+                }
+            }
+            effective_exp
+        } else if dto.delete_after_read_ms == Some(0) {
+            // Zero-delay burn-on-read messages have already been purged on the server; grant one
+            // fixed non-sliding 15-minute local retry window anchored strictly to first receipt.
+            now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS)
+        } else {
+            let mut effective_exp = local_dto_exp
+                .unwrap_or_else(|| now_ms.saturating_add(PENDING_UNDECRYPTED_RETRY_TTL_MS));
+            if let Some(dar_ms) = dto.delete_after_read_ms {
+                effective_exp = effective_exp.min(now_ms.saturating_add(dar_ms));
+            }
+            effective_exp = effective_exp.min(max_retain);
+            if effective_exp <= now_ms {
+                let _ = self.remove_pending_undecrypted_message(channel_id, &dto.msg_id);
+                return;
+            }
+            effective_exp
+        };
+        if forward_distance {
+            self.pending_forward_distance_msg_ids
+                .insert(dto.msg_id.clone());
+        } else {
+            let _ = self.pending_forward_distance_msg_ids.remove(&dto.msg_id);
+        }
+        let list = self
+            .pending_undecrypted_messages
+            .entry(channel_id.to_string())
+            .or_default();
+        if let Some(existing) = list.iter_mut().find(|m| m.msg_id == dto.msg_id) {
+            existing.mls_epoch = dto.mls_epoch;
+            // NEVER extend an existing retry deadline on subsequent failed attempts: keep the
+            // original first-receipt grace (or tighter server expiry) strictly monotonic downward.
+            existing.retain_until_ms = existing.retain_until_ms.min(retain_until_ms);
+            existing.wire_dto_json = wire_dto_json;
+        } else {
+            list.push(PersistedPendingUndecryptedMessage {
+                msg_id: dto.msg_id.clone(),
+                channel_id: channel_id.to_string(),
+                mls_epoch: dto.mls_epoch,
+                created_at_ms: dto.created_at_ms,
+                retain_until_ms,
+                wire_dto_json,
+            });
+        }
+        self.prune_pending_undecrypted_messages_with_headroom(
+            Some(channel_id),
+            now_ms,
+            extra_slots,
+            extra_bytes,
+        );
+    }
+
+    /// Remove a retained undecrypted message once it has been decrypted cleanly.
+    pub fn remove_pending_undecrypted_message(&mut self, channel_id: &str, msg_id: &str) -> bool {
+        let _ = self.pending_forward_distance_msg_ids.remove(msg_id);
+        let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) else {
+            return false;
+        };
+        let before = list.len();
+        list.retain(|m| m.msg_id != msg_id);
+        let removed = list.len() < before;
+        if list.is_empty() {
+            let _ = self.pending_undecrypted_messages.remove(channel_id);
+        }
+        removed
+    }
+
+    /// Drop any retained undecrypted envelopes for `channel_id` from past epochs (`< current_epoch`)
+    /// that can never be decrypted under `max_past_epochs(0)`.
+    pub fn prune_pending_undecrypted_below_epoch(&mut self, channel_id: &str, current_epoch: u64) {
+        if let Some(list) = self.pending_undecrypted_messages.get_mut(channel_id) {
+            list.retain(|m| m.mls_epoch >= current_epoch);
+            if list.is_empty() {
+                let _ = self.pending_undecrypted_messages.remove(channel_id);
+            }
+        }
+        self.prune_stale_forward_distance_ids();
+    }
+
+    /// Return all non-expired retained undecrypted wire DTOs for `channel_id` for automatic retry.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> Vec<EncryptedGroupMessageViewDto> {
+        self.pending_undecrypted_for_channel_at_server_time(channel_id, now_ms, None)
+    }
+
+    /// Server-clock-aware variant of [`Self::pending_undecrypted_for_channel`]: checks BOTH local
+    /// `retain_until_ms > now_ms` AND server-clock `dto.expires_at_ms > server_now_ms` (falling
+    /// back to `now_ms` only when `server_now_ms` is absent) so skewed clocks neither drop live
+    /// timed retries nor resurrect rows expired on the server after an NTP clock correction.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel_at_server_time(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+        server_now_ms: Option<u64>,
+    ) -> Vec<EncryptedGroupMessageViewDto> {
+        let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
+            return Vec::new();
+        };
+        let server_check_now = server_now_ms.unwrap_or(now_ms);
+        list.iter()
+            .filter(|m| m.retain_until_ms > now_ms)
+            .filter_map(|m| {
+                let dto: EncryptedGroupMessageViewDto =
+                    serde_json::from_slice(&m.wire_dto_json).ok()?;
+                if dto.delete_after_read_ms != Some(0)
+                    && dto.expires_at_ms > 0
+                    && dto.expires_at_ms <= server_check_now
+                {
+                    return None;
+                }
+                Some(dto)
+            })
+            .collect()
+    }
+
+    /// Pre-HTTP variant checking only the already-translated local `retain_until_ms > now_ms`
+    /// deadline so hosts with positive clock skew still detect drainable local pending rows before
+    /// an HTTP response supplies a fresh `Date` header.
+    #[must_use]
+    pub fn pending_undecrypted_for_channel_by_local_deadline(
+        &self,
+        channel_id: &str,
+        now_ms: u64,
+    ) -> Vec<EncryptedGroupMessageViewDto> {
+        let Some(list) = self.pending_undecrypted_messages.get(channel_id) else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter(|m| m.retain_until_ms > now_ms)
+            .filter_map(|m| serde_json::from_slice(&m.wire_dto_json).ok())
+            .collect()
+    }
+}

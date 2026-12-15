@@ -10,10 +10,22 @@ use crate::CryptoError;
 use openmls_libcrux_crypto::CryptoProvider as LibcruxCryptoProvider;
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::storage::{CURRENT_VERSION, Entity, StorageProvider, traits};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use zeroize::Zeroize as _;
+use std::collections::{BTreeMap, BTreeSet};
+use zeroize::{Zeroize as _, Zeroizing};
+
+/// 1-byte codec prefix for JSON-encoded OpenMLS storage values (`MlsGroupJoinConfig`, whose
+/// `PastEpochDeletionPolicy` uses `#[serde(untagged)]`).
+pub const MLS_STORAGE_CODEC_JSON_V1: u8 = 0x00;
+
+/// 1-byte OpenMLS-version-pinned (`openmls = "=0.10.0-rc.1"`) codec prefix for compact Postcard
+/// binary encoding of all 17 Postcard-compatible OpenMLS storage entities and list containers.
+///
+/// Any future OpenMLS upgrade that changes a stored entity's serde layout MUST allocate a new
+/// codec tag (`0x02`, ...) rather than deserializing `0x01` bytes into an altered struct.
+pub const MLS_STORAGE_CODEC_POSTCARD_V1: u8 = 0x01;
 
 const KEY_PACKAGE_LABEL: &[u8] = b"KeyPackage";
 const PSK_LABEL: &[u8] = b"Psk";
@@ -53,8 +65,93 @@ impl From<serde_json::Error> for BbaMlsStorageError {
     }
 }
 
+impl From<postcard::Error> for BbaMlsStorageError {
+    fn from(err: postcard::Error) -> Self {
+        Self::Serialization(err.to_string())
+    }
+}
+
+/// Encode an OpenMLS storage entity with the `0x01` (`MLS_STORAGE_CODEC_POSTCARD_V1`) prefix
+/// followed by exact Postcard binary bytes (`1.00x` raw byte size for `VLBytes` / `Vec<u8>`).
+pub fn encode_postcard_storage_value<T: Serialize + ?Sized>(
+    value: &T,
+) -> Result<Vec<u8>, BbaMlsStorageError> {
+    let encoded = Zeroizing::new(postcard::to_allocvec(value)?);
+    let mut out = Vec::with_capacity(1 + encoded.len());
+    out.push(MLS_STORAGE_CODEC_POSTCARD_V1);
+    out.extend_from_slice(&encoded);
+    Ok(out)
+}
+
+/// Encode an OpenMLS storage entity with the `0x00` (`MLS_STORAGE_CODEC_JSON_V1`) prefix
+/// followed by compact UTF-8 JSON bytes (used strictly for `MlsGroupJoinConfig`).
+pub fn encode_json_storage_value<T: Serialize + ?Sized>(
+    value: &T,
+) -> Result<Vec<u8>, BbaMlsStorageError> {
+    let encoded = Zeroizing::new(serde_json::to_vec(value)?);
+    let mut out = Vec::with_capacity(1 + encoded.len());
+    out.push(MLS_STORAGE_CODEC_JSON_V1);
+    out.extend_from_slice(&encoded);
+    Ok(out)
+}
+
+/// Decode a codec-tagged OpenMLS storage value (`0x01` -> exact Postcard with zero trailing
+/// bytes; `0x00` -> JSON). Rejects empty slices, trailing Postcard bytes, and untagged/unknown
+/// leading bytes fail-closed.
+pub fn decode_tagged_storage_value<T: DeserializeOwned>(
+    raw: &[u8],
+) -> Result<T, BbaMlsStorageError> {
+    let Some((&tag, body)) = raw.split_first() else {
+        return Err(BbaMlsStorageError::Serialization(
+            "empty MLS storage value".into(),
+        ));
+    };
+    match tag {
+        MLS_STORAGE_CODEC_POSTCARD_V1 => {
+            let (val, trailing) = postcard::take_from_bytes::<T>(body)?;
+            if !trailing.is_empty() {
+                return Err(BbaMlsStorageError::Serialization(format!(
+                    "unexpected {} trailing byte(s) in Postcard MLS storage value",
+                    trailing.len()
+                )));
+            }
+            Ok(val)
+        }
+        MLS_STORAGE_CODEC_JSON_V1 => serde_json::from_slice(body).map_err(BbaMlsStorageError::from),
+        other => Err(BbaMlsStorageError::Serialization(format!(
+            "unsupported MLS storage codec tag 0x{other:02x}"
+        ))),
+    }
+}
+
+/// Coarse dirty-key classification for a single per-group [`BbaMlsStorage`].
+///
+/// Allows routine same-epoch message encryption/decryption to persist ONLY the small
+/// `<grp_id>.secrets.enc` overlay when strictly `MessageSecrets` mutated, while guaranteeing that
+/// any other key mutation triggers a full `<grp_id>.enc` rewrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MlsStorageDirtyState {
+    /// No storage keys mutated since load or the last [`BbaMlsStorage::clear_dirty_keys`] call.
+    Clean,
+    /// Strictly live `MessageSecrets` key(s) mutated — eligible for `.secrets.enc` fast-path write.
+    MessageSecretsOnly,
+    /// At least one non-`MessageSecrets` key mutated (or `MessageSecrets` was deleted) — requires a
+    /// full `<grp_id>.enc` write and unlinking any stale `.secrets.enc` overlay.
+    FullGroup,
+}
+
+fn is_message_secrets_storage_key(key: &[u8]) -> bool {
+    let ver_suffix = CURRENT_VERSION.to_be_bytes();
+    key.starts_with(MESSAGE_SECRETS_LABEL)
+        && key.len() > MESSAGE_SECRETS_LABEL.len() + ver_suffix.len()
+        && key.ends_with(&ver_suffix)
+}
+
+/// One `(storage_key, encoded_value)` pair in an OpenMLS storage snapshot.
+pub type MlsStorageEntry = (Vec<u8>, Vec<u8>);
+
 /// Sorted key-value entries representing an isolated OpenMLS storage snapshot.
-pub type MlsStorageEntries = Vec<(Vec<u8>, Vec<u8>)>;
+pub type MlsStorageEntries = Vec<MlsStorageEntry>;
 
 /// Zero-lock, single-owner OpenMLS storage backed by `RefCell<BTreeMap<Vec<u8>, Vec<u8>>>`.
 ///
@@ -63,6 +160,7 @@ pub type MlsStorageEntries = Vec<(Vec<u8>, Vec<u8>)>;
 #[derive(Debug, Default)]
 pub struct BbaMlsStorage {
     values: RefCell<BTreeMap<Vec<u8>, Vec<u8>>>,
+    dirty_keys: RefCell<BTreeSet<Vec<u8>>>,
 }
 
 impl Drop for BbaMlsStorage {
@@ -73,6 +171,9 @@ impl Drop for BbaMlsStorage {
             }
             map.clear();
         }
+        if let Ok(mut dirty) = self.dirty_keys.try_borrow_mut() {
+            dirty.clear();
+        }
     }
 }
 
@@ -82,10 +183,11 @@ impl BbaMlsStorage {
     pub fn new() -> Self {
         Self {
             values: RefCell::new(BTreeMap::new()),
+            dirty_keys: RefCell::new(BTreeSet::new()),
         }
     }
 
-    /// Reconstruct MLS storage from previously exported key-value entries.
+    /// Reconstruct MLS storage from previously exported key-value entries with an empty dirty set.
     #[must_use]
     pub fn from_entries(entries: MlsStorageEntries) -> Self {
         let mut map = BTreeMap::new();
@@ -94,7 +196,90 @@ impl BbaMlsStorage {
         }
         Self {
             values: RefCell::new(map),
+            dirty_keys: RefCell::new(BTreeSet::new()),
         }
+    }
+
+    /// Classify which keys mutated since construction or the last [`Self::clear_dirty_keys`].
+    pub fn dirty_state(&self) -> Result<MlsStorageDirtyState, CryptoError> {
+        let dirty = self
+            .dirty_keys
+            .try_borrow()
+            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict reading dirty keys".into()))?;
+        if dirty.is_empty() {
+            return Ok(MlsStorageDirtyState::Clean);
+        }
+        let values = self
+            .values
+            .try_borrow()
+            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict reading values".into()))?;
+        if dirty
+            .iter()
+            .all(|k| is_message_secrets_storage_key(k) && values.contains_key(k))
+        {
+            Ok(MlsStorageDirtyState::MessageSecretsOnly)
+        } else {
+            Ok(MlsStorageDirtyState::FullGroup)
+        }
+    }
+
+    /// Clear all recorded dirty keys after persisting this storage provider to disk.
+    pub fn clear_dirty_keys(&self) -> Result<(), CryptoError> {
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict clearing dirty keys".into()))?;
+        dirty.clear();
+        Ok(())
+    }
+
+    /// Export the single `MessageSecrets` `(storage_key, encoded_value)` entry for a per-group
+    /// storage provider so routine sends/reads can persist `<grp_id>.secrets.enc` without
+    /// rewriting the full ratchet tree.
+    pub fn export_message_secrets_entry(&self) -> Result<Option<MlsStorageEntry>, CryptoError> {
+        let values = self
+            .values
+            .try_borrow()
+            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict exporting message secrets".into()))?;
+        let mut found: Option<(Vec<u8>, Vec<u8>)> = None;
+        for (k, v) in values.iter() {
+            if is_message_secrets_storage_key(k) {
+                if found.is_some() {
+                    return Err(CryptoError::Mls(
+                        "isolated group MLS storage contains multiple MessageSecrets entries".into(),
+                    ));
+                }
+                found = Some((k.clone(), v.clone()));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Overlay a persisted `<grp_id>.secrets.enc` `MessageSecrets` entry into this group's storage
+    /// BEFORE `MlsGroup::load`, leaving `dirty_keys` untouched.
+    pub fn overlay_message_secrets_entry(
+        &self,
+        key: Vec<u8>,
+        value: Vec<u8>,
+    ) -> Result<(), CryptoError> {
+        if !is_message_secrets_storage_key(&key) {
+            return Err(CryptoError::Mls(
+                "refusing to overlay non-MessageSecrets key into group storage".into(),
+            ));
+        }
+        if value.first() != Some(&MLS_STORAGE_CODEC_POSTCARD_V1) {
+            return Err(CryptoError::Mls(
+                "refusing to overlay MessageSecrets value without 0x01 Postcard codec tag".into(),
+            ));
+        }
+        let mut values = self
+            .values
+            .try_borrow_mut()
+            .map_err(|_| CryptoError::Mls("MLS storage borrow conflict overlaying message secrets".into()))?;
+        if let Some(mut prev) = values.insert(key, value) {
+            prev.zeroize();
+        }
+        Ok(())
     }
 
     /// Deterministically export every stored key-value entry in sorted key order.
@@ -133,13 +318,22 @@ impl BbaMlsStorage {
         &self,
         label: &[u8],
         key: &[u8],
-        value: Vec<u8>,
+        mut value: Vec<u8>,
     ) -> Result<(), BbaMlsStorageError> {
         let mut values = self
             .values
             .try_borrow_mut()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
+        if values.get(&storage_key).map(Vec::as_slice) == Some(value.as_slice()) {
+            value.zeroize();
+            return Ok(());
+        }
+        dirty.insert(storage_key.clone());
         if let Some(mut prev) = values.insert(storage_key, value) {
             prev.zeroize();
         }
@@ -156,13 +350,24 @@ impl BbaMlsStorage {
             .values
             .try_borrow_mut()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
-        let list_bytes = values.entry(storage_key).or_insert_with(|| b"[]".to_vec());
-        let mut list: Vec<Vec<u8>> = serde_json::from_slice(list_bytes)?;
+        let mut list: Vec<Vec<u8>> = match values.get(&storage_key) {
+            Some(existing) => decode_tagged_storage_value(existing)?,
+            None => Vec::new(),
+        };
         list.push(value);
-        list_bytes.zeroize();
-        list_bytes.clear();
-        serde_json::to_writer(list_bytes, &list)?;
+        let encoded = encode_postcard_storage_value(&list)?;
+        for item in &mut list {
+            item.zeroize();
+        }
+        dirty.insert(storage_key.clone());
+        if let Some(mut prev) = values.insert(storage_key, encoded) {
+            prev.zeroize();
+        }
         Ok(())
     }
 
@@ -176,16 +381,31 @@ impl BbaMlsStorage {
             .values
             .try_borrow_mut()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
-        let list_bytes = values.entry(storage_key).or_insert_with(|| b"[]".to_vec());
-        let mut list: Vec<Vec<u8>> = serde_json::from_slice(list_bytes)?;
+        let Some(existing) = values.get(&storage_key) else {
+            return Ok(());
+        };
+        let mut list: Vec<Vec<u8>> = decode_tagged_storage_value(existing)?;
         if let Some(pos) = list.iter().position(|stored| stored.as_slice() == value) {
             let mut removed = list.remove(pos);
             removed.zeroize();
+            let encoded = encode_postcard_storage_value(&list)?;
+            for item in &mut list {
+                item.zeroize();
+            }
+            dirty.insert(storage_key.clone());
+            if let Some(mut prev) = values.insert(storage_key, encoded) {
+                prev.zeroize();
+            }
+        } else {
+            for item in &mut list {
+                item.zeroize();
+            }
         }
-        list_bytes.zeroize();
-        list_bytes.clear();
-        serde_json::to_writer(list_bytes, &list)?;
         Ok(())
     }
 
@@ -200,7 +420,7 @@ impl BbaMlsStorage {
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
         match values.get(&storage_key) {
-            Some(raw) => Ok(Some(serde_json::from_slice(raw)?)),
+            Some(raw) => Ok(Some(decode_tagged_storage_value(raw)?)),
             None => Ok(None),
         }
     }
@@ -216,12 +436,12 @@ impl BbaMlsStorage {
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
         let raw_list: Vec<Vec<u8>> = match values.get(&storage_key) {
-            Some(list_bytes) => serde_json::from_slice(list_bytes)?,
+            Some(list_bytes) => decode_tagged_storage_value(list_bytes)?,
             None => Vec::new(),
         };
         raw_list
             .iter()
-            .map(|item_bytes| serde_json::from_slice(item_bytes).map_err(BbaMlsStorageError::from))
+            .map(|item_bytes| decode_tagged_storage_value(item_bytes))
             .collect()
     }
 
@@ -234,9 +454,14 @@ impl BbaMlsStorage {
             .values
             .try_borrow_mut()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         let storage_key = build_key_from_vec::<VERSION>(label, key);
         if let Some(mut prev) = values.remove(&storage_key) {
             prev.zeroize();
+            dirty.insert(storage_key);
         }
         Ok(())
     }
@@ -276,11 +501,11 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         proposal: &QueuedProposal,
     ) -> Result<(), Self::Error> {
         let prop_key = serde_json::to_vec(&(group_id, proposal_ref))?;
-        let prop_val = serde_json::to_vec(proposal)?;
+        let prop_val = encode_postcard_storage_value(proposal)?;
         self.write::<CURRENT_VERSION>(QUEUED_PROPOSAL_LABEL, &prop_key, prop_val)?;
 
         let gid_key = serde_json::to_vec(group_id)?;
-        let ref_val = serde_json::to_vec(proposal_ref)?;
+        let ref_val = encode_postcard_storage_value(proposal_ref)?;
         self.append::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &gid_key, ref_val)
     }
 
@@ -295,7 +520,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             TREE_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(tree)?,
+            encode_postcard_storage_value(tree)?,
         )
     }
 
@@ -310,7 +535,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             INTERIM_TRANSCRIPT_HASH_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(interim_transcript_hash)?,
+            encode_postcard_storage_value(interim_transcript_hash)?,
         )
     }
 
@@ -325,7 +550,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             GROUP_CONTEXT_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(group_context)?,
+            encode_postcard_storage_value(group_context)?,
         )
     }
 
@@ -340,7 +565,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             CONFIRMATION_TAG_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(confirmation_tag)?,
+            encode_postcard_storage_value(confirmation_tag)?,
         )
     }
 
@@ -355,7 +580,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             SIGNATURE_KEY_PAIR_LABEL,
             &serde_json::to_vec(public_key)?,
-            serde_json::to_vec(signature_key_pair)?,
+            encode_postcard_storage_value(signature_key_pair)?,
         )
     }
 
@@ -454,7 +679,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             KEY_PACKAGE_LABEL,
             &serde_json::to_vec(hash_ref)?,
-            serde_json::to_vec(key_package)?,
+            encode_postcard_storage_value(key_package)?,
         )
     }
 
@@ -469,7 +694,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             PSK_LABEL,
             &serde_json::to_vec(psk_id)?,
-            serde_json::to_vec(psk)?,
+            encode_postcard_storage_value(psk)?,
         )
     }
 
@@ -484,7 +709,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             ENCRYPTION_KEY_PAIR_LABEL,
             &serde_json::to_vec(public_key)?,
-            serde_json::to_vec(key_pair)?,
+            encode_postcard_storage_value(key_pair)?,
         )
     }
 
@@ -569,7 +794,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             GROUP_STATE_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(group_state)?,
+            encode_postcard_storage_value(group_state)?,
         )
     }
 
@@ -601,7 +826,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             MESSAGE_SECRETS_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(message_secrets)?,
+            encode_postcard_storage_value(message_secrets)?,
         )
     }
 
@@ -633,7 +858,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             RESUMPTION_PSK_STORE_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(resumption_psk_store)?,
+            encode_postcard_storage_value(resumption_psk_store)?,
         )
     }
 
@@ -665,7 +890,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             OWN_LEAF_NODE_INDEX_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(own_leaf_index)?,
+            encode_postcard_storage_value(own_leaf_index)?,
         )
     }
 
@@ -697,7 +922,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             EPOCH_SECRETS_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(group_epoch_secrets)?,
+            encode_postcard_storage_value(group_epoch_secrets)?,
         )
     }
 
@@ -720,7 +945,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         key_pairs: &[HpkeKeyPair],
     ) -> Result<(), Self::Error> {
         let key = epoch_key_pairs_id(group_id, epoch, leaf_index)?;
-        let value = serde_json::to_vec(key_pairs)?;
+        let value = encode_postcard_storage_value(key_pairs)?;
         self.write::<CURRENT_VERSION>(EPOCH_KEY_PAIRS_LABEL, &key, value)
     }
 
@@ -741,7 +966,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
             .try_borrow()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         match values.get(&storage_key) {
-            Some(raw) => Ok(serde_json::from_slice(raw)?),
+            Some(raw) => Ok(decode_tagged_storage_value(raw)?),
             None => Ok(Vec::new()),
         }
     }
@@ -773,16 +998,22 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
             .values
             .try_borrow_mut()
             .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
+        let mut dirty = self
+            .dirty_keys
+            .try_borrow_mut()
+            .map_err(|_| BbaMlsStorageError::BorrowConflict)?;
         for proposal_ref in proposal_refs {
             let key = serde_json::to_vec(&(group_id, proposal_ref))?;
             let storage_key = build_key_from_vec::<CURRENT_VERSION>(QUEUED_PROPOSAL_LABEL, &key);
             if let Some(mut prev) = values.remove(&storage_key) {
                 prev.zeroize();
+                dirty.insert(storage_key);
             }
         }
         let refs_key = build_key_from_vec::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &gid_key);
         if let Some(mut prev) = values.remove(&refs_key) {
             prev.zeroize();
+            dirty.insert(refs_key);
         }
         Ok(())
     }
@@ -808,7 +1039,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.write::<CURRENT_VERSION>(
             JOIN_CONFIG_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(config)?,
+            encode_json_storage_value(config)?,
         )
     }
 
@@ -833,7 +1064,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         self.append::<CURRENT_VERSION>(
             OWN_LEAF_NODES_LABEL,
             &serde_json::to_vec(group_id)?,
-            serde_json::to_vec(leaf_node)?,
+            encode_postcard_storage_value(leaf_node)?,
         )
     }
 
@@ -891,7 +1122,7 @@ impl StorageProvider<CURRENT_VERSION> for BbaMlsStorage {
         proposal_ref: &ProposalRef,
     ) -> Result<(), Self::Error> {
         let gid_key = serde_json::to_vec(group_id)?;
-        let ref_val = serde_json::to_vec(proposal_ref)?;
+        let ref_val = encode_postcard_storage_value(proposal_ref)?;
         self.remove_item::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &gid_key, &ref_val)?;
         let prop_key = serde_json::to_vec(&(group_id, proposal_ref))?;
         self.delete::<CURRENT_VERSION>(QUEUED_PROPOSAL_LABEL, &prop_key)

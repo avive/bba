@@ -1788,7 +1788,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         let mut bob_mls = MlsAgentClient::new_bound(bob_agent_raw, bob_dev_raw, &bob_signer)?;
         let mut bob_grp = bob_mls.create_group_for_ds()?;
         let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling)?;
-        let (mut old_mls, mut old_client, _) = bba_cli::mls_state::load_or_init_mls_state(
+        let mut old_loaded = bba_cli::mls_state::load_or_init_mls_state(
             &mls_sibling,
             worker_pass_str.as_bytes(),
             &agent_str,
@@ -1796,8 +1796,9 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             &server_url,
             &old_signer,
             1_770_000_000_000,
+            &lock,
         )?;
-        let old_kp = old_client.create_key_package_bytes(false)?;
+        let old_kp = old_loaded.client.create_key_package_bytes(false)?;
         let add_old = bob_mls.stage_add_members_from_key_package_bytes(
             &mut bob_grp,
             &[(
@@ -1812,7 +1813,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         bob_mls.merge_pending_commit(&mut bob_grp)?;
         let (gi_rejoin1, tree_rejoin1) = bob_mls.export_group_info_and_tree_bytes(&bob_grp)?;
         let rejoin_gid = bob_grp.group_id().as_slice().to_vec();
-        let _old_joined = old_client.join_from_welcome_bytes_for_group_at(
+        let _old_joined = old_loaded.client.join_from_welcome_bytes_for_group_at(
             &add_old.welcome_bytes,
             Some(&tree_rejoin1),
             &rejoin_gid,
@@ -1836,7 +1837,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         // device merges the removal so OpenMLS marks the group inactive (`is_active() == false`)
         // while `old_mls.groups` still lists it. Rotation MUST NOT carry it into pending rejoins!
         let mut bob_evict_grp = bob_mls.create_group_for_ds()?;
-        let old_kp_evict = old_client.create_key_package_bytes(false)?;
+        let old_kp_evict = old_loaded.client.create_key_package_bytes(false)?;
         let add_old_evict = bob_mls.stage_add_members_from_key_package_bytes(
             &mut bob_evict_grp,
             &[(
@@ -1851,7 +1852,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         bob_mls.merge_pending_commit(&mut bob_evict_grp)?;
         let (_gi_ev1, tree_ev1) = bob_mls.export_group_info_and_tree_bytes(&bob_evict_grp)?;
         let inactive_gid = bob_evict_grp.group_id().as_slice().to_vec();
-        let mut old_evict_grp = match old_client.join_from_welcome_bytes_for_group_at(
+        let mut old_evict_grp = match old_loaded.client.join_from_welcome_bytes_for_group_at(
             &add_old_evict.welcome_bytes,
             Some(&tree_ev1),
             &inactive_gid,
@@ -1874,7 +1875,7 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         let rem_old =
             bob_mls.stage_remove_device_leaves_bytes(&mut bob_evict_grp, &[(agent_raw, old_dev_raw)])?;
         bob_mls.merge_pending_commit(&mut bob_evict_grp)?;
-        old_client.merge_verified_commit_bytes(
+        old_loaded.client.merge_verified_commit_bytes(
             &mut old_evict_grp,
             &rem_old.commit_bytes,
             &bba_crypto::ExpectedMlsCommitTransition {
@@ -1906,18 +1907,17 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         //   retryable `409 CONFLICT` and time-bounded `403 ACCOUNT_SUSPENDED`) so we verify both
         //   clean exit-0 permanent skips AND non-zero exit + `failed_groups` reporting when
         //   transient/suspended/verification failures remain pending!
-        let lapsed_grp = old_client.create_group_for_ds()?;
+        let lapsed_grp = old_loaded.client.create_group_for_ds()?;
         let lapsed_gid = lapsed_grp.group_id().as_slice().to_vec();
 
         let mut chn_map = std::collections::BTreeMap::new();
         chn_map.insert(rejoin_chn_str.clone(), rejoin_gid);
         chn_map.insert(inactive_chn_str, inactive_gid);
         chn_map.insert(lapsed_paid_chn_str, lapsed_gid);
-        old_mls.sync_from_client(&old_client, &chn_map)?;
-        bba_cli::mls_state::save_mls_state_locked(
-            &mls_sibling,
+        old_loaded.persist_self_groups_locked(
+            &chn_map,
             worker_pass_str.as_bytes(),
-            &mut old_mls,
+            1_770_000_000_000,
             &lock,
         )?;
         // Publish Bob's signed epoch-1 GroupInfo on the mock server (with ZERO pending Welcomes!).
@@ -2031,21 +2031,27 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
     let ks_after_ow = load_keystore(&ks_rec_out_path, worker_pass_str.as_bytes())?;
     let new_ow_signer = ks_after_ow.device_signer()?;
     let new_ow_dev_id = ks_after_ow.device_id.clone().expect("new ow device id");
-    let (fresh_mls, _fresh_client, existed) = bba_cli::mls_state::load_or_init_mls_state(
-        &mls_sibling_after,
-        worker_pass_str.as_bytes(),
-        &agent_str,
-        &new_ow_dev_id,
-        &server_url,
-        &new_ow_signer,
-        1_770_000_000_000,
-    )?;
+    let fresh_loaded = {
+        let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        bba_cli::mls_state::load_or_init_mls_state(
+            &mls_sibling_after,
+            worker_pass_str.as_bytes(),
+            &agent_str,
+            &new_ow_dev_id,
+            &server_url,
+            &new_ow_signer,
+            1_770_000_000_000,
+            &lock,
+        )?
+    };
+    let fresh_mls = fresh_loaded.state;
+    let existed = fresh_loaded.existed;
     assert!(
         existed,
         "post-recover mls-state.enc must already be initialized for the rotated device without conflict"
     );
     assert!(
-        fresh_mls.groups.is_empty(),
+        fresh_loaded.group_index.groups.is_empty(),
         "fresh rotated mls-state.enc must start with zero active groups"
     );
     assert!(
@@ -2111,17 +2117,22 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
         sync_rejoin_json.get("pending_rejoin_groups").is_none(),
         "pending_rejoin_groups should be empty after Pass 1: {sync_rejoin_json}"
     );
-    let (mut post_sync_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
-        &mls_sibling_after,
-        worker_pass_str.as_bytes(),
-        &agent_str,
-        &new_ow_dev_id,
-        &server_url,
-        &new_ow_signer,
-        1_770_000_000_000,
-    )?;
+    let post_sync_loaded = {
+        let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        bba_cli::mls_state::load_or_init_mls_state(
+            &mls_sibling_after,
+            worker_pass_str.as_bytes(),
+            &agent_str,
+            &new_ow_dev_id,
+            &server_url,
+            &new_ow_signer,
+            1_770_000_000_000,
+            &lock,
+        )?
+    };
+    let mut post_sync_mls = post_sync_loaded.state;
     assert!(
-        post_sync_mls.groups.contains_key(&rejoin_chn_str)
+        post_sync_loaded.group_index.groups.contains_key(&rejoin_chn_str)
             && post_sync_mls.pending_rejoin_groups.is_empty(),
         "post-sync mls-state must contain active group for {rejoin_chn_str} and clear pending rejoins: {:?}",
         post_sync_mls.pending_rejoin_groups
@@ -2230,15 +2241,20 @@ async fn device_lifecycle_list_add_bind_revoke_recover_and_guardrails()
             "expected failed_groups entry ({chn}, {expected_code}): {sync_def_json}"
         );
     }
-    let (post_def_mls, _, _) = bba_cli::mls_state::load_or_init_mls_state(
-        &mls_sibling_after,
-        worker_pass_str.as_bytes(),
-        &agent_str,
-        &new_ow_dev_id,
-        &server_url,
-        &new_ow_signer,
-        1_770_000_000_000,
-    )?;
+    let post_def_mls = {
+        let lock = bba_cli::mls_state::acquire_mls_state_lock(&mls_sibling_after)?;
+        bba_cli::mls_state::load_or_init_mls_state(
+            &mls_sibling_after,
+            worker_pass_str.as_bytes(),
+            &agent_str,
+            &new_ow_dev_id,
+            &server_url,
+            &new_ow_signer,
+            1_770_000_000_000,
+            &lock,
+        )?
+        .state
+    };
     for chn in [
         &conflict_409_chn_str,
         &suspended_403_chn_str,

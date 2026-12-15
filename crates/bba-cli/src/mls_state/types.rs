@@ -1,0 +1,963 @@
+//! On-disk schema types, bounds, and zeroizing containers for `mls-state.enc` (`schema_version = 2`)
+//! and encrypted per-group MLS files under `<mls-state-filename>.groups/<canonical_device_id>/`.
+
+use bba_crypto::{PersistedWelcomeReceipt, living_doc_head_digest_sha384};
+use bba_proto::{EncryptedGroupMessageViewDto, ErrorCode, IdKind, b64_decode, format_typed_id, parse_typed_id};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Duration;
+use zeroize::Zeroize as _;
+
+/// Current on-disk schema version of `mls-state.enc` (`LocalMlsStateV2`).
+///
+/// Version 2 stores a random 32-byte `external_store_key` and monotonic `group_index_generation`
+/// inside `mls-state.enc` while moving per-group OpenMLS ratchet trees, per-message secret-tree
+/// overlays, device group indexes, and staged commit replay payloads into encrypted per-group
+/// binary containers under `<mls-state-filename>.groups/<canonical_device_id>/`.
+pub const MLS_STATE_SCHEMA_VERSION: u16 = 2;
+
+/// Schema version of all encrypted external per-group store containers (`index.enc`, `<grp>.enc`,
+/// `<grp>.secrets.enc`, `<grp>.pending.enc`, `<grp>.reset.enc`).
+pub const EXTERNAL_GROUP_STORE_SCHEMA_VERSION: u16 = 1;
+
+/// Hard file size ceiling for `~/.hgy/mls-state.enc` (64 MiB).
+pub const MAX_MLS_STATE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Normal non-emergency budget for `mls-state.enc` (63 MiB), reserving 1 MiB for emergency
+/// `remove-member` / `evict-pending` commit header persistence.
+pub const NORMAL_MLS_STATE_FILE_BYTES: u64 = 63 * 1024 * 1024;
+
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/index.enc` (16 MiB).
+pub const MAX_GROUP_INDEX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.enc` (48 MiB).
+pub const MAX_GROUP_STATE_FILE_BYTES: u64 = 48 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.secrets.enc` (4 MiB).
+pub const MAX_GROUP_SECRETS_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.pending.enc` (48 MiB).
+pub const MAX_GROUP_PENDING_COMMIT_FILE_BYTES: u64 = 48 * 1024 * 1024;
+/// Hard file size ceiling for `<mls-state>.groups/<dev_id>/<grp_id>.reset.enc` (48 MiB).
+pub const MAX_GROUP_RESET_FILE_BYTES: u64 = 48 * 1024 * 1024;
+
+/// Fixed 8-byte binary container magics for `<mls-state>.groups/<dev_id>/*`.
+pub const MAGIC_GROUP_INDEX_V1: &[u8; 8] = b"BBAGIX01";
+pub const MAGIC_GROUP_STATE_V1: &[u8; 8] = b"BBAGRP01";
+pub const MAGIC_GROUP_SECRETS_V1: &[u8; 8] = b"BBAMSC01";
+pub const MAGIC_GROUP_PENDING_COMMIT_V1: &[u8; 8] = b"BBAPCM01";
+pub const MAGIC_GROUP_RESET_V1: &[u8; 8] = b"BBARST01";
+
+/// Domain-separated RFC 5869 HKDF-SHA-384 salts for `<mls-state>.groups/<dev_id>/*`.
+pub const HKDF_SALT_GROUP_INDEX_V1: &[u8] = b"bba-mls-group-index-hkdf-v1";
+pub const HKDF_SALT_GROUP_STATE_V1: &[u8] = b"bba-mls-group-hkdf-v1";
+pub const HKDF_SALT_GROUP_SECRETS_V1: &[u8] = b"bba-mls-secrets-hkdf-v1";
+pub const HKDF_SALT_GROUP_PENDING_COMMIT_V1: &[u8] = b"bba-mls-pending-commit-hkdf-v1";
+pub const HKDF_SALT_GROUP_RESET_V1: &[u8] = b"bba-mls-reset-staging-hkdf-v1";
+
+/// Maximum wall-clock wait acquiring the sibling `.bba-mls-state.lock` advisory OS lock.
+pub const MLS_STATE_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Maximum distinct living docs cached per channel in the local Living Doc rollback cache
+/// (matching the server's 64-doc-per-channel limit so one channel's small docs never exhaust
+/// another channel's slot budget).
+pub const MAX_LOCAL_DOC_DOCS: usize = 64;
+
+/// Reason why a protected local Living Doc snapshot or policy write could not fit within cache
+/// bounds without evicting an already-protected entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocCacheOverflowReason {
+    /// Adding the entry would exceed `MAX_LOCAL_DOC_DOCS` (64) protected entries in its channel.
+    PerChannelDocLimit,
+    /// Adding the entry would exceed `MAX_LOCAL_DOC_TOTAL_BYTES` (12 MiB) aggregate across all
+    /// protected entries.
+    TotalByteLimit,
+}
+
+/// Maximum cached historical versions per Living Doc.
+pub const MAX_LOCAL_SNAPSHOTS_PER_DOC: usize = 10;
+
+/// Maximum total UTF-8 bytes across all cached Living Doc snapshots and policies (12 MiB —
+/// budgeted jointly with `MAX_PENDING_UNDECRYPTED_TOTAL_BYTES` (24 MiB) so the non-evictable
+/// floor (`36 MiB` plaintext) leaves ample headroom under the `63 MiB` normal (`64 MiB` emergency)
+/// Base64-sealed JSON ceiling for pending scheduled-DM envelopes and metadata once disposable
+/// caches (`4 MiB` topic snapshots, `4 MiB` cached messages, priority-0 pending rows, and up to
+/// `~10 MiB` of refetchable `cached_device_keys`) are batch-evicted before sealing).
+pub const MAX_LOCAL_DOC_TOTAL_BYTES: usize = 12 * 1024 * 1024;
+
+/// Maximum cached decrypted application messages retained locally for idempotent re-reads
+/// and `reply_to.excerpt` verification (never caching burn-on-read `delete_after_read_ms = 0`).
+pub const MAX_CACHED_MLS_MESSAGES: usize = 512;
+/// Maximum aggregate payload bytes across cached decrypted application messages (4 MiB).
+pub const MAX_CACHED_MLS_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum persisted idempotent scheduled-DM request envelopes retained locally for safe
+/// byte-identical CLI retries after ambiguous transport errors.
+pub const MAX_PENDING_SCHEDULED_DM_REQUESTS: usize = 64;
+/// Retention window (24 h, matching the server's idempotency cache TTL) for persisted
+/// idempotent scheduled-DM request envelopes.
+pub const PENDING_SCHEDULED_DM_TTL_MS: u64 = 24 * 60 * 60 * 1_000;
+/// Maximum per-topic same-epoch receive-ratchet snapshots retained locally across channels so
+/// filtered `--topic` reads advance past OpenMLS's 1,000-generation forward distance without
+/// mutating the live shared receive ratchet or retaining any past-epoch secrets.
+pub const MAX_TOPIC_RECEIVE_SNAPSHOTS: usize = 64;
+/// Hard aggregate byte ceiling across all persisted per-topic receive-ratchet snapshots (4 MiB),
+/// ensuring disposable topic checkpoints can never push `mls-state.enc` past its 64 MiB limit.
+pub const MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum retained undecrypted encrypted wire envelopes per channel for local retry after
+/// transient sender-key, `/docs`, or `/mls/commits` errors (critical for burn-on-read `dar = 0`
+/// messages).
+pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL: usize = 256;
+/// Maximum retained undecrypted encrypted wire JSON bytes per single channel (8 MiB — preserves
+/// full compatibility with pre-watermark states up to 8 MiB/channel while leaving `4.5 MiB`
+/// (> `SERVER_MAX_MESSAGES_PAGE_BYTES`) for `--topic` reads after reserving `3.5 MiB` for
+/// unfiltered recovery and preventing one hostile channel from starving others).
+pub const MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum aggregate JSON bytes across all retained undecrypted encrypted wire envelopes (24 MiB —
+/// `3x` the per-channel ceiling, fitting comfortably with all other caches inside 64 MiB).
+pub const MAX_PENDING_UNDECRYPTED_TOTAL_BYTES: usize = 24 * 1024 * 1024;
+/// Bounded unfiltered recovery probe page size (`<= 8` messages) used strictly when an upgraded
+/// pre-watermark channel already saturated its per-channel `pending_undecrypted` capacity with no
+/// locally drainable rows so unfiltered `hgy group read` can establish an authoritative server
+/// cursor without guessing from filtered rows or deadlocking.
+pub const LEGACY_UNWATERMARKED_PROBE_LIMIT: usize = 8;
+/// Temporary per-channel and global byte headroom (`3 MiB = 8 * WORST_CASE_PENDING_MSG_JSON_BYTES`)
+/// granted strictly during a bounded legacy recovery probe or its subsequent local drain-only
+/// retry so transient `/mls/commits` or key-lookup errors during the probe can never evict any
+/// previously retained burn-on-read rows.
+pub const LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES: usize = 3 * 1024 * 1024;
+/// Conservative worst-case serialized JSON size of one `EncryptedGroupMessageViewDto` carrying
+/// the maximum server ciphertext (256 KiB raw -> ~350 KiB Base64 + ML-DSA-87 signature + metadata).
+pub const WORST_CASE_PENDING_MSG_JSON_BYTES: usize = 384 * 1024;
+/// Safe upper bound on one server `GET /messages` JSON page (server caps at 3 MiB JSON; 256 KiB
+/// headroom covers per-entry JSON re-serialization overhead).
+pub const SERVER_MAX_MESSAGES_PAGE_BYTES: usize = 3 * 1024 * 1024 + 256 * 1024;
+/// Slots reserved strictly for unfiltered `hgy group read` / `hgy dm read` recovery so
+/// `--topic`-filtered reads (which defer shared epoch advancement) can never fill the channel's
+/// pending buffer and block subsequent unfiltered recovery.
+pub const TOPIC_READ_RESERVED_SLOTS: usize = 100;
+/// Bytes reserved strictly for unfiltered recovery (`3.5 MiB` > `SERVER_MAX_MESSAGES_PAGE_BYTES`)
+/// so `--topic`-filtered reads can never exhaust unfiltered recovery byte headroom.
+pub const TOPIC_READ_RESERVED_BYTES: usize = 3_584 * 1024;
+/// Local retry retention window (15 min) for transiently undecrypted burn-on-read envelopes and
+/// `--topic`-deferred forward-distance envelopes.
+pub const PENDING_UNDECRYPTED_RETRY_TTL_MS: u64 = 15 * 60 * 1_000;
+/// Maximum `--topic`-deferred OpenMLS `TooDistantInTheFuture` forward-distance pending rows
+/// retained per channel (oldest dropped) so forged far-generation rows can never exhaust topic
+/// read allowances or retain space for 24 h.
+pub const MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL: usize = 8;
+/// Maximum persisted per-Welcome transient failure counters tracked in `mls-state.enc`.
+pub const MAX_TRACKED_WELCOME_FAILURES: usize = 256;
+/// Consecutive `InvalidInput | Forbidden | Conflict` Welcome sync failures before acknowledging
+/// a Welcome as unadoptable so transient DS races retry while poisoned Welcomes stop looping.
+pub const WELCOME_TRANSIENT_ACK_THRESHOLD: u8 = 3;
+/// Maximum prior channel IDs preserved across an in-place rotating `hgy device recover` for
+/// automatic External Commit rejoin on the next `hgy group sync-mls`.
+pub const MAX_PENDING_REJOIN_CHANNELS: usize = 512;
+/// Maximum per-channel unfiltered read watermarks persisted in `mls-state.enc`.
+pub const MAX_UNFILTERED_READ_WATERMARKS: usize = 256;
+
+/// Compute the canonical 48-byte SHA-384 digest binding a Living Doc head or policy snapshot to
+/// its exact server-stored `(nonce, ciphertext)` envelope.
+#[must_use]
+pub fn living_doc_envelope_sha384(nonce: &[u8], ciphertext: &[u8]) -> Vec<u8> {
+    living_doc_head_digest_sha384(nonce, ciphertext).to_vec()
+}
+
+/// Compute [`living_doc_envelope_sha384`] from Base64 wire `nonce_b64` and `ciphertext_b64`
+/// fields, returning `None` if either field fails Base64 decoding.
+#[must_use]
+pub fn living_doc_envelope_b64_sha384(nonce_b64: &str, ciphertext_b64: &str) -> Option<Vec<u8>> {
+    let nonce = b64_decode(nonce_b64).ok()?;
+    let ct = b64_decode(ciphertext_b64).ok()?;
+    Some(living_doc_envelope_sha384(&nonce, &ct))
+}
+
+/// Normalize a typed `grp_...` ID to canonical Crockford casing for local doc-cache and group-store
+/// keying so alternate spellings of the same group ID always share one entry and evict cleanly.
+pub(crate) fn canonical_channel_cache_id(channel_id: &str) -> String {
+    if let Ok(raw) = parse_typed_id(IdKind::Channel, channel_id) {
+        format_typed_id(IdKind::Channel, raw)
+    } else {
+        channel_id.to_string()
+    }
+}
+
+/// Structured error produced by local `mls-state.enc` and `.groups/` operations, mapping
+/// deterministically to CLI error codes and exit codes (`2` for local device/origin conflict,
+/// rollback, or corrupt/unsupported schema file, `3` for wrong passphrase/AEAD failure, `4` for
+/// oversized file ceiling, `1` for transient lock/IO error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MlsStateError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl std::fmt::Display for MlsStateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for MlsStateError {}
+
+impl MlsStateError {
+    #[must_use]
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Cached decrypted Shared Living Markdown Doc snapshot enabling forward-secret cross-epoch
+/// admin rollback without retaining historical OpenMLS epoch keys.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalDocRollbackSnapshot {
+    pub version: u64,
+    pub mls_epoch: u64,
+    pub body_markdown: String,
+    pub saved_at_ms: u64,
+    /// Canonical 48-byte SHA-384 digest (`living_doc_head_digest_sha384(nonce, ciphertext)`)
+    /// binding this cached plaintext to a specific server ciphertext incarnation. `None` entries
+    /// are refused fail-closed by [`Self::matches_envelope_b64`].
+    pub ciphertext_sha384: Option<Vec<u8>>,
+}
+
+impl LocalDocRollbackSnapshot {
+    /// Return `true` ONLY when this snapshot stores a 48-byte `ciphertext_sha384` matching the
+    /// live server revision's `(nonce_b64, ciphertext_b64)` envelope.
+    #[must_use]
+    pub fn matches_envelope_b64(&self, nonce_b64: &str, ciphertext_b64: &str) -> bool {
+        let Some(expected) = self.ciphertext_sha384.as_deref() else {
+            return false;
+        };
+        if expected.len() != 48 {
+            return false;
+        }
+        living_doc_envelope_b64_sha384(nonce_b64, ciphertext_b64)
+            .is_some_and(|actual| actual.as_slice() == expected)
+    }
+}
+
+impl Drop for LocalDocRollbackSnapshot {
+    fn drop(&mut self) {
+        self.body_markdown.zeroize();
+    }
+}
+
+impl std::fmt::Debug for LocalDocRollbackSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalDocRollbackSnapshot")
+            .field("version", &self.version)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("body_len", &self.body_markdown.len())
+            .field("saved_at_ms", &self.saved_at_ms)
+            .field("has_ciphertext_sha384", &self.ciphertext_sha384.is_some())
+            .finish()
+    }
+}
+
+/// Cached decrypted admin `edit_instructions` policy snapshot so member `Add` commits
+/// automatically re-wrap active doc policies into `E+1`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalDocPolicySnapshot {
+    pub policy_version: u64,
+    pub mls_epoch: u64,
+    pub body_markdown: String,
+    pub saved_at_ms: u64,
+    /// Canonical 48-byte SHA-384 digest (`living_doc_head_digest_sha384(nonce, ciphertext)`)
+    /// binding this cached policy plaintext to a specific server ciphertext incarnation.
+    pub ciphertext_sha384: Option<Vec<u8>>,
+}
+
+impl LocalDocPolicySnapshot {
+    /// Return `true` ONLY when this policy snapshot stores a 48-byte `ciphertext_sha384` matching
+    /// the live server policy's `(nonce_b64, ciphertext_b64)` envelope.
+    #[must_use]
+    pub fn matches_envelope_b64(&self, nonce_b64: &str, ciphertext_b64: &str) -> bool {
+        let Some(expected) = self.ciphertext_sha384.as_deref() else {
+            return false;
+        };
+        if expected.len() != 48 {
+            return false;
+        }
+        living_doc_envelope_b64_sha384(nonce_b64, ciphertext_b64)
+            .is_some_and(|actual| actual.as_slice() == expected)
+    }
+}
+
+impl Drop for LocalDocPolicySnapshot {
+    fn drop(&mut self) {
+        self.body_markdown.zeroize();
+    }
+}
+
+impl std::fmt::Debug for LocalDocPolicySnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalDocPolicySnapshot")
+            .field("policy_version", &self.policy_version)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("body_len", &self.body_markdown.len())
+            .field("saved_at_ms", &self.saved_at_ms)
+            .field("has_ciphertext_sha384", &self.ciphertext_sha384.is_some())
+            .finish()
+    }
+}
+
+/// Persisted current-epoch OpenMLS group state keyed by canonical `grp_...` ID.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PersistedMlsGroupState {
+    pub group_id: Vec<u8>,
+    pub entries: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Drop for PersistedMlsGroupState {
+    fn drop(&mut self) {
+        for (_, v) in &mut self.entries {
+            v.zeroize();
+        }
+        self.entries.clear();
+    }
+}
+
+impl PersistedMlsGroupState {
+    /// Estimate the serialized byte footprint of this OpenMLS group snapshot for budget control.
+    #[must_use]
+    pub fn estimated_encoded_bytes(&self) -> usize {
+        self.group_id.len().saturating_add(
+            self.entries
+                .iter()
+                .map(|(k, v)| k.len().saturating_add(v.len()).saturating_add(16))
+                .sum(),
+        )
+    }
+}
+
+impl std::fmt::Debug for PersistedMlsGroupState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedMlsGroupState")
+            .field("group_id_len", &self.group_id.len())
+            .field("entry_count", &self.entries.len())
+            .finish()
+    }
+}
+
+/// Cached decrypted MLS application message stored locally so repeated reads never hit
+/// OpenMLS `SecretReuseError` or `CannotDecryptOwnMessage` and `reply_to.excerpt` verification
+/// works across CLI restarts. Burn-on-read (`delete_after_read_ms = 0`) messages are never cached.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedMlsMessage {
+    pub channel_id: String,
+    pub event_id: String,
+    pub sender_agent_id: String,
+    pub sender_device_id: Option<String>,
+    pub mls_epoch: u64,
+    pub created_at_ms: u64,
+    pub expires_at_ms: Option<u64>,
+    pub raw_payload_bytes: Vec<u8>,
+}
+
+impl Drop for CachedMlsMessage {
+    fn drop(&mut self) {
+        self.raw_payload_bytes.zeroize();
+    }
+}
+
+impl std::fmt::Debug for CachedMlsMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedMlsMessage")
+            .field("channel_id", &self.channel_id)
+            .field("event_id", &self.event_id)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("payload_len", &self.raw_payload_bytes.len())
+            .finish()
+    }
+}
+
+/// Durable pre-dispatch intent for a staged local MLS commit persisted BEFORE `POST /mls/commit`.
+///
+/// OpenMLS rejects merging one's own commit via `process_message` once its local pending commit
+/// state is cleared. Persisting this compact header inside `mls-state.enc` alongside OpenMLS's
+/// pending commit state (`<grp>.enc`) and isolated replay payload (`<grp>.pending.enc`) lets any
+/// subsequent retry or CLI invocation reconcile an ambiguous transport error or dropped HTTP
+/// response against `GET /v1/groups/{id}/mls/commits`:
+/// - If `target_epoch` holds our commit, promote (`merge_pending_commit`) and clear.
+/// - If `target_epoch` holds a rival commit, safely clear (`clear_pending_commit`) and catch up.
+/// - If `target_epoch` is still empty (in-flight original POST or lost pre-server request), keep
+///   staged state intact and safely replay the identical staged commit until `target_epoch` has a
+///   definitive outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingLocalMlsCommit {
+    pub channel_id: String,
+    pub expected_epoch: u64,
+    pub target_epoch: u64,
+    pub commit_sha384: Vec<u8>,
+}
+
+/// Persisted replayable wire payload for a staged local MLS commit stored in isolated
+/// `<mls-state>.groups/<dev_id>/<grp_id>.pending.enc` (`BBAPCM01`) so reconciliation can safely
+/// re-submit the exact staged commit (re-signed with a fresh v2 timestamp and nonce) whenever
+/// `GET /v1/groups/{id}/mls/commits` has not yet observed a definitive outcome at `target_epoch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCommitReplayPayload {
+    pub new_active_device_leaves: u32,
+    pub add_agent_ids: Vec<String>,
+    pub remove_agent_ids: Vec<String>,
+    pub remove_device_id: Option<String>,
+    pub remove_if_expired_only: bool,
+    pub commit_bytes: Vec<u8>,
+    pub group_info_bytes: Vec<u8>,
+    pub ratchet_tree_bytes: Vec<u8>,
+    pub welcomes: Vec<(String, Vec<u8>)>,
+}
+
+/// Persisted exact wire JSON body, SHA-384 payload commitment, and optional completed receipt for
+/// a `hgy dm schedule --idempotency-key <key>` invocation so rerunning the CLI after an ambiguous
+/// transport error or lost stdout receipt replays or returns the exact original scheduled DM
+/// without ever writing raw message plaintext (especially burn-on-read `delete_after_read_ms = 0`)
+/// onto disk.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingScheduledDmRequest {
+    pub dm_id: String,
+    pub channel_id: String,
+    pub idempotency_key: String,
+    pub mls_epoch: u64,
+    pub deliver_at_ms: u64,
+    pub expires_in_ms: Option<u64>,
+    pub delete_after_read_ms: Option<u64>,
+    pub silent: bool,
+    /// Exact signed wire JSON body while in flight; zeroized and cleared once the server
+    /// acknowledges `201 Created` so no decryptable burn-on-read ciphertext stays on disk.
+    pub request_json_bytes: Vec<u8>,
+    /// 48-byte SHA-384 digest of the invocation's logical payload bytes used to reject mismatched
+    /// payload retries (`409 Conflict`) without persisting plaintext on disk.
+    pub payload_sha384: Vec<u8>,
+    /// Serialized `ScheduledDmViewDto` receipt retained for the 24 h idempotency window after the
+    /// server acknowledges `201 Created`, allowing idempotent reruns after lost CLI stdout.
+    pub completed_receipt_json: Option<Vec<u8>>,
+    pub created_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+impl Drop for PendingScheduledDmRequest {
+    fn drop(&mut self) {
+        self.request_json_bytes.zeroize();
+        self.payload_sha384.zeroize();
+        if let Some(ref mut receipt) = self.completed_receipt_json {
+            receipt.zeroize();
+        }
+    }
+}
+
+impl std::fmt::Debug for PendingScheduledDmRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingScheduledDmRequest")
+            .field("dm_id", &self.dm_id)
+            .field("channel_id", &self.channel_id)
+            .field("idempotency_key", &self.idempotency_key)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("deliver_at_ms", &self.deliver_at_ms)
+            .field("request_len", &self.request_json_bytes.len())
+            .field("completed", &self.completed_receipt_json.is_some())
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+
+/// Bounded per-topic same-epoch OpenMLS receive-ratchet snapshot so regular `--topic`-filtered
+/// reads in a busy stable epoch advance past OpenMLS's 1,000-generation forward distance without
+/// advancing the channel's shared live receive ratchet past unread sibling-topic messages.
+/// Immediately pruned and zeroized whenever the channel advances to a newer epoch.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PersistedTopicReceiveState {
+    pub mls_epoch: u64,
+    pub updated_at_ms: u64,
+    pub group: PersistedMlsGroupState,
+}
+
+impl std::fmt::Debug for PersistedTopicReceiveState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedTopicReceiveState")
+            .field("mls_epoch", &self.mls_epoch)
+            .field("updated_at_ms", &self.updated_at_ms)
+            .field("group", &self.group)
+            .finish()
+    }
+}
+
+/// Bounded encrypted wire envelope retained locally in `mls-state.enc` when direct
+/// `hgy dm read` / `hgy group read` fails transiently (e.g., sender-key `503` or `/mls/commits`
+/// outage), enabling a subsequent `read` to decrypt and verify the message even after the server
+/// has burned a `delete_after_read_ms = 0` copy. Stores ONLY opaque wire JSON (zero plaintext)
+/// and is pruned automatically once decrypted, superseded by a newer epoch, or expired.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistedPendingUndecryptedMessage {
+    pub msg_id: String,
+    pub channel_id: String,
+    pub mls_epoch: u64,
+    pub created_at_ms: u64,
+    pub retain_until_ms: u64,
+    pub wire_dto_json: Vec<u8>,
+}
+
+impl PersistedPendingUndecryptedMessage {
+    pub(crate) fn effective_delete_after_read_ms(&self) -> Option<u64> {
+        serde_json::from_slice::<EncryptedGroupMessageViewDto>(&self.wire_dto_json)
+            .ok()
+            .and_then(|dto| dto.delete_after_read_ms)
+    }
+
+    /// Retention priority for capacity eviction:
+    /// - `0`: refetchable ordinary message (`delete_after_read_ms == None`) — evict first
+    /// - `1`: timed disappearing message (`delete_after_read_ms > 0`) — evict second
+    /// - `2`: zero-delay burn-on-read (`delete_after_read_ms == Some(0)`) — protect last
+    pub(crate) fn retention_priority(&self) -> u8 {
+        match self.effective_delete_after_read_ms() {
+            Some(0) => 2,
+            Some(_) => 1,
+            None => 0,
+        }
+    }
+}
+
+impl Drop for PersistedPendingUndecryptedMessage {
+    fn drop(&mut self) {
+        self.wire_dto_json.zeroize();
+    }
+}
+
+impl std::fmt::Debug for PersistedPendingUndecryptedMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedPendingUndecryptedMessage")
+            .field("msg_id", &self.msg_id)
+            .field("channel_id", &self.channel_id)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("retain_until_ms", &self.retain_until_ms)
+            .field("wire_dto_len", &self.wire_dto_json.len())
+            .finish()
+    }
+}
+
+/// Monotonic per-channel watermark recording the highest MLS epoch and raw `Event` ID observed on
+/// an unfiltered `GET /messages` response.
+///
+/// Filtered `--topic` reads never advance this watermark. Both paginated unfiltered reads and
+/// local drain-only recovery use it so retained future-cursor or future-epoch topic rows can never
+/// jump the shared OpenMLS receive ratchet past unseen sibling messages (OpenMLS 5-generation
+/// out-of-order window) or retire an epoch whose unfiltered pages have not finished.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnfilteredReadWatermark {
+    pub max_epoch: u64,
+    pub max_event_id: u64,
+}
+
+/// Durable record of a locally generated PQ-MLS KeyPackage batch persisted into the local OpenMLS
+/// provider and awaiting acknowledgement from `POST /v1/mls/key-packages`.
+///
+/// Stored before the HTTP upload request so a failed initial publication or renewal still retries
+/// across process restarts (even though the fresh bundles now appear in the local OpenMLS store)
+/// and a persistent server outage retries the same batch with bounded backoff instead of growing
+/// the local KeyPackage pool unboundedly.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingKeyPackagesUploadV1 {
+    /// Exact `(is_last_resort, serialized_key_package_bytes)` batch awaiting upload.
+    pub items: Vec<(bool, Vec<u8>)>,
+    /// Number of consecutive failed `POST /v1/mls/key-packages` attempts for this batch.
+    pub failed_attempts: u32,
+    /// Earliest Unix-ms timestamp before which best-effort callers (`force == false`) skip
+    /// retrying this batch.
+    pub next_retry_after_ms: u64,
+}
+
+/// Detailed irreplaceable (`delete_after_read_ms.is_some()`) pending-undecrypted accounting for a
+/// single channel and globally across `mls-state.enc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IrreplaceablePendingUsage {
+    pub used_channel_slots: usize,
+    pub used_channel_bytes: usize,
+    pub used_global_bytes: usize,
+    pub avail_channel_slots: usize,
+    pub avail_channel_bytes: usize,
+    pub avail_global_bytes: usize,
+}
+
+/// Encrypted local single-device OpenMLS core state (`schema_version = 2`, persisted inside
+/// `~/.hgy/mls-state.enc`).
+///
+/// Per-group OpenMLS ratchet trees (`<grp>.enc`), per-message secret-tree overlays
+/// (`<grp>.secrets.enc`), device group index metadata (`index.enc`), and in-flight commit replay
+/// payloads (`<grp>.pending.enc`) live in sibling encrypted binary containers under
+/// `<mls-state-filename>.groups/<canonical_device_id>/` derived via HKDF-SHA-384 from
+/// `external_store_key`.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LocalMlsStateV2 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub generation: u64,
+    /// Random 32-byte root key protecting sibling `.groups/` (and future `.docs/`) encrypted
+    /// containers via HKDF-SHA-384 + AES-256-GCM without extra Argon2id runs.
+    pub external_store_key: [u8; 32],
+    /// Monotonic counter paired with `<mls-state>.groups/<dev_id>/index.enc` for fail-closed
+    /// rollback detection and authoritative forward reconciliation across crashes.
+    pub group_index_generation: u64,
+    pub key_packages_uploaded: bool,
+    pub sig_keys_bytes: Vec<u8>,
+    pub credential_identity_bytes: Vec<u8>,
+    pub default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
+    pub welcome_receipts: Vec<PersistedWelcomeReceipt>,
+    pub living_doc_snapshots: BTreeMap<String, Vec<LocalDocRollbackSnapshot>>,
+    pub living_doc_policies: BTreeMap<String, LocalDocPolicySnapshot>,
+    pub cached_messages: BTreeMap<String, CachedMlsMessage>,
+    pub pending_commits: BTreeMap<String, PendingLocalMlsCommit>,
+    pub pending_scheduled_dm_requests: BTreeMap<String, PendingScheduledDmRequest>,
+    pub topic_receive_snapshots: BTreeMap<String, PersistedTopicReceiveState>,
+    pub pending_undecrypted_messages: BTreeMap<String, Vec<PersistedPendingUndecryptedMessage>>,
+    pub welcome_transient_failures: BTreeMap<String, u8>,
+    /// Bounded persisted cache of verified `(agent_raw, device_raw) -> ML-DSA-87 signing public
+    /// key` entries so multi-run External Commit joins and Welcome adoptions in large (>120-member)
+    /// groups make durable progress across `/v1/agents/{id}/keys` rate-limit windows.
+    pub cached_device_keys: BTreeMap<(u64, u64), Vec<u8>>,
+    /// Canonical `grp_...` IDs carried forward across an in-place rotating `hgy device recover`
+    /// so bare `hgy group sync-mls` automatically rejoins prior memberships via External Commit
+    /// even when no new Welcomes exist.
+    pub pending_rejoin_groups: BTreeSet<String>,
+    /// Bounded persisted cache mapping living-doc re-seal keys (`<doc_cache_key>` or
+    /// `<doc_cache_key>#policy`) to the highest group MLS epoch at which re-seal was already
+    /// settled (either the live server record is already at `>= cur_epoch`, a newer edit replaced
+    /// our cached revision, or the server returned `403 FORBIDDEN`/`409 CONFLICT` at `cur_epoch`).
+    /// Prevents readers and non-writers from refetching or retrying PUTs on every `sync-mls`.
+    pub doc_rewrap_settled_epochs: BTreeMap<String, u64>,
+    /// Persistent set of living-doc cache keys (`<doc_cache_key>` or `<doc_cache_key>#policy`)
+    /// captured before an epoch retirement and still awaiting re-wrap into a newer epoch.
+    /// Protects awaiting-rewrap snapshots/policies from cross-call and cross-group LRU eviction
+    /// until re-wrapped, settled, or explicitly deleted.
+    pub pending_doc_rewrap_keys: BTreeSet<String>,
+    /// Per-group monotonic unfiltered `GET /messages` watermark (`max_epoch`, `max_event_id`)
+    /// bounding local drain-only epoch advancement and preventing shared-ratchet jumps past unseen
+    /// sibling messages.
+    pub unfiltered_read_watermarks: BTreeMap<String, UnfilteredReadWatermark>,
+    /// Message IDs inside `pending_undecrypted_messages` retained solely because a `--topic`-filtered
+    /// read hit OpenMLS `TooDistantInTheFuture` forward distance. Bounded to
+    /// [`MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL`] per group, clamped to the fixed 15-minute
+    /// first-receipt window regardless of `delete_after_read_ms`, excluded from irreplaceable
+    /// capacity counts, and evicted before any `--topic` read is refused.
+    pub pending_forward_distance_msg_ids: BTreeSet<String>,
+    /// Durable pending-upload PQ-MLS KeyPackage batch awaiting server acknowledgement from
+    /// `POST /v1/mls/key-packages`.
+    pub pending_key_packages_upload: Option<PendingKeyPackagesUploadV1>,
+}
+
+impl Drop for LocalMlsStateV2 {
+    fn drop(&mut self) {
+        self.external_store_key.zeroize();
+        self.sig_keys_bytes.zeroize();
+        for (_, v) in &mut self.default_storage_entries {
+            v.zeroize();
+        }
+        self.default_storage_entries.clear();
+        self.living_doc_snapshots.clear();
+        self.living_doc_policies.clear();
+        self.cached_messages.clear();
+        self.pending_scheduled_dm_requests.clear();
+        self.topic_receive_snapshots.clear();
+        self.pending_undecrypted_messages.clear();
+        self.welcome_transient_failures.clear();
+        self.pending_rejoin_groups.clear();
+        self.doc_rewrap_settled_epochs.clear();
+        self.pending_doc_rewrap_keys.clear();
+        self.unfiltered_read_watermarks.clear();
+        self.pending_forward_distance_msg_ids.clear();
+        self.pending_key_packages_upload = None;
+    }
+}
+
+impl std::fmt::Debug for LocalMlsStateV2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalMlsStateV2")
+            .field("schema_version", &self.schema_version)
+            .field("agent_id", &self.agent_id)
+            .field("device_id", &self.device_id)
+            .field("trusted_origin", &self.trusted_origin)
+            .field("generation", &self.generation)
+            .field("external_store_key", &"<redacted>")
+            .field("group_index_generation", &self.group_index_generation)
+            .field("key_packages_uploaded", &self.key_packages_uploaded)
+            .field("welcome_receipt_count", &self.welcome_receipts.len())
+            .field("doc_cache_count", &self.living_doc_snapshots.len())
+            .field("policy_cache_count", &self.living_doc_policies.len())
+            .field("cached_message_count", &self.cached_messages.len())
+            .field(
+                "pending_scheduled_dm_request_count",
+                &self.pending_scheduled_dm_requests.len(),
+            )
+            .field(
+                "topic_receive_snapshot_count",
+                &self.topic_receive_snapshots.len(),
+            )
+            .field(
+                "pending_undecrypted_channel_count",
+                &self.pending_undecrypted_messages.len(),
+            )
+            .field(
+                "welcome_transient_failure_count",
+                &self.welcome_transient_failures.len(),
+            )
+            .field(
+                "pending_rejoin_channel_count",
+                &self.pending_rejoin_groups.len(),
+            )
+            .field(
+                "doc_rewrap_settled_epoch_count",
+                &self.doc_rewrap_settled_epochs.len(),
+            )
+            .field(
+                "pending_doc_rewrap_key_count",
+                &self.pending_doc_rewrap_keys.len(),
+            )
+            .field(
+                "unfiltered_read_watermark_count",
+                &self.unfiltered_read_watermarks.len(),
+            )
+            .field(
+                "pending_forward_distance_msg_id_count",
+                &self.pending_forward_distance_msg_ids.len(),
+            )
+            .field(
+                "has_pending_key_packages_upload",
+                &self.pending_key_packages_upload.is_some(),
+            )
+            .finish()
+    }
+}
+
+/// Per-group metadata entry stored inside `<mls-state>.groups/<dev_id>/index.enc` (`BBAGIX01`).
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelGroupIndexEntry {
+    pub group_id: Vec<u8>,
+    pub mls_epoch: u64,
+    pub state_generation: u64,
+    pub ratchet_generation: u64,
+    pub is_active: bool,
+    pub forgetting: bool,
+    pub updated_at_ms: u64,
+}
+
+/// Encrypted per-device group index stored in `<mls-state>.groups/<dev_id>/index.enc` (`BBAGIX01`,
+/// `<= 16 MiB`), supporting lazy per-group loading, monotonic rollback detection, and crash-safe
+/// group pruning across up to `~100,000` groups and DM backing groups.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelGroupIndexFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_index_generation: u64,
+    pub groups: BTreeMap<String, ChannelGroupIndexEntry>,
+    pub pending_doc_rewrap_channels: BTreeSet<String>,
+    pub channel_doc_settled_epochs: BTreeMap<String, u64>,
+    pub inactive_channel_since_ms: BTreeMap<String, u64>,
+}
+
+impl ChannelGroupIndexFileV1 {
+    /// Construct an empty device group index bound to `(agent_id, device_id, trusted_origin)`.
+    #[must_use]
+    pub fn empty(agent_id: &str, device_id: &str, trusted_origin: &str) -> Self {
+        Self {
+            schema_version: EXTERNAL_GROUP_STORE_SCHEMA_VERSION,
+            agent_id: agent_id.to_string(),
+            device_id: device_id.to_string(),
+            trusted_origin: trusted_origin.to_string(),
+            group_index_generation: 0,
+            groups: BTreeMap::new(),
+            pending_doc_rewrap_channels: BTreeSet::new(),
+            channel_doc_settled_epochs: BTreeMap::new(),
+            inactive_channel_since_ms: BTreeMap::new(),
+        }
+    }
+}
+
+/// Encrypted epoch-static per-group OpenMLS state stored in
+/// `<mls-state>.groups/<dev_id>/<grp_id>.enc` (`BBAGRP01`, `<= 48 MiB`).
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ChannelGroupStateFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    pub mls_epoch: u64,
+    pub state_generation: u64,
+    pub is_active: bool,
+    pub updated_at_ms: u64,
+    pub group: PersistedMlsGroupState,
+}
+
+impl std::fmt::Debug for ChannelGroupStateFileV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelGroupStateFileV1")
+            .field("schema_version", &self.schema_version)
+            .field("group_id_typed", &self.group_id_typed)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("state_generation", &self.state_generation)
+            .field("is_active", &self.is_active)
+            .field("group", &self.group)
+            .finish()
+    }
+}
+
+/// Encrypted per-message secret-tree overlay stored in
+/// `<mls-state>.groups/<dev_id>/<grp_id>.secrets.enc` (`BBAMSC01`, `<= 4 MiB`).
+///
+/// Holds strictly the latest `0x01 || postcard` `MessageSecrets` entry for `(mls_epoch,
+/// state_generation)` so routine same-epoch message sends and reads never rewrite the full
+/// `<grp_id>.enc` ratchet tree.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ChannelMessageSecretsFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    pub mls_group_id: Vec<u8>,
+    pub mls_epoch: u64,
+    pub state_generation: u64,
+    pub ratchet_generation: u64,
+    pub updated_at_ms: u64,
+    pub message_secrets_key: Vec<u8>,
+    pub message_secrets_value: Vec<u8>,
+}
+
+impl Drop for ChannelMessageSecretsFileV1 {
+    fn drop(&mut self) {
+        self.message_secrets_value.zeroize();
+    }
+}
+
+impl std::fmt::Debug for ChannelMessageSecretsFileV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelMessageSecretsFileV1")
+            .field("schema_version", &self.schema_version)
+            .field("group_id_typed", &self.group_id_typed)
+            .field("mls_epoch", &self.mls_epoch)
+            .field("state_generation", &self.state_generation)
+            .field("ratchet_generation", &self.ratchet_generation)
+            .field("value_len", &self.message_secrets_value.len())
+            .finish()
+    }
+}
+
+/// Encrypted in-flight staged commit replay payload stored in
+/// `<mls-state>.groups/<dev_id>/<grp_id>.pending.enc` (`BBAPCM01`, `<= 48 MiB`).
+///
+/// Created strictly BEFORE `POST /v1/groups/{id}/mls/commit` and unlinked immediately once the
+/// commit merges, reconciles, or aborts.
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ChannelPendingCommitFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    pub expected_epoch: u64,
+    pub target_epoch: u64,
+    pub commit_sha384: Vec<u8>,
+    pub payload: PendingCommitReplayPayload,
+}
+
+impl Drop for ChannelPendingCommitFileV1 {
+    fn drop(&mut self) {
+        self.payload.commit_bytes.zeroize();
+        self.payload.group_info_bytes.zeroize();
+        self.payload.ratchet_tree_bytes.zeroize();
+        for (_, w) in &mut self.payload.welcomes {
+            w.zeroize();
+        }
+        self.payload.welcomes.clear();
+    }
+}
+
+impl std::fmt::Debug for ChannelPendingCommitFileV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelPendingCommitFileV1")
+            .field("schema_version", &self.schema_version)
+            .field("group_id_typed", &self.group_id_typed)
+            .field("expected_epoch", &self.expected_epoch)
+            .field("target_epoch", &self.target_epoch)
+            .field("welcome_count", &self.payload.welcomes.len())
+            .finish()
+    }
+}
+
+/// Reserved encrypted External Commit reset staging container for
+/// `<mls-state>.groups/<dev_id>/<grp_id>.reset.enc` (`BBARST01`, `<= 48 MiB`).
+///
+/// Positional-safe for Postcard encoding (zero `skip_serializing_if`).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ChannelMlsResetFileV1 {
+    pub schema_version: u16,
+    pub agent_id: String,
+    pub device_id: String,
+    pub trusted_origin: String,
+    pub group_id_typed: String,
+    pub expected_epoch: u64,
+    pub target_epoch: u64,
+    pub commit_sha384: Vec<u8>,
+    pub staged_group: PersistedMlsGroupState,
+}
+
+impl std::fmt::Debug for ChannelMlsResetFileV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelMlsResetFileV1")
+            .field("schema_version", &self.schema_version)
+            .field("group_id_typed", &self.group_id_typed)
+            .field("expected_epoch", &self.expected_epoch)
+            .field("target_epoch", &self.target_epoch)
+            .field("staged_group", &self.staged_group)
+            .finish()
+    }
+}
+
+/// Outcome of rotating a sibling `mls-state.enc` after an in-place rotating `hgy device recover`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MlsStateRotationOutcome {
+    /// No `mls-state.enc` existed at the target path.
+    NotPresent,
+    /// Verified ownership `(agent_id, old_device_id, origin)`, moved the old file aside to
+    /// `backup_path`, and initialized a fresh state for the replacement device preserving
+    /// `prior_channels` for automatic rejoin on `hgy group sync-mls`.
+    Rotated {
+        backup_path: PathBuf,
+        prior_channels: Vec<String>,
+    },
+    /// Existing `mls-state.enc` belongs to a different device/agent/origin (or could not be
+    /// decrypted with the replaced keystore's passphrase) and was left untouched.
+    LeftUntouchedForeign { reason: String },
+}
+
+/// Outcome of an advisory-locked, owner-verified local file wipe during `hgy account delete --wipe-local`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalFileWipeOutcome {
+    NotPresent,
+    Removed,
+    SkippedForeign,
+}

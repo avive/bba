@@ -19,7 +19,6 @@
 use bba_cli::keystore::load_keystore;
 use bba_cli::mls_state::{
     acquire_mls_state_lock, living_doc_envelope_sha384, load_or_init_mls_state,
-    save_mls_state_locked,
 };
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, ExternalCommitV2SignInput, MlsAgentClient, MlsCommitExtV2SignInput,
@@ -2184,7 +2183,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
     // stale cached docs on `pruned_chn` (`ghost.md` which 404s, `recreated.md` whose digest mismatches).
     {
         let lock = acquire_mls_state_lock(&mls_path)?;
-        let (mut mls_state, _, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &alice_agent_str,
@@ -2192,6 +2191,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             &server_url,
             &alice_dev_signer,
             1_770_000_000_000,
+            &lock,
         )?;
         let mut gmap = BTreeMap::new();
         gmap.insert(evicted_chn_str.clone(), evicted_gid);
@@ -2200,9 +2200,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         gmap.insert(rate_chn_str.clone(), rate_gid);
         gmap.insert(fake_add_chn_str.clone(), fake_add_gid);
         gmap.insert(unauth_add_chn_str.clone(), unauth_add_gid);
-        mls_state.key_packages_uploaded = true;
-        mls_state.sync_from_client(&alice_mls, &gmap)?;
-        mls_state.record_doc_snapshot(
+        loaded.state.key_packages_uploaded = true;
+        loaded.state.record_doc_snapshot(
             &pruned_chn_str,
             "ghost.md",
             1,
@@ -2211,7 +2210,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             1_770_000_000_000,
             Some(living_doc_envelope_sha384(&[0x11u8; 12], b"ghost-ct")),
         );
-        mls_state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &pruned_chn_str,
             "recreated.md",
             1,
@@ -2221,7 +2220,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             Some(living_doc_envelope_sha384(&[0x22u8; 12], b"old-recreated-ct")),
         );
         // Legacy pre-upgrade digest-less cache entry (`ciphertext_sha384: None`).
-        mls_state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &pruned_chn_str,
             "legacy.md",
             1,
@@ -2231,7 +2230,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             None,
         );
         // Stale doc that returns 404 on explicit `hgy doc get`.
-        mls_state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &pruned_chn_str,
             "missing-on-get.md",
             1,
@@ -2242,7 +2241,7 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         );
         // Stale versions v21..=v30 of deleted+recreated `shadow.md` on `rate_chn`.
         for v in 21u64..=30 {
-            mls_state.record_doc_snapshot(
+            loaded.state.record_doc_snapshot(
                 &rate_chn_str,
                 "shadow.md",
                 v,
@@ -2252,7 +2251,13 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
                 Some(living_doc_envelope_sha384(&[v as u8; 12], b"old-incarnation")),
             );
         }
-        save_mls_state_locked(&mls_path, pass_str.as_bytes(), &mut mls_state, &lock)?;
+        loaded.persist_groups_with_client_locked(
+            &alice_mls,
+            &gmap,
+            pass_str.as_bytes(),
+            1_770_000_000_000,
+            &lock,
+        )?;
     }
 
     // 1a. Targeted `hgy group sync-mls <pruned_chn> --json` exercises:
@@ -2458,7 +2463,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         String::from_utf8_lossy(&out_bad_utf8.stdout)
     );
     {
-        let (st_bad, _, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let st_bad = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &alice_agent_str,
@@ -2466,7 +2472,9 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             &server_url,
             &alice_dev_signer,
             1_770_000_000_000,
-        )?;
+            &lock,
+        )?
+        .state;
         assert!(
             st_bad
                 .get_doc_snapshot(&rate_chn_str, "bad-utf8.md", 1)
@@ -2647,7 +2655,8 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
         "already-synced channel must report joined_via_external_commit=false: {sync_noop_json}"
     );
     {
-        let (st_after, client_after, _) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded_after = load_or_init_mls_state(
             &mls_path,
             pass_str.as_bytes(),
             &alice_agent_str,
@@ -2655,34 +2664,24 @@ async fn mls_resync_epoch_pruned_bounty_contest_dm_list_and_export_e2e()
             &server_url,
             &alice_dev_signer,
             1_770_000_000_000,
+            &lock,
         )?;
         assert!(
-            !st_after.groups.contains_key(&spoof_chn_str),
+            !loaded_after.group_index.groups.contains_key(&spoof_chn_str),
             "spoofed cross-channel group_id must NEVER be bound to spoof_chn"
         );
-        let pruned_grp_after = client_after
-            .load_group(
-                &st_after
-                    .groups
-                    .get(&pruned_chn_str)
-                    .expect("pruned_chn group")
-                    .group_id,
-            )?
+        let pruned_grp_after = loaded_after
+            .load_channel_group(&pruned_chn_str)?
             .expect("pruned_chn group loaded");
         assert_eq!(
             pruned_grp_after.epoch().as_u64(),
             2,
             "X-BBA-Epoch-Pruned empty page must resync pruned_chn to epoch 2"
         );
-        let acl_grp_after = client_after
-            .load_group(
-                &st_after
-                    .groups
-                    .get(&acl_chn_str)
-                    .expect("acl_chn group")
-                    .group_id,
-            )?
+        let acl_grp_after = loaded_after
+            .load_channel_group(&acl_chn_str)?
             .expect("acl_chn group loaded");
+        let st_after = loaded_after.state;
         assert_eq!(
             acl_grp_after.epoch().as_u64(),
             3,

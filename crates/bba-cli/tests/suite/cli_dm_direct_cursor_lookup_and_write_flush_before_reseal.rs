@@ -8,7 +8,7 @@
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{
-    LocalMlsStateV1, acquire_mls_state_lock, resolve_mls_state_path, save_mls_state_locked,
+    acquire_mls_state_lock, load_or_init_mls_state, resolve_mls_state_path,
 };
 use bba_proto::{
     DmListResponseDto, DmStatus, DmViewDto, IdKind, LivingDocViewDto, b64_encode, format_typed_id,
@@ -294,11 +294,22 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
 
     // Build a solo MLS group at epoch 1 in `mls-state.enc` with a cached epoch-0 sibling doc
     // (`stale.md`) so `hgy doc put` triggers post-write `best_effort_rewrap_cached_living_docs`.
+    let mls_path = resolve_mls_state_path(None, &ks_path);
+    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
     let dev_signer = ks.device_signer().map_err(std::io::Error::other)?;
-    let (mut mls_state, mut mls_client) =
-        LocalMlsStateV1::init_fresh(&agent_id, &device_id, &base_url, &dev_signer)
-            .map_err(std::io::Error::other)?;
-    let mut group = mls_client
+    let mut loaded = load_or_init_mls_state(
+        &mls_path,
+        pass.as_bytes(),
+        &agent_id,
+        &device_id,
+        &base_url,
+        &dev_signer,
+        1_800_000_000_000,
+        &lock,
+    )
+    .map_err(std::io::Error::other)?;
+    let mut group = loaded
+        .client
         .create_group_for_ds()
         .map_err(std::io::Error::other)?;
     // Advance solo group from epoch 0 -> epoch 1 via self-add/commit or peer-add:
@@ -314,25 +325,24 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
         device_id: 6_100,
         device_signing_pubkey: peer_root.public_key_bytes().to_vec(),
     };
-    let _staged = mls_client
+    let _staged = loaded
+        .client
         .stage_add_members_from_key_package_bytes(
             &mut group,
             &[(peer_kp_bytes.as_slice(), &peer_expected)],
         )
         .map_err(std::io::Error::other)?;
-    mls_client
+    loaded
+        .client
         .merge_pending_commit(&mut group)
         .map_err(std::io::Error::other)?;
     assert_eq!(group.epoch().as_u64(), 1);
 
     let mut chn_gids = BTreeMap::new();
     chn_gids.insert(chn_id.clone(), group.group_id().as_slice().to_vec());
-    mls_state
-        .sync_from_client(&mls_client, &chn_gids)
-        .map_err(std::io::Error::other)?;
-    mls_state.key_packages_uploaded = true;
+    loaded.state.key_packages_uploaded = true;
     // Plant a cached epoch-0 sibling doc so post-write re-seal MUST query `GET /docs/stale.md`!
-    mls_state.record_doc_snapshot(
+    loaded.state.record_doc_snapshot(
         &chn_id,
         "stale.md",
         1,
@@ -341,9 +351,8 @@ async fn doc_put_emits_and_flushes_stdout_before_post_write_living_doc_reseal_fi
         1_800_000_000_000,
         Some(vec![0x42; 48]),
     );
-    let mls_path = resolve_mls_state_path(None, &ks_path);
-    let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
-    save_mls_state_locked(&mls_path, pass.as_bytes(), &mut mls_state, &lock)
+    loaded
+        .persist_self_groups_locked(&chn_gids, pass.as_bytes(), 1_800_000_000_000, &lock)
         .map_err(std::io::Error::other)?;
     drop(lock);
 

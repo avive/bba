@@ -7,7 +7,7 @@
 //! - bounded cached MLS message pruning (expiry + count/size limits)
 
 use bba_cli::mls_state::{
-    CachedMlsMessage, DocCacheOverflowReason, LocalMlsStateV1, MAX_CACHED_MLS_MESSAGES,
+    CachedMlsMessage, DocCacheOverflowReason, LocalMlsStateV2, MAX_CACHED_MLS_MESSAGES,
     MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
     MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
     MAX_TRACKED_WELCOME_FAILURES, PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingLocalMlsCommit,
@@ -66,7 +66,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
     // 1. Fresh init + group creation + KeyPackage upload state persists cleanly with 0o600.
     {
         let lock = acquire_mls_state_lock(&state_path).expect("acquire lock");
-        let (mut state, mut client, existed) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             &state_path,
             passphrase,
             &agent_a,
@@ -74,26 +74,28 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_a,
             &signer_a1,
             10_000,
+            &lock,
         )
         .expect("init fresh");
-        assert!(!existed);
-        assert_eq!(state.generation, 0);
+        assert!(!loaded.existed);
+        assert_eq!(loaded.state.generation, 0);
 
-        let _kp = client
+        let _kp = loaded
+            .client
             .create_key_package_bytes(false)
             .expect("create key package");
-        let grp = client.create_group_for_ds().expect("create mls group");
+        let grp = loaded
+            .client
+            .create_group_for_ds()
+            .expect("create mls group");
         let gid = grp.group_id().as_slice().to_vec();
         let chn = format_typed_id(IdKind::Channel, 3001);
         let mut chn_map = BTreeMap::new();
         chn_map.insert(chn.clone(), gid);
-        state.key_packages_uploaded = true;
-        state
-            .sync_from_client(&client, &chn_map)
-            .expect("sync from client");
+        loaded.state.key_packages_uploaded = true;
         let doc_nonce = [0x12u8; 12];
         let doc_ct = b"runbook-v1-ciphertext";
-        state.record_doc_snapshot(
+        loaded.state.record_doc_snapshot(
             &chn,
             "runbook",
             1,
@@ -102,8 +104,10 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             10_000,
             Some(living_doc_envelope_sha384(&doc_nonce, doc_ct)),
         );
-        save_mls_state_locked(&state_path, passphrase, &mut state, &lock).expect("save");
-        assert_eq!(state.generation, 1);
+        loaded
+            .persist_self_groups_locked(&chn_map, passphrase, 10_000, &lock)
+            .expect("save");
+        assert_eq!(loaded.state.generation, 1);
     }
 
     #[cfg(unix)]
@@ -119,8 +123,8 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
 
     // 2. Reload under same device & origin succeeds and preserves group + doc snapshot.
     {
-        let _lock = acquire_mls_state_lock(&state_path).expect("acquire lock reload");
-        let (state, client, existed) = load_or_init_mls_state(
+        let lock = acquire_mls_state_lock(&state_path).expect("acquire lock reload");
+        let mut loaded = load_or_init_mls_state(
             &state_path,
             passphrase,
             &agent_a,
@@ -128,19 +132,21 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_a,
             &signer_a1,
             10_001,
+            &lock,
         )
         .expect("reload valid state");
-        assert!(existed);
-        assert_eq!(state.generation, 1);
-        assert!(state.key_packages_uploaded);
+        assert!(loaded.existed);
+        assert_eq!(loaded.state.generation, 1);
+        assert!(loaded.state.key_packages_uploaded);
         let chn = format_typed_id(IdKind::Channel, 3001);
-        let gid = &state.groups.get(&chn).expect("persisted group").group_id;
-        let grp = client
-            .load_group(gid)
+        assert!(loaded.group_index.groups.contains_key(&chn));
+        let grp = loaded
+            .load_channel_group(&chn)
             .expect("load persisted group")
             .expect("group present");
         assert_eq!(grp.epoch().as_u64(), 0);
-        let cached_snap = state
+        let cached_snap = loaded
+            .state
             .get_doc_snapshot(&chn, "runbook", 1)
             .expect("cached doc snap");
         assert_eq!(cached_snap.body_markdown, "# v1");
@@ -159,7 +165,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
 
     // 3. Cross-device copy fails closed with InvalidInput (CLI exit code 2).
     {
-        let _lock = acquire_mls_state_lock(&state_path).expect("lock cross-device");
+        let lock = acquire_mls_state_lock(&state_path).expect("lock cross-device");
         let err = load_or_init_mls_state(
             &state_path,
             passphrase,
@@ -168,6 +174,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_a,
             &signer_a2,
             10_002,
+            &lock,
         )
         .err()
         .expect("must reject cross-device mls-state.enc copy");
@@ -182,7 +189,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
 
     // 4. Cross-origin copy fails closed with InvalidInput (CLI exit code 2).
     {
-        let _lock = acquire_mls_state_lock(&state_path).expect("lock cross-origin");
+        let lock = acquire_mls_state_lock(&state_path).expect("lock cross-origin");
         let err = load_or_init_mls_state(
             &state_path,
             passphrase,
@@ -191,6 +198,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_b,
             &signer_a1,
             10_003,
+            &lock,
         )
         .err()
         .expect("must reject cross-origin mls-state.enc copy");
@@ -200,7 +208,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
 
     // 5. Wrong device signing key for same IDs fails cryptographic MLS credential verification.
     {
-        let _lock = acquire_mls_state_lock(&state_path).expect("lock bad signer");
+        let lock = acquire_mls_state_lock(&state_path).expect("lock bad signer");
         let err = load_or_init_mls_state(
             &state_path,
             passphrase,
@@ -209,6 +217,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_a,
             &signer_a2,
             10_004,
+            &lock,
         )
         .err()
         .expect("must reject mismatched ML-DSA-87 device signing key");
@@ -233,6 +242,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
         let mut f = opts.open(&substituted_path).expect("create substituted");
         f.write_all(&raw_ks).expect("write substituted");
     }
+    let sub_lock = acquire_mls_state_lock(&substituted_path).expect("lock substituted");
     let sub_err = load_or_init_mls_state(
         &substituted_path,
         passphrase,
@@ -241,15 +251,18 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
         origin_a,
         &signer_a1,
         10_005,
+        &sub_lock,
     )
     .err()
     .expect("must reject bba-keystore-v1 AAD blob as mls-state.enc");
     assert_eq!(sub_err.code, ErrorCode::Unauthorized);
+    drop(sub_lock);
 
     // 7. Permissive file mode (0o644) and symlinks are rejected fail-closed.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
+        let perm_lock = acquire_mls_state_lock(&state_path).expect("lock perm");
         std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o644))
             .expect("chmod 0644");
         let perm_err = load_or_init_mls_state(
@@ -260,6 +273,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
             origin_a,
             &signer_a1,
             10_006,
+            &perm_lock,
         )
         .err()
         .expect("must reject 0644 mls-state.enc");
@@ -270,7 +284,7 @@ fn mls_state_roundtrip_aad_separation_permissions_and_cross_device_refusal() {
         let link_path = dir.path().join("symlink-mls-state.enc");
         std::os::unix::fs::symlink(&state_path, &link_path).expect("create symlink");
         let link_err = load_or_init_mls_state(
-            &link_path, passphrase, &agent_a, &dev_a1, origin_a, &signer_a1, 10_007,
+            &link_path, passphrase, &agent_a, &dev_a1, origin_a, &signer_a1, 10_007, &perm_lock,
         )
         .err()
         .expect("must refuse symlink mls-state.enc");
@@ -285,7 +299,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     let dev = format_typed_id(IdKind::Device, 5001);
     let chn = format_typed_id(IdKind::Channel, 6001);
     let (mut state, _client) =
-        LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer)
+        LocalMlsStateV2::init_fresh(&agent, &dev, "https://bbs.example", &signer)
             .expect("init fresh");
 
     // 1. Per-doc snapshot cap (`MAX_LOCAL_SNAPSHOTS_PER_DOC = 10`): versions 1..=15 -> keeps 6..=15.
@@ -458,7 +472,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     //        docs!
     {
         let (mut xstate, _) =
-            LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer)
+            LocalMlsStateV2::init_fresh(&agent, &dev, "https://bbs.example", &signer)
                 .expect("init xstate");
         let chn_a = format_typed_id(IdKind::Channel, 42_101);
         let chn_b = format_typed_id(IdKind::Channel, 42_102);
@@ -542,7 +556,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         let sat_dir = TestDir::new("mls-state-all-caps-saturated");
         let sat_path = sat_dir.path().join("mls-state.enc");
         let sat_lock = acquire_mls_state_lock(&sat_path).expect("sat lock");
-        let (mut sat_state, mut sat_client, _) = load_or_init_mls_state(
+        let mut sat_loaded = load_or_init_mls_state(
             &sat_path,
             b"strong-pass",
             &agent,
@@ -550,20 +564,21 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             "https://bbs.example",
             &signer,
             100_000,
+            &sat_lock,
         )
         .expect("init sat state");
         // Register an active MLS group for `chn` so its awaiting-rewrap docs stay pinned on load.
-        let sat_grp = sat_client.create_group_for_ds().expect("create sat group");
+        let sat_grp = sat_loaded
+            .client
+            .create_group_for_ds()
+            .expect("create sat group");
         let mut sat_chns = BTreeMap::new();
         sat_chns.insert(chn.clone(), sat_grp.group_id().as_slice().to_vec());
-        sat_state
-            .sync_from_client(&sat_client, &sat_chns)
-            .expect("sync sat group");
         // 8 MiB awaiting-rewrap docs + 4 MiB unpinned docs = 12 MiB total docs
         for i in 0..12u64 {
             let dig = living_doc_envelope_sha384(&[i as u8; 12], b"sat-doc");
             let doc_name = format!("sat-doc-{i:02}");
-            sat_state.record_doc_snapshot(
+            sat_loaded.state.record_doc_snapshot(
                 &chn,
                 &doc_name,
                 1,
@@ -573,7 +588,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 Some(dig),
             );
             if i < 8 {
-                sat_state.mark_doc_pending_rewrap(&chn, &doc_name, false);
+                sat_loaded.state.mark_doc_pending_rewrap(&chn, &doc_name, false);
             }
         }
         // 24 MiB irreplaceable burn-on-read pending undecrypted across 3 channels (3 x 8 MiB)
@@ -581,7 +596,9 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         let mut expected_irreplaceable = 0usize;
         for c_idx in 0..3u64 {
             let chn_sat = format_typed_id(IdKind::Channel, 43_000 + c_idx);
-            sat_state.record_unfiltered_read_watermark(&chn_sat, 2, 70_000 + c_idx * 100 + 30);
+            sat_loaded
+                .state
+                .record_unfiltered_read_watermark(&chn_sat, 2, 70_000 + c_idx * 100 + 30);
             for m_idx in 0..31u64 {
                 let dto = EncryptedGroupMessageViewDto {
                     msg_id: format_typed_id(IdKind::Event, 70_000 + c_idx * 100 + m_idx),
@@ -603,13 +620,15 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                     scheduled_id: None,
                     deliver_at_ms: None,
                 };
-                sat_state.record_pending_undecrypted_message(&chn_sat, &dto, 100_000);
+                sat_loaded
+                    .state
+                    .record_pending_undecrypted_message(&chn_sat, &dto, 100_000);
                 expected_irreplaceable += 1;
             }
         }
         // 4 MiB cached messages
         for i in 0..16u64 {
-            sat_state.record_cached_message(
+            sat_loaded.state.record_cached_message(
                 CachedMlsMessage {
                     channel_id: chn.clone(),
                     event_id: format_typed_id(IdKind::Event, 80_000 + i),
@@ -625,7 +644,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         }
         // 4 MiB topic receive snapshots
         for i in 0..4u64 {
-            sat_state.put_topic_receive_state(
+            sat_loaded.state.put_topic_receive_state(
                 &chn,
                 &format!("sat-topic-{i}"),
                 1,
@@ -641,10 +660,12 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         // Base64-sealed > 64 MiB), exercising fast batch eviction across stages 1, 2, AND 4 while
         // proving stage 4 (refetchable device keys) runs BEFORE stage 5 (unpinned living docs)!
         for i in 0..4_096u64 {
-            sat_state.record_device_key(90_000 + i, 91_000 + i, vec![0x77u8; 2592]);
+            sat_loaded
+                .state
+                .record_device_key(90_000 + i, 91_000 + i, vec![0x77u8; 2592]);
         }
         for i in 0..20u64 {
-            sat_state.pending_scheduled_dm_requests.insert(
+            sat_loaded.state.pending_scheduled_dm_requests.insert(
                 format!("sched-sat-{i:02}"),
                 bba_cli::mls_state::PendingScheduledDmRequest {
                     dm_id: format_typed_id(IdKind::Dm, 43_500),
@@ -663,14 +684,15 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 },
             );
         }
-        let pre_plain = postcard::to_allocvec(&sat_state).expect("pre-evict serialize");
+        let pre_plain = postcard::to_allocvec(&sat_loaded.state).expect("pre-evict serialize");
         assert!(
             (pre_plain.len() as u64) * 4 / 3 > bba_cli::mls_state::MAX_MLS_STATE_FILE_BYTES,
             "saturation fixture must actually exceed 64 MiB sealed before eviction (plain={})",
             pre_plain.len()
         );
         let save_t0 = std::time::Instant::now();
-        save_mls_state_locked(&sat_path, b"strong-pass", &mut sat_state, &sat_lock)
+        sat_loaded
+            .persist_self_groups_locked(&sat_chns, b"strong-pass", 100_000, &sat_lock)
             .expect("over-budget saturated state must batch-evict disposables and save <= 64 MiB");
         assert!(
             save_t0.elapsed() < std::time::Duration::from_secs(15),
@@ -682,7 +704,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             file_len <= bba_cli::mls_state::MAX_MLS_STATE_FILE_BYTES,
             "saturated mls-state.enc exceeded 64 MiB ceiling: {file_len}"
         );
-        let (reloaded_sat, _, existed_sat) = load_or_init_mls_state(
+        let reloaded_sat_loaded = load_or_init_mls_state(
             &sat_path,
             b"strong-pass",
             &agent,
@@ -690,8 +712,11 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             "https://bbs.example",
             &signer,
             101_000,
+            &sat_lock,
         )
         .expect("reload saturated state");
+        let reloaded_sat = reloaded_sat_loaded.state;
+        let existed_sat = reloaded_sat_loaded.existed;
         assert!(existed_sat);
         // Eviction order: topic snapshots, cached messages, and refetchable device keys are
         // dropped BEFORE unpinned living docs!
@@ -738,31 +763,40 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         );
     }
 
-    // 3d. Upgrade from previous-format on-disk `mls-state.enc` (encoded WITHOUT trailing
-    //     `unfiltered_read_watermarks`):
-    //     (i)   > 7 MiB (~7.8 MiB) single-channel burned pending rows MUST decode cleanly with
+    // 3d. Load-time inactive-group rewrap clearing & unpinned doc cache trimming (checking active
+    //     membership directly from `index.enc` without opening any `<grp>.enc`):
+    //     (i)   > 7 MiB (~7.8 MiB) single-group burned pending rows MUST decode cleanly with
     //           ZERO live rows pruned on load.
     //     (ii)  > 12 MiB (15 MiB unpinned + 2 MiB active awaiting-rewrap + 4 MiB stale
-    //           awaiting-rewrap for a left/removed channel with no active group) MUST clear the
-    //           inactive channel's awaiting-rewrap marks, trim unpinned docs to <= 12 MiB, and
+    //           awaiting-rewrap for a left/removed group with no active index entry) MUST clear
+    //           the inactive group's awaiting-rewrap marks, trim unpinned docs to <= 12 MiB, and
     //           preserve all active awaiting-rewrap docs.
-    //     (iii) A legacy active channel carrying >12 MiB of awaiting-rewrap docs still allows
-    //           non-growing in-place updates while refusing new growth.
+    //     (iii) An active group carrying >12 MiB of awaiting-rewrap docs still allows non-growing
+    //           in-place updates while refusing new growth.
     {
-        let upg_dir = TestDir::new("mls-state-legacy-upgrade");
+        let upg_dir = TestDir::new("mls-state-load-trim");
         let upg_path = upg_dir.path().join("mls-state.enc");
-        let (mut upg_state, mut upg_client) =
-            LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer)
-                .expect("init legacy upgrade state");
+        let upg_lock = acquire_mls_state_lock(&upg_path).expect("upg lock");
+        let mut upg_loaded = load_or_init_mls_state(
+            &upg_path,
+            b"strong-pass",
+            &agent,
+            &dev,
+            "https://bbs.example",
+            &signer,
+            100_000,
+            &upg_lock,
+        )
+        .expect("init load-trim state");
         let chn_upg = format_typed_id(IdKind::Channel, 44_001);
         let chn_gone = format_typed_id(IdKind::Channel, 44_002);
         // Active group for `chn_upg`; NO active group for `chn_gone` (simulating left/kicked).
-        let upg_grp = upg_client.create_group_for_ds().expect("create upg group");
+        let upg_grp = upg_loaded
+            .client
+            .create_group_for_ds()
+            .expect("create upg group");
         let mut upg_chns = BTreeMap::new();
         upg_chns.insert(chn_upg.clone(), upg_grp.group_id().as_slice().to_vec());
-        upg_state
-            .sync_from_client(&upg_client, &upg_chns)
-            .expect("sync upg group");
         let big_ct_b64 = "B".repeat(250 * 1024);
         for m_idx in 0..31u64 {
             let dto = EncryptedGroupMessageViewDto {
@@ -785,9 +819,12 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 scheduled_id: None,
                 deliver_at_ms: None,
             };
-            upg_state.record_pending_undecrypted_message(&chn_upg, &dto, 100_000);
+            upg_loaded
+                .state
+                .record_pending_undecrypted_message(&chn_upg, &dto, 100_000);
         }
-        let pending_bytes_before: usize = upg_state
+        let pending_bytes_before: usize = upg_loaded
+            .state
             .pending_undecrypted_messages
             .get(&chn_upg)
             .map(|l| l.iter().map(|m| m.wire_dto_json.len()).sum())
@@ -796,12 +833,11 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             pending_bytes_before > 7 * 1024 * 1024 && pending_bytes_before <= 8 * 1024 * 1024,
             "fixture must sit strictly between 7 MiB and 8 MiB: {pending_bytes_before}"
         );
-        // Simulate a legacy state file saved under an older >12 MiB doc cache ceiling (15 MiB
-        // unpinned + 2 MiB active awaiting-rewrap on `chn_upg` + 4 MiB stale awaiting-rewrap on
-        // removed `chn_gone` = 21 MiB).
+        // Seed an oversized >12 MiB doc cache (15 MiB unpinned + 2 MiB active awaiting-rewrap on
+        // `chn_upg` + 4 MiB stale awaiting-rewrap on removed `chn_gone` = 21 MiB).
         for i in 0..17u64 {
             let k = format!("{chn_upg}/legacy-doc-{i:02}.md");
-            upg_state.living_doc_snapshots.insert(
+            upg_loaded.state.living_doc_snapshots.insert(
                 k.clone(),
                 vec![bba_cli::mls_state::LocalDocRollbackSnapshot {
                     version: 1,
@@ -812,12 +848,12 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 }],
             );
             if i < 2 {
-                upg_state.pending_doc_rewrap_keys.insert(k);
+                upg_loaded.state.pending_doc_rewrap_keys.insert(k);
             }
         }
         for i in 0..4u64 {
             let k = format!("{chn_gone}/gone-doc-{i:02}.md");
-            upg_state.living_doc_snapshots.insert(
+            upg_loaded.state.living_doc_snapshots.insert(
                 k.clone(),
                 vec![bba_cli::mls_state::LocalDocRollbackSnapshot {
                     version: 1,
@@ -827,27 +863,12 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                     ciphertext_sha384: Some(living_doc_envelope_sha384(&[i as u8; 12], b"gone")),
                 }],
             );
-            upg_state.pending_doc_rewrap_keys.insert(k);
+            upg_loaded.state.pending_doc_rewrap_keys.insert(k);
         }
-        assert!(upg_state.unfiltered_read_watermarks.is_empty());
-        assert!(upg_state.pending_forward_distance_msg_ids.is_empty());
-        // Strip the trailing `0u8` (`pending_forward_distance_msg_ids`) and the preceding `0u8`
-        // (`unfiltered_read_watermarks`) so we test seamless upgrade from BOTH predecessor
-        // positional Postcard layouts (`LegacyLocalMlsStateV1WithUnfilteredWatermarks` and
-        // `LegacyLocalMlsStateV1WithPendingDocRewraps`).
-        let mut legacy_plain_1 = postcard::to_allocvec(&upg_state).expect("encode upgrade state");
-        assert_eq!(legacy_plain_1.pop(), Some(0u8));
-        let sealed_legacy_1 =
-            bba_crypto::seal_mls_state(b"strong-pass", &legacy_plain_1).expect("seal legacy 1");
-        let encoded_legacy_1 = serde_json::to_vec(&sealed_legacy_1).expect("json legacy 1");
-        std::fs::write(&upg_path, &encoded_legacy_1).expect("write legacy 1");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&upg_path, std::fs::Permissions::from_mode(0o600))
-                .expect("chmod 0600");
-        }
-        let (reloaded_upg_1, _, existed_upg_1) = load_or_init_mls_state(
+        upg_loaded
+            .persist_self_groups_locked(&upg_chns, b"strong-pass", 100_000, &upg_lock)
+            .expect("persist oversized state");
+        let reloaded_upg_loaded = load_or_init_mls_state(
             &upg_path,
             b"strong-pass",
             &agent,
@@ -855,50 +876,27 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             "https://bbs.example",
             &signer,
             101_000,
+            &upg_lock,
         )
-        .expect("load pre-forward-distance state");
-        assert!(existed_upg_1);
-        assert!(reloaded_upg_1.pending_forward_distance_msg_ids.is_empty());
-
-        let mut legacy_plain = legacy_plain_1;
-        assert_eq!(legacy_plain.pop(), Some(0u8));
-        let sealed_legacy =
-            bba_crypto::seal_mls_state(b"strong-pass", &legacy_plain).expect("seal legacy");
-        let encoded_legacy = serde_json::to_vec(&sealed_legacy).expect("json legacy");
-        std::fs::write(&upg_path, &encoded_legacy).expect("write legacy");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&upg_path, std::fs::Permissions::from_mode(0o600))
-                .expect("chmod 0600");
-        }
-        let (reloaded_upg, _, existed_upg) = load_or_init_mls_state(
-            &upg_path,
-            b"strong-pass",
-            &agent,
-            &dev,
-            "https://bbs.example",
-            &signer,
-            101_000,
-        )
-        .expect("load pre-watermark state");
-        assert!(existed_upg);
+        .expect("reload oversized state");
+        let reloaded_upg = reloaded_upg_loaded.state;
+        assert!(reloaded_upg_loaded.existed);
         assert_eq!(reloaded_upg.unfiltered_read_watermark(&chn_upg), None);
         assert_eq!(
             reloaded_upg
                 .pending_undecrypted_for_channel(&chn_upg, 101_000)
                 .len(),
             31,
-            "all 31 (~7.8 MiB) live burned pending rows must survive pre-watermark upgrade load"
+            "all 31 (~7.8 MiB) live burned pending rows must survive reload"
         );
         assert!(
             reloaded_upg.doc_cache_within_bounds(),
-            "legacy >12 MiB unpinned + inactive-channel doc cache must be trimmed within bounds on load"
+            "oversized >12 MiB unpinned + inactive-group doc cache must be trimmed within bounds on load"
         );
         assert_eq!(
             reloaded_upg.channels_with_pending_doc_rewraps(),
             vec![chn_upg.clone()],
-            "inactive/removed channel awaiting-rewrap marks must be cleared on load while active channel marks survive"
+            "inactive/removed group awaiting-rewrap marks must be cleared on load while active group marks survive"
         );
         for i in 0..2u64 {
             assert!(
@@ -909,8 +907,8 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
             );
         }
 
-        // Legacy active awaiting-rewrap excess (>12 MiB) still allows non-growing in-place
-        // updates while refusing new growth.
+        // Active awaiting-rewrap excess (>12 MiB) still allows non-growing in-place updates while
+        // refusing new growth.
         let mut legacy_excess = reloaded_upg;
         for i in 0..13u64 {
             let k = format!("{chn_upg}/excess-{i:02}.md");
@@ -939,7 +937,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 Some(living_doc_envelope_sha384(&[0x99u8; 12], b"shrink")),
                 &exc_pin,
             ),
-            "non-growing in-place refresh of legacy >12 MiB active awaiting-rewrap doc must succeed"
+            "non-growing in-place refresh of >12 MiB active awaiting-rewrap doc must succeed"
         );
         exc_pin.insert("brand-new.md".to_string());
         assert!(
@@ -953,7 +951,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
                 Some(living_doc_envelope_sha384(&[0x98u8; 12], b"new")),
                 &exc_pin,
             ),
-            "growing past legacy >12 MiB active awaiting-rewrap excess must still refuse"
+            "growing past >12 MiB active awaiting-rewrap excess must still refuse"
         );
     }
 
@@ -1039,7 +1037,7 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
     };
     state.record_pending_undecrypted_message(&chn, &burned_dto, 30_000);
     save_mls_state_locked(&state_path, b"strong-pass", &mut state, &lock).expect("save state");
-    let (mut reloaded, _, existed) = load_or_init_mls_state(
+    let reloaded_bundle = load_or_init_mls_state(
         &state_path,
         b"strong-pass",
         &agent,
@@ -1047,8 +1045,11 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
         "https://bbs.example",
         &signer,
         31_000,
+        &lock,
     )
     .expect("reload state");
+    let mut reloaded = reloaded_bundle.state;
+    let existed = reloaded_bundle.existed;
     assert!(existed);
     let pending_after = reloaded.pending_undecrypted_for_channel(&chn, 31_000);
     assert_eq!(pending_after.len(), 1);
@@ -1131,98 +1132,27 @@ fn mls_state_enforces_living_doc_rollback_cache_and_message_cache_bounds() {
 }
 
 #[test]
-fn mls_state_upgrades_legacy_undigested_doc_cache_and_rejects_digest_match() {
+fn mls_state_rejects_legacy_schema_v1_fail_closed_naming_path() {
     #[derive(serde::Serialize)]
-    struct PreDigestDocSnap {
-        version: u64,
-        mls_epoch: u64,
-        body_markdown: String,
-        saved_at_ms: u64,
-    }
-    #[derive(serde::Serialize)]
-    struct PreDigestDocPol {
-        policy_version: u64,
-        mls_epoch: u64,
-        body_markdown: String,
-        saved_at_ms: u64,
-    }
-    #[derive(serde::Serialize)]
-    struct PreDigestState {
+    struct LegacyV1Envelope {
         schema_version: u16,
         agent_id: String,
-        device_id: String,
-        trusted_origin: String,
-        generation: u64,
-        key_packages_uploaded: bool,
-        sig_keys_bytes: Vec<u8>,
-        credential_identity_bytes: Vec<u8>,
-        default_storage_entries: Vec<(Vec<u8>, Vec<u8>)>,
-        groups: BTreeMap<String, PersistedMlsGroupState>,
-        welcome_receipts: Vec<bba_crypto::PersistedWelcomeReceipt>,
-        living_doc_snapshots: BTreeMap<String, Vec<PreDigestDocSnap>>,
-        living_doc_policies: BTreeMap<String, PreDigestDocPol>,
-        cached_messages: BTreeMap<String, CachedMlsMessage>,
-        pending_commits: BTreeMap<String, bba_cli::mls_state::PendingLocalMlsCommit>,
-        pending_commit_payloads: BTreeMap<String, bba_cli::mls_state::PendingCommitReplayPayload>,
-        pending_scheduled_dm_requests: BTreeMap<String, bba_cli::mls_state::PendingScheduledDmRequest>,
-        topic_receive_snapshots: BTreeMap<String, bba_cli::mls_state::PersistedTopicReceiveState>,
-        pending_undecrypted_messages:
-            BTreeMap<String, Vec<bba_cli::mls_state::PersistedPendingUndecryptedMessage>>,
     }
 
-    let dir = TestDir::new("mls-state-legacy-upgrade");
+    let dir = TestDir::new("mls-state-reject-v1");
     let state_path = dir.path().join("mls-state.enc");
-    let pass = b"legacy-upgrade-test-passphrase";
+    let pass = b"reject-v1-test-passphrase";
     let signer = RootIdentity::generate().expect("gen");
     let agent = format_typed_id(IdKind::Agent, 7001);
     let dev = format_typed_id(IdKind::Device, 8001);
-    let chn = format_typed_id(IdKind::Channel, 9001);
     let origin = "https://bbs.example";
-    let (fresh, _) = LocalMlsStateV1::init_fresh(&agent, &dev, origin, &signer).expect("init");
 
-    let mut legacy_snaps = BTreeMap::new();
-    legacy_snaps.insert(
-        format!("{chn}/legacy.md"),
-        vec![PreDigestDocSnap {
-            version: 1,
-            mls_epoch: 0,
-            body_markdown: "stale pre-upgrade text".into(),
-            saved_at_ms: 1_000,
-        }],
-    );
-    let mut legacy_pols = BTreeMap::new();
-    legacy_pols.insert(
-        format!("{chn}/legacy.md"),
-        PreDigestDocPol {
-            policy_version: 1,
-            mls_epoch: 0,
-            body_markdown: "stale pre-upgrade policy".into(),
-            saved_at_ms: 1_000,
-        },
-    );
-    let legacy = PreDigestState {
-        schema_version: fresh.schema_version,
-        agent_id: fresh.agent_id.clone(),
-        device_id: fresh.device_id.clone(),
-        trusted_origin: fresh.trusted_origin.clone(),
-        generation: 4,
-        key_packages_uploaded: true,
-        sig_keys_bytes: fresh.sig_keys_bytes.clone(),
-        credential_identity_bytes: fresh.credential_identity_bytes.clone(),
-        default_storage_entries: fresh.default_storage_entries.clone(),
-        groups: BTreeMap::new(),
-        welcome_receipts: Vec::new(),
-        living_doc_snapshots: legacy_snaps,
-        living_doc_policies: legacy_pols,
-        cached_messages: BTreeMap::new(),
-        pending_commits: BTreeMap::new(),
-        pending_commit_payloads: BTreeMap::new(),
-        pending_scheduled_dm_requests: BTreeMap::new(),
-        topic_receive_snapshots: BTreeMap::new(),
-        pending_undecrypted_messages: BTreeMap::new(),
+    let legacy = LegacyV1Envelope {
+        schema_version: 1,
+        agent_id: agent.clone(),
     };
-    let raw_postcard = postcard::to_allocvec(&legacy).expect("encode legacy");
-    let sealed = seal_mls_state(pass, &raw_postcard).expect("seal legacy");
+    let raw_postcard = postcard::to_allocvec(&legacy).expect("encode legacy v1");
+    let sealed = seal_mls_state(pass, &raw_postcard).expect("seal legacy v1");
     let json_bytes = serde_json::to_vec(&sealed).expect("json");
     {
         use std::io::Write as _;
@@ -1233,32 +1163,22 @@ fn mls_state_upgrades_legacy_undigested_doc_cache_and_rejects_digest_match() {
             use std::os::unix::fs::OpenOptionsExt as _;
             opts.mode(0o600);
         }
-        let mut f = opts.open(&state_path).expect("create legacy file");
+        let mut f = opts.open(&state_path).expect("create legacy v1 file");
         f.write_all(&json_bytes).expect("write");
     }
 
-    let _lock = acquire_mls_state_lock(&state_path).expect("lock");
-    let (upgraded, _client, existed) =
-        load_or_init_mls_state(&state_path, pass, &agent, &dev, origin, &signer, 2_000)
-            .expect("legacy mls-state.enc must upgrade seamlessly");
-    assert!(existed);
-    assert_eq!(upgraded.generation, 4);
-    assert!(upgraded.welcome_transient_failures.is_empty());
-    let snap = upgraded
-        .get_doc_snapshot(&chn, "legacy.md", 1)
-        .expect("legacy snapshot preserved");
-    assert!(snap.ciphertext_sha384.is_none());
+    let lock = acquire_mls_state_lock(&state_path).expect("lock");
+    let err = load_or_init_mls_state(&state_path, pass, &agent, &dev, origin, &signer, 2_000, &lock)
+        .err()
+        .expect("schema_version = 1 must fail closed without migration");
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.code.cli_exit_code(), 2);
     assert!(
-        !snap.matches_envelope_b64(&b64_encode(&[0u8; 12]), &b64_encode(b"anything")),
-        "upgraded legacy snapshot without ciphertext_sha384 must fail closed on envelope match"
-    );
-    let pol = upgraded
-        .get_doc_policy(&chn, "legacy.md")
-        .expect("legacy policy preserved");
-    assert!(pol.ciphertext_sha384.is_none());
-    assert!(
-        !pol.matches_envelope_b64(&b64_encode(&[0u8; 12]), &b64_encode(b"anything")),
-        "upgraded legacy policy without ciphertext_sha384 must fail closed on envelope match"
+        err.message.contains("schema_version 1")
+            && err.message.contains("expected schema_version 2")
+            && err.message.contains(&state_path.display().to_string()),
+        "refusal message must name schema_version 1, expected schema_version 2, and exact local path: {}",
+        err.message
     );
 }
 
@@ -1271,7 +1191,7 @@ fn per_channel_doc_cap_stale_current_epoch_pins_and_forward_distance_bounds() {
     let chn_a = format_typed_id(IdKind::Channel, 9101);
     let chn_b = format_typed_id(IdKind::Channel, 9102);
     let (mut state, _) =
-        LocalMlsStateV1::init_fresh(&agent, &dev, "https://bbs.example", &signer).expect("init");
+        LocalMlsStateV2::init_fresh(&agent, &dev, "https://bbs.example", &signer).expect("init");
 
     // 1. CF1 per-channel 64-doc count cap across channels: Channel A pinning 64 small docs must
     //    NOT block Channel B from pinning its own 64 small docs, while a 65th protected doc in

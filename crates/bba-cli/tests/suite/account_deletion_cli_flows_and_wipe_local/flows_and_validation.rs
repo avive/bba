@@ -1,7 +1,7 @@
 use super::{run_hgy_with_stdin, spawn_account_delete_mock, temp_dir, write_mode};
 use bba_cli::hooks_state::{WatchDlqEntry, WatchDlqEntryKind, append_watch_dlq_entry};
 use bba_cli::keystore::{LocalKeystoreState, save_keystore, write_root_backup_file};
-use bba_cli::mls_state::{LocalMlsStateV1, acquire_mls_state_lock, save_mls_state_locked};
+use bba_cli::mls_state::{LocalMlsStateV2, acquire_mls_state_lock, save_mls_state_locked};
 #[cfg(feature = "test-doubles")]
 use bba_proto::AccountDeletionState;
 use bba_proto::{
@@ -153,7 +153,7 @@ async fn account_delete_flag_refusals_status_cancel_and_verified_wipe_local()
     let mls_path = dir.join("mls-state.enc");
     let dev_signer = ks.device_signer().map_err(|e| e.to_string())?;
     let (mut mls_state, _mls_client) =
-        LocalMlsStateV1::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
+        LocalMlsStateV2::init_fresh(&agent_id, &device_id, &server_url, &dev_signer)
             .map_err(|e| e.to_string())?;
     {
         let lock = acquire_mls_state_lock(&mls_path).map_err(|e| e.to_string())?;
@@ -492,7 +492,7 @@ async fn account_delete_two_step_202_503_retry_notice_and_force_unverified_wipe(
     let foreign_mls = dir.join("mls-state.enc");
     let foreign_ks = LocalKeystoreState::generate("foreign").map_err(|e| e.to_string())?;
     let foreign_dev = foreign_ks.device_signer().map_err(|e| e.to_string())?;
-    let (mut foreign_state, _) = LocalMlsStateV1::init_fresh(
+    let (mut foreign_state, _) = LocalMlsStateV2::init_fresh(
         &format_typed_id(IdKind::Agent, 88_888),
         &format_typed_id(IdKind::Device, 88_889),
         &server_url,

@@ -9,9 +9,10 @@
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::keystore::{LocalKeystoreState, normalize_server_origin};
 use crate::mls_state::{
-    LocalMlsStateV1, MlsStateError, MlsStateLock, PendingCommitReplayPayload,
-    PendingKeyPackagesUploadV1, acquire_mls_state_lock, load_or_init_mls_state,
-    resolve_mls_state_path, save_mls_state_locked,
+    ChannelGroupIndexFileV1, LoadedMlsState, LocalMlsStateV2, MlsGroupStore, MlsStateError,
+    MlsStateLock, PendingCommitReplayPayload, PendingKeyPackagesUploadV1, PendingLocalMlsCommit,
+    acquire_mls_state_lock, canonical_group_id, load_or_init_mls_state, resolve_mls_state_path,
+    save_mls_state_locked,
 };
 use crate::{GlobalOpts, keystore_err};
 use bba_crypto::{
@@ -367,7 +368,10 @@ pub(crate) struct WelcomeSyncResult {
 pub(crate) struct MlsSession {
     path: PathBuf,
     _lock: MlsStateLock,
-    pub state: LocalMlsStateV1,
+    pub state: LocalMlsStateV2,
+    pub group_store: MlsGroupStore,
+    pub group_index: ChannelGroupIndexFileV1,
+    group_index_dirty: bool,
     pub mls: MlsAgentClient,
     pub channel_group_ids: BTreeMap<String, Vec<u8>>,
     pub self_agent_id: String,
@@ -390,8 +394,8 @@ pub(crate) struct MlsSession {
     pub(crate) last_promoted_pending_commits: HashMap<String, PendingCommitReplayPayload>,
 }
 
-/// Read-only in-memory snapshot of `mls-state.enc` loaded under `.bba-mls-state.lock` and
-/// immediately unlocked before returning.
+/// Read-only in-memory snapshot of `mls-state.enc` and selected `<grp_id>.enc` group files loaded
+/// under `.bba-mls-state.lock` and immediately unlocked before returning.
 ///
 /// Intentionally carries neither an advisory lock nor a `.save()` method so read-only callers such
 /// as `hgy inbox` never starve concurrent `hgy dm send` / `hgy group read` writers across async
@@ -403,17 +407,24 @@ pub(crate) struct ReadOnlyMlsSnapshot {
 }
 
 impl ReadOnlyMlsSnapshot {
-    /// Acquire `.bba-mls-state.lock`, load and verify an existing `mls-state.enc` into memory, and
-    /// immediately release the lock before returning. Returns `Ok(None)` without initializing a
-    /// new file when `mls-state.enc` does not exist.
-    pub fn open_if_exists(
+    /// Acquire `.bba-mls-state.lock`, load and verify an existing `mls-state.enc` + `index.enc`
+    /// plus strictly the requested `group_ids` into memory, and immediately release the lock
+    /// before returning. Returns `Ok(None)` without initializing a new file when `mls-state.enc`
+    /// does not exist.
+    pub fn open_if_exists_for_groups(
         opts: &GlobalOpts,
         ks: &LocalKeystoreState,
         passphrase: &[u8],
+        group_ids: &std::collections::BTreeSet<String>,
     ) -> Result<Option<Self>, CliError> {
-        let Some(session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
+        let Some(mut session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
             return Ok(None);
         };
+        for grp_id in group_ids {
+            if session.channel_group_ids.contains_key(grp_id) {
+                let _ = session.load_channel_group(grp_id);
+            }
+        }
         let MlsSession {
             _lock,
             mls,
@@ -427,7 +438,7 @@ impl ReadOnlyMlsSnapshot {
         }))
     }
 
-    /// Load a fresh in-memory [`MlsGroup`] clone for canonical `channel_id` if already joined.
+    /// Load a fresh in-memory [`MlsGroup`] clone for canonical `channel_id` if already loaded.
     pub fn load_channel_group(&self, channel_id: &str) -> Result<Option<MlsGroup>, CliError> {
         let Some(gid) = self.channel_group_ids.get(channel_id) else {
             return Ok(None);
@@ -439,8 +450,9 @@ impl ReadOnlyMlsSnapshot {
 }
 
 impl MlsSession {
-    /// Acquire `.bba-mls-state.lock`, load or initialize `mls-state.enc`, and strictly verify
-    /// `(agent_id, device_id, trusted_origin)` + cryptographic MLS credential binding.
+    /// Acquire `.bba-mls-state.lock`, load or initialize `mls-state.enc` and `index.enc`, and
+    /// strictly verify `(agent_id, device_id, trusted_origin)` + cryptographic MLS credential
+    /// binding without eagerly loading any `<grp_id>.enc` files.
     pub fn open(
         opts: &GlobalOpts,
         ks: &LocalKeystoreState,
@@ -467,7 +479,13 @@ impl MlsSession {
 
         let path = resolve_mls_state_path(opts.mls_state_path.as_deref(), &opts.keystore_path);
         let lock = acquire_mls_state_lock(&path)?;
-        let (state, mls, _existed) = load_or_init_mls_state(
+        let LoadedMlsState {
+            state,
+            group_store,
+            group_index,
+            client: mls,
+            existed: _,
+        } = load_or_init_mls_state(
             &path,
             passphrase,
             &self_agent_id,
@@ -475,11 +493,13 @@ impl MlsSession {
             &expected_origin,
             &device_signer,
             now_unix_ms(),
+            &lock,
         )?;
-        let channel_group_ids: BTreeMap<String, Vec<u8>> = state
+        let channel_group_ids: BTreeMap<String, Vec<u8>> = group_index
             .groups
             .iter()
-            .map(|(chn, g)| (chn.clone(), g.group_id.clone()))
+            .filter(|(_, e)| !e.forgetting)
+            .map(|(chn, e)| (chn.clone(), e.group_id.clone()))
             .collect();
         let mut device_keys: HashMap<(u64, u64), Vec<u8>> = state
             .cached_device_keys
@@ -491,6 +511,9 @@ impl MlsSession {
             path,
             _lock: lock,
             state,
+            group_store,
+            group_index,
+            group_index_dirty: false,
             mls,
             channel_group_ids,
             self_agent_id,
@@ -597,44 +620,173 @@ impl MlsSession {
         }
     }
 
-    /// Synchronize live `MlsAgentClient` providers into `self.state` and atomically write
-    /// `mls-state.enc` while holding `.bba-mls-state.lock`.
+    /// Synchronize dirty per-group files (`<grp>.secrets.enc` fast path or full `<grp>.enc`),
+    /// `index.enc`, and `mls-state.enc` in strict crash-safe order while holding
+    /// `.bba-mls-state.lock`. Untouched groups are never opened or rewritten.
     pub fn save(&mut self, passphrase: &[u8]) -> Result<(), CliError> {
+        self.save_and_unlink_pending(passphrase, &[])
+    }
+
+    /// Variant of [`Self::save`] that additionally unlinks completed `.pending.enc` files strictly
+    /// AFTER `<grp>.enc` advances and BEFORE `index.enc` and `mls-state.enc` persist.
+    pub(crate) fn save_and_unlink_pending(
+        &mut self,
+        passphrase: &[u8],
+        unlink_pending_for: &[String],
+    ) -> Result<(), CliError> {
         let now = now_unix_ms();
         self.state.prune_cached_messages(now);
         self.state.prune_pending_scheduled_dm_requests(now);
         // Immediately purge and zeroize any per-topic receive snapshots whose epoch no longer
-        // matches the channel's live epoch (`max_past_epochs(0)` forward secrecy).
-        let live_epochs: BTreeMap<String, u64> = self
-            .channel_group_ids
-            .keys()
-            .filter_map(|chn_id| {
-                self.load_channel_group(chn_id)
-                    .ok()
-                    .flatten()
-                    .map(|g| (chn_id.clone(), g.epoch().as_u64()))
-            })
-            .collect();
-        self.state.topic_receive_snapshots.retain(|key, snap| {
-            let Some((chn_id, _)) = key.split_once('/') else {
-                return false;
-            };
-            live_epochs.get(chn_id) == Some(&snap.mls_epoch)
-        });
-        self.state
-            .sync_from_client(&self.mls, &self.channel_group_ids)?;
-        save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
+        // matches the group's live epoch (`max_past_epochs(0)` forward secrecy), without opening
+        // any unloaded `<grp>.enc` files on disk.
+        if !self.state.topic_receive_snapshots.is_empty() {
+            let mut live_epochs: BTreeMap<String, u64> = BTreeMap::new();
+            let snapshot_channels: HashSet<String> = self
+                .state
+                .topic_receive_snapshots
+                .keys()
+                .filter_map(|k| k.split_once('/').map(|(c, _)| c.to_string()))
+                .collect();
+            for chn_id in snapshot_channels {
+                if let Some(gid) = self.channel_group_ids.get(&chn_id) {
+                    let ep = if self.mls.has_loaded_group(gid) {
+                        self.mls.group_epoch(gid).ok().flatten()
+                    } else {
+                        self.group_index.groups.get(&chn_id).map(|e| e.mls_epoch)
+                    };
+                    if let Some(e) = ep {
+                        live_epochs.insert(chn_id, e);
+                    }
+                }
+            }
+            self.state.topic_receive_snapshots.retain(|key, snap| {
+                let Some((chn_id, _)) = key.split_once('/') else {
+                    return false;
+                };
+                live_epochs.get(chn_id) == Some(&snap.mls_epoch)
+            });
+        }
+        self.group_store.persist_dirty_groups_and_state(
+            &mut self.state,
+            &mut self.group_index,
+            &mut self.group_index_dirty,
+            &self.mls,
+            &self.channel_group_ids,
+            unlink_pending_for,
+            passphrase,
+            now,
+            &self._lock,
+        )?;
         Ok(())
     }
 
-    /// Load the local [`MlsGroup`] for canonical `channel_id` if already joined.
-    pub fn load_channel_group(&self, channel_id: &str) -> Result<Option<MlsGroup>, CliError> {
-        let Some(gid) = self.channel_group_ids.get(channel_id) else {
+    /// Lazily load the local [`MlsGroup`] for canonical `channel_id` from
+    /// `<mls-state>.groups/<dev_id>/<grp_id>.enc` (+ optional `.secrets.enc` overlay) if already
+    /// joined and not yet loaded in memory.
+    pub fn load_channel_group(&mut self, channel_id: &str) -> Result<Option<MlsGroup>, CliError> {
+        let lookup_key = if self.channel_group_ids.contains_key(channel_id) {
+            channel_id.to_string()
+        } else if let Ok(canon) = canonical_group_id(channel_id)
+            && self.channel_group_ids.contains_key(&canon)
+        {
+            canon
+        } else {
             return Ok(None);
         };
-        self.mls
-            .load_group(gid)
-            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+        let Some(gid) = self.channel_group_ids.get(&lookup_key).cloned() else {
+            return Ok(None);
+        };
+        if self.mls.has_loaded_group(&gid) {
+            return self
+                .mls
+                .load_group(&gid)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()));
+        }
+        let (grp, reconciled) =
+            self.group_store
+                .load_group_lazy(&mut self.group_index, &mut self.mls, &lookup_key)?;
+        if reconciled {
+            self.group_index_dirty = true;
+        }
+        Ok(grp)
+    }
+
+    /// Persist a staged commit's isolated replay payload (`.pending.enc`) FIRST, then save the
+    /// updated `<grp>.enc` (holding OpenMLS's pending commit), `index.enc`, and `mls-state.enc`
+    /// (`pending_commits[grp]` compact header) strictly BEFORE `POST /v1/groups/{id}/mls/commit`.
+    pub(crate) fn stage_and_persist_pending_commit(
+        &mut self,
+        channel_id: &str,
+        pending: PendingLocalMlsCommit,
+        payload: PendingCommitReplayPayload,
+        passphrase: &[u8],
+    ) -> Result<(), CliError> {
+        self.group_store
+            .write_pending_commit(channel_id, &pending, &payload)?;
+        self.state
+            .pending_commits
+            .insert(channel_id.to_string(), pending);
+        self.save(passphrase)
+    }
+
+    /// Best-effort read of a staged commit's persisted replay payload from `.pending.enc` (returning
+    /// `None` if absent, corrupt, or mismatched against `pending_commits[channel_id]`).
+    pub(crate) fn load_pending_commit_payload(
+        &self,
+        channel_id: &str,
+    ) -> Option<PendingCommitReplayPayload> {
+        let file = self
+            .group_store
+            .read_pending_commit(channel_id)
+            .ok()
+            .flatten()?;
+        if let Some(header) = self.state.pending_commits.get(channel_id)
+            && file.commit_sha384 != header.commit_sha384
+        {
+            return None;
+        }
+        Some(file.payload.clone())
+    }
+
+    /// Strict read of a staged commit's persisted replay payload from `.pending.enc`, verifying
+    /// `commit_sha384 == expected_sha384` before replaying `POST /mls/commit`.
+    pub(crate) fn load_verified_pending_commit_payload(
+        &self,
+        channel_id: &str,
+        expected_sha384: &[u8],
+    ) -> Result<Option<PendingCommitReplayPayload>, CliError> {
+        let Some(file) = self.group_store.read_pending_commit(channel_id)? else {
+            return Ok(None);
+        };
+        if file.commit_sha384.as_slice() != expected_sha384 {
+            return Err(CliError::local(
+                ErrorCode::InvalidInput,
+                format!(
+                    "staged pending commit file for {channel_id} does not match pending_commits SHA-384; refusing to replay mismatched commit payload"
+                ),
+            ));
+        }
+        Ok(Some(file.payload.clone()))
+    }
+
+    /// Persist a newly merged staged commit in exact crash-safe order: write `<grp>.enc` (`E+1`)
+    /// FIRST, unlink `.pending.enc` and stale `.secrets.enc` SECOND, write `index.enc` THIRD, and
+    /// write `mls-state.enc` (clearing `pending_commits[grp]`) FOURTH.
+    pub(crate) fn finish_merged_pending_commit(
+        &mut self,
+        channel_id: &str,
+        passphrase: &[u8],
+        record_last_promoted: bool,
+    ) -> Result<(), CliError> {
+        if record_last_promoted
+            && let Some(payload) = self.load_pending_commit_payload(channel_id)
+        {
+            self.last_promoted_pending_commits
+                .insert(channel_id.to_string(), payload);
+        }
+        self.state.pending_commits.remove(channel_id);
+        self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])
     }
 
     /// Return `true` iff `group` currently contains at least one active leaf whose
@@ -779,7 +931,7 @@ impl MlsSession {
         if !self.state.pending_commits.contains_key(channel_id) {
             return false;
         }
-        match self.state.pending_commit_payloads.get(channel_id) {
+        match self.load_pending_commit_payload(channel_id) {
             Some(payload) => {
                 !payload.remove_agent_ids.is_empty() || payload.remove_device_id.is_some()
             }
@@ -809,10 +961,8 @@ impl MlsSession {
             .get(channel_id)
             .map(|p| (p.expected_epoch, p.target_epoch))
             .unwrap_or((0, 1));
-        let rerun_cmd = format_removal_rerun_command(
-            channel_id,
-            self.state.pending_commit_payloads.get(channel_id),
-        );
+        let staged_payload = self.load_pending_commit_payload(channel_id);
+        let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
         let mut err = CliError::local(
             ErrorCode::Conflict,
             format!(
@@ -838,10 +988,8 @@ impl MlsSession {
             return err;
         };
         let note = if is_removal {
-            let rerun_cmd = format_removal_rerun_command(
-                channel_id,
-                self.state.pending_commit_payloads.get(channel_id),
-            );
+            let staged_payload = self.load_pending_commit_payload(channel_id);
+            let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
             format!(
                 "staged member-removal MLS commit for {channel_id} at epoch {} is still unsettled; sends and living-doc writes are refused until settled — re-run `{rerun_cmd}` (replays, verifies, and re-stages if a rival commit won) or run `hgy group sync-mls {channel_id}`",
                 pending.target_epoch
@@ -861,7 +1009,11 @@ impl MlsSession {
     }
 
     /// Clear a staged local MLS commit that was NOT applied on the server (rival commit, pruned
-    /// epoch, or definitive replay refusal).
+    /// epoch, or definitive replay refusal) in strict crash-safe abort order:
+    /// 1. Clear `pending_commits[grp]` in `mls-state.enc` FIRST.
+    /// 2. `clear_pending_commit` + rewrite `<grp>.enc` (`state_generation + 1`) + update
+    ///    `index.enc` and `mls-state.enc` SECOND.
+    /// 3. Unlink `<grp>.pending.enc` (+ dir `fsync`) THIRD.
     ///
     /// When the cleared commit carried member or device removals (or lacked a replay payload,
     /// failing closed), always emits a stderr warning naming the target(s) and fails the observing
@@ -884,10 +1036,17 @@ impl MlsSession {
         reason: &str,
         underlying_err: Option<CliError>,
     ) -> Result<bool, CliError> {
+        let staged_payload = self.load_pending_commit_payload(channel_id);
+        // Step (a): clear `pending_commits[grp]` header in `mls-state.enc` FIRST.
+        if self.state.pending_commits.remove(channel_id).is_some() {
+            save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
+        }
+        // Step (b): clear OpenMLS staged commit, rewrite `<grp>.enc` (`state_generation + 1`),
+        // update `index.enc` and `mls-state.enc`.
         let _ = self.mls.clear_pending_commit(group);
-        self.state.pending_commits.remove(channel_id);
-        let staged_payload = self.state.pending_commit_payloads.remove(channel_id);
         self.save(passphrase)?;
+        // Step (c): unlink `.pending.enc` (+ dir `fsync`) THIRD.
+        let _ = self.group_store.unlink_pending_commit(channel_id)?;
 
         if let Some(rem_desc) = describe_staged_removal(staged_payload.as_ref()) {
             let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload.as_ref());
@@ -1064,20 +1223,152 @@ impl MlsSession {
         channel_id: &str,
         options: PendingCommitReconcileOptions<'_>,
     ) -> Result<bool, CliError> {
-        let Some(pending) = self.state.pending_commits.get(channel_id).cloned() else {
-            return Ok(false);
+        let pending = if let Some(p) = self.state.pending_commits.get(channel_id).cloned() {
+            p
+        } else {
+            // Orphan staged-commit / `.pending.enc` recovery (no `pending_commits[grp]` header in
+            // `mls-state.enc`): never assume "no header => POST never sent".
+            let orphan_file = self.group_store.read_pending_commit(channel_id)?;
+            if orphan_file.is_none() && !self.channel_group_ids.contains_key(channel_id) {
+                return Ok(false);
+            }
+            let Some(mut group) = self.load_channel_group(channel_id)? else {
+                if orphan_file.is_some() {
+                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                }
+                return Ok(false);
+            };
+            match (orphan_file, group.pending_commit().is_some()) {
+                (None, false) => return Ok(false),
+                (Some(file), true) => {
+                    // Case 6a: orphan `.pending.enc` AND `group.pending_commit().is_some()`.
+                    // Reconcile against `GET /mls/commits`: merge if our commit won `target_epoch`,
+                    // otherwise safely clear & unlink `.pending.enc` without replaying.
+                    let commits_path = format!(
+                        "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
+                        percent_encode(channel_id),
+                        file.expected_epoch
+                    );
+                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+                        .authed_get_json_with_response_headers(
+                            &commits_path,
+                            ks,
+                            &opts.keystore_path,
+                            passphrase,
+                        )
+                        .await?;
+                    let is_ours = commits.iter().find(|c| c.epoch == file.target_epoch).is_some_and(
+                        |at_target| {
+                            at_target.committer_device_id == self.self_device_id
+                                && b64_decode(&at_target.commit_ciphertext_b64)
+                                    .map(|raw| sha384(&raw).as_slice() == file.commit_sha384.as_slice())
+                                    .unwrap_or(false)
+                        },
+                    );
+                    if is_ours {
+                        self.mls.merge_pending_commit(&mut group).map_err(|e| {
+                            CliError::local(ErrorCode::InternalError, e.to_string())
+                        })?;
+                        self.state.mark_cached_docs_pending_rewrap_below_epoch(
+                            channel_id,
+                            group.epoch().as_u64(),
+                        );
+                        self.finish_merged_pending_commit(channel_id, passphrase, true)?;
+                        return Ok(true);
+                    }
+                    let _ = self.mls.clear_pending_commit(&mut group);
+                    self.save(passphrase)?;
+                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                    return Ok(false);
+                }
+                (None, true) => {
+                    // Case 6b: `group.pending_commit().is_some()` AND `.pending.enc` is absent.
+                    let cur_ep = group.epoch().as_u64();
+                    let next_ep = cur_ep.saturating_add(1);
+                    let commits_path = format!(
+                        "/v1/groups/{}/mls/commits?since_epoch={cur_ep}&limit=10",
+                        percent_encode(channel_id),
+                    );
+                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+                        .authed_get_json_with_response_headers(
+                            &commits_path,
+                            ks,
+                            &opts.keystore_path,
+                            passphrase,
+                        )
+                        .await?;
+                    match commits.iter().find(|c| c.epoch == next_ep) {
+                        None => {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.save(passphrase)?;
+                            return Ok(false);
+                        }
+                        Some(at_next) if at_next.committer_device_id != self.self_device_id => {
+                            let _ = self.mls.clear_pending_commit(&mut group);
+                            self.save(passphrase)?;
+                            return Ok(false);
+                        }
+                        Some(_) => {
+                            return Err(CliError::local(
+                                ErrorCode::InvalidInput,
+                                format!(
+                                    "orphan staged MLS commit for {channel_id} at epoch {next_ep} was committed by this device without a matching .pending.enc payload; remove local group state and resync"
+                                ),
+                            ));
+                        }
+                    }
+                }
+                (Some(file), false) => {
+                    // Case 6c: `.pending.enc` exists AND `group.pending_commit().is_none()`.
+                    if group.epoch().as_u64() >= file.target_epoch {
+                        let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                        return Ok(false);
+                    }
+                    let commits_path = format!(
+                        "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
+                        percent_encode(channel_id),
+                        file.expected_epoch
+                    );
+                    let (commits, _headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = client
+                        .authed_get_json_with_response_headers(
+                            &commits_path,
+                            ks,
+                            &opts.keystore_path,
+                            passphrase,
+                        )
+                        .await?;
+                    let is_ours = commits.iter().find(|c| c.epoch == file.target_epoch).is_some_and(
+                        |at_target| {
+                            at_target.committer_device_id == self.self_device_id
+                                && b64_decode(&at_target.commit_ciphertext_b64)
+                                    .map(|raw| sha384(&raw).as_slice() == file.commit_sha384.as_slice())
+                                    .unwrap_or(false)
+                        },
+                    );
+                    let _ = self.group_store.unlink_pending_commit(channel_id)?;
+                    if is_ours {
+                        return Err(CliError::local(
+                            ErrorCode::InvalidInput,
+                            format!(
+                                "our MLS commit for {channel_id} landed at epoch {} while local staged OpenMLS commit state is missing (local epoch {}); cannot merge own commit without staged state",
+                                file.target_epoch,
+                                group.epoch().as_u64()
+                            ),
+                        ));
+                    }
+                    return Ok(false);
+                }
+            }
         };
         let Some(mut group) = self.load_channel_group(channel_id)? else {
             self.state.pending_commits.remove(channel_id);
-            self.state.pending_commit_payloads.remove(channel_id);
-            self.save(passphrase)?;
+            self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
             return Ok(false);
         };
         if group.epoch().as_u64() >= pending.target_epoch {
             let _ = self.mls.clear_pending_commit(&mut group);
             self.state.pending_commits.remove(channel_id);
-            self.state.pending_commit_payloads.remove(channel_id);
-            self.save(passphrase)?;
+            self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
             return Ok(true);
         }
 
@@ -1111,19 +1402,69 @@ impl MlsSession {
             }
         };
 
+        // Never replay `.pending.enc` when OpenMLS holds no local staged pending commit.
+        if group.pending_commit().is_none() {
+            return match inspect_target_epoch(&commits) {
+                Some(true) => {
+                    self.state.pending_commits.remove(channel_id);
+                    self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
+                    Err(CliError::local(
+                        ErrorCode::InvalidInput,
+                        format!(
+                            "our MLS commit for {channel_id} landed at epoch {} while local staged OpenMLS commit state is missing (local epoch {}); cannot merge own commit without staged state",
+                            pending.target_epoch,
+                            group.epoch().as_u64()
+                        ),
+                    ))
+                }
+                Some(false) => self.clear_dropped_staged_commit(
+                    &mut group,
+                    channel_id,
+                    pending.expected_epoch,
+                    pending.target_epoch,
+                    passphrase,
+                    options,
+                    "a rival commit occupied the target epoch",
+                    None,
+                ),
+                None if header_indicates_epoch_pruned(&commits_headers)
+                    || commits.iter().any(|c| c.epoch > pending.target_epoch) =>
+                {
+                    self.clear_dropped_staged_commit(
+                        &mut group,
+                        channel_id,
+                        pending.expected_epoch,
+                        pending.target_epoch,
+                        passphrase,
+                        options,
+                        "target epoch was pruned or superseded on the server",
+                        None,
+                    )
+                }
+                None => {
+                    self.state.pending_commits.remove(channel_id);
+                    self.save_and_unlink_pending(passphrase, &[channel_id.to_string()])?;
+                    let mut err = CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "cleared stale pending MLS commit metadata for {channel_id} (local staged OpenMLS state was absent while target epoch {} is still empty on the server); retry the command to re-stage cleanly",
+                            pending.target_epoch
+                        ),
+                    );
+                    err.body.retryable = true;
+                    Err(err)
+                }
+            };
+        }
+
         match inspect_target_epoch(&commits) {
             Some(true) => {
                 self.mls
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                self.state.pending_commits.remove(channel_id);
-                if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id) {
-                    self.last_promoted_pending_commits
-                        .insert(channel_id.to_string(), payload);
-                }
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
-                self.save(passphrase)?;
+                self.finish_merged_pending_commit(channel_id, passphrase, true)?;
                 return Ok(true);
             }
             Some(false) => {
@@ -1166,8 +1507,12 @@ impl MlsSession {
 
         // `target_epoch` is still empty on the server (the original in-flight POST may still be
         // executing or may have been lost before reaching the server). Under `ReplayIfUndecided`,
-        // replay the exact staged commit until `target_epoch` reaches a definitive outcome.
-        let Some(replay_payload) = self.state.pending_commit_payloads.get(channel_id).cloned()
+        // load the verified `.pending.enc` payload and replay the exact staged commit until
+        // `target_epoch` reaches a definitive outcome.
+        let Some(replay_payload) = self.load_verified_pending_commit_payload(
+            channel_id,
+            &pending.commit_sha384,
+        )?
         else {
             return Err(CliError::local(
                 ErrorCode::ServiceUnavailable,
@@ -1200,14 +1545,9 @@ impl MlsSession {
                 self.mls
                     .merge_pending_commit(&mut group)
                     .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                self.state.pending_commits.remove(channel_id);
-                if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id) {
-                    self.last_promoted_pending_commits
-                        .insert(channel_id.to_string(), payload);
-                }
                 self.state
                     .mark_cached_docs_pending_rewrap_below_epoch(channel_id, group.epoch().as_u64());
-                self.save(passphrase)?;
+                self.finish_merged_pending_commit(channel_id, passphrase, true)?;
                 Ok(true)
             }
             Err(err) if is_commit_cas_conflict(&err) => {
@@ -1240,17 +1580,11 @@ impl MlsSession {
                         self.mls.merge_pending_commit(&mut group).map_err(|e| {
                             CliError::local(ErrorCode::InternalError, e.to_string())
                         })?;
-                        self.state.pending_commits.remove(channel_id);
-                        if let Some(payload) = self.state.pending_commit_payloads.remove(channel_id)
-                        {
-                            self.last_promoted_pending_commits
-                                .insert(channel_id.to_string(), payload);
-                        }
                         self.state.mark_cached_docs_pending_rewrap_below_epoch(
                             channel_id,
                             group.epoch().as_u64(),
                         );
-                        self.save(passphrase)?;
+                        self.finish_merged_pending_commit(channel_id, passphrase, true)?;
                         Ok(true)
                     }
                     Some(false) => self.clear_dropped_staged_commit(
@@ -1286,7 +1620,7 @@ impl MlsSession {
                 // server's per-agent `mls_tree` slot): re-check the commit log once in case the
                 // original POST committed concurrently before this replay was rejected; otherwise
                 // clear the staged commit and pending record so the device is never locked out of
-                // the channel.
+                // the group.
                 match client
                     .authed_get_json_with_response_headers::<Vec<MlsCommitViewDto>>(
                         &commits_path,
@@ -1301,18 +1635,11 @@ impl MlsSession {
                             self.mls.merge_pending_commit(&mut group).map_err(|e| {
                                 CliError::local(ErrorCode::InternalError, e.to_string())
                             })?;
-                            self.state.pending_commits.remove(channel_id);
-                            if let Some(payload) =
-                                self.state.pending_commit_payloads.remove(channel_id)
-                            {
-                                self.last_promoted_pending_commits
-                                    .insert(channel_id.to_string(), payload);
-                            }
                             self.state.mark_cached_docs_pending_rewrap_below_epoch(
                                 channel_id,
                                 group.epoch().as_u64(),
                             );
-                            self.save(passphrase)?;
+                            self.finish_merged_pending_commit(channel_id, passphrase, true)?;
                             return Ok(true);
                         }
                         Some(false) => {
@@ -1390,8 +1717,8 @@ impl MlsSession {
     /// Settle a structured non-5xx, non-CAS refusal received directly from an originating
     /// `POST /v1/groups/{id}/mls/commit` (`add-member` / `remove-member`). Verifies the commit
     /// log at `target_epoch`: if our commit somehow landed, promotes it (`Ok(true)`); otherwise
-    /// drops the staged OpenMLS pending commit + persisted pending record so later reads, sends,
-    /// and syncs on the channel are never blocked by an un-committable staged commit.
+    /// drops the staged OpenMLS pending commit + persisted pending record in strict crash-safe
+    /// abort order so later reads, sends, and syncs on the group are never blocked.
     pub(crate) async fn settle_originating_non_cas_commit_refusal(
         &mut self,
         client: &BbaHttpClient,
@@ -1433,13 +1760,11 @@ impl MlsSession {
                     self.mls
                         .merge_pending_commit(group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    self.state.pending_commits.remove(channel_id);
-                    self.state.pending_commit_payloads.remove(channel_id);
                     self.state.mark_cached_docs_pending_rewrap_below_epoch(
                         channel_id,
                         group.epoch().as_u64(),
                     );
-                    self.save(passphrase)?;
+                    self.finish_merged_pending_commit(channel_id, passphrase, false)?;
                     return Ok(true);
                 }
             }
@@ -1448,12 +1773,16 @@ impl MlsSession {
             }
         }
         // Originating POST itself returned a structured non-5xx server API error without a CAS
-        // `actual=` hint and the commit log shows nothing ours at `target_epoch`: clear staged
-        // commit state immediately so the channel never locks out.
+        // `actual=` hint and the commit log shows nothing ours at `target_epoch`: execute safe
+        // abort write order (clear `pending_commits` in `mls-state.enc` FIRST -> clear staged
+        // commit + rewrite `<grp>.enc` + update `index.enc`/`mls-state.enc` SECOND -> unlink
+        // `.pending.enc` THIRD).
+        if self.state.pending_commits.remove(channel_id).is_some() {
+            save_mls_state_locked(&self.path, passphrase, &mut self.state, &self._lock)?;
+        }
         let _ = self.mls.clear_pending_commit(group);
-        self.state.pending_commits.remove(channel_id);
-        self.state.pending_commit_payloads.remove(channel_id);
         self.save(passphrase)?;
+        let _ = self.group_store.unlink_pending_commit(channel_id)?;
         Ok(false)
     }
 

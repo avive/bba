@@ -31,7 +31,7 @@ use bba_cli::inbox_recovery::{
     save_suppressed_mls_messages_with_fingerprints,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
+use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, MlsAgentClient, PersonalStateDeviceKey, RootIdentity,
     SCHEDULED_DM_EXPORTER_MAGIC_V2, WelcomeJoinOutcome, id_hash32,
@@ -541,7 +541,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         save_keystore(target_ks, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
 
         let lock = acquire_mls_state_lock(target_mls).map_err(std::io::Error::other)?;
-        let (mut mls_state, _, _) = load_or_init_mls_state(
+        let mut loaded = load_or_init_mls_state(
             target_mls,
             pass.as_bytes(),
             &bob_id,
@@ -549,15 +549,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             server_url,
             &bob_signer,
             ts,
+            &lock,
         )
         .map_err(std::io::Error::other)?;
-        mls_state.key_packages_uploaded = true;
+        loaded.state.key_packages_uploaded = true;
         let mut gmap = BTreeMap::new();
         gmap.insert(chn_id.clone(), joined_gid.clone());
-        mls_state
-            .sync_from_client(&bob_mls, &gmap)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(target_mls, pass.as_bytes(), &mut mls_state, &lock)
+        loaded
+            .persist_groups_with_client_locked(&bob_mls, &gmap, pass.as_bytes(), ts, &lock)
             .map_err(std::io::Error::other)?;
         drop(lock);
         Ok(())
@@ -1074,7 +1073,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         // 4b. Simulate `hgy dm read` advancing Bob's persisted OpenMLS receive ratchet past `ct_2`
         //     and saving `mls-state.enc`.
         let lock = acquire_mls_state_lock(&mls4).map_err(std::io::Error::other)?;
-        let (mut bob_state_adv, bob_client_adv, _) = load_or_init_mls_state(
+        let mut bob_loaded_adv = load_or_init_mls_state(
             &mls4,
             pass.as_bytes(),
             &bob_id,
@@ -1082,18 +1081,20 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &server_url,
             &bob_signer,
             now_ms(),
+            &lock,
         )
         .map_err(std::io::Error::other)?;
-        let mut bob_grp_adv = bob_client_adv
-            .load_group(&joined_gid)?
+        let mut bob_grp_adv = bob_loaded_adv
+            .load_channel_group(&chn_id)
+            .map_err(std::io::Error::other)?
             .ok_or_else(|| std::io::Error::other("missing bob group in mls4"))?;
-        let _ = bob_client_adv.decrypt_application_with_sender_bytes(&mut bob_grp_adv, &ct_2)?;
+        let _ = bob_loaded_adv
+            .client
+            .decrypt_application_with_sender_bytes(&mut bob_grp_adv, &ct_2)?;
         let mut gmap_adv = BTreeMap::new();
         gmap_adv.insert(chn_id.clone(), joined_gid.clone());
-        bob_state_adv
-            .sync_from_client(&bob_client_adv, &gmap_adv)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls4, pass.as_bytes(), &mut bob_state_adv, &lock)
+        bob_loaded_adv
+            .persist_self_groups_locked(&gmap_adv, pass.as_bytes(), now_ms(), &lock)
             .map_err(std::io::Error::other)?;
         drop(lock);
 
@@ -1163,7 +1164,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &[(carol_kp.as_slice(), &carol_expected)],
         )?;
         alice_mls.merge_pending_commit(&mut alice_grp)?;
-        bob_client_adv.merge_commit_bytes(
+        bob_loaded_adv.client.merge_commit_bytes(
             &mut bob_grp_adv,
             &staged_e2.commit_bytes,
             |aid, did| {
@@ -1179,10 +1180,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             },
         )?;
         let lock = acquire_mls_state_lock(&mls4).map_err(std::io::Error::other)?;
-        bob_state_adv
-            .sync_from_client(&bob_client_adv, &gmap_adv)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls4, pass.as_bytes(), &mut bob_state_adv, &lock)
+        bob_loaded_adv
+            .persist_self_groups_locked(&gmap_adv, pass.as_bytes(), now_ms(), &lock)
             .map_err(std::io::Error::other)?;
         drop(lock);
 
@@ -1247,7 +1246,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks4d, pass.as_bytes(), &ks4d_state).map_err(std::io::Error::other)?;
         let lock4d = acquire_mls_state_lock(&mls4d).map_err(std::io::Error::other)?;
-        let (mut st4d, _, _) = load_or_init_mls_state(
+        let mut loaded4d = load_or_init_mls_state(
             &mls4d,
             pass.as_bytes(),
             &bob_id,
@@ -1255,12 +1254,18 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_4d,
             &bob_signer,
             now_ms(),
+            &lock4d,
         )
         .map_err(std::io::Error::other)?;
-        st4d.key_packages_uploaded = true;
-        st4d.sync_from_client(&bob_client_adv, &gmap_adv)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls4d, pass.as_bytes(), &mut st4d, &lock4d)
+        loaded4d.state.key_packages_uploaded = true;
+        loaded4d
+            .persist_groups_with_client_locked(
+                &bob_loaded_adv.client,
+                &gmap_adv,
+                pass.as_bytes(),
+                now_ms(),
+                &lock4d,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock4d);
 
@@ -1339,7 +1344,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks4u, pass.as_bytes(), &ks4u_state).map_err(std::io::Error::other)?;
         let lock4u = acquire_mls_state_lock(&mls4u).map_err(std::io::Error::other)?;
-        let (mut st4u, _, _) = load_or_init_mls_state(
+        let mut loaded4u = load_or_init_mls_state(
             &mls4u,
             pass.as_bytes(),
             &bob_id,
@@ -1347,12 +1352,18 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_4u,
             &bob_signer,
             now_ms(),
+            &lock4u,
         )
         .map_err(std::io::Error::other)?;
-        st4u.key_packages_uploaded = true;
-        st4u.sync_from_client(&bob_client_adv, &gmap_adv)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls4u, pass.as_bytes(), &mut st4u, &lock4u)
+        loaded4u.state.key_packages_uploaded = true;
+        loaded4u
+            .persist_groups_with_client_locked(
+                &bob_loaded_adv.client,
+                &gmap_adv,
+                pass.as_bytes(),
+                now_ms(),
+                &lock4u,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock4u);
         let rec_ctx_4u = InboxRecoveryContext {
@@ -1734,7 +1745,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks6, pass.as_bytes(), &ks6_state).map_err(std::io::Error::other)?;
         let lock6 = acquire_mls_state_lock(&mls6).map_err(std::io::Error::other)?;
-        let (mut st6, _, _) = load_or_init_mls_state(
+        let mut loaded6 = load_or_init_mls_state(
             &mls6,
             pass.as_bytes(),
             &bob_id,
@@ -1742,14 +1753,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_6,
             &bob_signer,
             now_ms(),
+            &lock6,
         )
         .map_err(std::io::Error::other)?;
-        st6.key_packages_uploaded = true;
+        loaded6.state.key_packages_uploaded = true;
         let mut gmap6 = BTreeMap::new();
         gmap6.insert(chn_id.clone(), gid_6.clone());
-        st6.sync_from_client(&bob_mls_6, &gmap6)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls6, pass.as_bytes(), &mut st6, &lock6)
+        loaded6
+            .persist_groups_with_client_locked(&bob_mls_6, &gmap6, pass.as_bytes(), now_ms(), &lock6)
             .map_err(std::io::Error::other)?;
         drop(lock6);
 
@@ -1881,7 +1892,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks6b, pass.as_bytes(), &ks6b_state).map_err(std::io::Error::other)?;
         let lock6b = acquire_mls_state_lock(&mls6b).map_err(std::io::Error::other)?;
-        let (mut st6b, _, _) = load_or_init_mls_state(
+        let mut loaded6b = load_or_init_mls_state(
             &mls6b,
             pass.as_bytes(),
             &bob_id,
@@ -1889,12 +1900,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_6b,
             &bob_signer,
             now_ms(),
+            &lock6b,
         )
         .map_err(std::io::Error::other)?;
-        st6b.key_packages_uploaded = true;
-        st6b.sync_from_client(&bob_mls_6, &gmap6)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls6b, pass.as_bytes(), &mut st6b, &lock6b)
+        loaded6b.state.key_packages_uploaded = true;
+        loaded6b
+            .persist_groups_with_client_locked(&bob_mls_6, &gmap6, pass.as_bytes(), now_ms(), &lock6b)
             .map_err(std::io::Error::other)?;
         drop(lock6b);
 
@@ -2056,7 +2067,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks7, pass.as_bytes(), &ks7_state).map_err(std::io::Error::other)?;
         let lock7 = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
-        let (mut st7, _, _) = load_or_init_mls_state(
+        let mut loaded7 = load_or_init_mls_state(
             &mls7,
             pass.as_bytes(),
             &bob_id,
@@ -2064,14 +2075,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_7,
             &bob_signer,
             now_ms(),
+            &lock7,
         )
         .map_err(std::io::Error::other)?;
-        st7.key_packages_uploaded = true;
+        loaded7.state.key_packages_uploaded = true;
         let mut gmap7 = BTreeMap::new();
         gmap7.insert(chn_id.clone(), gid_7.clone());
-        st7.sync_from_client(&bob_mls_7, &gmap7)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls7, pass.as_bytes(), &mut st7, &lock7)
+        loaded7
+            .persist_groups_with_client_locked(&bob_mls_7, &gmap7, pass.as_bytes(), now_ms(), &lock7)
             .map_err(std::io::Error::other)?;
         drop(lock7);
 
@@ -2126,9 +2137,8 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             }
         })?;
         let lock7 = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
-        st7.sync_from_client(&bob_mls_7, &gmap7)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls7, pass.as_bytes(), &mut st7, &lock7)
+        loaded7
+            .persist_groups_with_client_locked(&bob_mls_7, &gmap7, pass.as_bytes(), now_ms(), &lock7)
             .map_err(std::io::Error::other)?;
         drop(lock7);
 
@@ -2242,7 +2252,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks8, pass.as_bytes(), &ks8_state).map_err(std::io::Error::other)?;
         let lock8 = acquire_mls_state_lock(&mls8).map_err(std::io::Error::other)?;
-        let (mut st8, _, _) = load_or_init_mls_state(
+        let mut loaded8 = load_or_init_mls_state(
             &mls8,
             pass.as_bytes(),
             &bob_id,
@@ -2250,14 +2260,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_8,
             &bob_signer,
             now_ms(),
+            &lock8,
         )
         .map_err(std::io::Error::other)?;
-        st8.key_packages_uploaded = true;
+        loaded8.state.key_packages_uploaded = true;
         let mut gmap8 = BTreeMap::new();
         gmap8.insert(chn_id.clone(), gid_8.clone());
-        st8.sync_from_client(&bob_mls_8, &gmap8)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls8, pass.as_bytes(), &mut st8, &lock8)
+        loaded8
+            .persist_groups_with_client_locked(&bob_mls_8, &gmap8, pass.as_bytes(), now_ms(), &lock8)
             .map_err(std::io::Error::other)?;
         drop(lock8);
 
@@ -2646,7 +2656,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         );
         save_keystore(&ks_ext, pass.as_bytes(), &ks_ext_state).map_err(std::io::Error::other)?;
         let lock_ext = acquire_mls_state_lock(&mls_ext).map_err(std::io::Error::other)?;
-        let (mut st_ext, _, _) = load_or_init_mls_state(
+        let mut loaded_ext = load_or_init_mls_state(
             &mls_ext,
             pass.as_bytes(),
             &bob_id,
@@ -2654,15 +2664,20 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             &srv_ext,
             &bob_signer,
             ext_start,
+            &lock_ext,
         )
         .map_err(std::io::Error::other)?;
-        st_ext.key_packages_uploaded = true;
+        loaded_ext.state.key_packages_uploaded = true;
         let mut gmap_ext = BTreeMap::new();
         gmap_ext.insert(chn_id.clone(), gid_ext);
-        st_ext
-            .sync_from_client(&bob_mls_ext, &gmap_ext)
-            .map_err(std::io::Error::other)?;
-        save_mls_state_locked(&mls_ext, pass.as_bytes(), &mut st_ext, &lock_ext)
+        loaded_ext
+            .persist_groups_with_client_locked(
+                &bob_mls_ext,
+                &gmap_ext,
+                pass.as_bytes(),
+                ext_start,
+                &lock_ext,
+            )
             .map_err(std::io::Error::other)?;
         drop(lock_ext);
 

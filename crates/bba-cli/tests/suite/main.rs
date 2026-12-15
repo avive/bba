@@ -25,6 +25,7 @@ mod cli_inbox_recovery_quarantine_and_deadline_tightening;
 mod cli_key_package_pending_retry_and_outage_bounds_e2e;
 mod cli_keychain_unit_and_integration;
 mod cli_keystore_guardrails_profile_and_guide_contracts;
+mod cli_mls_per_group_state_files;
 mod cli_mls_resync_epoch_pruned_bounty_contest_and_export_e2e;
 mod cli_mls_state_unit_and_guardrails;
 mod cli_poll_blind_react_validation_and_hooks;

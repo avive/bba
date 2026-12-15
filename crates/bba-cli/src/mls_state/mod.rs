@@ -1,0 +1,64 @@
+//! Encrypted local `~/.hgy/mls-state.enc` (`schema_version = 2`) and sibling per-group encrypted
+//! MLS store (`<mls-state-filename>.groups/<canonical_device_id>/{index.enc,<grp_id>{,.secrets,.pending,.reset}.enc}`),
+//! exclusive advisory OS file locking, single-device identity verification, and forward-secret
+//! Shared Living Doc rollback cache.
+//!
+//! Security & forward-secrecy invariants:
+//! - `mls-state.enc` is encrypted at rest with Argon2id (64 MiB, t=3, p=1) + AES-256-GCM under
+//!   domain-separated `aad = b"bba-mls-state-v1"` (`bba_crypto::seal_mls_state` / `open_mls_state`)
+//!   so keystore and MLS-state ciphertexts can never be substituted for each other.
+//! - Per-group MLS files under `<mls-state-filename>.groups/<canonical_device_id>/` are encrypted
+//!   with HKDF-SHA-384 subkeys derived from `LocalMlsStateV2::external_store_key` + AES-256-GCM
+//!   with constant-time 16-byte header `key_fp` verification prior to AEAD decryption and strict
+//!   cross-file monotonic write ordering (`<grp>{,.secrets}.enc` -> `index.enc` -> `mls-state.enc`).
+//! - Regular files `0o600` inside `0o700` non-symlink directories, opened with
+//!   `O_NOFOLLOW | O_NONBLOCK`, serialized via exclusive OS advisory lock on sibling
+//!   `.bba-mls-state.lock` across the entire OpenMLS operation + server commit + atomic temp-file
+//!   write cycle so concurrent `hgy` processes never fork ratchet state.
+//! - Strictly verifies `(agent_id, device_id, trusted_origin)` AND cryptographic MLS leaf
+//!   credential binding against the loaded device keystore on every load, failing closed with
+//!   exit code `2` on any cross-device copy, cross-origin copy, rollback, or unsupported older
+//!   schema version.
+//! - Stores strictly current-epoch OpenMLS group state (`max_past_epochs(0)`); zero historical
+//!   chat epoch keys are ever retained. Living-doc rollback snapshots are strictly bounded
+//!   (`<= 64` docs/group, `<= 10` versions/doc, `<= 12 MiB` aggregate UTF-8).
+
+mod caches;
+mod group_store;
+mod io;
+mod types;
+
+pub use group_store::{
+    MlsGroupStore, canonical_device_id, canonical_group_id, device_groups_dir, groups_root_dir,
+};
+pub use io::{
+    LoadedMlsState, MlsStateLock, acquire_mls_state_lock, load_or_init_mls_state,
+    resolve_mls_state_path, rotate_mls_state_for_device_recovery, save_mls_state_locked,
+    wipe_mls_state_if_owned,
+};
+pub use types::{
+    CachedMlsMessage, ChannelGroupIndexEntry, ChannelGroupIndexFileV1, ChannelGroupStateFileV1,
+    ChannelMessageSecretsFileV1, ChannelMlsResetFileV1, ChannelPendingCommitFileV1,
+    DocCacheOverflowReason, EXTERNAL_GROUP_STORE_SCHEMA_VERSION, HKDF_SALT_GROUP_INDEX_V1,
+    HKDF_SALT_GROUP_PENDING_COMMIT_V1, HKDF_SALT_GROUP_RESET_V1, HKDF_SALT_GROUP_SECRETS_V1,
+    HKDF_SALT_GROUP_STATE_V1, IrreplaceablePendingUsage, LEGACY_UNWATERMARKED_PROBE_EXTRA_BYTES,
+    LEGACY_UNWATERMARKED_PROBE_LIMIT, LocalDocPolicySnapshot, LocalDocRollbackSnapshot,
+    LocalFileWipeOutcome, LocalMlsStateV2, MAGIC_GROUP_INDEX_V1, MAGIC_GROUP_PENDING_COMMIT_V1,
+    MAGIC_GROUP_RESET_V1, MAGIC_GROUP_SECRETS_V1, MAGIC_GROUP_STATE_V1,
+    MAX_CACHED_MLS_MESSAGE_BYTES, MAX_CACHED_MLS_MESSAGES,
+    MAX_FORWARD_DISTANCE_PENDING_PER_CHANNEL, MAX_GROUP_INDEX_FILE_BYTES,
+    MAX_GROUP_PENDING_COMMIT_FILE_BYTES, MAX_GROUP_RESET_FILE_BYTES, MAX_GROUP_SECRETS_FILE_BYTES,
+    MAX_GROUP_STATE_FILE_BYTES, MAX_LOCAL_DOC_DOCS, MAX_LOCAL_DOC_TOTAL_BYTES,
+    MAX_LOCAL_SNAPSHOTS_PER_DOC, MAX_MLS_STATE_FILE_BYTES, MAX_PENDING_REJOIN_CHANNELS,
+    MAX_PENDING_SCHEDULED_DM_REQUESTS, MAX_PENDING_UNDECRYPTED_PER_CHANNEL,
+    MAX_PENDING_UNDECRYPTED_PER_CHANNEL_BYTES, MAX_PENDING_UNDECRYPTED_TOTAL_BYTES,
+    MAX_TOPIC_RECEIVE_SNAPSHOTS, MAX_TOPIC_RECEIVE_SNAPSHOTS_TOTAL_BYTES,
+    MAX_TRACKED_WELCOME_FAILURES, MAX_UNFILTERED_READ_WATERMARKS, MLS_STATE_LOCK_TIMEOUT,
+    MLS_STATE_SCHEMA_VERSION, MlsStateError, MlsStateRotationOutcome, NORMAL_MLS_STATE_FILE_BYTES,
+    PENDING_SCHEDULED_DM_TTL_MS, PENDING_UNDECRYPTED_RETRY_TTL_MS, PendingCommitReplayPayload,
+    PendingKeyPackagesUploadV1, PendingLocalMlsCommit, PendingScheduledDmRequest,
+    PersistedMlsGroupState, PersistedPendingUndecryptedMessage, PersistedTopicReceiveState,
+    SERVER_MAX_MESSAGES_PAGE_BYTES, TOPIC_READ_RESERVED_BYTES, TOPIC_READ_RESERVED_SLOTS,
+    UnfilteredReadWatermark, WELCOME_TRANSIENT_ACK_THRESHOLD, WORST_CASE_PENDING_MSG_JSON_BYTES,
+    living_doc_envelope_b64_sha384, living_doc_envelope_sha384,
+};

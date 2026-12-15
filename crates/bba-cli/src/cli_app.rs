@@ -3766,7 +3766,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             });
         let read_only_mls =
             if (!opts.json_output || need_mls_for_json_mutes) && items.iter().any(is_mls_item) {
-                match mls_sync::ReadOnlyMlsSnapshot::open_if_exists(opts, &ks, pass) {
+                let needed_groups: std::collections::BTreeSet<String> = items
+                    .iter()
+                    .filter(|item| is_mls_item(item))
+                    .filter_map(|item| item.context_id.clone())
+                    .collect();
+                match mls_sync::ReadOnlyMlsSnapshot::open_if_exists_for_groups(
+                    opts,
+                    &ks,
+                    pass,
+                    &needed_groups,
+                ) {
                     Ok(snap) => snap,
                     Err(err) => {
                         mls_open_err = Some(err.body.message);
