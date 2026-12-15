@@ -2573,6 +2573,12 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             WelcomeJoinOutcome::Joined(grp) => grp.group_id().as_slice().to_vec(),
             WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
         };
+        // Seed two unused ordinary KeyPackages + one last-resort KeyPackage so
+        // `ensure_key_packages_uploaded` inside Step 1 (`hgy dm read`) sees a healthy local pool
+        // and skips background batch generation + Argon2id saves inside the temporary mute window.
+        let _ = bob_mls_ext.create_key_package_bytes(false)?;
+        let _ = bob_mls_ext.create_key_package_bytes(false)?;
+        let _ = bob_mls_ext.create_key_package_bytes(true)?;
         let p_ext = encode_mls_app_payload_v1(&MlsAppPayloadV1::Message {
             body: "Spoiler-Alpha extended mute survives past old cutoff".to_string(),
             reply_to: None,
@@ -2793,7 +2799,14 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             Some(inb_ext_id.as_str())
         );
         let _ = stop_ext.send(());
-        let _ = tasks_ext.join_next().await;
+        let seen_ext = match tasks_ext.join_next().await {
+            Some(Ok(r)) => r.seen_paths,
+            _ => Vec::new(),
+        };
+        assert!(
+            !seen_ext.iter().any(|p| p.contains("key-packages")),
+            "case 8d must not trigger KeyPackage upload saves during temporary-mute read: {seen_ext:?}"
+        );
 
         // 8e. Combined near-cap recovery test: 4,096 tombstones × 16 rule hashes each PLUS
         //     ~10.8 MiB of irreplaceable Tier-1 burned envelopes across 6 sources, followed by
