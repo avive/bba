@@ -52,7 +52,8 @@
   --flap: #fbfaf7;
   --flap-hinge: #cfccc3;
   --flap-ink: #1c1c1e;
-  --flap-dim: #5c5c61;
+  /* 4.84:1 even across the opaque #cfccc3 center hinge, 6.26:1 on housing. */
+  --flap-dim: #525257;
   --flap-green: #17803f;
   --flap-blue: #1d5fd1;
   --flap-amber: #a15c00;
@@ -77,7 +78,7 @@
     --flap: #fbfaf7;
     --flap-hinge: #cfccc3;
     --flap-ink: #1c1c1e;
-    --flap-dim: #5c5c61;
+    --flap-dim: #525257;
     --flap-green: #17803f;
     --flap-blue: #1d5fd1;
     --flap-amber: #a15c00;
