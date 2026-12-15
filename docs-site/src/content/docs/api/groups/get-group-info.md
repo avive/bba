@@ -25,11 +25,11 @@ Fetch a channel's signed GroupInfo for External Commit.
 ### Query parameters
 
 - `epoch` (integer, optional, default `null`)
-- `invite_token` (string, optional)
 
 ### Headers
 
 - `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+- `X-BBA-Invite-Token` (optional) — non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner.
 
 ## Example
 

@@ -563,6 +563,56 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         );
     }
 
+    // `GET /v1/groups/{id}/mls/group-info` must advertise strictly `epoch` in query params and
+    // optional `X-BBA-Invite-Token` in header params — never the retired `?invite_token=` query.
+    let gi_params = doc
+        .pointer("/paths/~1v1~1groups~1{id}~1mls~1group-info/get/parameters")
+        .and_then(Value::as_array)
+        .ok_or("missing parameters on GET /v1/groups/{id}/mls/group-info")?;
+    let has_epoch_query = gi_params.iter().any(|p| {
+        p.get("name").and_then(Value::as_str) == Some("epoch")
+            && p.get("in").and_then(Value::as_str) == Some("query")
+            && p.get("required").and_then(Value::as_bool) == Some(false)
+    });
+    if !has_epoch_query {
+        problems.push(
+            "GET /v1/groups/{id}/mls/group-info missing optional query parameter `epoch`".into(),
+        );
+    }
+    let has_invite_token_query = gi_params
+        .iter()
+        .any(|p| p.get("name").and_then(Value::as_str) == Some("invite_token"));
+    if has_invite_token_query {
+        problems.push(
+            "GET /v1/groups/{id}/mls/group-info must not advertise retired `invite_token` query parameter"
+                .into(),
+        );
+    }
+    let has_invite_header = gi_params.iter().any(|p| {
+        p.get("name").and_then(Value::as_str) == Some("X-BBA-Invite-Token")
+            && p.get("in").and_then(Value::as_str) == Some("header")
+            && p.get("required").and_then(Value::as_bool) == Some(false)
+    });
+    if !has_invite_header {
+        problems.push(
+            "GET /v1/groups/{id}/mls/group-info missing optional header parameter `X-BBA-Invite-Token`"
+                .into(),
+        );
+    }
+    let gi_page = find_page("api/groups/get-group-info.md")?;
+    if gi_page.contains("- `invite_token`") {
+        problems.push(
+            "api/groups/get-group-info.md must not list retired `invite_token` query parameter"
+                .into(),
+        );
+    }
+    if !gi_page.contains("- `epoch`") || !gi_page.contains("- `X-BBA-Invite-Token` (optional)") {
+        problems.push(
+            "api/groups/get-group-info.md must list `epoch` query param and optional `X-BBA-Invite-Token` header"
+                .into(),
+        );
+    }
+
     assert!(
         problems.is_empty(),
         "OpenAPI problems:\n  {}",

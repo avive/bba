@@ -29334,10 +29334,12 @@
             }
           },
           {
-            "in": "query",
-            "name": "invite_token",
+            "description": "Optional non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner without placing bearer secrets in query logs.",
+            "in": "header",
+            "name": "X-BBA-Invite-Token",
             "required": false,
             "schema": {
+              "minLength": 1,
               "type": "string"
             }
           }

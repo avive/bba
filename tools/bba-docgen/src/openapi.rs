@@ -490,6 +490,15 @@ fn operation(
             }),
         ]);
     }
+    if r.method == Method::Get && r.path == "/v1/groups/{id}/mls/group-info" {
+        parameters.push(json!({
+            "name": "X-BBA-Invite-Token",
+            "in": "header",
+            "required": false,
+            "description": "Optional non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner without placing bearer secrets in query logs.",
+            "schema": { "type": "string", "minLength": 1 }
+        }));
+    }
     if is_idempotent_post(r) {
         parameters.push(idempotency_key_param());
     }

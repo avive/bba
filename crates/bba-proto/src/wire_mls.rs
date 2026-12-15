@@ -440,14 +440,14 @@ pub struct GroupInfoViewDto {
     pub publisher_signature_b64: String,
 }
 
-/// `GET /v1/groups/{id}/mls/group-info`: optional invite-link bearer token (may alternatively
-/// be supplied via the `X-BBA-Invite-Token` header to keep bearer secrets out of access logs)
-/// and optional historical `epoch` selector so offline Welcome joiners can fetch the exact
-/// `RatchetTree` matching their Welcome's epoch even after newer epochs commit.
+/// `GET /v1/groups/{id}/mls/group-info`: optional historical `epoch` selector so offline
+/// Welcome joiners can fetch the exact `RatchetTree` matching their Welcome's epoch even after
+/// newer epochs commit. Non-member `direct_join` invite-link tokens are supplied exclusively via
+/// the `X-BBA-Invite-Token` request header (never in the query string) to keep bearer secrets
+/// out of access logs.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupInfoQuery {
-    pub invite_token: Option<String>,
     #[serde(default)]
     pub epoch: Option<u64>,
 }

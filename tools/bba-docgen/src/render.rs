@@ -430,6 +430,9 @@ fn render_endpoint(
     if r.auth == Auth::OptionalBearer {
         header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` (optional) — a device session. Without it you get the public view. With it you also get the fields scoped to you. A token that is invalid or expired fails with `401`; it is never treated as anonymous. See [Authentication](/api/conventions/auth/).");
     }
+    if r.method == Method::Get && r.path == "/v1/groups/{id}/mls/group-info" {
+        header_lines.push("- `X-BBA-Invite-Token` (optional) — non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner.");
+    }
     if is_idempotent {
         header_lines.push("- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).");
     }
