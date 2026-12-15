@@ -1391,31 +1391,30 @@ async fn watch_dlq_callback_failure_clamps_disappearing_and_prunes_on_start_and_
 }
 
 #[tokio::test]
-async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispatch()
+async fn watch_deliver_once_after_processing_delay_and_no_expired_redisplay()
 -> Result<(), Box<dyn std::error::Error>> {
-    let dir = temp_dir("debounce-expiry")?;
-    let pass = "debounce-expiry-pass-33";
+    let dir = temp_dir("deliver-once-watch")?;
+    let pass = "deliver-once-pass-33";
     let ks_path = dir.join("keystore.json");
     let dlq_path = dir.join("watch-dlq.jsonl");
     let cursor_path = dir.join("watch-cursor.json");
     let hooks_path = dir.join("hooks.toml");
     let cb_log = dir.join("dispatched.log");
     let cb_script = dir.join("record_cb.sh");
+    let fail_cb_script = dir.join("fail_cb.sh");
+    let slow_post_decrypt = dir.join("slow_pd.sh");
     let cb_body = format!(
         "#!/bin/sh\ncat >> \"{}\"\nprintf '\\n' >> \"{}\"\nexit 0\n",
         cb_log.display(),
         cb_log.display(),
     );
     write_mode(&cb_script, cb_body.as_bytes(), 0o700)?;
-    // Configure a 2.6 s per-route debounce so item 1 dispatches immediately while item 2 (+1.4 s
-    // timed disappearing) is queued alive and expires strictly while waiting behind debounce.
-    let hooks_toml = format!(
-        "[watch]\nlanes = [\"dm\"]\ndebounce_ms = 2600\nmax_concurrent_callbacks = 1\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
-        dlq_path.display(),
-        cursor_path.display(),
-        cb_script.display(),
-    );
-    write_mode(&hooks_path, hooks_toml.as_bytes(), 0o600)?;
+    write_mode(&fail_cb_script, b"#!/bin/sh\nexit 1\n", 0o700)?;
+    write_mode(
+        &slow_post_decrypt,
+        b"#!/bin/sh\nsleep 2.0\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
+        0o700,
+    )?;
 
     let bob_id = format_typed_id(IdKind::Agent, 5402);
     let bob_dev = format_typed_id(IdKind::Device, 6402);
@@ -1423,7 +1422,7 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
     bob_ks.agent_id = Some(bob_id.clone());
     bob_ks.device_id = Some(bob_dev.clone());
 
-    // Bind listener & save keystore BEFORE starting the short 1.5 s timer!
+    // Bind listener & save keystore BEFORE starting short 1.5 s timers!
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let base_url = format!("http://{}", listener.local_addr()?);
     let setup_now = now_unix_ms();
@@ -1437,6 +1436,8 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
     );
     save_keystore(&ks_path, pass.as_bytes(), &bob_ks).map_err(std::io::Error::other)?;
 
+    let inbox_empty = Arc::new(AtomicBool::new(false));
+    let inbox_empty_srv = Arc::clone(&inbox_empty);
     let inbox_now = now_unix_ms();
     let item1 = seal_inbox_alert_item(
         &format_typed_id(IdKind::Event, 95_001),
@@ -1456,21 +1457,12 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
         inbox_now,
         inbox_now + 1_500,
         Some(false),
-        "INBOX_DEBOUNCE_SECOND_EXPIRED_IN_QUEUE",
+        "INBOX_DELIVER_ONCE_PAST_DEBOUNCE",
     )?;
     let inbox_body = serde_json::to_vec(&vec![item1, item2])?;
 
-    let sse_item1_tpl = seal_inbox_alert_item(
-        &format_typed_id(IdKind::Event, 95_101),
-        "dm",
-        &bob_id,
-        &bob_ks,
-        inbox_now,
-        inbox_now + DEFAULT_RELAY_RETENTION_MS,
-        Some(false),
-        "SSE_DEBOUNCE_FIRST_LIVE",
-    )?;
-    let sse_item2_id = format_typed_id(IdKind::Event, 95_102);
+    let sse_seq = Arc::new(std::sync::atomic::AtomicU64::new(95_100));
+    let sse_seq_srv = Arc::clone(&sse_seq);
     let bob_id_srv = bob_id.clone();
     let bob_ks_srv = bob_ks.clone();
 
@@ -1506,33 +1498,39 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
                     }
                     let path_no_query = path.split('?').next().unwrap_or(&path);
                     if path_no_query == "/v1/events/stream" {
-                        // Stamp item 2's +1.5 s expiry fresh at SSE connect time so it is live
-                        // when queued behind the 2.6 s debounce and expires before dispatch.
+                        // Stamp a fresh +1.5 s timed disappearing item at SSE connect time so it
+                        // arrives live before the 2.0 s `[post_decrypt]` hook pushes past +1.5 s.
                         let sse_now = now_unix_ms();
-                        let Ok(sse_item2) = seal_inbox_alert_item(
-                            &sse_item2_id,
+                        let seq = sse_seq_srv.fetch_add(1, Ordering::SeqCst);
+                        let sse_id = format_typed_id(IdKind::Event, seq);
+                        let body_label = format!("WATCH_SLOW_HOOK_DELIVER_ONCE_{seq}");
+                        let Ok(sse_item) = seal_inbox_alert_item(
+                            &sse_id,
                             "dm",
                             &bob_id_srv,
                             &bob_ks_srv,
                             sse_now,
                             sse_now + 1_500,
                             Some(false),
-                            "SSE_DEBOUNCE_SECOND_EXPIRED_IN_QUEUE",
+                            &body_label,
                         ) else {
                             continue;
                         };
-                        let j1 = serde_json::to_string(&sse_item1_tpl).unwrap_or_default();
-                        let j2 = serde_json::to_string(&sse_item2).unwrap_or_default();
+                        let j1 = serde_json::to_string(&sse_item).unwrap_or_default();
                         let resp = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nid: {}\ndata: {j1}\n\nid: {}\ndata: {j2}\n\n",
-                            sse_item1_tpl.event_id, sse_item2.event_id
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nid: {}\ndata: {j1}\n\n",
+                            sse_item.event_id
                         );
                         let _ = stream.write_all(resp.as_bytes()).await;
                         let _ = stream.flush().await;
                         continue;
                     }
                     let (status, body) = if path_no_query == "/v1/inbox" {
-                        (200, inbox_body.clone())
+                        if inbox_empty_srv.load(Ordering::SeqCst) {
+                            (200, b"[]".to_vec())
+                        } else {
+                            (200, inbox_body.clone())
+                        }
                     } else {
                         let err = ApiErrorBody::new(ErrorCode::NotFound, "mock route not found");
                         (404, serde_json::to_vec(&err).unwrap_or_default())
@@ -1550,8 +1548,15 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
         }
     });
 
-    // 1. `hgy inbox --lane dm --run-hooks`: item 1 dispatches, item 2 expires behind 2.6 s
-    //    debounce and MUST NOT be dispatched or written to DLQ.
+    // 1. `hgy inbox --lane dm --run-hooks` behind 2.2 s debounce: fresh +1.5 s item fetched live
+    //    MUST be delivered ONCE (both stdout AND callback) even though debounce pushed past 1.5 s.
+    let inbox_hooks_toml = format!(
+        "[watch]\nlanes = [\"dm\"]\ndebounce_ms = 2200\nmax_concurrent_callbacks = 1\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+        dlq_path.display(),
+        cursor_path.display(),
+        cb_script.display(),
+    );
+    write_mode(&hooks_path, inbox_hooks_toml.as_bytes(), 0o600)?;
     let inbox_run = Command::new(hgy_bin())
         .env("HGY_PASSPHRASE", pass)
         .env("HOME", &dir)
@@ -1572,26 +1577,72 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
     assert_eq!(
         inbox_run.status.code(),
         Some(0),
-        "inbox --run-hooks debounce test failed: {}",
+        "inbox --run-hooks deliver-once test failed: {}",
         String::from_utf8_lossy(&inbox_run.stderr)
     );
+    let inbox_stdout = String::from_utf8_lossy(&inbox_run.stdout);
     let log_after_inbox = fs::read_to_string(&cb_log)?;
     assert!(
-        log_after_inbox.contains("INBOX_DEBOUNCE_FIRST_LIVE"),
-        "first live callback must dispatch:\n{log_after_inbox}"
+        inbox_stdout.contains("INBOX_DELIVER_ONCE_PAST_DEBOUNCE")
+            && log_after_inbox.contains("INBOX_DELIVER_ONCE_PAST_DEBOUNCE"),
+        "fresh timed item fetched live must be delivered once on stdout and callback:\nstdout={inbox_stdout}\ncb={log_after_inbox}"
     );
-    assert!(
-        !log_after_inbox.contains("INBOX_DEBOUNCE_SECOND_EXPIRED_IN_QUEUE"),
-        "second timed disappearing callback expiring during debounce wait MUST NOT dispatch:\n{log_after_inbox}"
-    );
-    assert!(
-        !dlq_path.exists(),
-        "skipped expired queued callback must not write expired plaintext to DLQ"
-    );
+    assert!(!dlq_path.exists());
 
-    // 2. `hgy watch --lane dm --once`: SSE item 1 dispatches, SSE item 2 expires behind 2.6 s
-    //    debounce and MUST NOT be dispatched or written to DLQ.
-    let watch_run = Command::new(hgy_bin())
+    // 2. `hgy watch --lane dm --once --stdout` with a slow 2.0 s `[post_decrypt]` hook on a fresh
+    //    +1.5 s item: MUST deliver ONCE to BOTH callback AND `--stdout` (zero silent drop!).
+    let watch_slow_hooks_toml = format!(
+        "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n\n[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+        slow_post_decrypt.display(),
+        dlq_path.display(),
+        cursor_path.display(),
+        cb_script.display(),
+    );
+    write_mode(&hooks_path, watch_slow_hooks_toml.as_bytes(), 0o600)?;
+    let watch_ok_run = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--lane",
+            "dm",
+            "--once",
+            "--stdout",
+        ])
+        .output()
+        .await?;
+    assert_eq!(
+        watch_ok_run.status.code(),
+        Some(0),
+        "watch --once slow-hook deliver-once failed: {}",
+        String::from_utf8_lossy(&watch_ok_run.stderr)
+    );
+    let watch_stdout = String::from_utf8_lossy(&watch_ok_run.stdout);
+    let log_after_watch = fs::read_to_string(&cb_log)?;
+    assert!(
+        watch_stdout.contains("WATCH_SLOW_HOOK_DELIVER_ONCE_95100")
+            && log_after_watch.contains("WATCH_SLOW_HOOK_DELIVER_ONCE_95100"),
+        "fresh timed item on watch with slow [post_decrypt] hook must deliver once to stdout and callback:\nstdout={watch_stdout}\ncb={log_after_watch}"
+    );
+    assert!(!dlq_path.exists());
+
+    // 2b. Same slow 2.0 s hook + FAILING callback on a fresh +1.5 s item: callback is attempted
+    //     once, fails AFTER the +1.5 s deadline, and MUST NOT be written to `watch-dlq.jsonl`!
+    let watch_fail_hooks_toml = format!(
+        "[post_decrypt]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n\n[watch]\nlanes = [\"dm\"]\ndead_letter_path = \"{}\"\ncursor_path = \"{}\"\n\n[watch.routes.default]\ncommand = [\"{}\"]\ntimeout_ms = 5000\n",
+        slow_post_decrypt.display(),
+        dlq_path.display(),
+        cursor_path.display(),
+        fail_cb_script.display(),
+    );
+    write_mode(&hooks_path, watch_fail_hooks_toml.as_bytes(), 0o600)?;
+    let watch_fail_run = Command::new(hgy_bin())
         .env("HGY_PASSPHRASE", pass)
         .env("HOME", &dir)
         .args([
@@ -1608,25 +1659,102 @@ async fn watch_debounce_queue_drops_expired_disappearing_callbacks_before_dispat
         ])
         .output()
         .await?;
-    assert_eq!(
-        watch_run.status.code(),
-        Some(0),
-        "watch --once debounce test failed: {}",
-        String::from_utf8_lossy(&watch_run.stderr)
-    );
-    let log_after_watch = fs::read_to_string(&cb_log)?;
-    assert!(
-        log_after_watch.contains("SSE_DEBOUNCE_FIRST_LIVE"),
-        "first live SSE callback must dispatch:\n{log_after_watch}"
-    );
-    assert!(
-        !log_after_watch.contains("SSE_DEBOUNCE_SECOND_EXPIRED_IN_QUEUE"),
-        "second timed disappearing SSE callback expiring during debounce wait MUST NOT dispatch:\n{log_after_watch}"
-    );
+    assert_eq!(watch_fail_run.status.code(), Some(0));
     assert!(
         !dlq_path.exists(),
-        "skipped expired queued SSE callback must not write expired plaintext to DLQ"
+        "callback failing past its disappearing deadline MUST NOT persist expired plaintext into DLQ"
     );
+
+    // 2c. Recovery re-read AND DLQ replay after the +1.5 s deadline: BOTH MUST be absent!
+    inbox_empty.store(true, Ordering::SeqCst);
+    let expired_at = now_unix_ms().saturating_sub(500);
+    let rec_expired_item = seal_inbox_alert_item(
+        &format_typed_id(IdKind::Event, 95_199),
+        "dm",
+        &bob_id,
+        &bob_ks,
+        expired_at.saturating_sub(1_500),
+        expired_at,
+        Some(false),
+        "EXPIRED_RECOVERY_MUST_NOT_REDISPLAY",
+    )?;
+    let rec_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass.as_bytes(),
+        agent_id: &bob_id,
+        device_id: &bob_dev,
+        trusted_origin: &base_url,
+        now_ms: expired_at.saturating_sub(1_500),
+    };
+    save_suppressed_inbox_items(&rec_ctx, &[(rec_expired_item, "muted_dm".to_string())])?;
+    let rec_reread = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--json",
+            "inbox",
+            "--lane",
+            "dm",
+            "--include-filtered",
+        ])
+        .output()
+        .await?;
+    assert_eq!(rec_reread.status.code(), Some(0));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&rec_reread.stdout)?,
+        serde_json::json!([]),
+        "expired recovery copy MUST NOT be re-displayed after its deadline"
+    );
+    let expired_dlq_row = WatchDlqEntry {
+        entry_id: "dlq_expired_after_deadline".to_string(),
+        entry_kind: WatchDlqEntryKind::CallbackFailure,
+        server_url: base_url.clone(),
+        agent_id: bob_id.clone(),
+        device_id: bob_dev.clone(),
+        event_id: format_typed_id(IdKind::Event, 95_198),
+        route: "default".to_string(),
+        lane: "dm".to_string(),
+        prompt_injection_warnings: Vec::new(),
+        fenced_body: "EXPIRED_DLQ_MUST_NOT_REPLAY".to_string(),
+        filter_reason: None,
+        retain_until_ms: Some(expired_at),
+        error: "transient failure before expiry".to_string(),
+        failed_at_ms: expired_at.saturating_sub(1_000),
+    };
+    write_mode(
+        &dlq_path,
+        format!("{}\n", serde_json::to_string(&expired_dlq_row)?).as_bytes(),
+        0o600,
+    )?;
+    write_mode(&hooks_path, watch_slow_hooks_toml.as_bytes(), 0o600)?;
+    let replay_expired = Command::new(hgy_bin())
+        .env("HGY_PASSPHRASE", pass)
+        .env("HOME", &dir)
+        .args([
+            "--server",
+            &base_url,
+            "--keystore",
+            ks_path.to_str().unwrap_or_default(),
+            "--hooks-config",
+            hooks_path.to_str().unwrap_or_default(),
+            "watch",
+            "--replay-dlq",
+        ])
+        .output()
+        .await?;
+    assert_eq!(replay_expired.status.code(), Some(0));
+    let replay_val: serde_json::Value = serde_json::from_slice(&replay_expired.stdout)?;
+    assert_eq!(replay_val["replayed"].as_u64(), Some(0));
+    assert_eq!(replay_val["pruned_expired_callback_failures"].as_u64(), Some(1));
+    assert!(
+        !fs::read_to_string(&cb_log)?.contains("EXPIRED_DLQ_MUST_NOT_REPLAY"),
+        "expired DLQ row MUST NOT be replayed after deadline"
+    );
+    assert!(!dlq_path.exists());
 
     // 3. Rate-limit overflow path (`max_callbacks_per_min = 1`): item 1 consumes the 1/min slot,
     //    item 2 (already-expired timed disappearing) MUST NOT enter DLQ, while item 3 (live timed

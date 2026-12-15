@@ -310,6 +310,11 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         save_suppressed_inbox_items(&ctx_up1, &[(item_false.clone(), "muted_dm".to_string())])?;
     assert_eq!(up_res.retained_total, 1);
     assert!(up_res.displaced_ids.is_empty());
+    assert_eq!(
+        up_res.retained_inbox_deadlines.get(&item_false.event_id),
+        Some(&(Some(false), base_now + 3_000)),
+        "post-save retained_inbox_deadlines must reflect the upgraded flag and expiry"
+    );
 
     let loaded_up_2s = load_recovered_inbox_items_for_lane(
         &InboxRecoveryContext {
@@ -354,6 +359,10 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
         &[(item_false, "muted_dm".to_string())],
     )?;
     assert_eq!(late_res.retained_total, 0);
+    assert!(
+        late_res.retained_inbox_deadlines.is_empty(),
+        "post-save retained_inbox_deadlines must exclude pruned expired entries"
+    );
     assert!(
         late_res.displaced_ids.is_empty() && late_res.refused_ids.is_empty(),
         "naturally expired None -> Some(false) item must not be misreported as capacity displacement: {late_res:?}"
@@ -425,6 +434,7 @@ fn three_way_burned_on_read_fallback_upgrade_and_dlq_self_eviction()
             .chain((1..=5).map(|i| format!("evt_ref_{i}")))
             .collect(),
         capacity_dropped_sources: (1..=10).map(|i| format!("chn_src_{i}")).collect(),
+        retained_inbox_deadlines: std::collections::HashMap::new(),
     };
     let msg = format_capacity_drop_stderr(
         "",

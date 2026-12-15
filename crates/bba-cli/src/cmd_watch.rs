@@ -186,9 +186,6 @@ pub async fn run_inbox_hooks_for_items(
         let mut template =
             dlq_entry_for_item(dec, server_url, agent_id, device_id, String::new());
         let callback_deadline = template.retain_until_ms;
-        if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
-            continue;
-        }
         let now = Instant::now();
         while recent_window
             .front()
@@ -198,14 +195,18 @@ pub async fn run_inbox_hooks_for_items(
         }
         if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
             template.error = "watch pending callback queue full".into();
-            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
-            failed += 1;
+            if !callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+                let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
+                failed += 1;
+            }
             continue;
         }
         if recent_window.len() >= watch_cfg.max_callbacks_per_min {
             template.error = "max_callbacks_per_min rate limit exceeded".into();
-            let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
-            failed += 1;
+            if !callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
+                let _ = append_watch_dlq_entry(&watch_cfg.dead_letter_path, &template);
+                failed += 1;
+            }
             continue;
         }
         recent_window.push_back(now);
@@ -243,11 +244,9 @@ pub async fn run_inbox_hooks_for_items(
                 template.failed_at_ms = fail_now;
                 return Some(template);
             };
-            // Recheck the fixed disappearing deadline immediately before dispatch so an item
-            // that expired while waiting behind debounce or semaphore limits is never sent.
-            if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
-                return None;
-            }
+            // Deliver once on first receipt even if local decrypt/hooks/debounce pushed past a
+            // short disappearing deadline; enforce `callback_deadline` strictly on DLQ persistence
+            // and subsequent replay so expired disappearing plaintext is never stored or re-sent.
             match dispatch_watch_route(&route_cfg, &payload).await {
                 Ok(()) => None,
                 Err(err) => {
@@ -1234,17 +1233,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                     .and_then(|r| r);
                     match save_res {
                         Ok(outcome) => {
-                            retained_inbox_deadlines
-                                .entry(item.event_id.clone())
-                                .and_modify(|(cur_burned, cur_exp)| {
-                                    *cur_burned = match (*cur_burned, item.burned_on_read) {
-                                        (Some(true), _) | (_, Some(true)) => Some(true),
-                                        (Some(false), _) | (_, Some(false)) => Some(false),
-                                        (None, None) => None,
-                                    };
-                                    *cur_exp = (*cur_exp).min(item.expires_at_ms);
-                                })
-                                .or_insert((item.burned_on_read, item.expires_at_ms));
+                            // Refresh the watch tightening index strictly from the bounded
+                            // post-save state so displaced, refused, and expired IDs never
+                            // accumulate across long-lived watch sessions.
+                            retained_inbox_deadlines = outcome.retained_inbox_deadlines.clone();
                             if !outcome.capacity_dropped_ids.is_empty() {
                                 let fallback_src = item
                                     .dm_initiator_agent_id
@@ -1315,6 +1307,10 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
 
+                    // Deliver a fresh, unmuted event ONCE on first receipt (callback and/or
+                    // stdout) even if local decrypt, `[post_decrypt]`, debounce, or semaphore
+                    // waits pushed wall-clock time past a short disappearing deadline; enforce
+                    // `retain_until_ms` strictly on DLQ writes, startup pruning, and replay.
                     let mut template = dlq_entry_for_item(
                         &dec,
                         &opts.server_url,
@@ -1322,11 +1318,7 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                         &device_id,
                         String::new(),
                     );
-                    let callback_deadline = template.retain_until_ms;
-                    if callback_deadline.is_some_and(|deadline| now_unix_ms() > deadline) {
-                        // Already-expired disappearing event: skip route dispatch, stdout mirror,
-                        // and DLQ persistence while letting the stream cursor advance cleanly.
-                    } else if let Some(route_cfg) = matched_route {
+                    if let Some(route_cfg) = matched_route {
                         // Always register/dispatch the configured callback FIRST so a broken
                         // `--stdout` mirror pipe can never prevent a healthy route callback from
                         // receiving an already-consumed burn-on-read event.
@@ -1396,14 +1388,6 @@ pub async fn cmd_watch(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
                                 let Ok(_permit) = sem_clone.acquire_owned().await else {
                                     return (job_id, Err("callback semaphore closed".into()));
                                 };
-                                // Recheck the fixed disappearing deadline immediately before
-                                // dispatch so an item that expired while queued behind debounce or
-                                // semaphore waits is never sent or written to DLQ.
-                                if callback_deadline
-                                    .is_some_and(|deadline| now_unix_ms() > deadline)
-                                {
-                                    return (job_id, Ok(()));
-                                }
                                 let res = dispatch_watch_route(&route_cfg, &payload_clone).await;
                                 (job_id, res)
                             });

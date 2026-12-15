@@ -246,6 +246,11 @@ pub struct SaveRecoveryOutcome {
     /// Distinct non-content source/sender metadata labels for `capacity_dropped_ids` (e.g.
     /// initiator/sender agent ID, context ID, or lane — never message bodies).
     pub capacity_dropped_sources: Vec<String>,
+    /// Metadata-only index `event_id -> (burned_on_read, expires_at_ms)` reflecting the exact
+    /// bounded post-save `entries` on disk (excluding expired, displaced, and refused IDs) so
+    /// long-lived `hgy watch` sessions can replace their in-memory tightening index without
+    /// unbounded growth or an extra Argon2id read.
+    pub retained_inbox_deadlines: HashMap<String, (Option<bool>, u64)>,
 }
 
 /// Format a capped metadata-only list (at most `cap` entries, appending `(+N more)` when cut).
@@ -1945,6 +1950,21 @@ pub fn save_suppressed_inbox_items_with_cursors(
     save_suppressed_inbox_items_with_mls_fingerprints(ctx, suppressed, &[])
 }
 
+fn collect_retained_inbox_deadlines(
+    state: &LocalInboxRecoveryV1,
+) -> HashMap<String, (Option<bool>, u64)> {
+    state
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.item.event_id.clone(),
+                (entry.item.burned_on_read, entry.item.expires_at_ms),
+            )
+        })
+        .collect()
+}
+
 /// Variant of [`save_suppressed_inbox_items_with_cursors`] that atomically persists zero-content
 /// suppressed MLS ciphertext tombstones alongside suppressed inbox envelopes in one Argon2id seal.
 pub fn save_suppressed_inbox_items_with_mls_fingerprints(
@@ -1959,6 +1979,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
             refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
+            retained_inbox_deadlines: HashMap::new(),
         });
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
@@ -2022,12 +2043,14 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
                 ctx.now_ms,
             );
             if all_entries_fresh && all_fps_fresh {
+                let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
                 return Ok(SaveRecoveryOutcome {
                     retained_total: state.entries.len() + state.mls_entries.len(),
                     displaced_ids: Vec::new(),
                     refused_ids: Vec::new(),
                     capacity_dropped_ids: Vec::new(),
                     capacity_dropped_sources: Vec::new(),
+                    retained_inbox_deadlines,
                 });
             }
         }
@@ -2162,8 +2185,10 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
             refused_ids,
             capacity_dropped_ids,
             capacity_dropped_sources,
+            retained_inbox_deadlines: HashMap::new(),
         });
     }
+    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
@@ -2171,6 +2196,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints(
         refused_ids,
         capacity_dropped_ids,
         capacity_dropped_sources,
+        retained_inbox_deadlines,
     })
 }
 
@@ -2186,6 +2212,7 @@ pub fn save_suppressed_inbox_items(
             refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
+            retained_inbox_deadlines: HashMap::new(),
         });
     }
     let with_empty: Vec<(SealedInboxItemDto, String, Vec<String>)> = suppressed
@@ -2221,6 +2248,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
             refused_ids: Vec::new(),
             capacity_dropped_ids: Vec::new(),
             capacity_dropped_sources: Vec::new(),
+            retained_inbox_deadlines: HashMap::new(),
         });
     }
     let (path, lock_path) = resolve_inbox_recovery_paths(ctx.keystore_path);
@@ -2263,12 +2291,14 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
                 ctx.now_ms,
             )
         {
+            let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
             return Ok(SaveRecoveryOutcome {
                 retained_total: state.entries.len() + state.mls_entries.len(),
                 displaced_ids: Vec::new(),
                 refused_ids: Vec::new(),
                 capacity_dropped_ids: Vec::new(),
                 capacity_dropped_sources: Vec::new(),
+                retained_inbox_deadlines,
             });
         }
     }
@@ -2363,8 +2393,10 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
             refused_ids,
             capacity_dropped_ids,
             capacity_dropped_sources,
+            retained_inbox_deadlines: HashMap::new(),
         });
     }
+    let retained_inbox_deadlines = collect_retained_inbox_deadlines(&state);
     save_recovery_locked(&path, ctx.passphrase, &mut state, &lock)?;
     Ok(SaveRecoveryOutcome {
         retained_total: state.entries.len() + state.mls_entries.len(),
@@ -2372,6 +2404,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints(
         refused_ids,
         capacity_dropped_ids,
         capacity_dropped_sources,
+        retained_inbox_deadlines,
     })
 }
 
