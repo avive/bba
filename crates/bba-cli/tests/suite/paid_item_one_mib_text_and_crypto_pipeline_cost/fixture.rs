@@ -306,9 +306,17 @@ pub(super) fn build_one_mib_body() -> Result<String, String> {
         let nominal = ranges[edge_index].start + PURE_TEXT_CHUNK_BYTES;
         let token_range = plant(&mut body, nominal - lead, token)?;
         let edge = chunk_ranges(&body, PURE_TEXT_OVERLAP_BYTES)[edge_index].end;
+        // The nominal edge falls inside the token; for a single multi-byte character the walk
+        // then moves the edge back to the character's first byte, so the edge may equal the
+        // token's start.
         ensure(
-            token_range.start < edge && edge < token_range.end,
-            format!("fixture: `{token}` does not cross edge {edge_index}"),
+            token_range.start < nominal
+                && nominal < token_range.end
+                && token_range.start <= edge
+                && edge <= nominal,
+            format!(
+                "fixture: `{token}` at {token_range:?} does not hold edge {edge_index} (nominal {nominal}, actual {edge})"
+            ),
         )?;
     }
     let ranges = chunk_ranges(&body, PURE_TEXT_OVERLAP_BYTES);

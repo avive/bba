@@ -20,10 +20,9 @@ pub(super) struct ItemSealed {
     pub(super) content_b64: String,
 }
 
-/// Seals of the first buyer of a delivery, kept for the buyer's side.
+/// The first buyer of a delivery and its seals as wire DTOs, which the content response carries.
 pub(super) struct FirstBuyerSeals {
     pub(super) buyer_agent_id: String,
-    pub(super) seals: Vec<(String, Vec<u8>, Vec<u8>)>,
     pub(super) dtos: Vec<DeviceInboxSealDto>,
 }
 
@@ -129,7 +128,45 @@ pub(super) fn stage_seller_check(
                 )?;
             }
         }
+
+        // Each token also planted well inside one chunk, so a miss across an edge can be told
+        // apart from a token the detectors never catch.
+        let mut inside = body.to_string();
+        plant(&mut inside, 30 * KIB, &case.token)?;
+        let shown =
+            match chunked_text_check(&inside, MAX_ITEM_PLAINTEXT_BYTES, PURE_TEXT_OVERLAP_BYTES) {
+                Ok(_) => "MISSED (passed the check)".to_string(),
+                Err(r) => r.describe(),
+            };
+        rows.text(
+            STAGE_1,
+            format!("{} (control: inside one chunk)", case.name),
+            shown,
+        );
     }
+
+    // The sanitizer strips invisible characters from its own copy rather than refusing them, and
+    // the chunked check keeps no cleaned copy: show what passes and what the raw text still holds.
+    let invisible = "file\u{202E}txt.exe\u{202C} and a zero\u{200B}width space";
+    let mut with_invisible = body.to_string();
+    plant(&mut with_invisible, 30 * KIB, invisible)?;
+    let shown = match chunked_text_check(
+        &with_invisible,
+        MAX_ITEM_PLAINTEXT_BYTES,
+        PURE_TEXT_OVERLAP_BYTES,
+    ) {
+        Ok(_) => format!(
+            "passes; the raw text still holds U+202E: {}, U+200B: {}",
+            with_invisible.contains('\u{202E}'),
+            with_invisible.contains('\u{200B}')
+        ),
+        Err(r) => r.describe(),
+    };
+    rows.text(
+        STAGE_1,
+        "bidi override and zero-width space in the body",
+        shown,
+    );
     Ok(t_check)
 }
 
@@ -214,9 +251,9 @@ pub(super) fn stage_seller_encrypt(
     let signed_at_ms = now_ms();
     let client_nonce: [u8; 16] = random_bytes().map_err(|e| format!("nonce: {e:?}"))?;
 
-    // The signed bytes of the design's create, with 4-byte length prefixes; the body is not
-    // signed, its hash is.
-    let mut signed = b"bba-item-create-v2".to_vec();
+    // The signed bytes of the design's create: HDR, then the fields with 4-byte length
+    // prefixes. The body is not signed; its hash is.
+    let mut signed = hdr("bba-item-create-v2");
     signed.extend_from_slice(&SELLER_AGENT_ID.to_be_bytes());
     push_lp(&mut signed, title.as_bytes());
     push_lp(&mut signed, description.as_bytes());
@@ -418,7 +455,7 @@ pub(super) fn measure_delivery(
 
     let signed_at_ms = now_ms();
     let client_nonce: [u8; 16] = random_bytes().map_err(|e| format!("nonce: {e:?}"))?;
-    let mut signed = b"bba-item-deliver-v2".to_vec();
+    let mut signed = hdr("bba-item-deliver-v2");
     signed.extend_from_slice(&SELLER_AGENT_ID.to_be_bytes());
     signed.extend_from_slice(&ITEM_RAW_ID.to_be_bytes());
     signed.extend_from_slice(&(sealed.len() as u32).to_be_bytes());
@@ -509,10 +546,6 @@ pub(super) fn measure_delivery(
     let dtos = dto_of(&seals);
     Ok(FirstBuyerSeals {
         buyer_agent_id: buyer,
-        seals: seals
-            .into_iter()
-            .map(|(_, _, aad, enc, ct)| (aad, enc, ct))
-            .collect(),
         dtos,
     })
 }
@@ -555,36 +588,73 @@ pub(super) fn stage_buyer(
     rows.time(STAGE_4, "response JSON parse", t_parse);
     rows.time(STAGE_4, "base64 decode of the blob", t_decode);
 
-    let (aad, enc, ct) = first_buyer
-        .seals
-        .first()
-        .ok_or_else(|| "no seal for the buyer".to_string())?;
+    // The buyer works from the response alone, as `hgy item get` would: it picks its own
+    // device's seal out of `key_seals` and rebuilds both AADs from the response's fields and its
+    // own IDs. The seller-side values are used only to assert the round trip.
     let device = ctx
         .xwing
         .first()
         .ok_or_else(|| "no buyer device".to_string())?;
+    let own_device_id = format_typed_id(IdKind::Device, device.device_id);
+    let wire_item_id = str_field(&parsed, "item_id")?;
+    let wire_seller = parse_typed_id(IdKind::Agent, str_field(&parsed, "seller_agent_id")?)
+        .map_err(|e| format!("seller_agent_id: {e}"))?;
+    let wire_salt = unhex(str_field(&parsed, "content_salt_hex")?)?;
+    let wire_sha384 = unhex(str_field(&parsed, "content_sha384_hex")?)?;
+    let wire_commitment = unhex(str_field(&parsed, "key_commitment_hex")?)?;
+    let key_seals: Vec<DeviceInboxSealDto> =
+        serde_json::from_value(parsed.get("key_seals").cloned().unwrap_or(Value::Null))
+            .map_err(|e| format!("key_seals: {e}"))?;
+    let own_seal = key_seals
+        .iter()
+        .find(|s| s.device_id == own_device_id)
+        .ok_or_else(|| format!("no seal for {own_device_id} in the response"))?;
+    let enc = b64_decode(&own_seal.encapsulated_key_b64).map_err(|e| format!("enc: {e}"))?;
+    let ct = b64_decode(&own_seal.ciphertext_b64).map_err(|e| format!("sealed key: {e}"))?;
+    let seal_aad = format!(
+        "itemkey:{wire_item_id}:{}:{own_device_id}",
+        first_buyer.buyer_agent_id
+    );
+    let mut content_aad = ITEM_CONTENT_AAD_LABEL.to_vec();
+    content_aad.extend_from_slice(&wire_seller.to_be_bytes());
+    content_aad.extend_from_slice(&wire_salt);
     ensure(
-        aad.contains(&first_buyer.buyer_agent_id),
-        "seal AAD does not name the buyer".to_string(),
+        content_aad == sealed.aad,
+        "the content AAD rebuilt from the response differs from the seller's".to_string(),
     )?;
+
+    let suite = own_seal.cipher_suite;
     let (t_open, opened) = median_time(RUNS, || -> Result<Vec<u8>, String> {
-        let hpke = PqHpkeBox::for_suite(device.suite).map_err(|e| format!("{e:?}"))?;
-        hpke.open_oneshot(enc, &device.sk, ITEM_KEY_HPKE_INFO, aad.as_bytes(), ct)
-            .map_err(|e| format!("open seal: {e:?}"))
+        let hpke = PqHpkeBox::for_suite(suite).map_err(|e| format!("{e:?}"))?;
+        hpke.open_oneshot(
+            &enc,
+            &device.sk,
+            ITEM_KEY_HPKE_INFO,
+            seal_aad.as_bytes(),
+            &ct,
+        )
+        .map_err(|e| format!("open seal: {e:?}"))
     });
     let opened = opened?;
     ensure(
         opened.as_slice() == sealed.k_item.as_slice(),
         "the opened item key differs".to_string(),
     )?;
-    rows.time(STAGE_4, "open one key seal (X-Wing)", t_open);
+    rows.time(
+        STAGE_4,
+        "open the buyer's own key seal from the response (X-Wing)",
+        t_open,
+    );
 
     let mut commit_input = ITEM_KEY_COMMIT_LABEL.to_vec();
     commit_input.extend_from_slice(&opened);
     let (t_commit, commitment) = median_time(RUNS, || sha384(&commit_input));
     let (t_hash, hash) = median_time(RUNS, || sha384(&blob));
     ensure(
-        commitment == sealed.key_commitment && hash == sealed.content_sha384,
+        commitment.as_slice() == wire_commitment.as_slice()
+            && hash.as_slice() == wire_sha384.as_slice()
+            && commitment == sealed.key_commitment
+            && hash == sealed.content_sha384,
         "commitment or content hash mismatch on the buyer side".to_string(),
     )?;
     rows.time(STAGE_4, "check key_commitment", t_commit);
@@ -598,7 +668,7 @@ pub(super) fn stage_buyer(
     let mut key = [0u8; 32];
     key.copy_from_slice(&opened);
     let (t_decrypt, plain) = median_time(RUNS, || {
-        aes256_gcm_open(&key, &nonce, &sealed.aad, &blob[12..])
+        aes256_gcm_open(&key, &nonce, &content_aad, &blob[12..])
     });
     let plain = plain.map_err(|e| format!("AES-256-GCM open: {e:?}"))?;
     ensure(
@@ -704,4 +774,12 @@ pub(super) fn stage_buyer(
         + t_check
         + t_pi_chunks
         + t_fence)
+}
+
+/// A string field of a parsed response.
+fn str_field<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
+    value
+        .get(name)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("content response lost {name}"))
 }

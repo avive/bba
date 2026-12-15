@@ -35,6 +35,7 @@ use bba_crypto::{
 };
 use bba_proto::{
     CipherSuiteId, DeviceInboxSealDto, IdKind, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{NonceFence, sanitize_pure_text, scan_local_prompt_injection, scan_outbound_dlp};
 use serde_json::{Map, Value, json};

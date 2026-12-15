@@ -59,6 +59,34 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Decode lowercase or uppercase hex.
+pub(super) fn unhex(text: &str) -> Result<Vec<u8>, String> {
+    if !text.len().is_multiple_of(2) {
+        return Err(format!("odd-length hex ({} chars)", text.len()));
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| {
+            text.get(i..i + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                .ok_or_else(|| format!("bad hex at {i}"))
+        })
+        .collect()
+}
+
+/// `HDR(label)` of `docs/crypto-and-auth-spec.md` §3.1, which starts every signed byte layout:
+/// the label, a NUL byte, then `protocol_version` and `signature_suite` as big-endian u16s. The
+/// item DTOs are signed with protocol version 2 and ML-DSA-87.
+pub(super) fn hdr(label: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(label.len() + 5);
+    out.extend_from_slice(label.as_bytes());
+    out.push(0);
+    out.extend_from_slice(&2u16.to_be_bytes());
+    out.extend_from_slice(&(CipherSuiteId::MlDsa87 as u16).to_be_bytes());
+    out
+}
+
+/// `LP(bytes)`: a u32 big-endian length, then the bytes.
 pub(super) fn push_lp(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     out.extend_from_slice(bytes);
