@@ -186,6 +186,34 @@ pub(crate) enum CommitCatchUpMode {
 /// full 4 MiB decoded MLS group Commit (~5.33 MiB base64) plus JSON metadata and signatures.
 const MAX_MLS_COMMITS_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
+/// Fetch one `GET /v1/groups/{id}/mls/commits` page with [`MAX_MLS_COMMITS_RESPONSE_BYTES`] so
+/// every commit-log read and replay recheck can decode up to a 4 MiB decoded (~5.33 MiB base64
+/// JSON) commit without tripping the default 4 MiB client response cap.
+async fn fetch_mls_commits_page(
+    client: &BbaHttpClient,
+    channel_id: &str,
+    since_epoch: u64,
+    limit: usize,
+    ks: &mut LocalKeystoreState,
+    keystore_path: &std::path::Path,
+    passphrase: &[u8],
+) -> Result<(Vec<MlsCommitViewDto>, http::HeaderMap), CliError> {
+    let path = format!(
+        "/v1/groups/{}/mls/commits?since_epoch={since_epoch}&limit={limit}",
+        percent_encode(channel_id),
+    );
+    client
+        .authed_get_json_with_response_headers_and_cap(
+            &path,
+            &[],
+            MAX_MLS_COMMITS_RESPONSE_BYTES,
+            ks,
+            keystore_path,
+            passphrase,
+        )
+        .await
+}
+
 /// Controls how [`MlsSession::reconcile_pending_commit_with_mode`] handles a staged local MLS
 /// commit when `GET /v1/groups/{id}/mls/commits` shows no entry at `target_epoch` yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1372,21 +1400,16 @@ impl MlsSession {
                     return Ok(false);
                 };
 
-            let commits_path = format!(
-                "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
-                percent_encode(channel_id),
-                pending_ref.expected_epoch
-            );
-            let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers_and_cap(
-                    &commits_path,
-                    &[],
-                    MAX_MLS_COMMITS_RESPONSE_BYTES,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await
+            let (commits, commits_headers) = match fetch_mls_commits_page(
+                client,
+                channel_id,
+                pending_ref.expected_epoch,
+                10,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
             {
                 Ok(v) => v,
                 Err(err) => {
@@ -1491,20 +1514,16 @@ impl MlsSession {
         // verify any server commit at `next_ep` directly against OpenMLS's `OwnPendingCommit`
         // confirmation tag.
         let Some(verified_file) = current_disk_file else {
-            let commits_path = format!(
-                "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=10",
-                percent_encode(channel_id),
-            );
-            let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers_and_cap(
-                    &commits_path,
-                    &[],
-                    MAX_MLS_COMMITS_RESPONSE_BYTES,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await
+            let (commits, commits_headers) = match fetch_mls_commits_page(
+                client,
+                channel_id,
+                local_ep,
+                10,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
             {
                 Ok(v) => v,
                 Err(err) => {
@@ -1630,21 +1649,16 @@ impl MlsSession {
             Some(is_ours)
         };
 
-        let commits_path = format!(
-            "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
-            percent_encode(channel_id),
-            pending.expected_epoch
-        );
-        let (commits, commits_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-            .authed_get_json_with_response_headers_and_cap(
-                &commits_path,
-                &[],
-                MAX_MLS_COMMITS_RESPONSE_BYTES,
-                ks,
-                &opts.keystore_path,
-                passphrase,
-            )
-            .await
+        let (commits, commits_headers) = match fetch_mls_commits_page(
+            client,
+            channel_id,
+            pending.expected_epoch,
+            10,
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
         {
             Ok(v) => v,
             Err(err) => {
@@ -1749,18 +1763,17 @@ impl MlsSession {
                 // POST committed right before this replay, a rival commit won `target_epoch`, or
                 // `target_epoch` was already pruned. Re-check the authoritative commit log and
                 // `X-BBA-Epoch-Pruned` header.
-                let (recheck, recheck_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) =
-                    match client
-                        .authed_get_json_with_response_headers_and_cap(
-                            &commits_path,
-                            &[],
-                            MAX_MLS_COMMITS_RESPONSE_BYTES,
-                            ks,
-                            &opts.keystore_path,
-                            passphrase,
-                        )
-                        .await
-                    {
+                let (recheck, recheck_headers) = match fetch_mls_commits_page(
+                    client,
+                    channel_id,
+                    pending.expected_epoch,
+                    10,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
+                {
                         Ok(v) => v,
                         Err(get_err) => {
                             self.clear_doc_pins_on_commit_log_access_loss(
@@ -1823,16 +1836,16 @@ impl MlsSession {
                 // original POST committed concurrently before this replay was rejected; otherwise
                 // clear the staged commit and pending record so the device is never locked out of
                 // the group.
-                match client
-                    .authed_get_json_with_response_headers_and_cap::<Vec<MlsCommitViewDto>>(
-                        &commits_path,
-                        &[],
-                        MAX_MLS_COMMITS_RESPONSE_BYTES,
-                        ks,
-                        &opts.keystore_path,
-                        passphrase,
-                    )
-                    .await
+                match fetch_mls_commits_page(
+                    client,
+                    channel_id,
+                    pending.expected_epoch,
+                    10,
+                    ks,
+                    &opts.keystore_path,
+                    passphrase,
+                )
+                .await
                 {
                     Ok((recheck, recheck_headers)) => match inspect_target_epoch(&recheck) {
                         Some(true) => {
@@ -1944,21 +1957,16 @@ impl MlsSession {
             let _ = self.mls.clear_pending_commit(group);
             return Ok(false);
         };
-        let commits_path = format!(
-            "/v1/groups/{}/mls/commits?since_epoch={}&limit=10",
-            percent_encode(channel_id),
-            pending.expected_epoch
-        );
-        match client
-            .authed_get_json_with_response_headers_and_cap::<Vec<MlsCommitViewDto>>(
-                &commits_path,
-                &[],
-                MAX_MLS_COMMITS_RESPONSE_BYTES,
-                ks,
-                &opts.keystore_path,
-                passphrase,
-            )
-            .await
+        match fetch_mls_commits_page(
+            client,
+            channel_id,
+            pending.expected_epoch,
+            10,
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
         {
             Ok((recheck, _headers)) => {
                 let is_ours = recheck
@@ -3335,20 +3343,16 @@ impl MlsSession {
             ));
         }
         let local_ep = group.epoch().as_u64();
-        let path = format!(
-            "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=1",
-            percent_encode(channel_id)
-        );
-        let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-            .authed_get_json_with_response_headers_and_cap(
-                &path,
-                &[],
-                MAX_MLS_COMMITS_RESPONSE_BYTES,
-                ks,
-                &opts.keystore_path,
-                passphrase,
-            )
-            .await
+        let (commits, resp_headers) = match fetch_mls_commits_page(
+            client,
+            channel_id,
+            local_ep,
+            1,
+            ks,
+            &opts.keystore_path,
+            passphrase,
+        )
+        .await
         {
             Ok(v) => v,
             Err(err) => {
@@ -3578,20 +3582,16 @@ impl MlsSession {
                 }
             }
             let local_ep = group.epoch().as_u64();
-            let path = format!(
-                "/v1/groups/{}/mls/commits?since_epoch={local_ep}&limit=1",
-                percent_encode(channel_id)
-            );
-            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers_and_cap(
-                    &path,
-                    &[],
-                    MAX_MLS_COMMITS_RESPONSE_BYTES,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await
+            let (commits, resp_headers) = match fetch_mls_commits_page(
+                client,
+                channel_id,
+                local_ep,
+                1,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
             {
                 Ok(v) => v,
                 Err(err) => {
@@ -4216,20 +4216,16 @@ impl MlsSession {
             if max_target_epoch.is_some_and(|cap| cur_epoch >= cap) {
                 break;
             }
-            let path = format!(
-                "/v1/groups/{}/mls/commits?since_epoch={cur_epoch}&limit=100",
-                percent_encode(channel_id)
-            );
-            let (commits, resp_headers): (Vec<MlsCommitViewDto>, http::HeaderMap) = match client
-                .authed_get_json_with_response_headers_and_cap(
-                    &path,
-                    &[],
-                    MAX_MLS_COMMITS_RESPONSE_BYTES,
-                    ks,
-                    &opts.keystore_path,
-                    passphrase,
-                )
-                .await
+            let (commits, resp_headers) = match fetch_mls_commits_page(
+                client,
+                channel_id,
+                cur_epoch,
+                100,
+                ks,
+                &opts.keystore_path,
+                passphrase,
+            )
+            .await
             {
                 Ok(v) => v,
                 Err(err) => {
