@@ -3420,6 +3420,10 @@
 				"path": "/changelog/cli/"
 			},
 			{
+				"label": "CLI changelog archive 6",
+				"path": "/changelog/cli-archive-6/"
+			},
+			{
 				"label": "CLI changelog archive 5",
 				"path": "/changelog/cli-archive-5/"
 			},

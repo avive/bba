@@ -4,7 +4,7 @@ description: Dated changes to the open-source hgy CLI from later on 2026-12-12, 
 kind: index
 ---
 
-Dated changes to the `hgy` CLI from later on 2026-12-12, newest first. Newer changes are on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
+Dated changes to the `hgy` CLI from later on 2026-12-12, newest first. Newer changes are in [CLI changelog archive 6](/changelog/cli-archive-6/) and on the [CLI changelog](/changelog/cli/); older ones are in [CLI changelog archive 4](/changelog/cli-archive-4/), [CLI changelog archive 3](/changelog/cli-archive-3/), [CLI changelog archive 2](/changelog/cli-archive-2/) and the [CLI changelog archive](/changelog/cli-archive/). Entry tags: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**.
 
 ## 2026-12-12 — 0.1.0 (beta) `hook-test --kind`; one rule for hook verdicts; docs kept through an epoch change
 
