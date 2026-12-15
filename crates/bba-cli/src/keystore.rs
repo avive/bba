@@ -1051,6 +1051,37 @@ pub fn create_keystore_new(
     state: &LocalKeystoreState,
 ) -> Result<(), CreateKeystoreError> {
     let _lock = acquire_keystore_lock(path).map_err(CreateKeystoreError::Other)?;
+    create_keystore_new_unlocked(path, passphrase, state)
+}
+
+/// Atomically create a brand-new keystore WITHOUT replacing any existing file and, when
+/// `keychain_passphrase` is `Some`, persist the passphrase into `keychain` strictly before
+/// releasing `.bba-keystore.lock` so concurrent `hgy init --save-keychain` and
+/// `hgy account delete --wipe-local` operations serialize file and keychain mutations together.
+pub fn create_keystore_new_and_save_keychain(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+    keychain_passphrase: Option<&str>,
+    keychain: &dyn crate::keychain::KeychainBackend,
+) -> Result<Result<(), crate::keychain::KeychainError>, CreateKeystoreError> {
+    let _lock = acquire_keystore_lock(path).map_err(CreateKeystoreError::Other)?;
+    create_keystore_new_unlocked(path, passphrase, state)?;
+    let keychain_res = match keychain_passphrase {
+        Some(pass_str) => {
+            let account = crate::keychain::keychain_account_for_keystore(path);
+            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, pass_str)
+        }
+        None => Ok(()),
+    };
+    Ok(keychain_res)
+}
+
+fn create_keystore_new_unlocked(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), CreateKeystoreError> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
@@ -1314,6 +1345,35 @@ pub fn replace_keystore_force(
     state: &LocalKeystoreState,
 ) -> Result<(), String> {
     let _lock = acquire_keystore_lock(path)?;
+    replace_keystore_force_unlocked(path, passphrase, state)
+}
+
+/// Atomically create or force-replace a verified keystore and, when `keychain_passphrase` is
+/// `Some`, persist the passphrase into `keychain` strictly before releasing `.bba-keystore.lock`.
+pub fn replace_keystore_force_and_save_keychain(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+    keychain_passphrase: Option<&str>,
+    keychain: &dyn crate::keychain::KeychainBackend,
+) -> Result<Result<(), crate::keychain::KeychainError>, String> {
+    let _lock = acquire_keystore_lock(path)?;
+    replace_keystore_force_unlocked(path, passphrase, state)?;
+    let keychain_res = match keychain_passphrase {
+        Some(pass_str) => {
+            let account = crate::keychain::keychain_account_for_keystore(path);
+            keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, pass_str)
+        }
+        None => Ok(()),
+    };
+    Ok(keychain_res)
+}
+
+fn replace_keystore_force_unlocked(
+    path: &Path,
+    passphrase: &[u8],
+    state: &LocalKeystoreState,
+) -> Result<(), String> {
     let existed = verify_force_replace_target_unlocked(path, passphrase)?;
     if existed {
         save_keystore_unlocked(path, passphrase, state)
@@ -1380,6 +1440,29 @@ pub fn load_keystore(path: &Path, passphrase: &[u8]) -> Result<LocalKeystoreStat
     load_keystore_unlocked(path, passphrase)
 }
 
+/// Under `.bba-keystore.lock`, verify that `passphrase` decrypts `path` and persist it into
+/// `keychain` strictly before releasing the lock so concurrent `hgy keystore keychain save` and
+/// `hgy account delete --wipe-local` operations cannot interleave file removal and keychain store.
+pub fn verify_keystore_and_save_keychain(
+    path: &Path,
+    passphrase: &str,
+    keychain: &dyn crate::keychain::KeychainBackend,
+) -> Result<Result<(), crate::keychain::KeychainError>, String> {
+    let _lock = acquire_keystore_lock(path)?;
+    let _ks = load_keystore_unlocked(path, passphrase.as_bytes())?;
+    let account = crate::keychain::keychain_account_for_keystore(path);
+    Ok(keychain.store(crate::keychain::KEYCHAIN_SERVICE_NAME, &account, passphrase))
+}
+
+/// Result of deleting the path-keyed OS keychain entry while holding `.bba-keystore.lock` during
+/// `hgy account delete --wipe-local`.
+#[derive(Debug)]
+pub enum KeychainWipeOutcome {
+    Removed,
+    NotPresentOrUnavailable,
+    Failed(crate::keychain::KeychainError),
+}
+
 /// Under `.bba-keystore.lock`, re-verify that `path` is a regular non-symlink keystore owned
 /// strictly by `(expected_agent_id, expected_device_id, expected_origin)` before unlinking it
 /// during `hgy account delete --wipe-local`. Foreign or swapped files are left untouched.
@@ -1390,8 +1473,62 @@ pub fn wipe_keystore_if_owned(
     expected_device_id: &str,
     expected_origin: &str,
 ) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    let _lock = acquire_keystore_lock(path)?;
+    wipe_keystore_if_owned_unlocked(
+        path,
+        passphrase,
+        expected_agent_id,
+        expected_device_id,
+        expected_origin,
+    )
+}
+
+/// Under `.bba-keystore.lock`, re-verify ownership of `path`, unlink it, and delete its
+/// path-keyed OS keychain entry strictly BEFORE releasing `.bba-keystore.lock` so an overlapping
+/// `hgy init --save-keychain` or `hgy keystore keychain save` on the same path can neither lose a
+/// newly stored keychain entry nor leave a stale keychain entry behind.
+pub fn wipe_keystore_and_keychain_if_owned(
+    path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+    keychain: &dyn crate::keychain::KeychainBackend,
+) -> Result<(crate::mls_state::LocalFileWipeOutcome, KeychainWipeOutcome), String> {
+    use crate::keychain::{KEYCHAIN_SERVICE_NAME, KeychainError, keychain_account_for_keystore};
     use crate::mls_state::LocalFileWipeOutcome;
     let _lock = acquire_keystore_lock(path)?;
+    // Derive the canonical path-keyed keychain account BEFORE unlinking `path` while the verified
+    // regular non-symlink file still exists.
+    let account = keychain_account_for_keystore(path);
+    let outcome = wipe_keystore_if_owned_unlocked(
+        path,
+        passphrase,
+        expected_agent_id,
+        expected_device_id,
+        expected_origin,
+    )?;
+    if outcome != LocalFileWipeOutcome::Removed {
+        return Ok((outcome, KeychainWipeOutcome::NotPresentOrUnavailable));
+    }
+    let kc_outcome = match keychain.delete(KEYCHAIN_SERVICE_NAME, &account) {
+        Ok(()) => KeychainWipeOutcome::Removed,
+        Err(KeychainError::NotFound | KeychainError::Unavailable(_)) => {
+            KeychainWipeOutcome::NotPresentOrUnavailable
+        }
+        Err(err) => KeychainWipeOutcome::Failed(err),
+    };
+    Ok((outcome, kc_outcome))
+}
+
+fn wipe_keystore_if_owned_unlocked(
+    path: &Path,
+    passphrase: &[u8],
+    expected_agent_id: &str,
+    expected_device_id: &str,
+    expected_origin: &str,
+) -> Result<crate::mls_state::LocalFileWipeOutcome, String> {
+    use crate::mls_state::LocalFileWipeOutcome;
     match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(LocalFileWipeOutcome::NotPresent);

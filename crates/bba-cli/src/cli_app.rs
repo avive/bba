@@ -39,10 +39,11 @@ use crate::keychain::{
     validate_keychain_passphrase,
 };
 use crate::keystore::{
-    CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore, create_keystore_new,
-    default_keystore_path, load_keystore, read_key_hex_file, read_passphrase_fd,
-    read_passphrase_file, replace_keystore_force, update_keystore,
-    verify_existing_keystore_for_force_replace, write_root_backup_file,
+    CreateKeystoreError, LocalKeystoreState, compact_legacy_keystore,
+    create_keystore_new_and_save_keychain, default_keystore_path, load_keystore, read_key_hex_file,
+    read_passphrase_fd, read_passphrase_file, replace_keystore_force_and_save_keychain,
+    update_keystore, verify_existing_keystore_for_force_replace, verify_keystore_and_save_keychain,
+    write_root_backup_file,
 };
 use crate::{
     cmd_account, cmd_board_actions, cmd_boards, cmd_broadcast, cmd_channel, cmd_community_actions,
@@ -1165,28 +1166,36 @@ fn cmd_init(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), Cl
     if device_only {
         state.root_seed = None;
     }
-    if force {
-        replace_keystore_force(&opts.keystore_path, pass, &state).map_err(keystore_err)?;
+    let keychain_save_res = if force {
+        replace_keystore_force_and_save_keychain(
+            &opts.keystore_path,
+            pass,
+            &state,
+            pass_str_for_keychain,
+            &OsKeychainBackend,
+        )
+        .map_err(keystore_err)?
     } else {
-        create_keystore_new(&opts.keystore_path, pass, &state).map_err(|e| match e {
+        create_keystore_new_and_save_keychain(
+            &opts.keystore_path,
+            pass,
+            &state,
+            pass_str_for_keychain,
+            &OsKeychainBackend,
+        )
+        .map_err(|e| match e {
             CreateKeystoreError::AlreadyExists(msg) => {
                 CliError::local(ErrorCode::AlreadyExists, msg)
             }
             CreateKeystoreError::Other(msg) => keystore_err(msg),
-        })?;
-    }
-
-    if let Some(pass_str) = pass_str_for_keychain {
-        let account = keychain_account_for_keystore(&opts.keystore_path);
-        OsKeychainBackend
-            .store(KEYCHAIN_SERVICE_NAME, &account, pass_str)
-            .map_err(|e| {
-                bad_input(format!(
-                    "keystore initialized at {}, but saving passphrase to OS keychain failed: {e}",
-                    opts.keystore_path.display()
-                ))
-            })?;
-    }
+        })?
+    };
+    keychain_save_res.map_err(|e| {
+        bad_input(format!(
+            "keystore initialized at {}, but saving passphrase to OS keychain failed: {e}",
+            opts.keystore_path.display()
+        ))
+    })?;
 
     let hash = root.agent_id_hash();
     let mut hex = String::with_capacity(16);
@@ -1399,11 +1408,10 @@ fn cmd_keystore_keychain(
                 resolve_passphrase_for_keychain_save_with(&input, &StdioTtyPrompt)
                     .map_err(|e| bad_input(e.to_string()))?;
             validate_keychain_passphrase(&secret).map_err(|e| bad_input(e.to_string()))?;
-            // Verify the supplied passphrase unlocks `--keystore` BEFORE writing to OS Keychain.
-            let _ks =
-                load_keystore(&opts.keystore_path, secret.as_bytes()).map_err(keystore_err)?;
-            OsKeychainBackend
-                .store(KEYCHAIN_SERVICE_NAME, &account, &secret)
+            // Verify the supplied passphrase unlocks `--keystore` and write to OS Keychain under
+            // the same `.bba-keystore.lock` so concurrent `--wipe-local` cannot interleave.
+            verify_keystore_and_save_keychain(&opts.keystore_path, &secret, &OsKeychainBackend)
+                .map_err(keystore_err)?
                 .map_err(|e| bad_input(e.to_string()))?;
             if opts.json_output {
                 println!(

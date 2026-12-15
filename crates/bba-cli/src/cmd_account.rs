@@ -851,14 +851,21 @@ async fn cmd_account_delete_request_or_confirm(
         )
         .await?;
 
+    let interactive_two_phase = !opts.json_output && has_interactive_tty(opts);
     if http_status == StatusCode::ACCEPTED {
-        eprintln!(
-            "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token <deletion_token_from_stdout> --generation {} --code <code>`, or re-run Step 1 to issue a replacement token.",
-            resp.deletion_generation
-        );
+        if interactive_two_phase {
+            eprintln!(
+                "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM (deletion_generation={}). If the 8-character verification email arrives, enter the code at the prompt below, or cancel and re-run `hgy account delete` to issue a replacement token.",
+                resp.deletion_generation
+            );
+        } else {
+            eprintln!(
+                "note: email dispatch timed out on the server (HTTP 202 Accepted), but your pending deletion token was retained in server RAM. If the 8-character verification email arrives, you can still confirm using `--token <deletion_token_from_stdout> --generation {} --code <code>`, or re-run Step 1 to issue a replacement token.",
+                resp.deletion_generation
+            );
+        }
     }
 
-    let interactive_two_phase = !opts.json_output && has_interactive_tty(opts);
     if !interactive_two_phase {
         if opts.json_output {
             println!(

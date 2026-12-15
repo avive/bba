@@ -25,12 +25,9 @@ use crate::hooks_runtime::{
 };
 use crate::hooks_state::{normalize_origin_key, wipe_watch_dlq_for_account};
 use crate::inbox_recovery::wipe_inbox_recovery_if_owned;
-use crate::keychain::{
-    KEYCHAIN_SERVICE_NAME, KeychainBackend as _, KeychainError, OsKeychainBackend,
-    keychain_account_for_keystore,
-};
+use crate::keychain::{OsKeychainBackend, keychain_account_for_keystore};
 use crate::keystore::{
-    LocalKeystoreState, load_keystore, wipe_keystore_if_owned,
+    KeychainWipeOutcome, LocalKeystoreState, load_keystore, wipe_keystore_and_keychain_if_owned,
 };
 use crate::mls_state::{LocalFileWipeOutcome, resolve_mls_state_path, wipe_mls_state_if_owned};
 use crate::watch_stream::wipe_watch_cursor_if_owned;
@@ -434,23 +431,24 @@ pub(crate) async fn cmd_account_delete_wipe_local(
         push_unique_path(&mut skipped_foreign, &watch_dlq_path);
     }
 
-    let ks_outcome = wipe_keystore_if_owned(
+    let account = keychain_account_for_keystore(&opts.keystore_path);
+    let (ks_outcome, kc_outcome) = wipe_keystore_and_keychain_if_owned(
         &opts.keystore_path,
         pass,
         &agent_id,
         &device_id,
         &canonical_origin,
+        &OsKeychainBackend,
     )
     .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
     let mut keychain_removed = false;
     match ks_outcome {
         LocalFileWipeOutcome::Removed => {
             push_unique_path(&mut removed_paths, &opts.keystore_path);
-            let account = keychain_account_for_keystore(&opts.keystore_path);
-            match OsKeychainBackend.delete(KEYCHAIN_SERVICE_NAME, &account) {
-                Ok(()) => keychain_removed = true,
-                Err(KeychainError::NotFound | KeychainError::Unavailable(_)) => {}
-                Err(e) => {
+            match kc_outcome {
+                KeychainWipeOutcome::Removed => keychain_removed = true,
+                KeychainWipeOutcome::NotPresentOrUnavailable => {}
+                KeychainWipeOutcome::Failed(e) => {
                     eprintln!(
                         "warning: local files wiped, but deleting OS keychain entry `{account}` failed: {e}"
                     );

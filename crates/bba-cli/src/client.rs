@@ -152,6 +152,10 @@ pub struct CliErrorExtra {
     /// failed after the server already returned `200 OK` on a direct payment (`dm settle`,
     /// `dm refund`, or `channel pay`).
     pub confirmed_payment_ledger_error: Option<ConfirmedPaymentLedgerErrorContext>,
+    /// `true` when this error originated from prerequisite or `401 SESSION_EXPIRED` refresh
+    /// device authentication (`/v1/auth/challenge` or `/v1/auth/session`) rather than from the
+    /// target business endpoint itself.
+    pub from_auth_ceremony: bool,
 }
 
 /// Structured CLI error wrapping the single closed `ApiErrorBody` wire contract so
@@ -272,11 +276,29 @@ impl CliError {
         self
     }
 
-    /// `true` strictly when the server responded with HTTP `404` and a parsed structured BBA
+    /// Mark this error as having originated from prerequisite or `401`-refresh `/v1/auth/*`
+    /// device authentication rather than from the target business endpoint.
+    pub fn mark_from_auth_ceremony(mut self) -> Self {
+        self.extra
+            .get_or_insert_with(|| Box::new(CliErrorExtra::default()))
+            .from_auth_ceremony = true;
+        self
+    }
+
+    /// `true` when this error originated from prerequisite or `401`-refresh `/v1/auth/*` device
+    /// authentication rather than from the target business endpoint.
+    pub fn is_from_auth_ceremony(&self) -> bool {
+        self.extra.as_deref().is_some_and(|e| e.from_auth_ceremony)
+    }
+
+    /// `true` strictly when the target business endpoint (not prerequisite or `401`-refresh
+    /// `/v1/auth/*` device authentication) responded with HTTP `404` and a parsed structured BBA
     /// [`ApiErrorBody`] whose `code == ErrorCode::NotFound` (rejecting non-JSON proxy/CDN 404
-    /// pages and mismatched status/body combinations such as HTTP `503` carrying `NOT_FOUND`).
+    /// pages, mismatched status/body combinations such as HTTP `503` carrying `NOT_FOUND`, and
+    /// auth-ceremony `404 NOT_FOUND` responses such as a revoked or missing device).
     pub fn is_confirmed_api_not_found(&self) -> bool {
-        self.parsed_from_api_error
+        !self.is_from_auth_ceremony()
+            && self.parsed_from_api_error
             && self.server_http_status == Some(404)
             && self.body.code == ErrorCode::NotFound
     }
@@ -915,7 +937,8 @@ impl BbaHttpClient {
                     device_id: device_id_str.clone(),
                 },
             )
-            .await?;
+            .await
+            .map_err(CliError::mark_from_auth_ceremony)?;
 
         let chal_vec = b64_decode(&chal.challenge_b64).map_err(|_| {
             CliError::local(
@@ -955,7 +978,8 @@ impl BbaHttpClient {
                     device_signature_b64: b64_encode(&sig),
                 },
             )
-            .await?;
+            .await
+            .map_err(CliError::mark_from_auth_ceremony)?;
 
         let origin = self.base_url.clone();
         let token_for_save = sess.session_token.clone();
