@@ -117,6 +117,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

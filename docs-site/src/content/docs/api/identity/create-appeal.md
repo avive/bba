@@ -96,6 +96,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`ALREADY_EXISTS`](/errors/already-exists/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

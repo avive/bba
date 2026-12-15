@@ -79,7 +79,7 @@ fn reconciled_channel_dto(
 ) -> GroupDto {
     GroupDto {
         group_id: channel_id.to_string(),
-        sysop_agent_id: self_agent_id.to_string(),
+        owner_agent_id: self_agent_id.to_string(),
         member_agent_ids: Vec::new(),
         pending_invite_agent_ids: Vec::new(),
         active_device_leaves,
@@ -215,7 +215,7 @@ pub(crate) async fn ensure_channel_join_eligible_before_pay(
                 }
             };
             if card.directory_join_mode == DirectoryJoinMode::RequestToJoin
-                || !card.admin_agent_ids.is_empty()
+                || !card.owner_and_admin_ids.is_empty()
             {
                 return Err(CliError::local(
                     ErrorCode::Forbidden,
@@ -921,38 +921,37 @@ impl MlsSession {
                 ));
             }
 
-            // Persist the staged commit + SHA-384 intent + replay payload BEFORE dispatching HTTP
-            // so a dropped response or early empty commit-log read never strands this device!
-            // Store the per-device sliced `Welcome` (~6.5 KiB each) rather than duplicating the
-            // full multi-recipient `Welcome` across every added device.
-            self.state.pending_commits.insert(
-                channel_id.to_string(),
-                PendingLocalMlsCommit {
-                    channel_id: channel_id.to_string(),
-                    expected_epoch,
-                    target_epoch: expected_epoch.saturating_add(1),
-                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
-                },
-            );
-            self.state.pending_commit_payloads.insert(
-                channel_id.to_string(),
-                PendingCommitReplayPayload {
-                    new_active_device_leaves: new_leaves,
-                    add_agent_ids: commit_add_strs.clone(),
-                    remove_agent_ids: Vec::new(),
-                    remove_device_id: None,
-                    remove_if_expired_only: false,
-                    commit_bytes: staged.commit_bytes.clone(),
-                    group_info_bytes: staged.group_info_bytes.clone(),
-                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
-                    welcomes: pending_targets
-                        .iter()
-                        .zip(staged.per_target_welcomes.iter())
-                        .map(|(t, w)| (t.device_id.clone(), w.clone()))
-                        .collect(),
-                },
-            );
-            self.save(passphrase)?;
+            // Persist the staged commit + SHA-384 intent + isolated `.pending.enc` replay payload
+            // BEFORE dispatching HTTP so a dropped response or early empty commit-log read never
+            // strands this device! Store the per-device sliced `Welcome` (~6.5 KiB each) rather
+            // than duplicating the full multi-recipient `Welcome` across every added device.
+            let pending_header = PendingLocalMlsCommit {
+                channel_id: channel_id.to_string(),
+                expected_epoch,
+                target_epoch: expected_epoch.saturating_add(1),
+                commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+            };
+            let replay_payload = PendingCommitReplayPayload {
+                new_active_device_leaves: new_leaves,
+                add_agent_ids: commit_add_strs.clone(),
+                remove_agent_ids: Vec::new(),
+                remove_device_id: None,
+                remove_if_expired_only: false,
+                commit_bytes: staged.commit_bytes.clone(),
+                group_info_bytes: staged.group_info_bytes.clone(),
+                ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
+                welcomes: pending_targets
+                    .iter()
+                    .zip(staged.per_target_welcomes.iter())
+                    .map(|(t, w)| (t.device_id.clone(), w.clone()))
+                    .collect(),
+            };
+            self.stage_and_persist_pending_commit(
+                channel_id,
+                pending_header,
+                replay_payload,
+                passphrase,
+            )?;
 
             let ts = now_unix_ms();
             let nonce = fresh_v2_nonce()?;
@@ -1039,10 +1038,8 @@ impl MlsSession {
                     self.mls
                         .merge_pending_commit(group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    self.state.pending_commits.remove(channel_id);
-                    self.state.pending_commit_payloads.remove(channel_id);
                     self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
-                    self.save(passphrase)?;
+                    self.finish_merged_pending_commit(channel_id, passphrase, false)?;
                     let rewrapped = if dm_peer_mode {
                         Vec::new()
                     } else {
@@ -1240,10 +1237,8 @@ impl MlsSession {
         crate::hooks_runtime::load_hooks_config_for_opts(opts)?;
         let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_add_agents: Option<Vec<String>> = self
-            .state
-            .pending_commit_payloads
-            .get(channel_id)
-            .map(|p| p.add_agent_ids.clone())
+            .load_pending_commit_payload(channel_id)
+            .map(|p| p.add_agent_ids)
             .or_else(|| prior_promoted.as_ref().map(|p| p.add_agent_ids.clone()));
         let replayed_pending = self
             .reconcile_pending_commit(client, ks, opts, passphrase, channel_id)
@@ -1513,10 +1508,8 @@ impl MlsSession {
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let prior_promoted = self.last_promoted_pending_commits.remove(channel_id);
         let pending_removed_agents: Option<Vec<String>> = self
-            .state
-            .pending_commit_payloads
-            .get(channel_id)
-            .map(|p| p.remove_agent_ids.clone())
+            .load_pending_commit_payload(channel_id)
+            .map(|p| p.remove_agent_ids)
             .or_else(|| prior_promoted.as_ref().map(|p| p.remove_agent_ids.clone()));
         let replayed_pending = self
             .reconcile_pending_commit_for_removal(
@@ -1620,32 +1613,32 @@ impl MlsSession {
                 .mls
                 .stage_remove_device_leaves_bytes(&mut group, &targets)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-            // Persist the staged Remove commit + SHA-384 intent BEFORE dispatching HTTP so an
-            // accepted commit whose response is lost or delayed never strands this device!
-            self.state.pending_commits.insert(
-                channel_id.to_string(),
-                PendingLocalMlsCommit {
-                    channel_id: channel_id.to_string(),
-                    expected_epoch,
-                    target_epoch: expected_epoch.saturating_add(1),
-                    commit_sha384: sha384(&staged.commit_bytes).to_vec(),
-                },
-            );
-            self.state.pending_commit_payloads.insert(
-                channel_id.to_string(),
-                PendingCommitReplayPayload {
-                    new_active_device_leaves: new_leaves,
-                    add_agent_ids: Vec::new(),
-                    remove_agent_ids: remove_strs.to_vec(),
-                    remove_device_id: None,
-                    remove_if_expired_only,
-                    commit_bytes: staged.commit_bytes.clone(),
-                    group_info_bytes: staged.group_info_bytes.clone(),
-                    ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
-                    welcomes: Vec::new(),
-                },
-            );
-            self.save(passphrase)?;
+            // Persist the staged Remove commit + SHA-384 intent + isolated `.pending.enc` replay
+            // payload BEFORE dispatching HTTP so an accepted commit whose response is lost or
+            // delayed never strands this device!
+            let pending_header = PendingLocalMlsCommit {
+                channel_id: channel_id.to_string(),
+                expected_epoch,
+                target_epoch: expected_epoch.saturating_add(1),
+                commit_sha384: sha384(&staged.commit_bytes).to_vec(),
+            };
+            let replay_payload = PendingCommitReplayPayload {
+                new_active_device_leaves: new_leaves,
+                add_agent_ids: Vec::new(),
+                remove_agent_ids: remove_strs.to_vec(),
+                remove_device_id: None,
+                remove_if_expired_only,
+                commit_bytes: staged.commit_bytes.clone(),
+                group_info_bytes: staged.group_info_bytes.clone(),
+                ratchet_tree_bytes: staged.ratchet_tree_bytes.clone(),
+                welcomes: Vec::new(),
+            };
+            self.stage_and_persist_pending_commit(
+                channel_id,
+                pending_header,
+                replay_payload,
+                passphrase,
+            )?;
             let ts = now_unix_ms();
             let nonce = fresh_v2_nonce()?;
             let signer = ks.device_signer().map_err(keystore_err)?;
@@ -1719,10 +1712,8 @@ impl MlsSession {
                     self.mls
                         .merge_pending_commit(&mut group)
                         .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-                    self.state.pending_commits.remove(channel_id);
-                    self.state.pending_commit_payloads.remove(channel_id);
                     self.apply_staged_doc_pending_marks(channel_id, &staged_pending_marks);
-                    self.save(passphrase)?;
+                    self.finish_merged_pending_commit(channel_id, passphrase, false)?;
                     // Re-seal verified live Living Doc heads and `edit_instructions` policies into
                     // the post-kick epoch with exact CAS pins so legitimate unread edits survive
                     // the epoch boundary while admins can still run cross-epoch `hgy doc rollback`

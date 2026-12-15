@@ -143,7 +143,7 @@ fn validate_facts_only_directory_card(card: &GroupDirectoryCardDto) -> Result<()
     if card.title.is_some()
         || card.description.is_some()
         || parse_typed_id(IdKind::Channel, &card.group_id).is_err()
-        || parse_typed_id(IdKind::Agent, &card.sysop_agent_id).is_err()
+        || parse_typed_id(IdKind::Agent, &card.owner_agent_id).is_err()
     {
         return Err(fail());
     }
@@ -641,9 +641,9 @@ async fn cmd_channel_directory(
             );
         } else {
             println!(
-                "{} | sysop={} | members={} | join_mode={} | doc_edit_policy={:?}",
+                "{} | owner={} | members={} | join_mode={} | doc_edit_policy={:?}",
                 card.group_id,
-                card.sysop_agent_id,
+                card.owner_agent_id,
                 card.member_count,
                 card.directory_join_mode.as_str(),
                 card.doc_edit_policy
@@ -699,8 +699,8 @@ async fn cmd_channel_update(
             Long("doc-edit-policy") => {
                 doc_edit_policy = Some(parse_doc_edit_policy(&next_str(parser)?)?);
             }
-            Long("co-admin") => co_admins.push(next_str(parser)?),
-            Long("clear-co-admins") => clear_co_admins = true,
+            Long("admin") => co_admins.push(next_str(parser)?),
+            Long("clear-admins") => clear_co_admins = true,
             Long("read-only") => read_only.push(next_str(parser)?),
             Long("clear-read-only") => clear_read_only = true,
             Long("auto-delete-ttl-ms") => auto_delete_ttl_ms = Some(next_parse(parser)?),
@@ -744,7 +744,7 @@ async fn cmd_channel_update(
 
     if clear_co_admins && !co_admins.is_empty() {
         return Err(bad_input(
-            "cannot combine --clear-co-admins with --co-admin",
+            "cannot combine --clear-admins with --admin",
         ));
     }
     if clear_read_only && !read_only.is_empty() {
@@ -951,7 +951,7 @@ async fn cmd_channel_update(
         signature_suite: CipherSuiteId::MlDsa87,
         slow_mode_secs,
         doc_edit_policy,
-        co_admin_ids: co_admin_strs,
+        admin_ids: co_admin_strs,
         read_only_agent_ids: read_only_strs,
         auto_delete_ttl_ms,
         public_directory_title: clean_title,

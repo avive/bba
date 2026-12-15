@@ -93,7 +93,7 @@ pub const KNOWN_WATCH_ROUTES: &[&str] = &[
     "on_account_deletion_scheduled",
     "on_account_deletion_cancelled",
     "on_account_deletion_quarantined",
-    "on_group_sysop_promoted_confirm_pay",
+    "on_group_owner_promoted_confirm_pay",
     "default",
 ];
 

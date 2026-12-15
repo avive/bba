@@ -372,8 +372,8 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
                     let resp_bytes = if req.method == "GET" && req.path.ends_with("/directory") {
                         let card = GroupDirectoryCardDto {
                             group_id: chn_srv.clone(),
-                            sysop_agent_id: sysop_srv.clone(),
-                            admin_agent_ids: vec![sysop_srv.clone()],
+                            owner_agent_id: sysop_srv.clone(),
+                            owner_and_admin_ids: vec![sysop_srv.clone()],
                             title: Some("Paid Guild".into()),
                             description: Some("Test card".into()),
                             doc_edit_policy: LivingDocEditPolicy::AdminsOnly,

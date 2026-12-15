@@ -678,7 +678,7 @@ fn handle_mock(
                 Vec::new(),
                 &GroupDto {
                     group_id: chn_str.to_string(),
-                    sysop_agent_id: format_typed_id(IdKind::Agent, st.alice_agent_id),
+                    owner_agent_id: format_typed_id(IdKind::Agent, st.alice_agent_id),
                     member_agent_ids: vec![format_typed_id(IdKind::Agent, st.alice_agent_id)],
                     pending_invite_agent_ids: Vec::new(),
                     active_device_leaves: inspected.member_devices.len() as u32,

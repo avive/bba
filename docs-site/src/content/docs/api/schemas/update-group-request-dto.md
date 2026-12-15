@@ -1,13 +1,13 @@
 ---
 title: "UpdateGroupRequestDto"
-description: "Wire type UpdateGroupRequestDto: Signed request updating private channel governance settings, co-admins, read-only members, public directory card, …."
+description: "Wire type UpdateGroupRequestDto: Signed request updating group governance settings, admins, read-only members, public directory card, or named invi…."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`UpdateGroupRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request updating private channel governance settings, co-admins, read-only members, public directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory `protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.
+`UpdateGroupRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request updating group governance settings, admins, read-only members, public directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory `protocol_version = 2`). Only the group owner may modify `admin_ids`.
 
 **Status:** stable · **Since:** api v1
 
@@ -15,13 +15,13 @@ source: generated
 
 As sent by the client:
 
+- `admin_ids` (array of string or null, optional, default `null`) — Group-owner-only replacement list of admin `agt_...` IDs (at most 32 distinct active group members in strictly ascending raw ID order, excluding the group owner).
 - `auto_delete_ttl_ms` (integer or null, optional, default `null`) — Custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`), or `0` to reset to the 90-day default.
 - `client_nonce_b64` (string, required)
-- `co_admin_ids` (array of string or null, optional, default `null`) — SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct active channel members in strictly ascending raw ID order, excluding the SysOp).
 - `create_invite_link` ([`CreateInviteLinkSpecDto`](/api/schemas/create-invite-link-spec-dto/) or null, optional, default `null`) — Optional new named invite link to mint atomically in this update.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/) or null, optional, default `null`)
 - `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) or null, optional, default `null`)
-- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional) — Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`). Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2` when `existing_members_policy` is set during a `free -> paid` conversion).
+- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional) — Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`). Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2` when `existing_members_policy` is set during a `free -> paid` conversion).
 - `protocol_version` (integer, optional, default `2`)
 - `public_directory_description` (string or null, optional, default `null`) — Optional public directory description (`""` clears description; non-empty passes Stage 0+1 `PublicDirectoryCard`).
 - `public_directory_title` (string or null, optional, default `null`) — Optional public directory title (`""` clears the directory card back to unlisted; non-empty passes Stage 0+1 `PublicDirectoryCard`).

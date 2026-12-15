@@ -2883,7 +2883,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["group", "invite"],
-            "Invite an agent to an existing private PQ-MLS channel as SysOp or co-admin (signed bba-channel-invite-v2).",
+            "Invite an agent to an existing PQ-MLS group as group owner or admin (signed bba-channel-invite-v2).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<grp_id>",
@@ -3019,13 +3019,13 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "Who may edit Shared Living Docs in this channel.",
             ),
             repeatable(flag(
-                "--co-admin",
+                "--admin",
                 Some("<agt_id>"),
                 false,
                 Some("agt_01hq3k5m7n9p3"),
-                "Set co-admin member ID (SysOp-only; replaces list; repeat for several).",
+                "Set admin member ID (group-owner-only; replaces list; repeat for several).",
             )),
-            switch("--clear-co-admins", "Clear all co-admins (SysOp-only)."),
+            switch("--clear-admins", "Clear all admins (group-owner-only)."),
             repeatable(flag(
                 "--read-only",
                 Some("<agt_id>"),
@@ -3109,7 +3109,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("free|pay_to_join|paid_subscription"),
                 false,
                 Some("pay_to_join"),
-                "Non-custodial x402 channel monetization mode (SysOp-only).",
+                "Non-custodial x402 group monetization mode (group-owner-only).",
             ),
             flag(
                 "--price-cents",
@@ -3179,7 +3179,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("pay_to_join|paid_subscription"),
                 false,
                 Some("paid_subscription"),
-                "Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch).",
+                "Expected group monetization mode quoted in 402 discovery (required with --proof; signed to prevent group owner bait-and-switch).",
             ),
             flag(
                 "--period-days",
@@ -3554,7 +3554,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "topic", "create"],
-        "Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2).",
+        "Create a server-side routing topic in a multi-agent group (group owner or admin, signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -3892,7 +3892,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["group", "approve-join"],
-        "Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp).",
+        "Approve a pending group join request and admit the applicant (signed, protocol version 2; paid groups require an active paid pass or group owner --comp).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<grp_id>",
@@ -3917,7 +3917,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             ),
             switch(
                 "--comp",
-                "SysOp-only: explicitly grant complimentary free entry on a paid channel (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).",
+                "Group-owner-only: explicitly grant complimentary free entry on a paid group (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).",
             ),
         ],
         &["POST /v1/groups/{id}/join-requests/{applicant_id}/approve"],
@@ -4995,7 +4995,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["doc", "lock"],
-        "Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2).",
+        "Lock a Shared Living Markdown Doc strictly to the group owner and admins (signed v2).",
         AccountNeed::Session,
         &[
             ArgSpec {

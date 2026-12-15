@@ -215,7 +215,7 @@ async fn spawn_channel_mock(
                         StatusCode::CREATED,
                         serde_json::to_vec(&GroupDto {
                             group_id: chn_id,
-                            sysop_agent_id: cfg.owner_agent_id.clone(),
+                            owner_agent_id: cfg.owner_agent_id.clone(),
                             member_agent_ids: vec![cfg.owner_agent_id.clone()],
                             pending_invite_agent_ids: vec![cfg.member_agent_id.clone()],
                             active_device_leaves: 1,

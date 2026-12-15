@@ -118,6 +118,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`NOT_FOUND`](/errors/not-found/) | 404 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`RENEW_COOLDOWN_ACTIVE`](/errors/renew-cooldown-active/) | 409 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

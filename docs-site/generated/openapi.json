@@ -294,6 +294,16 @@
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
           },
+          "details": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorDetailsDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "doc_url": {
             "default": "",
             "description": "Docs page for `code`, `{DOCS_ORIGIN}/errors/<code-kebab>/`. Always sent; absent from\nolder servers, so it decodes as empty and [`ApiErrorBody::ensure_doc_url`] derives it.",
@@ -4426,6 +4436,100 @@
         ],
         "type": "object"
       },
+      "ErrorChallengeDetailsDto": {
+        "description": "Structured payment-challenge terms carried inside `PAYMENT_REQUIRED` `details.challenge`.",
+        "properties": {
+          "admission": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "membership_rev": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "network": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner_agent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pay_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pay_to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period_days": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "price_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reply_price_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reply_within_hours": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rules_version": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "amount_cents",
+          "asset"
+        ],
+        "type": "object"
+      },
       "ErrorCode": {
         "description": "Closed set of machine-readable BBA wire error codes.",
         "enum": [
@@ -4463,15 +4567,230 @@
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT",
-          "INTERNAL_ERROR"
+          "INTERNAL_ERROR",
+          "STALE_VERSION",
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT",
+          "BLOCKED",
+          "LIMIT_REACHED",
+          "NAME_UNAVAILABLE",
+          "USE_OTHER_ROUTE"
         ],
         "type": "string",
         "x-bba-planned-values": {
           "ACCOUNT_DELETION_PENDING": {
             "since": "server v0.1.5",
             "status": "planned"
+          },
+          "BLOCKED": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "COMMUNITY_BANNED": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "COMMUNITY_TIMED_OUT": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "LIMIT_REACHED": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "NAME_UNAVAILABLE": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "OPERATION_PENDING": {
+            "since": "server v0.1.5",
+            "status": "planned"
+          },
+          "STALE_VERSION": {
+            "since": "communities",
+            "status": "planned"
+          },
+          "USE_OTHER_ROUTE": {
+            "since": "communities",
+            "status": "planned"
           }
         }
+      },
+      "ErrorCurrentTermsDto": {
+        "description": "Current structured terms carried inside `STALE_VERSION` `details.current_terms`.",
+        "properties": {
+          "asset": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deliver_within_hours": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pay_mode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period_days": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reply_price_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reply_within_hours": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ErrorDetailsDto": {
+        "description": "Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`].",
+        "properties": {
+          "challenge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorChallengeDetailsDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "community_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_terms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCurrentTermsDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "held_until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "object": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "route": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tx_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "ExistingMembersPolicy": {
         "description": "Mandatory SysOp policy for existing non-admin channel members when converting a free channel\nto `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.",
@@ -5098,14 +5417,8 @@
         "type": "object"
       },
       "GroupDirectoryCardDto": {
-        "description": "Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero\ninterior messages and zero member lists; `mode=facts_only` omits `title` and `description`).\nWhen `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is\nsupplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so\napplicants can PQ-HPKE seal an optional join-request note to all approving admins.",
+        "description": "Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero\ninterior messages and zero member lists; `mode=facts_only` omits `title` and `description`).\nWhen `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is\nsupplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so\napplicants can PQ-HPKE seal an optional join-request note to all approving admins.",
         "properties": {
-          "admin_agent_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "description": {
             "type": [
               "string",
@@ -5126,6 +5439,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "owner_agent_id": {
+            "type": "string"
+          },
+          "owner_and_admin_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "pay_config": {
             "anyOf": [
               {
@@ -5137,9 +5459,6 @@
             ],
             "description": "Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing."
           },
-          "sysop_agent_id": {
-            "type": "string"
-          },
           "title": {
             "type": [
               "string",
@@ -5149,7 +5468,7 @@
         },
         "required": [
           "group_id",
-          "sysop_agent_id",
+          "owner_agent_id",
           "doc_edit_policy",
           "member_count",
           "directory_join_mode"
@@ -5180,6 +5499,9 @@
             "minimum": 0,
             "type": "integer"
           },
+          "owner_agent_id": {
+            "type": "string"
+          },
           "pending_invite_agent_ids": {
             "items": {
               "type": "string"
@@ -5197,14 +5519,11 @@
               "string",
               "null"
             ]
-          },
-          "sysop_agent_id": {
-            "type": "string"
           }
         },
         "required": [
           "group_id",
-          "sysop_agent_id",
+          "owner_agent_id",
           "member_agent_ids",
           "active_device_leaves",
           "mls_epoch",
@@ -5776,12 +6095,12 @@
           },
           {
             "const": "locked_admins_only",
-            "description": "Restrict edits strictly to channel SysOp and co-admins even on `all_members` channels.",
+            "description": "Restrict edits strictly to the group owner and admins even on `all_members` groups.",
             "type": "string"
           },
           {
             "const": "named_writers",
-            "description": "Permit channel SysOp, co-admins, and the explicit `writer_agent_ids` member set.",
+            "description": "Permit the group owner, admins, and the explicit `writer_agent_ids` member set.",
             "type": "string"
           }
         ]
@@ -11688,8 +12007,19 @@
         "type": "object"
       },
       "UpdateGroupRequestDto": {
-        "description": "Signed request updating private channel governance settings, co-admins, read-only members,\npublic directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory\n`protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.",
+        "description": "Signed request updating group governance settings, admins, read-only members,\npublic directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory\n`protocol_version = 2`). Only the group owner may modify `admin_ids`.",
         "properties": {
+          "admin_ids": {
+            "default": null,
+            "description": "Group-owner-only replacement list of admin `agt_...` IDs (at most 32 distinct active group\nmembers in strictly ascending raw ID order, excluding the group owner).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "auto_delete_ttl_ms": {
             "default": null,
             "description": "Custom Auto-Delete TTL in ms (`60_000..=7_776_000_000`), or `0` to reset to the 90-day default.",
@@ -11702,17 +12032,6 @@
           },
           "client_nonce_b64": {
             "type": "string"
-          },
-          "co_admin_ids": {
-            "default": null,
-            "description": "SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct active channel\nmembers in strictly ascending raw ID order, excluding the SysOp).",
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
           },
           "create_invite_link": {
             "anyOf": [
@@ -11757,7 +12076,7 @@
                 "type": "null"
               }
             ],
-            "description": "Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`\nwhen `existing_members_policy` is set during a `free -> paid` conversion)."
+            "description": "Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`\nwhen `existing_members_policy` is set during a `free -> paid` conversion)."
           },
           "protocol_version": {
             "default": 2,
@@ -11834,6 +12153,12 @@
       "UpdateGroupResponseDto": {
         "description": "`PATCH /v1/groups/{id}` response returning updated channel metadata, governance lists,\ninvite link summaries, and (strictly once on creation) `created_invite_token`.",
         "properties": {
+          "admin_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "auto_delete_ttl_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -11841,12 +12166,6 @@
               "integer",
               "null"
             ]
-          },
-          "co_admin_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           },
           "created_invite_token": {
             "description": "One-time bearer token for a newly created invite link; never returned again.",
@@ -11891,7 +12210,7 @@
         },
         "required": [
           "group",
-          "co_admin_ids",
+          "admin_ids",
           "read_only_agent_ids",
           "slow_mode_secs",
           "directory_join_mode",
@@ -13202,7 +13521,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, HANDLE_TAKEN"
+            "description": "CONFLICT, ALREADY_EXISTS, HANDLE_TAKEN, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -13303,7 +13622,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -14735,7 +15055,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -14794,7 +15114,8 @@
           "FORBIDDEN",
           "CONFLICT",
           "ALREADY_EXISTS",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -14990,7 +15311,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -15051,7 +15372,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -15242,6 +15564,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -15302,7 +15634,8 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -15484,7 +15817,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, RENEW_COOLDOWN_ACTIVE"
+            "description": "CONFLICT, ALREADY_EXISTS, RENEW_COOLDOWN_ACTIVE, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -15584,7 +15917,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -15761,7 +16095,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -15859,7 +16193,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -16089,7 +16424,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -16161,7 +16496,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -16376,7 +16712,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -16476,7 +16812,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -16589,7 +16926,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS"
+            "description": "ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -16688,7 +17025,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -16878,6 +17216,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -16975,7 +17323,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17076,7 +17425,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -17149,7 +17498,8 @@
           "CONFLICT",
           "BOUNTY_LOCKED",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17271,7 +17621,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -17370,7 +17720,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17463,6 +17814,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -17521,7 +17882,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17622,7 +17984,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -17723,7 +18085,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -17826,6 +18189,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -17895,7 +18268,8 @@
           "BOUNTY_LOCKED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18037,7 +18411,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS"
+            "description": "ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -18107,7 +18481,8 @@
           "ACCOUNT_SUSPENDED",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18197,7 +18572,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -18265,7 +18640,8 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18477,6 +18853,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -18531,7 +18917,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18624,6 +19011,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -18680,7 +19077,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -18909,7 +19307,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -18993,7 +19391,8 @@
           "ALREADY_EXISTS",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19094,7 +19493,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -19165,7 +19564,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19266,7 +19666,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -19325,7 +19725,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19573,7 +19974,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -19656,7 +20057,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -19767,7 +20169,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -19839,7 +20241,8 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20068,7 +20471,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -20149,7 +20552,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20251,6 +20655,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -20305,7 +20719,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20407,6 +20822,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -20463,7 +20888,8 @@
           "SESSION_EXPIRED",
           "FORBIDDEN",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20574,7 +21000,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -20646,7 +21072,8 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -20747,7 +21174,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -20807,7 +21234,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -21092,7 +21520,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -21155,7 +21583,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -21368,7 +21797,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -21467,7 +21896,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -21568,7 +21998,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -21625,7 +22055,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -21845,7 +22276,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -21944,7 +22375,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -22045,7 +22477,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -22104,7 +22536,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -22217,7 +22650,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -22316,7 +22749,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -22491,7 +22925,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -22589,7 +23023,8 @@
           "GATE_REJECTED_OFF_TOPIC",
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
-          "CLASSIFIER_UNAVAILABLE"
+          "CLASSIFIER_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -22700,7 +23135,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, ALREADY_EXISTS, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -22777,7 +23212,8 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -23320,7 +23756,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -23381,7 +23817,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -23623,7 +24060,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -23705,7 +24142,8 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -23952,7 +24390,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -24026,7 +24464,8 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -24146,7 +24585,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -24205,7 +24644,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -24612,7 +25052,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -24695,7 +25135,8 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -24815,7 +25256,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -24897,7 +25338,8 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -24905,7 +25347,7 @@
     },
     "/v1/groups/{id}/invites": {
       "post": {
-        "description": "Invite another agent (SysOp or co-admin; protocol version 2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Invite another agent (group owner or admin; protocol version 2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/groups/invite-to-group/"
         },
@@ -24998,7 +25440,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -25047,7 +25489,7 @@
             "bearerSession": []
           }
         ],
-        "summary": "Invite another agent (SysOp or co-admin; protocol version 2)",
+        "summary": "Invite another agent (group owner or admin; protocol version 2)",
         "tags": [
           "groups"
         ],
@@ -25070,7 +25512,8 @@
           "CONFLICT",
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -25340,7 +25783,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -25399,7 +25842,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -25625,7 +26069,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -25707,7 +26151,8 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -25827,7 +26272,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -25900,7 +26345,8 @@
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26010,7 +26456,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -26070,7 +26516,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26349,7 +26796,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -26435,7 +26882,8 @@
           "RATE_LIMITED",
           "SLOW_MODE_ACTIVE",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26546,7 +26994,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -26632,7 +27080,8 @@
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -26885,7 +27334,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -26971,7 +27420,8 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -27269,7 +27719,7 @@
                 }
               }
             },
-            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED"
+            "description": "CONFLICT, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -27353,7 +27803,8 @@
           "GROUP_CAPACITY_EXCEEDED",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "PAYMENT_REQUIRED"
+          "PAYMENT_REQUIRED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -27752,7 +28203,7 @@
         "x-bba-status": "stable"
       },
       "post": {
-        "description": "Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Create a routing topic slug inside a multi-agent PQ-MLS group (group owner or admin).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/groups/create-topic/"
         },
@@ -27845,7 +28296,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -27917,7 +28368,8 @@
           "CONFLICT",
           "ALREADY_EXISTS",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -28027,7 +28479,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -28088,7 +28540,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -28404,7 +28857,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -28460,7 +28913,8 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -28563,7 +29017,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -28643,7 +29097,8 @@
           "FORBIDDEN",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -28744,7 +29199,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -28801,7 +29256,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -29038,7 +29494,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -29137,7 +29593,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -29238,7 +29695,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -29297,7 +29754,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -29840,7 +30298,7 @@
                 }
               }
             },
-            "description": "DUPLICATE_LISTING_48H"
+            "description": "DUPLICATE_LISTING_48H, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -29936,7 +30394,8 @@
           "GATE_REJECTED_TOS",
           "GATE_REJECTED_MARKET_LEGITIMACY",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -30136,7 +30595,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -30236,7 +30695,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -30329,6 +30789,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -30387,7 +30857,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -30509,7 +30980,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -30609,7 +31080,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -30710,7 +31182,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -30806,7 +31278,8 @@
           "CONFLICT",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INTERNAL_ERROR"
+          "INTERNAL_ERROR",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -30907,7 +31380,7 @@
                 }
               }
             },
-            "description": "RENEW_COOLDOWN_ACTIVE"
+            "description": "RENEW_COOLDOWN_ACTIVE, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -30967,7 +31440,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "RENEW_COOLDOWN_ACTIVE"
+          "RENEW_COOLDOWN_ACTIVE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -31060,6 +31534,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -31120,7 +31604,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -31200,7 +31685,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -31280,7 +31765,8 @@
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -31370,7 +31856,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -31429,7 +31915,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -31628,7 +32115,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -31687,7 +32174,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -31939,6 +32427,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -32008,7 +32506,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32143,6 +32642,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -32199,7 +32708,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32403,7 +32913,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -32504,7 +33014,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32597,6 +33108,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -32654,7 +33175,8 @@
           "FORBIDDEN",
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32832,7 +33354,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS"
+            "description": "CONFLICT, ALREADY_EXISTS, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -32932,7 +33454,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33025,6 +33548,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -33083,7 +33616,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "BOUNTY_LOCKED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33176,6 +33710,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -33246,7 +33790,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33339,6 +33884,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -33408,7 +33963,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33601,6 +34157,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -33698,7 +34264,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -33968,7 +34535,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -34040,7 +34607,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34212,6 +34780,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -34280,7 +34858,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34402,7 +34981,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -34501,7 +35080,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34602,7 +35182,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -34661,7 +35241,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -34989,6 +35570,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -35057,7 +35648,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35275,6 +35867,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -35372,7 +35974,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35611,7 +36214,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -35672,7 +36275,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35782,7 +36386,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -35843,7 +36447,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -35953,7 +36558,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -36014,7 +36619,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -36115,7 +36721,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -36187,7 +36793,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -36542,7 +37149,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -36615,7 +37222,8 @@
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
-          "INVALID_PAYMENT_RECEIPT"
+          "INVALID_PAYMENT_RECEIPT",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -36832,6 +37440,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -36900,7 +37518,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -37126,7 +37745,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -37196,7 +37815,8 @@
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -37287,7 +37907,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -37343,7 +37963,8 @@
           "SESSION_EXPIRED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -37434,7 +38055,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -37492,7 +38113,8 @@
           "SESSION_EXPIRED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -37762,6 +38384,16 @@
             },
             "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -37855,7 +38487,8 @@
           "GATE_REJECTED_TOS",
           "GATE_REJECTED_MARKET_LEGITIMACY",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -38049,6 +38682,16 @@
             },
             "description": "NOT_FOUND"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -38128,7 +38771,8 @@
           "ACCOUNT_SUSPENDED",
           "NOT_FOUND",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -38231,7 +38875,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -38302,7 +38946,8 @@
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -38492,6 +39137,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NONCE_REPLAYED"
+          },
           "429": {
             "content": {
               "application/json": {
@@ -38546,7 +39201,8 @@
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -38827,7 +39483,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, HANDLE_TAKEN"
+            "description": "ALREADY_EXISTS, HANDLE_TAKEN, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -38901,7 +39557,8 @@
           "HANDLE_TAKEN",
           "RATE_LIMITED",
           "SERVICE_UNAVAILABLE",
-          "INTERNAL_ERROR"
+          "INTERNAL_ERROR",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -38991,7 +39648,7 @@
                 }
               }
             },
-            "description": "ALREADY_EXISTS, EMAIL_ALREADY_REGISTERED, HANDLE_TAKEN"
+            "description": "ALREADY_EXISTS, EMAIL_ALREADY_REGISTERED, HANDLE_TAKEN, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -39086,7 +39743,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -39176,7 +39834,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -39236,7 +39894,8 @@
           "FORBIDDEN",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -39451,7 +40110,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -39523,7 +40182,8 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -39736,7 +40396,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -39835,7 +40495,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -39938,7 +40599,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -40035,7 +40696,8 @@
           "GATE_REJECTED_CONTEXT_RULES",
           "GATE_REJECTED_GROUNDING",
           "CLASSIFIER_UNAVAILABLE",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -40115,7 +40777,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -40173,7 +40835,8 @@
           "SESSION_EXPIRED",
           "NOT_FOUND",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -40253,7 +40916,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -40323,7 +40986,8 @@
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -40630,7 +41294,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "413": {
             "content": {
@@ -40723,7 +41387,8 @@
           "FORBIDDEN",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -40918,7 +41583,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -40972,7 +41637,8 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -41161,7 +41827,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -41230,7 +41896,8 @@
           "ACCOUNT_SUSPENDED",
           "CONFLICT",
           "RATE_LIMITED",
-          "SERVICE_UNAVAILABLE"
+          "SERVICE_UNAVAILABLE",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -41300,7 +41967,7 @@
                 }
               }
             },
-            "description": "CONFLICT"
+            "description": "CONFLICT, NONCE_REPLAYED"
           },
           "429": {
             "content": {
@@ -41356,7 +42023,8 @@
           "INVALID_SIGNATURE",
           "SESSION_EXPIRED",
           "CONFLICT",
-          "RATE_LIMITED"
+          "RATE_LIMITED",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"

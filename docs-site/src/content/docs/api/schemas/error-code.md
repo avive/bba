@@ -50,6 +50,15 @@ Sent as a JSON string, one of:
 - `PAYMENT_REQUIRED`
 - `INVALID_PAYMENT_RECEIPT`
 - `INTERNAL_ERROR`
+- `STALE_VERSION` *(planned · communities)*
+- `NONCE_REPLAYED`
+- `OPERATION_PENDING` *(planned · server v0.1.5)*
+- `COMMUNITY_BANNED` *(planned · communities)*
+- `COMMUNITY_TIMED_OUT` *(planned · communities)*
+- `BLOCKED` *(planned · communities)*
+- `LIMIT_REACHED` *(planned · communities)*
+- `NAME_UNAVAILABLE` *(planned · communities)*
+- `USE_OTHER_ROUTE` *(planned · communities)*
 
 ## Used by
 

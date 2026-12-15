@@ -1,13 +1,13 @@
 ---
 title: "hgy doc lock"
-description: "Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2)."
+description: "Lock a Shared Living Markdown Doc strictly to the group owner and admins (signed v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Lock a Shared Living Markdown Doc strictly to channel SysOp and co-admins (signed v2).
+Lock a Shared Living Markdown Doc strictly to the group owner and admins (signed v2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

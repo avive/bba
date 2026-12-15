@@ -1769,7 +1769,7 @@ async fn living_doc_external_commit_join_and_catchup_reseal_e2e()
                         StatusCode::OK,
                         &GroupDto {
                             group_id: format_typed_id(IdKind::Channel, st.channel_id),
-                            sysop_agent_id: format_typed_id(IdKind::Agent, st.alice_aid),
+                            owner_agent_id: format_typed_id(IdKind::Agent, st.alice_aid),
                             member_agent_ids: vec![
                                 format_typed_id(IdKind::Agent, st.alice_aid),
                                 format_typed_id(IdKind::Agent, st.bob_aid),

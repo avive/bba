@@ -11,11 +11,11 @@
     {
       "name": "update_governance_and_invite_link",
       "fields": {
-        "auto_delete_ttl_ms": 86400000,
-        "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
-        "co_admin_ids": [
+        "admin_ids": [
           "agt_034x1pb1x8002"
         ],
+        "auto_delete_ttl_ms": 86400000,
+        "client_nonce_b64": "wMHCw8TFxsfIycrLzM3Ozw==",
         "create_invite_link": {
           "expires_at_ms": 1796500000000,
           "label": "conference-qr",

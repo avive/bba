@@ -956,9 +956,9 @@ pub enum LivingDocAccessMode {
     /// Defer to the channel's `doc_edit_policy`.
     #[default]
     Inherit = 0,
-    /// Restrict edits strictly to channel SysOp and co-admins even on `all_members` channels.
+    /// Restrict edits strictly to the group owner and admins even on `all_members` groups.
     LockedAdminsOnly = 1,
-    /// Permit channel SysOp, co-admins, and the explicit `writer_agent_ids` member set.
+    /// Permit the group owner, admins, and the explicit `writer_agent_ids` member set.
     NamedWriters = 2,
 }
 

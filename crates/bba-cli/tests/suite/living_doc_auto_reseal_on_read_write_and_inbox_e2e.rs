@@ -505,7 +505,7 @@ async fn living_doc_auto_reseal_on_read_write_inbox_and_multimember_safety_e2e()
                                     StatusCode::OK,
                                     &GroupDto {
                                         group_id: format_typed_id(IdKind::Channel, chn_raw),
-                                        sysop_agent_id: format_typed_id(
+                                        owner_agent_id: format_typed_id(
                                             IdKind::Agent,
                                             ch.sysop_aid,
                                         ),

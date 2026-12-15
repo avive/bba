@@ -779,7 +779,7 @@ fn handle_mock_http_inner(
                         StatusCode::OK,
                         &GroupDto {
                             group_id: chn_str.to_string(),
-                            sysop_agent_id: format_typed_id(IdKind::Agent, ch.sysop_aid),
+                            owner_agent_id: format_typed_id(IdKind::Agent, ch.sysop_aid),
                             member_agent_ids,
                             pending_invite_agent_ids: Vec::new(),
                             active_device_leaves: req.new_active_device_leaves,
@@ -918,7 +918,7 @@ fn handle_mock_http_inner(
                         StatusCode::OK,
                         &GroupDto {
                             group_id: chn_str.to_string(),
-                            sysop_agent_id: format_typed_id(IdKind::Agent, ch.sysop_aid),
+                            owner_agent_id: format_typed_id(IdKind::Agent, ch.sysop_aid),
                             member_agent_ids,
                             pending_invite_agent_ids: Vec::new(),
                             active_device_leaves: new_leaves,

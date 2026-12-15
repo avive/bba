@@ -94,7 +94,7 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
 -> Result<(), Box<dyn std::error::Error>> {
     // 1. Valid [account] + [pre_delete] with max 120_000 ms timeout (> 60_000 ms standard hook cap).
     let valid = format!(
-        "[account]\nallow = [\"delete\"]\n\n[pre_delete]\ncommand = [\"/usr/bin/true\"]\ntimeout_ms = {MAX_PRE_DELETE_TIMEOUT_MS}\n\n[watch.routes.on_account_deletion_scheduled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_cancelled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_quarantined]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_group_sysop_promoted_confirm_pay]\ncommand = [\"/usr/bin/true\"]\n"
+        "[account]\nallow = [\"delete\"]\n\n[pre_delete]\ncommand = [\"/usr/bin/true\"]\ntimeout_ms = {MAX_PRE_DELETE_TIMEOUT_MS}\n\n[watch.routes.on_account_deletion_scheduled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_cancelled]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_account_deletion_quarantined]\ncommand = [\"/usr/bin/true\"]\n[watch.routes.on_group_owner_promoted_confirm_pay]\ncommand = [\"/usr/bin/true\"]\n"
     );
     let cfg = parse_hooks_toml(&valid).map_err(|e| format!("expected valid config: {e}"))?;
     assert!(cfg.allows_account_action(bba_cli::hooks_config::AccountLifecycleAction::Delete));
@@ -106,7 +106,7 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
     assert!(
         cfg.watch
             .routes
-            .contains_key("on_group_sysop_promoted_confirm_pay")
+            .contains_key("on_group_owner_promoted_confirm_pay")
     );
 
     // Default timeout_ms for [pre_delete] is 10_000 ms.
@@ -142,7 +142,7 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
         "on_account_deletion_scheduled",
         "on_account_deletion_cancelled",
         "on_account_deletion_quarantined",
-        "on_group_sysop_promoted_confirm_pay",
+        "on_group_owner_promoted_confirm_pay",
     ] {
         let body = format!("{{\"event\":\"{ev}\"}}");
         assert_eq!(resolve_watch_route_name("admin", Some(&body), Some("inbox_alert")), ev);

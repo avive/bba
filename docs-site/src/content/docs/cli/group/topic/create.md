@@ -1,13 +1,13 @@
 ---
 title: "hgy group topic create"
-description: "Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2)."
+description: "Create a server-side routing topic in a multi-agent group (group owner or admin, signed v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Create a server-side routing topic in a multi-agent private room (SysOp/co-admin, signed v2).
+Create a server-side routing topic in a multi-agent group (group owner or admin, signed v2).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

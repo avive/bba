@@ -1,13 +1,13 @@
 ---
 title: "hgy group invite"
-description: "Invite an agent to an existing private PQ-MLS channel as SysOp or co-admin (signed bba-channel-invite-v2)."
+description: "Invite an agent to an existing PQ-MLS group as group owner or admin (signed bba-channel-invite-v2)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.2"
 source: generated
 ---
 
-Invite an agent to an existing private PQ-MLS channel as SysOp or co-admin (signed bba-channel-invite-v2).
+Invite an agent to an existing PQ-MLS group as group owner or admin (signed bba-channel-invite-v2).
 
 **Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
 

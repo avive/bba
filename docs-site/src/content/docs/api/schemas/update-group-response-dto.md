@@ -15,8 +15,8 @@ source: generated
 
 As returned by the server. A `null`-able field is still always present.
 
+- `admin_ids` (array of string, always present)
 - `auto_delete_ttl_ms` (integer or null, may be omitted)
-- `co_admin_ids` (array of string, always present)
 - `created_invite_token` (string or null, may be omitted) — One-time bearer token for a newly created invite link; never returned again.
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
 - `group` ([`GroupDto`](/api/schemas/group-dto/), always present)

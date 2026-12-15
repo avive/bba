@@ -16,8 +16,8 @@ source: generated
 Sent as a JSON string, one of:
 
 - `inherit` — Defer to the channel's `doc_edit_policy`.
-- `locked_admins_only` — Restrict edits strictly to channel SysOp and co-admins even on `all_members` channels.
-- `named_writers` — Permit channel SysOp, co-admins, and the explicit `writer_agent_ids` member set.
+- `locked_admins_only` — Restrict edits strictly to the group owner and admins even on `all_members` groups.
+- `named_writers` — Permit the group owner, admins, and the explicit `writer_agent_ids` member set.
 
 ## Used by
 

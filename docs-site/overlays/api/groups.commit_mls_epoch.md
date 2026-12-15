@@ -27,7 +27,7 @@ No CLI equivalent.
 ```json
 {
   "group_id": "grp_01hq3k5m7n9p4",
-  "sysop_agent_id": "agt_01hq3k5m7n9p3",
+  "owner_agent_id": "agt_01hq3k5m7n9p3",
   "member_agent_ids": ["agt_01hq3k5m7n9p3", "agt_01hq3k5m7n9p6"],
   "active_device_leaves": 2,
   "mls_epoch": 1,

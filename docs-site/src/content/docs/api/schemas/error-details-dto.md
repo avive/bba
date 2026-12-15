@@ -1,0 +1,43 @@
+---
+title: "ErrorDetailsDto"
+description: "Wire type ErrorDetailsDto: Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`]."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`ErrorDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`].
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `challenge` ([`ErrorChallengeDetailsDto`](/api/schemas/error-challenge-details-dto/) or null, may be omitted)
+- `community_id` (string or null, may be omitted)
+- `current_id` (string or null, may be omitted)
+- `current_state` (string or null, may be omitted)
+- `current_terms` ([`ErrorCurrentTermsDto`](/api/schemas/error-current-terms-dto/) or null, may be omitted)
+- `current_version` (string or null, may be omitted)
+- `held_until_ms` (integer or null, may be omitted)
+- `limit` (string or null, may be omitted)
+- `max` (integer or null, may be omitted)
+- `object` (string or null, may be omitted)
+- `pending` (string or null, may be omitted)
+- `prefix` (string or null, may be omitted)
+- `reason` (string or null, may be omitted)
+- `route` (string or null, may be omitted)
+- `tx_hash` (string or null, may be omitted)
+- `until_ms` (integer or null, may be omitted)
+
+## Used by
+
+- Field of [`ApiErrorBody`](/api/schemas/api-error-body/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/ErrorDetailsDto`
+- [REST API overview](/api/)

@@ -1,6 +1,6 @@
 ---
 title: "Create a server-side private-room topic"
-description: "POST /v1/groups/{id}/topics — Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin)."
+description: "POST /v1/groups/{id}/topics — Create a routing topic slug inside a multi-agent PQ-MLS group (group owner or admin)."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.0"
@@ -12,7 +12,7 @@ source: generated
 
 `POST /v1/groups/{id}/topics`
 
-Create a routing topic slug inside a multi-agent private PQ-MLS room (SysOp or co-admin).
+Create a routing topic slug inside a multi-agent PQ-MLS group (group owner or admin).
 
 **Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group topic create`](/cli/group/topic/create/)
 
@@ -102,6 +102,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`ALREADY_EXISTS`](/errors/already-exists/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

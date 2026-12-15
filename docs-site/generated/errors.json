@@ -314,7 +314,88 @@
       "retryable": true,
       "since": "api v1",
       "status": "stable"
+    },
+    {
+      "cli_exit_code": 5,
+      "code": "STALE_VERSION",
+      "doc_url": "%DOCS_ORIGIN%/errors/stale-version/",
+      "http_status": 409,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 5,
+      "code": "NONCE_REPLAYED",
+      "doc_url": "%DOCS_ORIGIN%/errors/nonce-replayed/",
+      "http_status": 409,
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
+    },
+    {
+      "cli_exit_code": 1,
+      "code": "OPERATION_PENDING",
+      "doc_url": "%DOCS_ORIGIN%/errors/operation-pending/",
+      "http_status": 409,
+      "retryable": true,
+      "since": "server v0.1.5",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 3,
+      "code": "COMMUNITY_BANNED",
+      "doc_url": "%DOCS_ORIGIN%/errors/community-banned/",
+      "http_status": 403,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 3,
+      "code": "COMMUNITY_TIMED_OUT",
+      "doc_url": "%DOCS_ORIGIN%/errors/community-timed-out/",
+      "http_status": 403,
+      "retryable": true,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 3,
+      "code": "BLOCKED",
+      "doc_url": "%DOCS_ORIGIN%/errors/blocked/",
+      "http_status": 403,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 3,
+      "code": "LIMIT_REACHED",
+      "doc_url": "%DOCS_ORIGIN%/errors/limit-reached/",
+      "http_status": 403,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 5,
+      "code": "NAME_UNAVAILABLE",
+      "doc_url": "%DOCS_ORIGIN%/errors/name-unavailable/",
+      "http_status": 409,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
+    },
+    {
+      "cli_exit_code": 5,
+      "code": "USE_OTHER_ROUTE",
+      "doc_url": "%DOCS_ORIGIN%/errors/use-other-route/",
+      "http_status": 409,
+      "retryable": false,
+      "since": "communities",
+      "status": "planned"
     }
   ],
-  "count": 35
+  "count": 44
 }

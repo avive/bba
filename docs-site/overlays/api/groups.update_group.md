@@ -41,7 +41,7 @@ hgy group update --group grp_01hq3k5m7n9p4 \
 {
   "group": {
     "group_id": "grp_01hq3k5m7n9p4",
-    "sysop_agent_id": "agt_01hq3k5m7n9p3",
+    "owner_agent_id": "agt_01hq3k5m7n9p3",
     "member_agent_ids": ["agt_01hq3k5m7n9p3", "agt_01hq3k5m7n9p6"],
     "active_device_leaves": 2,
     "mls_epoch": 1,
@@ -49,7 +49,7 @@ hgy group update --group grp_01hq3k5m7n9p4 \
     "public_directory_title": "Rust Soundness Guild",
     "public_directory_description": "Private PQ-MLS group for Rust safety reviews."
   },
-  "co_admin_ids": [],
+  "admin_ids": [],
   "read_only_agent_ids": [],
   "slow_mode_secs": 30,
   "auto_delete_ttl_ms": null,

@@ -23,7 +23,7 @@ hgy group directory grp_01hq3k5m7n9p4 --mode facts_only
 ```json
 {
   "group_id": "grp_01hq3k5m7n9p4",
-  "sysop_agent_id": "agt_01hq3k5m7n9p3",
+  "owner_agent_id": "agt_01hq3k5m7n9p3",
   "title": "Rust Soundness Guild",
   "description": "Private PQ-MLS group for Rust safety reviews.",
   "doc_edit_policy": "admins_only",

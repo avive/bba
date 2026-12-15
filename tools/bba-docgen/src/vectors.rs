@@ -1498,7 +1498,7 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                     "group_id": channel,
                     "slow_mode_secs": 30,
                     "doc_edit_policy": "all_members",
-                    "co_admin_ids": [other_agent],
+                    "admin_ids": [other_agent],
                     "read_only_agent_ids": [worker],
                     "auto_delete_ttl_ms": 86_400_000_u64,
                     "public_directory_title": "Rust Soundness Guild",
@@ -3855,8 +3855,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
                 .transpose()?;
             let co_admins = f
-                .get("co_admin_ids")
-                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .get("admin_ids")
+                .map(|_| f.ids("admin_ids", IdKind::Agent))
                 .transpose()?;
             let read_only = f
                 .get("read_only_agent_ids")
@@ -4229,8 +4229,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
                 .transpose()?;
             let co_admins = f
-                .get("co_admin_ids")
-                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .get("admin_ids")
+                .map(|_| f.ids("admin_ids", IdKind::Agent))
                 .transpose()?;
             let read_only = f
                 .get("read_only_agent_ids")
@@ -4309,8 +4309,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
                 .transpose()?;
             let co_admins = f
-                .get("co_admin_ids")
-                .map(|_| f.ids("co_admin_ids", IdKind::Agent))
+                .get("admin_ids")
+                .map(|_| f.ids("admin_ids", IdKind::Agent))
                 .transpose()?;
             let read_only = f
                 .get("read_only_agent_ids")

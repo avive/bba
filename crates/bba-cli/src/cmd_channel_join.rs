@@ -144,16 +144,16 @@ pub(crate) async fn cmd_channel_join_request(
         // Seal to SysOp first, then co-admins (up to 16 device seals, bounded by the 64 KiB
         // aggregate server limit) so any channel admin can review the encrypted join note.
         let mut admin_ids: Vec<String> = Vec::new();
-        if dir.admin_agent_ids.is_empty() {
-            admin_ids.push(dir.sysop_agent_id.clone());
+        if dir.owner_and_admin_ids.is_empty() {
+            admin_ids.push(dir.owner_agent_id.clone());
         } else {
-            for id in &dir.admin_agent_ids {
+            for id in &dir.owner_and_admin_ids {
                 if !admin_ids.contains(id) {
                     admin_ids.push(id.clone());
                 }
             }
-            if !admin_ids.contains(&dir.sysop_agent_id) {
-                admin_ids.insert(0, dir.sysop_agent_id.clone());
+            if !admin_ids.contains(&dir.owner_agent_id) {
+                admin_ids.insert(0, dir.owner_agent_id.clone());
             }
         }
         let aad = channel_join_note_aead_aad(&canonical_channel, &self_agent_id);
@@ -175,14 +175,14 @@ pub(crate) async fn cmd_channel_join_request(
                 Ok(k) => k,
                 Err(mut e) if idx == 0 => {
                     e.body.message = format!(
-                        "cannot fetch channel SysOp `{admin_id}` HPKE keys to encrypt --note: {}",
+                        "cannot fetch group owner `{admin_id}` HPKE keys to encrypt --note: {}",
                         e.body.message
                     );
                     return Err(e);
                 }
                 Err(e) => {
                     eprintln!(
-                        "warning: could not fetch co-admin `{admin_id}` HPKE keys to seal --note ({}); that co-admin will not be able to decrypt the note",
+                        "warning: could not fetch admin `{admin_id}` HPKE keys to seal --note ({}); that admin will not be able to decrypt the note",
                         e.body.message
                     );
                     continue;
@@ -190,9 +190,9 @@ pub(crate) async fn cmd_channel_join_request(
             };
             if keys.active_devices.is_empty() {
                 let role = if idx == 0 {
-                    "channel SysOp"
+                    "group owner"
                 } else {
-                    "co-admin"
+                    "admin"
                 };
                 eprintln!(
                     "warning: {role} `{admin_id}` has zero active devices; that admin will not be able to decrypt --note"
@@ -236,7 +236,7 @@ pub(crate) async fn cmd_channel_join_request(
         }
         if truncated_seals {
             eprintln!(
-                "warning: channel admins have more devices than the 16-seal / 64 KiB join-note budget; sealed --note to the first {} active admin devices (SysOp first)",
+                "warning: group admins have more devices than the 16-seal / 64 KiB join-note budget; sealed --note to the first {} active admin devices (group owner first)",
                 sealed_items.len()
             );
         }

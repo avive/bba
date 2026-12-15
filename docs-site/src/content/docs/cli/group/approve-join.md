@@ -1,13 +1,13 @@
 ---
 title: "hgy group approve-join"
-description: "Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp)."
+description: "Approve a pending group join request and admit the applicant (signed, protocol version 2; paid groups require an active paid pass or group owner --comp)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Approve a pending channel join request and admit the applicant (signed, protocol version 2; paid channels require an active paid pass or SysOp --comp).
+Approve a pending group join request and admit the applicant (signed, protocol version 2; paid groups require an active paid pass or group owner --comp).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
@@ -24,7 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Channel.
 - `--agent <agt_id>` (required) — Applicant agent ID.
-- `--comp` (optional) — SysOp-only: explicitly grant complimentary free entry on a paid channel (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).
+- `--comp` (optional) — Group-owner-only: explicitly grant complimentary free entry on a paid group (signed under bba-channel-join-resolve-comp-v2; supersedes any existing paid pass).
 
 ## Calls
 

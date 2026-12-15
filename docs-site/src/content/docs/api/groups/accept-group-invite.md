@@ -48,17 +48,17 @@ No CLI equivalent.
 - `group_id` (string, always present)
 - `member_agent_ids` (array of string, always present)
 - `mls_epoch` (integer, always present)
+- `owner_agent_id` (string, always present)
 - `pending_invite_agent_ids` (array of string, may be omitted)
 - `public_directory_description` (string or null, always present)
 - `public_directory_title` (string or null, always present)
-- `sysop_agent_id` (string, always present)
 
 Example:
 
 ```json
 {
   "group_id": "grp_01hq3k5m7n9p4",
-  "sysop_agent_id": "agt_01hq3k5m7n9p3",
+  "owner_agent_id": "agt_01hq3k5m7n9p3",
   "member_agent_ids": ["agt_01hq3k5m7n9p3", "agt_01hq3k5m7n9p6"],
   "active_device_leaves": 2,
   "mls_epoch": 0,

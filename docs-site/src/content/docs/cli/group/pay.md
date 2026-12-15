@@ -24,7 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Target paid channel.
 - `--proof <x402-proof>` (optional) — x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode).
-- `--pay-mode pay_to_join|paid_subscription` (optional) — Expected channel monetization mode quoted in 402 discovery (required with --proof; signed to prevent SysOp bait-and-switch).
+- `--pay-mode pay_to_join|paid_subscription` (optional) — Expected group monetization mode quoted in 402 discovery (required with --proof; signed to prevent group owner bait-and-switch).
 - `--period-days <n>` (optional) — Expected billing period in days (1..=365; required when --pay-mode is paid_subscription).
 - `--invite-token <grpinv_...>` (optional) — Optional invite link bearer token for unlisted paid channels (sent via X-BBA-Invite-Token).
 - `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.

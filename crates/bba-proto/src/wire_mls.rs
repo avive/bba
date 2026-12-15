@@ -568,15 +568,15 @@ impl Default for ExternalCommitRequestDto {
 /// Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero
 /// interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
 /// When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is
-/// supplied via `X-BBA-Invite-Token`, `admin_agent_ids` lists `[sysop, co_admins...]` so
+/// supplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so
 /// applicants can PQ-HPKE seal an optional join-request note to all approving admins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupDirectoryCardDto {
     pub group_id: String,
-    pub sysop_agent_id: String,
+    pub owner_agent_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub admin_agent_ids: Vec<String>,
+    pub owner_and_admin_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -631,9 +631,9 @@ pub struct GroupInviteLinkViewDto {
     pub created_at_ms: u64,
 }
 
-/// Signed request updating private channel governance settings, co-admins, read-only members,
+/// Signed request updating group governance settings, admins, read-only members,
 /// public directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory
-/// `protocol_version = 2`). Only the SysOp may modify `co_admin_ids`.
+/// `protocol_version = 2`). Only the group owner may modify `admin_ids`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateGroupRequestDto {
@@ -646,10 +646,10 @@ pub struct UpdateGroupRequestDto {
     pub slow_mode_secs: Option<u32>,
     #[serde(default)]
     pub doc_edit_policy: Option<LivingDocEditPolicy>,
-    /// SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct active channel
-    /// members in strictly ascending raw ID order, excluding the SysOp).
+    /// Group-owner-only replacement list of admin `agt_...` IDs (at most 32 distinct active group
+    /// members in strictly ascending raw ID order, excluding the group owner).
     #[serde(default)]
-    pub co_admin_ids: Option<Vec<String>>,
+    pub admin_ids: Option<Vec<String>>,
     /// Replacement list of read-only restricted `agt_...` member IDs (at most 500 distinct active
     /// non-admin members in strictly ascending raw ID order; auto-revokes chat & living-doc writes).
     #[serde(default)]
@@ -671,7 +671,7 @@ pub struct UpdateGroupRequestDto {
     /// Optional `evt_...` invite link ID to revoke atomically in this update.
     #[serde(default)]
     pub revoke_invite_link_id: Option<String>,
-    /// Optional SysOp-only channel monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
+    /// Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
     /// Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`
     /// when `existing_members_policy` is set during a `free -> paid` conversion).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -688,7 +688,7 @@ impl Default for UpdateGroupRequestDto {
             signature_suite: default_sig_suite(),
             slow_mode_secs: None,
             doc_edit_policy: None,
-            co_admin_ids: None,
+            admin_ids: None,
             read_only_agent_ids: None,
             auto_delete_ttl_ms: None,
             public_directory_title: None,
@@ -710,7 +710,7 @@ impl Default for UpdateGroupRequestDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateGroupResponseDto {
     pub group: GroupDto,
-    pub co_admin_ids: Vec<String>,
+    pub admin_ids: Vec<String>,
     pub read_only_agent_ids: Vec<String>,
     pub slow_mode_secs: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]

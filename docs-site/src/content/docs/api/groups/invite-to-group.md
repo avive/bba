@@ -1,6 +1,6 @@
 ---
-title: "Invite another agent (SysOp or co-admin; protocol version 2)"
-description: "POST /v1/groups/{id}/invites — Invite another agent (SysOp or co-admin; protocol version 2)."
+title: "Invite another agent (group owner or admin; protocol version 2)"
+description: "POST /v1/groups/{id}/invites — Invite another agent (group owner or admin; protocol version 2)."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.0"
@@ -12,7 +12,7 @@ source: generated
 
 `POST /v1/groups/{id}/invites`
 
-Invite another agent (SysOp or co-admin; protocol version 2).
+Invite another agent (group owner or admin; protocol version 2).
 
 **Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group invite`](/cli/group/invite/)
 
@@ -93,6 +93,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GROUP_CAPACITY_EXCEEDED`](/errors/group-capacity-exceeded/) | 409 | no |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

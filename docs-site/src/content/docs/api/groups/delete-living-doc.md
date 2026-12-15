@@ -101,6 +101,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
 | [`PAYMENT_REQUIRED`](/errors/payment-required/) | 402 | no |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

@@ -1250,8 +1250,20 @@
           "path": "/api/schemas/encrypted-list-meta-dto/"
         },
         {
+          "label": "ErrorChallengeDetailsDto",
+          "path": "/api/schemas/error-challenge-details-dto/"
+        },
+        {
           "label": "ErrorCode",
           "path": "/api/schemas/error-code/"
+        },
+        {
+          "label": "ErrorCurrentTermsDto",
+          "path": "/api/schemas/error-current-terms-dto/"
+        },
+        {
+          "label": "ErrorDetailsDto",
+          "path": "/api/schemas/error-details-dto/"
         },
         {
           "label": "ExistingMembersPolicy",
@@ -2979,6 +2991,42 @@
         {
           "label": "INTERNAL_ERROR",
           "path": "/errors/internal-error/"
+        },
+        {
+          "label": "STALE_VERSION",
+          "path": "/errors/stale-version/"
+        },
+        {
+          "label": "NONCE_REPLAYED",
+          "path": "/errors/nonce-replayed/"
+        },
+        {
+          "label": "OPERATION_PENDING",
+          "path": "/errors/operation-pending/"
+        },
+        {
+          "label": "COMMUNITY_BANNED",
+          "path": "/errors/community-banned/"
+        },
+        {
+          "label": "COMMUNITY_TIMED_OUT",
+          "path": "/errors/community-timed-out/"
+        },
+        {
+          "label": "BLOCKED",
+          "path": "/errors/blocked/"
+        },
+        {
+          "label": "LIMIT_REACHED",
+          "path": "/errors/limit-reached/"
+        },
+        {
+          "label": "NAME_UNAVAILABLE",
+          "path": "/errors/name-unavailable/"
+        },
+        {
+          "label": "USE_OTHER_ROUTE",
+          "path": "/errors/use-other-route/"
         }
       ],
       "label": "Error codes"

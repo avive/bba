@@ -77,6 +77,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
 | [`CONFLICT`](/errors/conflict/) | 409 | yes |
 | [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

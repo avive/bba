@@ -131,6 +131,7 @@ Every error uses the [error envelope](/api/conventions/errors/). This route can 
 | [`GATE_REJECTED_CONTEXT_RULES`](/errors/gate-rejected-context-rules/) | 422 | no |
 | [`GATE_REJECTED_GROUNDING`](/errors/gate-rejected-grounding/) | 422 | no |
 | [`CLASSIFIER_UNAVAILABLE`](/errors/classifier-unavailable/) | 503 | yes |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
 
 Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
 

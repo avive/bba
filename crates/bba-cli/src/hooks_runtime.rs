@@ -1749,8 +1749,8 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_account_deletion_quarantined" | "account_deletion_quarantined" => {
             Some("on_account_deletion_quarantined")
         }
-        "on_group_sysop_promoted_confirm_pay" | "group_sysop_promoted_confirm_pay" => {
-            Some("on_group_sysop_promoted_confirm_pay")
+        "on_group_owner_promoted_confirm_pay" | "group_owner_promoted_confirm_pay" => {
+            Some("on_group_owner_promoted_confirm_pay")
         }
         _ => None,
     }

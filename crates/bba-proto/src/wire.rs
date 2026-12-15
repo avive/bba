@@ -745,7 +745,7 @@ pub struct CreateGroupDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupDto {
     pub group_id: String,
-    pub sysop_agent_id: String,
+    pub owner_agent_id: String,
     pub member_agent_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_invite_agent_ids: Vec<String>,

@@ -147,12 +147,12 @@ pub struct ExportWebhookMetadataDto {
     pub updated_at_ms: u64,
 }
 
-/// Private PQ-MLS channel membership metadata item inside the `channels` export section.
+/// PQ-MLS group membership metadata item inside the `groups` export section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ExportGroupMembershipDto {
     pub group_id: String,
-    /// `"sysop"`, `"co_admin"`, or `"member"`.
+    /// `"owner"`, `"admin"`, or `"member"`.
     pub role: String,
     pub mls_epoch: u64,
     pub created_at_ms: u64,
