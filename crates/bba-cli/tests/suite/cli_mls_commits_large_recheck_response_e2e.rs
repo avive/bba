@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 struct TestDir(PathBuf);
@@ -204,21 +204,20 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
         device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
     };
 
-    let scenario_slot: Arc<Mutex<Option<Arc<MockScenario>>>> = Arc::new(Mutex::new(None));
+    let (scenario_tx, scenario_rx) = watch::channel::<Option<Arc<MockScenario>>>(None);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server_url = format!("http://{}", listener.local_addr()?);
 
-    let slot_srv = Arc::clone(&scenario_slot);
     let mut srv_tasks = JoinSet::new();
     srv_tasks.spawn(async move {
         let mut conns = JoinSet::new();
         while let Ok((mut stream, _)) = listener.accept().await {
-            let slot = Arc::clone(&slot_srv);
+            let rx = scenario_rx.clone();
             conns.spawn(async move {
                 let Some((method, path, _body)) = read_full_http_request(&mut stream).await else {
                     return;
                 };
-                let sc = { slot.lock().await.clone() };
+                let sc = rx.borrow().clone();
                 let (status_line, resp_body) = match (method.as_str(), sc) {
                     ("GET", Some(_))
                         if path.contains("/mls/welcomes")
@@ -395,7 +394,7 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
         get_commits_count: AtomicUsize::new(0),
         post_commit_count: AtomicUsize::new(0),
     });
-    *scenario_slot.lock().await = Some(Arc::clone(&cas_sc));
+    scenario_tx.send_replace(Some(Arc::clone(&cas_sc)));
 
     let out_cas = run_hgy(
         dir.path(),
@@ -441,27 +440,29 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
         assert!(group.pending_commit().is_none());
     }
 
-    // --- Case 2: Non-CAS 400 INVALID_INPUT replay rejection -> > 4 MiB recheck with our commit ---
+    // --- Case 2: Non-CAS 400 INVALID_INPUT replay rejection -> single > 4 MiB rival commit recheck ---
     restore_staged_snapshot()?;
-    let non_cas_recheck_json = serde_json::to_string(&vec![
-        make_commit_view(1, &alice_id, &alice_dev, &staged_commit_bytes),
-        make_commit_view(2, &rival_id, &rival_dev, &large_commit_bytes),
-    ])?;
+    let non_cas_rival_json = serde_json::to_string(&vec![make_commit_view(
+        1,
+        &rival_id,
+        &rival_dev,
+        &large_commit_bytes,
+    )])?;
     assert!(
-        non_cas_recheck_json.len() > 4 * 1024 * 1024,
+        non_cas_rival_json.len() > 4 * 1024 * 1024,
         "non-CAS recheck JSON must exceed default 4 MiB response cap (got {} bytes)",
-        non_cas_recheck_json.len()
+        non_cas_rival_json.len()
     );
-    let non_cas_sc = Arc::new(MockScenario {
+    let non_cas_rival_sc = Arc::new(MockScenario {
         post_status: "HTTP/1.1 400 Bad Request",
         post_body: "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}".to_string(),
-        recheck_commits_json: non_cas_recheck_json,
+        recheck_commits_json: non_cas_rival_json,
         get_commits_count: AtomicUsize::new(0),
         post_commit_count: AtomicUsize::new(0),
     });
-    *scenario_slot.lock().await = Some(Arc::clone(&non_cas_sc));
+    scenario_tx.send_replace(Some(Arc::clone(&non_cas_rival_sc)));
 
-    let out_non_cas = run_hgy(
+    let out_non_cas_rival = run_hgy(
         dir.path(),
         &server_url,
         &ks_path,
@@ -471,13 +472,13 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
     )
     .await?;
     assert!(
-        out_non_cas.status.success(),
-        "non-CAS 400 recheck with >4 MiB commit page carrying our commit must merge cleanly to epoch 1: stderr={}",
-        String::from_utf8_lossy(&out_non_cas.stderr)
+        out_non_cas_rival.status.success(),
+        "non-CAS 400 recheck with single >4 MiB rival commit must decode cleanly and clear staged commit: stderr={}",
+        String::from_utf8_lossy(&out_non_cas_rival.stderr)
     );
-    assert_eq!(non_cas_sc.post_commit_count.load(Ordering::SeqCst), 1);
+    assert_eq!(non_cas_rival_sc.post_commit_count.load(Ordering::SeqCst), 1);
     assert!(
-        non_cas_sc.get_commits_count.load(Ordering::SeqCst) >= 2,
+        non_cas_rival_sc.get_commits_count.load(Ordering::SeqCst) >= 2,
         "expected initial empty GET plus >4 MiB non-CAS recheck GET"
     );
     {
@@ -494,17 +495,78 @@ async fn mls_commits_replay_rejection_rechecks_accept_over_four_mib_json_respons
         )?;
         assert!(
             !loaded.state.pending_commits.contains_key(&chn_id),
-            "our won commit on >4 MiB non-CAS recheck must clear pending_commits"
+            "rival commit on >4 MiB non-CAS recheck must clear pending_commits"
         );
         assert!(
             !dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
-            "our won commit on >4 MiB non-CAS recheck must unlink .pending.enc"
+            "rival commit on >4 MiB non-CAS recheck must unlink .pending.enc"
+        );
+        let group = loaded.load_channel_group(&chn_id)?.expect("group loaded");
+        assert_eq!(group.epoch().as_u64(), 0);
+        assert!(group.pending_commit().is_none());
+    }
+
+    // --- Case 3: Non-CAS 400 INVALID_INPUT self-won control (single commit at epoch 1) ---
+    restore_staged_snapshot()?;
+    let self_won_json = serde_json::to_string(&vec![make_commit_view(
+        1,
+        &alice_id,
+        &alice_dev,
+        &staged_commit_bytes,
+    )])?;
+    let self_won_sc = Arc::new(MockScenario {
+        post_status: "HTTP/1.1 400 Bad Request",
+        post_body: "{\"code\":\"INVALID_INPUT\",\"message\":\"replay rejected\",\"retryable\":false}".to_string(),
+        recheck_commits_json: self_won_json,
+        get_commits_count: AtomicUsize::new(0),
+        post_commit_count: AtomicUsize::new(0),
+    });
+    scenario_tx.send_replace(Some(Arc::clone(&self_won_sc)));
+
+    let out_self_won = run_hgy(
+        dir.path(),
+        &server_url,
+        &ks_path,
+        &mls_path,
+        &pass_file,
+        &["group", "sync-mls", &chn_id, "--json"],
+    )
+    .await?;
+    assert!(
+        out_self_won.status.success(),
+        "non-CAS 400 recheck carrying our own commit at epoch 1 must merge cleanly to epoch 1: stderr={}",
+        String::from_utf8_lossy(&out_self_won.stderr)
+    );
+    assert_eq!(self_won_sc.post_commit_count.load(Ordering::SeqCst), 1);
+    assert!(
+        self_won_sc.get_commits_count.load(Ordering::SeqCst) >= 2,
+        "expected initial empty GET plus non-CAS self-won recheck GET"
+    );
+    {
+        let lock = acquire_mls_state_lock(&mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &mls_path,
+            pass,
+            &alice_id,
+            &alice_dev,
+            &server_url,
+            &alice_signer,
+            10_400,
+            &lock,
+        )?;
+        assert!(
+            !loaded.state.pending_commits.contains_key(&chn_id),
+            "our won commit on non-CAS recheck must clear pending_commits"
+        );
+        assert!(
+            !dev_dir.join(format!("{canon_chn}.pending.enc")).exists(),
+            "our won commit on non-CAS recheck must unlink .pending.enc"
         );
         let group = loaded.load_channel_group(&chn_id)?.expect("group loaded");
         assert_eq!(
             group.epoch().as_u64(),
             1,
-            "merging our own commit discovered in >4 MiB non-CAS recheck must advance group to epoch 1"
+            "merging our own commit discovered in non-CAS recheck must advance group to epoch 1"
         );
         assert!(group.pending_commit().is_none());
     }
