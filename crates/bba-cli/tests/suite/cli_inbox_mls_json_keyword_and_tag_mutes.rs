@@ -14,20 +14,30 @@
 //! - `--no-filter` skips `/v1/state/mutes` and emits all opaque MLS items unfiltered.
 //! - Private-channel `mls_channel` notifications (delivered on the `dm` inbox lane) honor
 //!   `muted_accounts` in `--json` mode.
-//! - Missing `mls-state.enc` fails open cleanly without losing opaque ciphertext items.
+//! - Missing `mls-state.enc` fails open cleanly without losing opaque ciphertext items and emits
+//!   an explicit stderr warning counting unchecked MLS items.
+//! - Post-ratchet and post-epoch suppression: non-burned muted MLS items stay suppressed across
+//!   subsequent `hgy inbox --json --run-hooks` polls after local OpenMLS receive-ratchet
+//!   advancement (`hgy dm read`) or epoch commits (`max_past_epochs(0)`), duplicate ciphertexts in
+//!   one batch are both suppressed, and removing the mute rule immediately stops suppression.
+//! - Lock-release guarantee: `hgy inbox --json` releases `.bba-mls-state.lock` before entering its
+//!   async item loop so concurrent MLS writers (`hgy dm send` / `hgy channel read`) are not starved.
 
-use bba_cli::inbox_recovery::resolve_inbox_recovery_paths;
+use bba_cli::inbox_recovery::{
+    InboxRecoveryContext, SuppressedMlsFingerprintRecord, preflight_inbox_recovery,
+    resolve_inbox_recovery_paths, save_suppressed_mls_messages_with_fingerprints,
+};
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_state::{acquire_mls_state_lock, load_or_init_mls_state, save_mls_state_locked};
 use bba_crypto::{
     ExpectedMlsDeviceIdentity, MlsAgentClient, PersonalStateDeviceKey, RootIdentity,
-    WelcomeJoinOutcome, seal_multi_device_personal_state,
+    WelcomeJoinOutcome, id_hash32, seal_multi_device_personal_state,
 };
 use bba_proto::{
-    ApiErrorBody, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind, MlsAppPayloadV1,
-    MutedAccountEntry, MutedKeywordEntry, MutedTagEntry, PersonalMutesStateV1,
-    PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    encode_mls_app_payload_v1, format_typed_id,
+    ApiErrorBody, CipherSuiteId, DmListResponseDto, DmMuteEntry, ErrorCode, IdKind,
+    MlsAppPayloadV1, MutedAccountEntry, MutedKeywordEntry, MutedTagEntry, PersonalDmPrefsStateV1,
+    PersonalMutesStateV1, PersonalStateViewDto, SealedInboxItemDto, WIRE_PROTOCOL_VERSION_V2,
+    b64_encode, encode_mls_app_payload_v1, format_typed_id,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -101,6 +111,66 @@ fn seal_mutes_view(
     })
 }
 
+fn seal_dm_prefs_view(
+    bob_ks: &LocalKeystoreState,
+    bob_agent_id: &str,
+    bob_device_id: &str,
+    prefs: &PersonalDmPrefsStateV1,
+) -> Result<PersonalStateViewDto, Box<dyn std::error::Error>> {
+    let plain = serde_json::to_vec(prefs)?;
+    let dev_key = PersonalStateDeviceKey {
+        device_id: bob_device_id,
+        cipher_suite: bob_ks.device.hpke_suite,
+        hpke_pubkey: &bob_ks.device.hpke_public_key,
+    };
+    let sealed = seal_multi_device_personal_state(
+        bob_agent_id,
+        "dm_prefs",
+        1,
+        bob_device_id,
+        &[dev_key],
+        &plain,
+    )?;
+    Ok(PersonalStateViewDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        cipher_suite: sealed.cipher_suite,
+        encapsulated_key_b64: b64_encode(&sealed.encapsulated_key),
+        ciphertext_b64: b64_encode(&sealed.ciphertext),
+        version: 1,
+        expected_version: 1,
+    })
+}
+
+fn test_mls_ct_fp_hex(channel_id: &str, ct_bytes: &[u8]) -> String {
+    let mut buf = Vec::with_capacity(17 + channel_id.len() + 1 + ct_bytes.len());
+    buf.extend_from_slice(b"bba-mls-ct-fp-v1:");
+    buf.extend_from_slice(channel_id.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(ct_bytes);
+    let digest = id_hash32(&buf);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn test_kw_ci_rule_hash_hex(phrase: &str) -> String {
+    let lower = phrase.to_lowercase();
+    let mut buf = Vec::with_capacity(27 + lower.len());
+    buf.extend_from_slice(b"bba-mls-mute-rule-v1:kw:ci:");
+    buf.extend_from_slice(lower.as_bytes());
+    let digest = id_hash32(&buf);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
 fn make_mls_inbox_item(
     event_id: &str,
     lane: &str,
@@ -130,13 +200,24 @@ fn make_mls_inbox_item(
 
 struct MockInboxServerConfig {
     mutes_view: Option<PersonalStateViewDto>,
+    dm_prefs_view: Option<PersonalStateViewDto>,
     inbox_items: Vec<SealedInboxItemDto>,
     burn_on_read_on_first_get: bool,
+    /// When set, the mock server probes `File::try_lock()` on this `.bba-mls-state.lock` path
+    /// inside its `/v1/dms` handler (which runs during `hgy inbox`'s async item loop) and records
+    /// whether the lock was already released.
+    probe_mls_lock_on_dms_get: Option<PathBuf>,
+}
+
+struct MockInboxServerReport {
+    seen_paths: Vec<String>,
+    dms_lock_probes: Vec<bool>,
 }
 
 async fn start_mock_inbox_server(
     cfg: MockInboxServerConfig,
-) -> Result<(String, oneshot::Sender<()>, JoinSet<Vec<String>>), Box<dyn std::error::Error>> {
+) -> Result<(String, oneshot::Sender<()>, JoinSet<MockInboxServerReport>), Box<dyn std::error::Error>>
+{
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let base_url = format!("http://{addr}");
@@ -144,6 +225,7 @@ async fn start_mock_inbox_server(
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         let mut seen_paths = Vec::new();
+        let mut dms_lock_probes = Vec::new();
         let not_found_body = serde_json::to_vec(&ApiErrorBody::new(
             ErrorCode::NotFound,
             "not found in mock inbox server",
@@ -158,6 +240,11 @@ async fn start_mock_inbox_server(
             .mutes_view
             .as_ref()
             .and_then(|v| serde_json::to_vec(v).ok());
+        let dm_prefs_body = cfg
+            .dm_prefs_view
+            .as_ref()
+            .and_then(|v| serde_json::to_vec(v).ok());
+        let probe_lock_path = cfg.probe_mls_lock_on_dms_get;
         let mut live_items = cfg.inbox_items;
 
         loop {
@@ -187,6 +274,11 @@ async fn start_mock_inbox_server(
                     Some(b) => ("200 OK", b),
                     None => ("404 Not Found", &not_found_body),
                 }
+            } else if target == "/v1/state/dm_prefs" {
+                match dm_prefs_body.as_deref() {
+                    Some(b) => ("200 OK", b),
+                    None => ("404 Not Found", &not_found_body),
+                }
             } else if target.starts_with("/v1/inbox") {
                 let valid_dm_lane = target
                     .split_once('?')
@@ -203,6 +295,21 @@ async fn start_mock_inbox_server(
                     ("200 OK", &inbox_reply_buf)
                 }
             } else if target.starts_with("/v1/dms") {
+                if let Some(ref lp) = probe_lock_path {
+                    let lock_free = fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .open(lp)
+                        .ok()
+                        .is_some_and(|f| match f.try_lock() {
+                            Ok(()) => {
+                                let _ = f.unlock();
+                                true
+                            }
+                            Err(_) => false,
+                        });
+                    dms_lock_probes.push(lock_free);
+                }
                 ("200 OK", &dms_empty_body)
             } else {
                 ("404 Not Found", &not_found_body)
@@ -215,17 +322,21 @@ async fn start_mock_inbox_server(
             let _ = stream.write_all(body).await;
             let _ = stream.shutdown().await;
         }
-        seen_paths
+        MockInboxServerReport {
+            seen_paths,
+            dms_lock_probes,
+        }
     });
     Ok((base_url, stop_tx, tasks))
 }
 
-async fn run_hgy_inbox(
+async fn run_hgy_inbox_with_hooks(
     home: &Path,
     server_url: &str,
     ks_path: &Path,
     mls_path: &Path,
     pass_file: &Path,
+    hooks_cfg: Option<&Path>,
     extra_args: &[&str],
 ) -> std::io::Result<std::process::Output> {
     let mut args: Vec<String> = vec![
@@ -238,6 +349,10 @@ async fn run_hgy_inbox(
         "--passphrase-file".into(),
         pass_file.to_string_lossy().into_owned(),
     ];
+    if let Some(hc) = hooks_cfg {
+        args.push("--hooks-config".into());
+        args.push(hc.to_string_lossy().into_owned());
+    }
     args.extend(extra_args.iter().map(|s| (*s).to_string()));
     Command::new(env!("CARGO_BIN_EXE_hgy"))
         .env("HOME", home)
@@ -245,6 +360,20 @@ async fn run_hgy_inbox(
         .args(&args)
         .output()
         .await
+}
+
+async fn run_hgy_inbox(
+    home: &Path,
+    server_url: &str,
+    ks_path: &Path,
+    mls_path: &Path,
+    pass_file: &Path,
+    extra_args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    run_hgy_inbox_with_hooks(
+        home, server_url, ks_path, mls_path, pass_file, None, extra_args,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -404,8 +533,10 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
         let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
             mutes_view: Some(mutes_view),
+            dm_prefs_view: None,
             inbox_items: dm_items.clone(),
             burn_on_read_on_first_get: true,
+            probe_mls_lock_on_dms_get: None,
         })
         .await?;
         bind_bob_state(&server_url, &ks_path, &mls_path)?;
@@ -517,9 +648,91 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
                 && rec_txt.contains("Limited time offer #promo inside."),
             "expected all 3 messages (including recovered burned evt_2) to decrypt cleanly:\n{rec_txt}"
         );
+        // Plain-text `--include-filtered` drains both `evt_2` and `evt_3` from `entries` (so
+        // burned `evt_2` is no longer recovered), while retaining only the zero-content tombstone
+        // for still-live non-burned `evt_3`.
+        let pf_after = preflight_inbox_recovery(
+            &InboxRecoveryContext {
+                keystore_path: &ks_path,
+                passphrase: pass.as_bytes(),
+                agent_id: &bob_id,
+                device_id: &bob_dev_id,
+                trusted_origin: &server_url,
+                now_ms: now_ms(),
+            },
+            "dm",
+            None,
+            true,
+            false,
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
         assert!(
-            !recovery_path.exists(),
-            "plain-text --include-filtered must drain and unlink empty recovery file"
+            pf_after.recovered_for_lane.is_empty(),
+            "plain-text --include-filtered must drain all inspected inbox recovery entries"
+        );
+        assert_eq!(
+            pf_after.suppressed_mls_fingerprints.len(),
+            1,
+            "still-live non-burned evt_3 must retain its zero-content post-ratchet tombstone"
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+    }
+
+    // 1c. Burned-only drain check: when ONLY a `burned_on_read` muted MLS item is suppressed and
+    //     later drained via plain-text `--include-filtered`, no tombstone is stored and the empty
+    //     `inbox-filtered-recovery.enc` file is unlinked cleanly.
+    {
+        let sub = dir.join("case1c-burned-only");
+        fs::create_dir_all(&sub)?;
+        let ks1c = sub.join("keystore.json");
+        let mls1c = sub.join("mls-state.enc");
+        let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_view),
+            dm_prefs_view: None,
+            inbox_items: vec![make_mls_inbox_item(
+                &evt_2,
+                "dm",
+                &chn_id,
+                ts + 1,
+                ts + 1,
+                Some(true),
+                &ct_2,
+            )],
+            burn_on_read_on_first_get: true,
+            probe_mls_lock_on_dms_get: None,
+        })
+        .await?;
+        bind_bob_state(&server_url, &ks1c, &mls1c)?;
+
+        let out_sup = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks1c,
+            &mls1c,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_sup.status.code(), Some(0));
+        let (rec_path_1c, _) = resolve_inbox_recovery_paths(&ks1c);
+        assert!(rec_path_1c.exists());
+
+        let out_drain = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks1c,
+            &mls1c,
+            &pass_file,
+            &["inbox", "--lane", "dm", "--include-filtered"],
+        )
+        .await?;
+        assert_eq!(out_drain.status.code(), Some(0));
+        assert!(
+            !rec_path_1c.exists(),
+            "draining burned-only muted MLS item must unlink empty inbox-filtered-recovery.enc"
         );
 
         let _ = stop_tx.send(());
@@ -537,8 +750,10 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
         let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
             mutes_view: Some(mutes_view),
+            dm_prefs_view: None,
             inbox_items: dm_items.clone(),
             burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
         })
         .await?;
         bind_bob_state(&server_url, &ks2, &mls2)?;
@@ -608,10 +823,17 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             3,
             "missing mls-state.enc must pass opaque MLS items through unchanged"
         );
+        let missing_stderr = String::from_utf8_lossy(&out_missing.stderr);
+        assert!(
+            missing_stderr.contains(
+                "warning: client-side mutes could not be evaluated on 3 MLS item(s) (MLS state unavailable)"
+            ),
+            "missing mls-state.enc must emit explicit stderr warning for unchecked MLS items:\n{missing_stderr}"
+        );
 
         let _ = stop_tx.send(());
         let seen = match srv_tasks.join_next().await {
-            Some(Ok(p)) => p,
+            Some(Ok(r)) => r.seen_paths,
             _ => Vec::new(),
         };
         // Expect exactly 2 `/v1/state/mutes` calls (case 2 `--include-filtered` and missing-MLS
@@ -646,8 +868,10 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         let chn_item = make_mls_inbox_item(&chn_evt, "dm", &chn_id, ts, far_exp, None, &ct_1);
         let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
             mutes_view: Some(mutes_view),
+            dm_prefs_view: None,
             inbox_items: vec![chn_item],
             burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
         })
         .await?;
         bind_bob_state(&server_url, &ks3, &mls3)?;
@@ -694,7 +918,7 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
 
         let _ = stop_tx.send(());
         let seen3 = match srv_tasks.join_next().await {
-            Some(Ok(p)) => p,
+            Some(Ok(r)) => r.seen_paths,
             _ => Vec::new(),
         };
         let inbox_hits3: Vec<&String> = seen3
@@ -709,6 +933,540 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         assert!(
             inbox_hits3.iter().all(|p| p.contains("lane=dm")),
             "expected all mock inbox requests in case 3 to query lane=dm: {inbox_hits3:?}"
+        );
+    }
+
+    // 4. Post-ratchet / post-epoch suppression, `--run-hooks` silence, unmuting re-visibility,
+    //    same-run duplicate ciphertext suppression, and direct-read cross-event-ID tombstones.
+    {
+        let sub = dir.join("case4-post-ratchet");
+        fs::create_dir_all(&sub)?;
+        let ks4 = sub.join("keystore.json");
+        let mls4 = sub.join("mls-state.enc");
+        let watch_log = sub.join("watch-hook.log");
+        let watch_script = sub.join("watch-hook.sh");
+        let cursor_path = sub.join("watch-cursor.json");
+        let dlq_path = sub.join("watch-dlq.jsonl");
+        let hooks_cfg = sub.join("hooks.toml");
+        write_mode(
+            &watch_script,
+            format!("#!/bin/sh\necho fired >> \"{}\"\n", watch_log.display()).as_bytes(),
+            0o700,
+        )?;
+        write_mode(
+            &hooks_cfg,
+            format!(
+                "[watch]\ndebounce_ms = 0\nmax_concurrent_callbacks = 4\nmax_callbacks_per_min = 60\ncursor_path = \"{}\"\ndead_letter_path = \"{}\"\nsuppress_silent = true\n\n[watch.routes.default]\ncommand = [\"{}\"]\n\n[watch.routes.on_dm_message]\ncommand = [\"{}\"]\n",
+                cursor_path.display(),
+                dlq_path.display(),
+                watch_script.display(),
+                watch_script.display(),
+            )
+            .as_bytes(),
+            0o600,
+        )?;
+
+        let evt_nb_muted = format_typed_id(IdKind::Event, 900_020);
+        let nb_item =
+            make_mls_inbox_item(&evt_nb_muted, "dm", &chn_id, ts + 5, far_exp, None, &ct_2);
+
+        let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_view),
+            dm_prefs_view: None,
+            inbox_items: vec![nb_item.clone()],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+        })
+        .await?;
+        bind_bob_state(&server_url, &ks4, &mls4)?;
+
+        // 4a. First poll suppresses non-burned muted MLS item, keeps `[watch]` hook silent, and
+        //     stores only a zero-content fingerprint tombstone.
+        let out_first = run_hgy_inbox_with_hooks(
+            &sub,
+            &server_url,
+            &ks4,
+            &mls4,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(
+            out_first.status.code(),
+            Some(0),
+            "case 4a failed: {}",
+            String::from_utf8_lossy(&out_first.stderr)
+        );
+        let first_arr: Vec<Value> = serde_json::from_slice(&out_first.stdout)?;
+        assert!(
+            first_arr.is_empty(),
+            "case 4a must suppress muted item: {first_arr:?}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "case 4a must not dispatch [watch] hook for muted MLS item"
+        );
+
+        // 4b. Simulate `hgy dm read` advancing Bob's persisted OpenMLS receive ratchet past `ct_2`
+        //     and saving `mls-state.enc`.
+        let lock = acquire_mls_state_lock(&mls4).map_err(std::io::Error::other)?;
+        let (mut bob_state_adv, bob_client_adv, _) = load_or_init_mls_state(
+            &mls4,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &server_url,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        let mut bob_grp_adv = bob_client_adv
+            .load_group(&joined_gid)?
+            .ok_or_else(|| std::io::Error::other("missing bob group in mls4"))?;
+        let _ = bob_client_adv.decrypt_application_with_sender_bytes(&mut bob_grp_adv, &ct_2)?;
+        let mut gmap_adv = BTreeMap::new();
+        gmap_adv.insert(chn_id.clone(), joined_gid.clone());
+        bob_state_adv
+            .sync_from_client(&bob_client_adv, &gmap_adv)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls4, pass.as_bytes(), &mut bob_state_adv, &lock)
+            .map_err(std::io::Error::other)?;
+        drop(lock);
+
+        // Re-running `hgy --json inbox --lane dm --run-hooks` without `--since` hits
+        // `SecretReuseError` locally, falls back to the zero-content tombstone, stays silent on
+        // stdout and `[watch]` hooks, and emits NO false "MLS state unavailable" warning.
+        let out_post_ratchet = run_hgy_inbox_with_hooks(
+            &sub,
+            &server_url,
+            &ks4,
+            &mls4,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_post_ratchet.status.code(), Some(0));
+        let post_arr: Vec<Value> = serde_json::from_slice(&out_post_ratchet.stdout)?;
+        let post_stderr = String::from_utf8_lossy(&out_post_ratchet.stderr);
+        assert!(
+            post_arr.is_empty(),
+            "post-ratchet muted MLS item must remain suppressed: {post_arr:?}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "post-ratchet muted MLS item must not fire [watch] hook"
+        );
+        assert!(
+            !post_stderr.contains("MLS state unavailable"),
+            "post-ratchet tombstone hit must not warn about unavailable MLS state:\n{post_stderr}"
+        );
+
+        // `--include-filtered` after ratchet advance still annotates `filtered.reason`.
+        let out_post_inc = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks4,
+            &mls4,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm", "--include-filtered"],
+        )
+        .await?;
+        assert_eq!(out_post_inc.status.code(), Some(0));
+        let post_inc_arr: Vec<Value> = serde_json::from_slice(&out_post_inc.stdout)?;
+        assert_eq!(post_inc_arr.len(), 1);
+        assert_eq!(post_inc_arr[0]["filtered"]["suppressed"], Value::Bool(true));
+        assert_eq!(
+            post_inc_arr[0]["filtered"]["reason"].as_str(),
+            Some("muted_keyword")
+        );
+
+        // 4c. Advance Bob's persisted group epoch (`E -> E+1`, simulating an epoch commit under
+        //     `max_past_epochs(0)`): `nb_item` from the prior epoch must STILL stay suppressed!
+        let carol_raw = 810_003u64;
+        let carol_dev_raw = 820_003u64;
+        let carol_signer = RootIdentity::generate()?;
+        let carol_sig_pk = carol_signer.public_key_bytes().to_vec();
+        let carol_mls = MlsAgentClient::new_bound(carol_raw, carol_dev_raw, &carol_signer)?;
+        let carol_kp = carol_mls.create_key_package_bytes(false)?;
+        let carol_expected = ExpectedMlsDeviceIdentity {
+            agent_id: carol_raw,
+            device_id: carol_dev_raw,
+            device_signing_pubkey: carol_sig_pk.clone(),
+        };
+        let staged_e2 = alice_mls.stage_add_members_from_key_package_bytes(
+            &mut alice_grp,
+            &[(carol_kp.as_slice(), &carol_expected)],
+        )?;
+        alice_mls.merge_pending_commit(&mut alice_grp)?;
+        bob_client_adv.merge_commit_bytes(
+            &mut bob_grp_adv,
+            &staged_e2.commit_bytes,
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else if aid == carol_raw && did == carol_dev_raw {
+                    Some(carol_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )?;
+        let lock = acquire_mls_state_lock(&mls4).map_err(std::io::Error::other)?;
+        bob_state_adv
+            .sync_from_client(&bob_client_adv, &gmap_adv)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls4, pass.as_bytes(), &mut bob_state_adv, &lock)
+            .map_err(std::io::Error::other)?;
+        drop(lock);
+
+        let out_post_epoch = run_hgy_inbox_with_hooks(
+            &sub,
+            &server_url,
+            &ks4,
+            &mls4,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_post_epoch.status.code(), Some(0));
+        let post_epoch_arr: Vec<Value> = serde_json::from_slice(&out_post_epoch.stdout)?;
+        assert!(
+            post_epoch_arr.is_empty(),
+            "prior-epoch muted MLS item must remain suppressed after epoch advance: {post_epoch_arr:?}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "prior-epoch muted MLS item must not fire [watch] hook"
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+
+        // 4d. Direct-read tombstone before first inbox poll AND removing the matched mute rule
+        //     (leaving an unrelated `#promo` mute active so `has_active_mls_mutes` stays true)
+        //     immediately stops suppressing `nb_item`.
+        let mut only_promo_mutes = PersonalMutesStateV1::default();
+        only_promo_mutes.muted_tags.push(MutedTagEntry {
+            tag: "promo".to_string(),
+            created_at_ms: ts,
+            expires_at_ms: None,
+        });
+        let sub_unmute = dir.join("case4d-unmute-and-direct-read");
+        fs::create_dir_all(&sub_unmute)?;
+        let ks4d = sub_unmute.join("keystore.json");
+        let mls4d = sub_unmute.join("mls-state.enc");
+        let mutes_kw_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_4d, stop_4d, mut tasks_4d) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_kw_view),
+            dm_prefs_view: None,
+            inbox_items: vec![nb_item.clone()],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+        })
+        .await?;
+        // Write keystore + ALREADY-ADVANCED `mls4d` (ratchet already stepped past `ct_2` as if
+        // `hgy dm read` ran BEFORE the first `hgy inbox --json`!) plus a direct-read tombstone.
+        let mut ks4d_state = bob_ks.clone();
+        ks4d_state
+            .bind_trusted_origin(&srv_4d, true)
+            .map_err(std::io::Error::other)?;
+        ks4d_state.set_session(
+            &srv_4d,
+            format!("bba_sess_{}", "f".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks4d, pass.as_bytes(), &ks4d_state).map_err(std::io::Error::other)?;
+        let lock4d = acquire_mls_state_lock(&mls4d).map_err(std::io::Error::other)?;
+        let (mut st4d, _, _) = load_or_init_mls_state(
+            &mls4d,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_4d,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st4d.key_packages_uploaded = true;
+        st4d.sync_from_client(&bob_client_adv, &gmap_adv)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls4d, pass.as_bytes(), &mut st4d, &lock4d)
+            .map_err(std::io::Error::other)?;
+        drop(lock4d);
+
+        let rec_ctx_4d = InboxRecoveryContext {
+            keystore_path: &ks4d,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev_id,
+            trusted_origin: &srv_4d,
+            now_ms: now_ms(),
+        };
+        let fp_ct2 = test_mls_ct_fp_hex(&chn_id, &ct_2);
+        let kw_hash = test_kw_ci_rule_hash_hex("spoiler-alpha");
+        let _ = save_suppressed_mls_messages_with_fingerprints(
+            &rec_ctx_4d,
+            &[],
+            &[(
+                fp_ct2.clone(),
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: vec![kw_hash.clone()],
+                    expires_at_ms: far_exp,
+                },
+            )],
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+
+        // First-ever `hgy --json inbox --lane dm --run-hooks` after direct `dm read` suppresses
+        // `nb_item` via the ciphertext fingerprint tombstone even with a brand-new inbox event_id.
+        let out_4d_muted = run_hgy_inbox_with_hooks(
+            &sub_unmute,
+            &srv_4d,
+            &ks4d,
+            &mls4d,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_4d_muted.status.code(), Some(0));
+        let arr_4d_muted: Vec<Value> = serde_json::from_slice(&out_4d_muted.stdout)?;
+        assert!(
+            arr_4d_muted.is_empty(),
+            "direct-read tombstone must suppress first inbox poll after ratchet advance: {arr_4d_muted:?}"
+        );
+        assert!(!watch_log.exists());
+        let _ = stop_4d.send(());
+        let _ = tasks_4d.join_next().await;
+
+        // Now verify unmuting: same pre-seeded tombstone + already-advanced MLS state, but
+        // `/v1/state/mutes` only mutes `#promo` (NOT `"spoiler-alpha"`). Item MUST be emitted!
+        let sub_unmute2 = dir.join("case4d-unmuted");
+        fs::create_dir_all(&sub_unmute2)?;
+        let ks4u = sub_unmute2.join("keystore.json");
+        let mls4u = sub_unmute2.join("mls-state.enc");
+        let only_promo_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &only_promo_mutes)?;
+        let (srv_4u, stop_4u, mut tasks_4u) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(only_promo_view),
+            dm_prefs_view: None,
+            inbox_items: vec![nb_item.clone()],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+        })
+        .await?;
+        let mut ks4u_state = bob_ks.clone();
+        ks4u_state
+            .bind_trusted_origin(&srv_4u, true)
+            .map_err(std::io::Error::other)?;
+        ks4u_state.set_session(
+            &srv_4u,
+            format!("bba_sess_{}", "9".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks4u, pass.as_bytes(), &ks4u_state).map_err(std::io::Error::other)?;
+        let lock4u = acquire_mls_state_lock(&mls4u).map_err(std::io::Error::other)?;
+        let (mut st4u, _, _) = load_or_init_mls_state(
+            &mls4u,
+            pass.as_bytes(),
+            &bob_id,
+            &bob_dev_id,
+            &srv_4u,
+            &bob_signer,
+            now_ms(),
+        )
+        .map_err(std::io::Error::other)?;
+        st4u.key_packages_uploaded = true;
+        st4u.sync_from_client(&bob_client_adv, &gmap_adv)
+            .map_err(std::io::Error::other)?;
+        save_mls_state_locked(&mls4u, pass.as_bytes(), &mut st4u, &lock4u)
+            .map_err(std::io::Error::other)?;
+        drop(lock4u);
+        let rec_ctx_4u = InboxRecoveryContext {
+            keystore_path: &ks4u,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_id,
+            device_id: &bob_dev_id,
+            trusted_origin: &srv_4u,
+            now_ms: now_ms(),
+        };
+        let _ = save_suppressed_mls_messages_with_fingerprints(
+            &rec_ctx_4u,
+            &[],
+            &[(
+                fp_ct2,
+                SuppressedMlsFingerprintRecord {
+                    lane: "dm".to_string(),
+                    rule_hashes_hex: vec![kw_hash],
+                    expires_at_ms: far_exp,
+                },
+            )],
+        )
+        .map_err(|e| std::io::Error::other(e.body.message))?;
+
+        let out_4u = run_hgy_inbox(
+            &sub_unmute2,
+            &srv_4u,
+            &ks4u,
+            &mls4u,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(out_4u.status.code(), Some(0));
+        let arr_4u: Vec<Value> = serde_json::from_slice(&out_4u.stdout)?;
+        assert_eq!(
+            arr_4u.len(),
+            1,
+            "removing the matched mute rule must immediately stop tombstone suppression: {arr_4u:?}"
+        );
+        assert_eq!(arr_4u[0]["event_id"].as_str(), Some(evt_nb_muted.as_str()));
+        let _ = stop_4u.send(());
+        let _ = tasks_4u.join_next().await;
+
+        // 4e. Same-run duplicate ciphertext: two events carrying the exact same muted MLS
+        //     ciphertext in a single `hgy --json inbox --lane dm --run-hooks` batch MUST both be
+        //     suppressed (copy #2 hits in-memory `SecretReuseError` and matches `seen_mls_mutes_by_fp`).
+        let sub_dup = dir.join("case4e-dup-ct");
+        fs::create_dir_all(&sub_dup)?;
+        let ks_dup = sub_dup.join("keystore.json");
+        let mls_dup = sub_dup.join("mls-state.enc");
+        let dup_1 = make_mls_inbox_item(
+            &format_typed_id(IdKind::Event, 900_031),
+            "dm",
+            &chn_id,
+            ts + 10,
+            far_exp,
+            None,
+            &ct_2,
+        );
+        let dup_2 = make_mls_inbox_item(
+            &format_typed_id(IdKind::Event, 900_032),
+            "dm",
+            &chn_id,
+            ts + 11,
+            far_exp,
+            None,
+            &ct_2,
+        );
+        let mutes_dup = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let (srv_dup, stop_dup, mut tasks_dup) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_dup),
+            dm_prefs_view: None,
+            inbox_items: vec![dup_1, dup_2],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: None,
+        })
+        .await?;
+        bind_bob_state(&srv_dup, &ks_dup, &mls_dup)?;
+        let out_dup = run_hgy_inbox_with_hooks(
+            &sub_dup,
+            &srv_dup,
+            &ks_dup,
+            &mls_dup,
+            &pass_file,
+            Some(&hooks_cfg),
+            &["--json", "inbox", "--lane", "dm", "--run-hooks"],
+        )
+        .await?;
+        assert_eq!(out_dup.status.code(), Some(0));
+        let arr_dup: Vec<Value> = serde_json::from_slice(&out_dup.stdout)?;
+        let stderr_dup = String::from_utf8_lossy(&out_dup.stderr);
+        assert!(
+            arr_dup.is_empty(),
+            "duplicate muted MLS ciphertexts in one batch must both be suppressed: {arr_dup:?}"
+        );
+        assert!(
+            stderr_dup.contains("filtered 2 inbox item(s) locally (2 muted, 0 quality_filter)"),
+            "expected both duplicate muted copies counted on stderr:\n{stderr_dup}"
+        );
+        assert!(
+            !watch_log.exists(),
+            "duplicate muted MLS ciphertext must not fire [watch] hook"
+        );
+        let _ = stop_dup.send(());
+        let _ = tasks_dup.join_next().await;
+    }
+
+    // 5. Lock-release check: `ReadOnlyMlsSnapshot` must drop `.bba-mls-state.lock` BEFORE the
+    //    async item loop runs. An unresolved muted DM in `/v1/state/dm_prefs` forces `hgy --json
+    //    inbox` to issue `GET /v1/dms` inside the item loop after loading `mls-state.enc`, where
+    //    the mock server probes `File::try_lock()` on `.bba-mls-state.lock` and verifies it is
+    //    immediately acquirable.
+    {
+        let sub = dir.join("case5-lock-release");
+        fs::create_dir_all(&sub)?;
+        let ks5 = sub.join("keystore.json");
+        let mls5 = sub.join("mls-state.enc");
+        let mls5_lock = sub.join(".bba-mls-state.lock");
+
+        let mut dm_prefs = PersonalDmPrefsStateV1::default();
+        dm_prefs.muted_dms.insert(
+            format_typed_id(IdKind::Dm, 950_001),
+            DmMuteEntry {
+                muted_at_ms: ts,
+                expires_at_ms: None,
+                channel_id: None,
+            },
+        );
+        let mutes_view = seal_mutes_view(&bob_ks, &bob_id, &bob_dev_id, &kw_tag_mutes)?;
+        let dm_prefs_view = seal_dm_prefs_view(&bob_ks, &bob_id, &bob_dev_id, &dm_prefs)?;
+        let (server_url, stop_tx, mut srv_tasks) = start_mock_inbox_server(MockInboxServerConfig {
+            mutes_view: Some(mutes_view),
+            dm_prefs_view: Some(dm_prefs_view),
+            inbox_items: vec![make_mls_inbox_item(
+                &format_typed_id(IdKind::Event, 900_040),
+                "dm",
+                &chn_id,
+                ts + 20,
+                far_exp,
+                None,
+                &ct_1,
+            )],
+            burn_on_read_on_first_get: false,
+            probe_mls_lock_on_dms_get: Some(mls5_lock),
+        })
+        .await?;
+        bind_bob_state(&server_url, &ks5, &mls5)?;
+
+        let out_lock = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks5,
+            &mls5,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(
+            out_lock.status.code(),
+            Some(0),
+            "case 5 lock-release inbox failed: {}",
+            String::from_utf8_lossy(&out_lock.stderr)
+        );
+        let _ = stop_tx.send(());
+        let report5 = match srv_tasks.join_next().await {
+            Some(Ok(r)) => r,
+            _ => MockInboxServerReport {
+                seen_paths: Vec::new(),
+                dms_lock_probes: Vec::new(),
+            },
+        };
+        assert!(
+            !report5.dms_lock_probes.is_empty(),
+            "expected at least one /v1/dms request during the async item loop to probe lock freedom: {:?}",
+            report5.seen_paths
+        );
+        assert!(
+            report5.dms_lock_probes.iter().all(|&free| free),
+            ".bba-mls-state.lock must be released BEFORE hgy inbox enters its async item loop: {:?}",
+            report5.dms_lock_probes
         );
     }
 

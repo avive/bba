@@ -1991,6 +1991,10 @@ pub(crate) async fn run_mls_read(
     let mut recovered_displayed_msg_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         Vec::new();
+    let mut newly_suppressed_mls_fps: Vec<(
+        String,
+        crate::inbox_recovery::SuppressedMlsFingerprintRecord,
+    )> = Vec::new();
     let mut suppressed_filtered_count = 0usize;
     let lane_label = if target.is_dm() { "dm" } else { "channel" };
 
@@ -2020,6 +2024,7 @@ pub(crate) async fn run_mls_read(
         {
             mute_reason = Some("non_owner_top_level".to_string());
         }
+        let mut matched_discreet_mute: Option<crate::inbox_filter::MatchedMlsMute> = None;
         if mute_reason.is_none()
             && let Some(ref engine) = filter_engine
         {
@@ -2037,9 +2042,43 @@ pub(crate) async fn run_mls_read(
                     text_fields.push(clean_q.as_str());
                 }
             }
-            mute_reason = engine
-                .check_discreet_mute(&entry.wire.sender_agent_id, &text_fields, now)
-                .map(str::to_string);
+            if let Some(matched) =
+                engine.check_discreet_mute_with_rule(&entry.wire.sender_agent_id, &text_fields, now)
+            {
+                mute_reason = Some(matched.reason.to_string());
+                matched_discreet_mute = Some(matched);
+            }
+        }
+        if let Some(matched) = matched_discreet_mute
+            && entry.wire.delete_after_read_ms != Some(0)
+            && let Ok(ct_bytes) = b64_decode(&entry.wire.ciphertext_b64)
+            && !ct_bytes.is_empty()
+            && !ct_bytes.starts_with(SCHEDULED_DM_EXPORTER_MAGIC_V1)
+        {
+            let fp = crate::inbox_filter::mls_ciphertext_fingerprint_hex(channel_id, &ct_bytes);
+            let mut fp_exp = if entry.wire.expires_at_ms > 0 {
+                entry.wire.expires_at_ms
+            } else {
+                now.saturating_add(90 * 86_400_000)
+            };
+            if let Some(dar_ms) = entry.wire.delete_after_read_ms {
+                fp_exp = fp_exp.min(now.saturating_add(dar_ms));
+            }
+            if let Some(exp_in) = entry.wire.expires_in_ms {
+                fp_exp = fp_exp.min(now.saturating_add(exp_in));
+            }
+            if fp_exp > now {
+                newly_suppressed_mls_fps.push((
+                    fp,
+                    crate::inbox_recovery::SuppressedMlsFingerprintRecord {
+                        // Both DM and private-channel `mls_channel` inbox notifications are
+                        // delivered on the `dm` (`direct_private`) inbox lane.
+                        lane: "dm".to_string(),
+                        rule_hashes_hex: matched.rule_hashes_hex,
+                        expires_at_ms: fp_exp,
+                    },
+                ));
+            }
         }
         if args.include_filtered
             && mute_reason.is_none()
@@ -2265,11 +2304,10 @@ pub(crate) async fn run_mls_read(
     }
 
     let mut recovery_save_err: Option<CliError> = None;
-    if is_default_filtered_mls
-        && !newly_suppressed_mls.is_empty()
-        && !mls_rec_agent_id.is_empty()
-        && !mls_rec_device_id.is_empty()
-    {
+    let should_save_mls_recovery = (is_default_filtered_mls
+        && (!newly_suppressed_mls.is_empty() || !newly_suppressed_mls_fps.is_empty()))
+        || (args.include_filtered && !newly_suppressed_mls_fps.is_empty());
+    if should_save_mls_recovery && !mls_rec_agent_id.is_empty() && !mls_rec_device_id.is_empty() {
         let save_now_ms = now.max(now_unix_ms());
         let rec_ctx = crate::inbox_recovery::InboxRecoveryContext {
             keystore_path: &opts.keystore_path,
@@ -2279,7 +2317,17 @@ pub(crate) async fn run_mls_read(
             trusted_origin: &mls_rec_origin,
             now_ms: save_now_ms,
         };
-        match crate::inbox_recovery::save_suppressed_mls_messages(&rec_ctx, &newly_suppressed_mls) {
+        let mls_to_save: &[crate::inbox_recovery::RecoveredSuppressedMlsMessage] =
+            if is_default_filtered_mls {
+                &newly_suppressed_mls
+            } else {
+                &[]
+            };
+        match crate::inbox_recovery::save_suppressed_mls_messages_with_fingerprints(
+            &rec_ctx,
+            mls_to_save,
+            &newly_suppressed_mls_fps,
+        ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
                     eprintln!(
@@ -2295,17 +2343,24 @@ pub(crate) async fn run_mls_read(
                 }
             }
             Err(mut err) => {
-                err.body.retryable = false;
-                err.body.message = format!(
-                    "failed to persist muted disappearing message(s) to encrypted local recovery ({}); visible unmuted messages (if any) were still emitted",
-                    err.body.message
-                );
-                let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
-                err.body.hint = Some(match err.body.hint.take() {
-                    Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
-                    _ => hint.to_string(),
-                });
-                recovery_save_err = Some(err);
+                if !mls_to_save.is_empty() {
+                    err.body.retryable = false;
+                    err.body.message = format!(
+                        "failed to persist muted disappearing message(s) to encrypted local recovery ({}); visible unmuted messages (if any) were still emitted",
+                        err.body.message
+                    );
+                    let hint = "check disk space and ~/.hgy permissions; inspect any already-retained items with --include-filtered";
+                    err.body.hint = Some(match err.body.hint.take() {
+                        Some(prev) if !prev.trim().is_empty() => format!("{prev}; {hint}"),
+                        _ => hint.to_string(),
+                    });
+                    recovery_save_err = Some(err);
+                } else {
+                    eprintln!(
+                        "warning: could not save muted MLS tombstone(s) to encrypted local recovery ({})",
+                        err.body.message
+                    );
+                }
             }
         }
     }

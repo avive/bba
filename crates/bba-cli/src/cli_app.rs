@@ -3453,81 +3453,90 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         std::collections::HashMap::new();
     let mut recovered_deadlines: std::collections::HashMap<String, u64> =
         std::collections::HashMap::new();
-    if let Some(pf) = preflight
-        && !pf.recovered_for_lane.is_empty()
-    {
-        let server_by_id: std::collections::HashMap<String, (Option<bool>, u64)> = items
-            .iter()
-            .map(|i| (i.event_id.clone(), (i.burned_on_read, i.expires_at_ms)))
-            .collect();
-        let mut seen_ids: std::collections::HashSet<String> =
-            items.iter().map(|i| i.event_id.clone()).collect();
-        let mut added_any = false;
-        let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
-        let display_check_now = hooks_runtime::now_unix_ms();
-        for entry in pf.recovered_for_lane {
-            let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
-            recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
-            if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
-                let merged_burned = match (entry.item.burned_on_read, srv_burned) {
-                    (Some(true), _) | (_, Some(true)) => Some(true),
-                    (Some(false), _) | (_, Some(false)) => Some(false),
-                    (None, None) => None,
-                };
-                let merged_exp = entry.item.expires_at_ms.min(srv_exp);
-                if merged_burned != entry.item.burned_on_read
-                    || merged_exp < entry.item.expires_at_ms
-                {
-                    observed_tightenings.push((entry.item.event_id.clone(), srv_burned, srv_exp));
-                }
-                let effective_deadline = if merged_burned == Some(true) {
-                    retain_until
-                } else {
-                    merged_exp
-                };
-                recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
-            } else if seen_ids.insert(entry.item.event_id.clone()) {
-                // Recheck timed expiry at display time so a short-TTL item whose deadline passed
-                // while HTTP requests were in flight is never displayed past its server expiry.
-                if display_check_now <= retain_until {
-                    recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
-                    items.push(entry.item);
-                    added_any = true;
+    let mut persisted_suppressed_mls_fps: std::collections::HashMap<
+        String,
+        inbox_recovery::SuppressedMlsFingerprintRecord,
+    > = std::collections::HashMap::new();
+    if let Some(pf) = preflight {
+        persisted_suppressed_mls_fps = pf.suppressed_mls_fingerprints;
+        if !pf.recovered_for_lane.is_empty() {
+            let server_by_id: std::collections::HashMap<String, (Option<bool>, u64)> = items
+                .iter()
+                .map(|i| (i.event_id.clone(), (i.burned_on_read, i.expires_at_ms)))
+                .collect();
+            let mut seen_ids: std::collections::HashSet<String> =
+                items.iter().map(|i| i.event_id.clone()).collect();
+            let mut added_any = false;
+            let mut observed_tightenings: Vec<(String, Option<bool>, u64)> = Vec::new();
+            let display_check_now = hooks_runtime::now_unix_ms();
+            for entry in pf.recovered_for_lane {
+                let retain_until = inbox_recovery::inbox_entry_retain_until_ms(&entry);
+                recovered_reasons.insert(entry.item.event_id.clone(), entry.reason);
+                if let Some(&(srv_burned, srv_exp)) = server_by_id.get(&entry.item.event_id) {
+                    let merged_burned = match (entry.item.burned_on_read, srv_burned) {
+                        (Some(true), _) | (_, Some(true)) => Some(true),
+                        (Some(false), _) | (_, Some(false)) => Some(false),
+                        (None, None) => None,
+                    };
+                    let merged_exp = entry.item.expires_at_ms.min(srv_exp);
+                    if merged_burned != entry.item.burned_on_read
+                        || merged_exp < entry.item.expires_at_ms
+                    {
+                        observed_tightenings.push((
+                            entry.item.event_id.clone(),
+                            srv_burned,
+                            srv_exp,
+                        ));
+                    }
+                    let effective_deadline = if merged_burned == Some(true) {
+                        retain_until
+                    } else {
+                        merged_exp
+                    };
+                    recovered_deadlines.insert(entry.item.event_id.clone(), effective_deadline);
+                } else if seen_ids.insert(entry.item.event_id.clone()) {
+                    // Recheck timed expiry at display time so a short-TTL item whose deadline passed
+                    // while HTTP requests were in flight is never displayed past its server expiry.
+                    if display_check_now <= retain_until {
+                        recovered_deadlines.insert(entry.item.event_id.clone(), retain_until);
+                        items.push(entry.item);
+                        added_any = true;
+                    }
                 }
             }
-        }
-        // Persist tightened server-observed `burned_on_read` flags and shorter `expires_at_ms`
-        // deadlines into existing recovery entries immediately (under lock, without refreshing
-        // `saved_at_ms` or resurrecting drained rows) so even opaque `--json` rows, mid-hook
-        // expiries, quarantined hooks, or broken stdout never leave a stale long deadline on disk.
-        if !observed_tightenings.is_empty() && !self_device_id.is_empty() {
-            let tighten_ctx = inbox_recovery::InboxRecoveryContext {
-                keystore_path: &opts.keystore_path,
-                passphrase: pass,
-                agent_id: &self_agent_id,
-                device_id: &self_device_id,
-                trusted_origin: &recovery_origin,
-                now_ms: display_check_now,
-            };
-            if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines(
-                &tighten_ctx,
-                &observed_tightenings,
-            ) {
-                eprintln!(
-                    "warning: failed to persist tightened recovery deadline(s): {}",
-                    err.body.message
-                );
+            // Persist tightened server-observed `burned_on_read` flags and shorter `expires_at_ms`
+            // deadlines into existing recovery entries immediately (under lock, without refreshing
+            // `saved_at_ms` or resurrecting drained rows) so even opaque `--json` rows, mid-hook
+            // expiries, quarantined hooks, or broken stdout never leave a stale long deadline on disk.
+            if !observed_tightenings.is_empty() && !self_device_id.is_empty() {
+                let tighten_ctx = inbox_recovery::InboxRecoveryContext {
+                    keystore_path: &opts.keystore_path,
+                    passphrase: pass,
+                    agent_id: &self_agent_id,
+                    device_id: &self_device_id,
+                    trusted_origin: &recovery_origin,
+                    now_ms: display_check_now,
+                };
+                if let Err(err) = inbox_recovery::tighten_existing_recovered_inbox_deadlines(
+                    &tighten_ctx,
+                    &observed_tightenings,
+                ) {
+                    eprintln!(
+                        "warning: failed to persist tightened recovery deadline(s): {}",
+                        err.body.message
+                    );
+                }
             }
-        }
-        if added_any {
-            items.sort_by(|a, b| {
-                let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
-                let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
-                a_raw
-                    .cmp(&b_raw)
-                    .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
-                    .then_with(|| a.event_id.cmp(&b.event_id))
-            });
+            if added_any {
+                items.sort_by(|a, b| {
+                    let a_raw = parse_typed_id(IdKind::Event, &a.event_id).unwrap_or(u64::MAX);
+                    let b_raw = parse_typed_id(IdKind::Event, &b.event_id).unwrap_or(u64::MAX);
+                    a_raw
+                        .cmp(&b_raw)
+                        .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                        .then_with(|| a.event_id.cmp(&b.event_id))
+                });
+            }
         }
     }
 
@@ -3539,8 +3548,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut decoded_views: Vec<(Option<u64>, Value)> = Vec::with_capacity(items.len());
     let mut recovered_displayed_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed: Vec<(SealedInboxItemDto, String)> = Vec::new();
+    let mut newly_suppressed_mls_fps: Vec<(String, inbox_recovery::SuppressedMlsFingerprintRecord)> =
+        Vec::new();
     let mut suppressed_muted = 0usize;
     let mut suppressed_quality = 0usize;
+    let mut mls_mute_unchecked_count = 0usize;
+    let mut mls_open_err: Option<String> = None;
 
     let is_mls_item = |item: &SealedInboxItemDto| {
         item.envelope_kind.as_deref() == Some("mls_channel")
@@ -3551,11 +3564,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 .any(|s| s.cipher_suite == CipherSuiteId::MlsPqCnsa2Level5)
     };
 
-    // Open `mls-state.enc` lazily and strictly read-only for plain-text `mls_channel` rendering,
-    // or for `--json` when at least one active keyword/tag/account mute applies to an `mls_channel`
-    // item in this batch. Scoped to this block so `.bba-mls-state.lock` is always released before
-    // the KeyPackage and auto-reseal hooks below (and never calling `.save()` so persisted
-    // ratchets stay untouched).
+    // Load a strictly read-only, immediately-unlocked in-memory snapshot of `mls-state.enc` lazily
+    // for plain-text `mls_channel` rendering, or for `--json` when at least one active
+    // keyword/tag/account mute applies to an `mls_channel` item in this batch. Because
+    // `ReadOnlyMlsSnapshot::open_if_exists` drops `.bba-mls-state.lock` immediately after reading
+    // and exposes no `.save()`, concurrent writers (`hgy dm send`, `hgy channel read`) are never
+    // starved across async HTTP or hook work and persisted OpenMLS ratchets stay untouched.
     {
         let need_mls_for_json_mutes = opts.json_output
             && filter_engine.as_ref().is_some_and(|eng| {
@@ -3565,14 +3579,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             });
         let read_only_mls =
             if (!opts.json_output || need_mls_for_json_mutes) && items.iter().any(is_mls_item) {
-                mls_sync::MlsSession::open_if_exists(opts, &ks, pass)
-                    .ok()
-                    .flatten()
+                match mls_sync::ReadOnlyMlsSnapshot::open_if_exists(opts, &ks, pass) {
+                    Ok(snap) => snap,
+                    Err(err) => {
+                        mls_open_err = Some(err.body.message);
+                        None
+                    }
+                }
             } else {
                 None
             };
         let mut mls_groups: std::collections::HashMap<String, bba_crypto::MlsGroup> =
             std::collections::HashMap::new();
+        let mut seen_mls_mutes_by_fp: std::collections::HashMap<
+            String,
+            inbox_filter::MatchedMlsMute,
+        > = std::collections::HashMap::new();
 
         for item in &items {
             let item_deadline = recovered_deadlines.get(&item.event_id).copied();
@@ -3610,6 +3632,8 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             };
 
+            let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
+
             // Build plain-text display representation only when emitting non-JSON stdout:
             // - Non-MLS opaque envelopes collapse to a concise 1-line summary.
             // - MLS envelopes (`mls_channel` / `MlsPqCnsa2Level5`) decrypt read-only in memory when
@@ -3621,34 +3645,125 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             //   `dm_request` items carry a trusted metadata header (`event`, context, verified
             //   `sender`) outside `NonceFence` above the fenced payload.
             // Returns `(rendered_text, optional_mls_mute_reason, can_drain_if_recovered)`.
-            let render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
-                                          ks: &mut crate::keystore::LocalKeystoreState,
-                                          mls_groups: &mut std::collections::HashMap<
+            let mut render_text_item = async |decrypt_ctx: &mut InboxDecryptContext,
+                                              ks: &mut crate::keystore::LocalKeystoreState,
+                                              mls_groups: &mut std::collections::HashMap<
                 String,
                 bba_crypto::MlsGroup,
             >,
-                                          filter_ref: Option<
+                                              filter_ref: Option<
                 &inbox_filter::InboxFilterEngine,
             >,
-                                          include_filtered_render: bool|
+                                              include_filtered_render: bool|
                    -> Result<(String, Option<&'static str>, bool), CliError> {
                 if opts.json_output {
                     // Evaluate keyword/tag/account mutes via read-only in-memory OpenMLS
                     // decryption when active mutes exist, while keeping `--json` stdout strictly
                     // lossless ciphertext (no plaintext rendered, no `[post_decrypt]` hook, and
-                    // persisted ratchets untouched).
+                    // persisted ratchets untouched). Fall back to same-run and persisted
+                    // zero-content ciphertext tombstones after ratchet/epoch advancement.
                     let is_mls_env = is_mls_item(item);
-                    let mls_mute_reason = if dec.is_opaque && is_mls_env {
-                        InboxDecryptContext::evaluate_mls_channel_mute_read_only(
+                    let mut mls_mute_reason: Option<&'static str> = None;
+                    if dec.is_opaque && is_mls_env {
+                        match InboxDecryptContext::evaluate_mls_channel_mute_read_only(
                             item,
                             read_only_mls.as_ref(),
                             mls_groups,
                             filter_ref,
                             eval_now_ms,
-                        )
-                    } else {
-                        None
-                    };
+                        ) {
+                            crate::inbox_decrypt::MlsJsonMuteEval::NoActiveRules
+                            | crate::inbox_decrypt::MlsJsonMuteEval::Clean => {}
+                            crate::inbox_decrypt::MlsJsonMuteEval::Matched {
+                                matched,
+                                fingerprint_hex,
+                            } => {
+                                mls_mute_reason = Some(matched.reason);
+                                seen_mls_mutes_by_fp
+                                    .insert(fingerprint_hex.clone(), matched.clone());
+                                if !include_filtered
+                                    && !no_filter
+                                    && item.burned_on_read != Some(true)
+                                    && item.expires_at_ms > eval_now_ms
+                                {
+                                    newly_suppressed_mls_fps.push((
+                                        fingerprint_hex,
+                                        inbox_recovery::SuppressedMlsFingerprintRecord {
+                                            lane: item.lane.clone(),
+                                            rule_hashes_hex: matched.rule_hashes_hex,
+                                            expires_at_ms: item.expires_at_ms,
+                                        },
+                                    ));
+                                }
+                            }
+                            crate::inbox_decrypt::MlsJsonMuteEval::RatchetPassed {
+                                fingerprint_hex,
+                            } => {
+                                if let Some(fp) = fingerprint_hex {
+                                    if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
+                                        mls_mute_reason = Some(seen.reason);
+                                    } else if let Some(eng) = filter_ref
+                                        && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
+                                        && eval_now_ms <= rec.expires_at_ms
+                                        && let Some(active_reason) = eng
+                                            .active_mls_mute_reason_for_hashes(
+                                                &item.lane,
+                                                &rec.rule_hashes_hex,
+                                                eval_now_ms,
+                                            )
+                                    {
+                                        mls_mute_reason = Some(active_reason);
+                                        if !include_filtered
+                                            && !no_filter
+                                            && item.burned_on_read != Some(true)
+                                            && item.expires_at_ms > eval_now_ms
+                                        {
+                                            newly_suppressed_mls_fps.push((
+                                                fp,
+                                                inbox_recovery::SuppressedMlsFingerprintRecord {
+                                                    lane: item.lane.clone(),
+                                                    rule_hashes_hex: rec.rule_hashes_hex.clone(),
+                                                    expires_at_ms: item.expires_at_ms,
+                                                },
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            crate::inbox_decrypt::MlsJsonMuteEval::StateUnavailable {
+                                fingerprint_hex,
+                            } => {
+                                let mut resolved = false;
+                                if let Some(fp) = fingerprint_hex {
+                                    if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
+                                        mls_mute_reason = Some(seen.reason);
+                                        resolved = true;
+                                    } else if let Some(eng) = filter_ref
+                                        && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
+                                        && eval_now_ms <= rec.expires_at_ms
+                                        && let Some(active_reason) = eng
+                                            .active_mls_mute_reason_for_hashes(
+                                                &item.lane,
+                                                &rec.rule_hashes_hex,
+                                                eval_now_ms,
+                                            )
+                                    {
+                                        mls_mute_reason = Some(active_reason);
+                                        resolved = true;
+                                    }
+                                }
+                                if !resolved
+                                    && recovered_reason.is_none()
+                                    && !no_filter
+                                    && filter_ref.is_some_and(|e| {
+                                        e.has_active_mls_mutes(&item.lane, eval_now_ms)
+                                    })
+                                {
+                                    mls_mute_unchecked_count += 1;
+                                }
+                            }
+                        }
+                    }
                     let can_drain = !(dec.is_opaque && is_mls_env)
                         && !dec.quarantined_by_hook
                         && !dec.decryption_failed;
@@ -3672,9 +3787,58 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             pass,
                         )
                         .await?;
+                    let mut mls_mute_reason = rendered.mute_reason;
+                    if let Some((matched, fp)) = rendered.matched_mute {
+                        seen_mls_mutes_by_fp.insert(fp.clone(), matched.clone());
+                        if !include_filtered
+                            && !no_filter
+                            && item.burned_on_read != Some(true)
+                            && item.expires_at_ms > eval_now_ms
+                        {
+                            newly_suppressed_mls_fps.push((
+                                fp,
+                                inbox_recovery::SuppressedMlsFingerprintRecord {
+                                    lane: item.lane.clone(),
+                                    rule_hashes_hex: matched.rule_hashes_hex,
+                                    expires_at_ms: item.expires_at_ms,
+                                },
+                            ));
+                        }
+                    } else if mls_mute_reason.is_none()
+                        && (rendered.ratchet_passed || rendered.state_unavailable)
+                        && let Some(fp) = rendered.fingerprint_hex
+                    {
+                        if let Some(seen) = seen_mls_mutes_by_fp.get(&fp) {
+                            mls_mute_reason = Some(seen.reason);
+                        } else if let Some(eng) = filter_ref
+                            && let Some(rec) = persisted_suppressed_mls_fps.get(&fp)
+                            && eval_now_ms <= rec.expires_at_ms
+                            && let Some(active_reason) = eng.active_mls_mute_reason_for_hashes(
+                                &item.lane,
+                                &rec.rule_hashes_hex,
+                                eval_now_ms,
+                            )
+                        {
+                            mls_mute_reason = Some(active_reason);
+                            if !include_filtered
+                                && !no_filter
+                                && item.burned_on_read != Some(true)
+                                && item.expires_at_ms > eval_now_ms
+                            {
+                                newly_suppressed_mls_fps.push((
+                                    fp,
+                                    inbox_recovery::SuppressedMlsFingerprintRecord {
+                                        lane: item.lane.clone(),
+                                        rule_hashes_hex: rec.rule_hashes_hex.clone(),
+                                        expires_at_ms: item.expires_at_ms,
+                                    },
+                                ));
+                            }
+                        }
+                    }
                     Ok((
                         rendered.text,
-                        rendered.mute_reason,
+                        mls_mute_reason,
                         rendered.decrypted_usable_plaintext,
                     ))
                 } else if dec.is_opaque {
@@ -3700,7 +3864,6 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
             };
 
-            let recovered_reason = recovered_reasons.get(&item.event_id).map(String::as_str);
             let record_recovered_drain_or_note =
                 |can_drain: bool, recovered_displayed_ids: &mut Vec<(Option<u64>, String)>| {
                     if recovered_reason.is_none() {
@@ -3846,7 +4009,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut recovery_save_err: Option<CliError> = None;
     if !include_filtered
         && !no_filter
-        && !newly_suppressed.is_empty()
+        && (!newly_suppressed.is_empty() || !newly_suppressed_mls_fps.is_empty())
         && !self_device_id.is_empty()
     {
         let save_now_ms = eval_now_ms.max(hooks_runtime::now_unix_ms());
@@ -3872,9 +4035,10 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     (item.clone(), reason.clone(), cursors)
                 })
                 .collect();
-        match inbox_recovery::save_suppressed_inbox_items_with_cursors(
+        match inbox_recovery::save_suppressed_inbox_items_with_mls_fingerprints(
             &rec_ctx,
             &suppressed_with_cursors,
+            &newly_suppressed_mls_fps,
         ) {
             Ok(outcome) => {
                 if !outcome.capacity_dropped_ids.is_empty() {
@@ -3918,6 +4082,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         eprintln!(
             "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter within 15 min to inspect"
         );
+    }
+    if mls_mute_unchecked_count > 0 {
+        if let Some(ref open_err) = mls_open_err {
+            eprintln!(
+                "warning: client-side mutes could not be evaluated on {mls_mute_unchecked_count} MLS item(s) (MLS state unavailable: {open_err})"
+            );
+        } else {
+            eprintln!(
+                "warning: client-side mutes could not be evaluated on {mls_mute_unchecked_count} MLS item(s) (MLS state unavailable)"
+            );
+        }
     }
 
     if run_hooks && let Some(ref cfg) = hooks_cfg_opt {

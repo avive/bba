@@ -11,8 +11,8 @@ use crate::inbox_decrypt::DecryptedInboxItem;
 use crate::keystore::LocalKeystoreState;
 use bba_crypto::{
     HpkePrivateKey, PersonalStateDeviceKey, PersonalStateError, PersonalStatePutV2SignInput,
-    canonical_personal_state_put_v2_bytes, open_multi_device_personal_state, random_bytes,
-    seal_multi_device_personal_state,
+    canonical_personal_state_put_v2_bytes, id_hash32, open_multi_device_personal_state,
+    random_bytes, seal_multi_device_personal_state,
 };
 use bba_proto::{
     AgentDeviceKeysDto, CipherSuiteId, DmListResponseDto, ErrorCode, IdKind,
@@ -41,6 +41,66 @@ const REP_CACHE_TTL: Duration = Duration::from_secs(300);
 const PROFILE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const WATCH_MUTES_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const WATCH_EXEMPTIONS_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+/// Maximum distinct matching rule hashes recorded for one suppressed MLS ciphertext fingerprint.
+const MAX_MATCHED_MLS_RULE_HASHES: usize = 16;
+
+/// Matched discreet client-side MLS mute outcome paired with zero-content hashes of every active
+/// mute rule that matched, allowing post-ratchet suppression to stay active across epochs/reads
+/// until all matching rules expire or are unmuted without ever persisting plaintext mute rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedMlsMute {
+    /// Highest-priority matched mute category: `"muted_account" | "muted_tag" | "muted_keyword"`.
+    pub reason: &'static str,
+    /// Domain-separated 64-char lowercase hex hashes of every active mute rule that matched.
+    pub rule_hashes_hex: Vec<String>,
+}
+
+fn hex_encode_32(bytes: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn domain_hash_hex(prefix: &[u8], parts: &[&[u8]]) -> String {
+    let total_len = prefix.len() + parts.iter().map(|p| p.len()).sum::<usize>();
+    let mut buf = Vec::with_capacity(total_len);
+    buf.extend_from_slice(prefix);
+    for p in parts {
+        buf.extend_from_slice(p);
+    }
+    hex_encode_32(&id_hash32(&buf))
+}
+
+fn mls_account_rule_hash_hex(agent_id: &str) -> String {
+    domain_hash_hex(b"bba-mls-mute-rule-v1:acct:", &[agent_id.as_bytes()])
+}
+
+fn mls_tag_rule_hash_hex(normalized_tag: &str) -> String {
+    domain_hash_hex(b"bba-mls-mute-rule-v1:tag:", &[normalized_tag.as_bytes()])
+}
+
+fn mls_keyword_rule_hash_hex(phrase: &str, case_sensitive: bool) -> String {
+    if case_sensitive {
+        domain_hash_hex(b"bba-mls-mute-rule-v1:kw:cs:", &[phrase.as_bytes()])
+    } else {
+        let lower = phrase.to_lowercase();
+        domain_hash_hex(b"bba-mls-mute-rule-v1:kw:ci:", &[lower.as_bytes()])
+    }
+}
+
+/// Compute a zero-content, channel-bound 64-character lowercase hex fingerprint for one raw PQ-MLS
+/// application ciphertext, matching across `GET /v1/inbox`, `GET /v1/dms/{id}/messages`, and
+/// `GET /v1/channels/{id}/messages` even when each endpoint assigns distinct outer event IDs.
+#[must_use]
+pub fn mls_ciphertext_fingerprint_hex(channel_id: &str, ciphertext_bytes: &[u8]) -> String {
+    domain_hash_hex(
+        b"bba-mls-ct-fp-v1:",
+        &[channel_id.as_bytes(), b":", ciphertext_bytes],
+    )
+}
 
 /// Local evaluation outcome for one decrypted inbox/watch item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1111,24 +1171,62 @@ impl InboxFilterEngine {
         text_fields: &[&str],
         now_ms: u64,
     ) -> Option<&'static str> {
-        if sender_agent_id == self.self_agent_id {
+        self.check_discreet_mute_with_rule(sender_agent_id, text_fields, now_ms)
+            .map(|m| m.reason)
+    }
+
+    /// Variant of [`Self::check_discreet_mute`] that also returns zero-content rule hashes for
+    /// every active rule that matched so callers can persist post-ratchet suppression tombstones.
+    #[must_use]
+    pub fn check_discreet_mute_with_rule(
+        &self,
+        sender_agent_id: &str,
+        text_fields: &[&str],
+        now_ms: u64,
+    ) -> Option<MatchedMlsMute> {
+        self.match_mls_rules_common(Some(sender_agent_id), text_fields, now_ms)
+    }
+
+    fn match_mls_rules_common(
+        &self,
+        sender_agent_id: Option<&str>,
+        text_fields: &[&str],
+        now_ms: u64,
+    ) -> Option<MatchedMlsMute> {
+        if sender_agent_id == Some(self.self_agent_id.as_str()) {
             return None;
         }
-        if self.state.muted_accounts.iter().any(|entry| {
-            entry.agent_id == sender_agent_id && entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
-        }) {
-            return Some("muted_account");
+        let mut reason: Option<&'static str> = None;
+        let mut rule_hashes_hex: Vec<String> = Vec::new();
+        let mut push_hash = |h: String| {
+            if rule_hashes_hex.len() < MAX_MATCHED_MLS_RULE_HASHES
+                && !rule_hashes_hex.iter().any(|existing| existing == &h)
+            {
+                rule_hashes_hex.push(h);
+            }
+        };
+
+        if let Some(sender) = sender_agent_id {
+            for entry in &self.state.muted_accounts {
+                if entry.agent_id == sender && entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
+                    reason.get_or_insert("muted_account");
+                    push_hash(mls_account_rule_hash_hex(&entry.agent_id));
+                }
+            }
         }
         if !self.state.muted_tags.is_empty() {
-            for text in text_fields {
-                let item_tags = extract_normalized_tags(text, None);
-                if !item_tags.is_empty()
-                    && self.state.muted_tags.iter().any(|entry| {
-                        entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
-                            && item_tags.contains(&entry.tag)
-                    })
-                {
-                    return Some("muted_tag");
+            let mut item_tags: HashSet<String> = HashSet::new();
+            for &text in text_fields {
+                item_tags.extend(extract_normalized_tags(text, None));
+            }
+            if !item_tags.is_empty() {
+                for entry in &self.state.muted_tags {
+                    if entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                        && item_tags.contains(&entry.tag)
+                    {
+                        reason.get_or_insert("muted_tag");
+                        push_hash(mls_tag_rule_hash_hex(&entry.tag));
+                    }
                 }
             }
         }
@@ -1146,11 +1244,18 @@ impl InboxFilterEngine {
                         .any(|h| h.to_lowercase().contains(&needle_lower))
                 };
                 if matched {
-                    return Some("muted_keyword");
+                    reason.get_or_insert("muted_keyword");
+                    push_hash(mls_keyword_rule_hash_hex(
+                        &entry.phrase,
+                        entry.case_sensitive,
+                    ));
                 }
             }
         }
-        None
+        reason.map(|r| MatchedMlsMute {
+            reason: r,
+            rule_hashes_hex,
+        })
     }
 
     /// Evaluate one decrypted inbox/watch item following the exact 4-step precedence order:
@@ -1395,55 +1500,59 @@ impl InboxFilterEngine {
 
     /// Evaluate discreet client-side mutes (`muted_accounts`, `muted_tags`, `muted_keywords`)
     /// against an `mls_channel` item that `hgy inbox` decrypted read-only in memory, matching
-    /// `hgy channel read` / `hgy dm read` suppression semantics.
+    /// `hgy channel read` / `hgy dm read` suppression semantics and returning both the
+    /// highest-priority mute reason and zero-content hashes of all matching active rules.
     #[must_use]
-    pub fn match_decrypted_mls_mute(
+    pub fn match_decrypted_mls_mute_with_rule(
         &self,
         lane: &str,
         sender_agent_id: Option<&str>,
         text_parts: &[&str],
         now_ms: u64,
-    ) -> Option<&'static str> {
+    ) -> Option<MatchedMlsMute> {
         if matches!(lane, "admin" | "saved" | "saved_messages") {
             return None;
         }
-        if let Some(sender) = sender_agent_id
-            && self.state.muted_accounts.iter().any(|entry| {
-                entry.agent_id == sender && entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
-            })
-        {
+        self.match_mls_rules_common(sender_agent_id, text_parts, now_ms)
+    }
+
+    /// Re-verify previously recorded zero-content MLS mute rule hashes against the live personal
+    /// mute state at `now_ms`, returning the highest-priority still-active mute category
+    /// (`"muted_account" | "muted_tag" | "muted_keyword"`) or `None` once every matched rule has
+    /// expired or been unmuted.
+    #[must_use]
+    pub fn active_mls_mute_reason_for_hashes(
+        &self,
+        lane: &str,
+        rule_hashes_hex: &[String],
+        now_ms: u64,
+    ) -> Option<&'static str> {
+        if matches!(lane, "admin" | "saved" | "saved_messages") || rule_hashes_hex.is_empty() {
+            return None;
+        }
+        if self.state.muted_accounts.iter().any(|entry| {
+            entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                && rule_hashes_hex
+                    .iter()
+                    .any(|h| *h == mls_account_rule_hash_hex(&entry.agent_id))
+        }) {
             return Some("muted_account");
         }
-        if !self.state.muted_tags.is_empty() {
-            for &part in text_parts {
-                let item_tags = extract_normalized_tags(part, None);
-                if !item_tags.is_empty()
-                    && self.state.muted_tags.iter().any(|entry| {
-                        entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
-                            && item_tags.contains(&entry.tag)
-                    })
-                {
-                    return Some("muted_tag");
-                }
-            }
+        if self.state.muted_tags.iter().any(|entry| {
+            entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                && rule_hashes_hex
+                    .iter()
+                    .any(|h| *h == mls_tag_rule_hash_hex(&entry.tag))
+        }) {
+            return Some("muted_tag");
         }
-        if !self.state.muted_keywords.is_empty() {
-            let matched_kw = self.state.muted_keywords.iter().any(|entry| {
-                if !entry.expires_at_ms.is_none_or(|exp| exp > now_ms) {
-                    return false;
-                }
-                if entry.case_sensitive {
-                    text_parts.iter().any(|h| h.contains(&entry.phrase))
-                } else {
-                    let needle_lower = entry.phrase.to_lowercase();
-                    text_parts
-                        .iter()
-                        .any(|h| h.to_lowercase().contains(&needle_lower))
-                }
-            });
-            if matched_kw {
-                return Some("muted_keyword");
-            }
+        if self.state.muted_keywords.iter().any(|entry| {
+            entry.expires_at_ms.is_none_or(|exp| exp > now_ms)
+                && rule_hashes_hex
+                    .iter()
+                    .any(|h| *h == mls_keyword_rule_hash_hex(&entry.phrase, entry.case_sensitive))
+        }) {
+            return Some("muted_keyword");
         }
         None
     }

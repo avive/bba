@@ -390,6 +390,54 @@ pub(crate) struct MlsSession {
     pub(crate) last_promoted_pending_commits: HashMap<String, PendingCommitReplayPayload>,
 }
 
+/// Read-only in-memory snapshot of `mls-state.enc` loaded under `.bba-mls-state.lock` and
+/// immediately unlocked before returning.
+///
+/// Intentionally carries neither an advisory lock nor a `.save()` method so read-only callers such
+/// as `hgy inbox` never starve concurrent `hgy dm send` / `hgy channel read` writers across async
+/// HTTP calls or hook execution and cannot accidentally persist advanced OpenMLS ratchets back to
+/// disk.
+pub(crate) struct ReadOnlyMlsSnapshot {
+    pub mls: MlsAgentClient,
+    pub channel_group_ids: BTreeMap<String, Vec<u8>>,
+}
+
+impl ReadOnlyMlsSnapshot {
+    /// Acquire `.bba-mls-state.lock`, load and verify an existing `mls-state.enc` into memory, and
+    /// immediately release the lock before returning. Returns `Ok(None)` without initializing a
+    /// new file when `mls-state.enc` does not exist.
+    pub fn open_if_exists(
+        opts: &GlobalOpts,
+        ks: &LocalKeystoreState,
+        passphrase: &[u8],
+    ) -> Result<Option<Self>, CliError> {
+        let Some(session) = MlsSession::open_if_exists(opts, ks, passphrase)? else {
+            return Ok(None);
+        };
+        let MlsSession {
+            _lock,
+            mls,
+            channel_group_ids,
+            ..
+        } = session;
+        drop(_lock);
+        Ok(Some(Self {
+            mls,
+            channel_group_ids,
+        }))
+    }
+
+    /// Load a fresh in-memory [`MlsGroup`] clone for canonical `channel_id` if already joined.
+    pub fn load_channel_group(&self, channel_id: &str) -> Result<Option<MlsGroup>, CliError> {
+        let Some(gid) = self.channel_group_ids.get(channel_id) else {
+            return Ok(None);
+        };
+        self.mls
+            .load_group(gid)
+            .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
+    }
+}
+
 impl MlsSession {
     /// Acquire `.bba-mls-state.lock`, load or initialize `mls-state.enc`, and strictly verify
     /// `(agent_id, device_id, trusted_origin)` + cryptographic MLS credential binding.

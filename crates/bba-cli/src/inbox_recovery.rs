@@ -118,6 +118,11 @@ const MAX_INBOX_RECOVERY_PLAIN_BUDGET: usize = 16 * 1024 * 1024;
 pub const MAX_INBOX_RECOVERY_FILE_BYTES: u64 = 24 * 1024 * 1024;
 /// Maximum distinct opaque continuation cursors (`cur_...`) tracked per recovered inbox entry.
 const MAX_SOURCE_CURSORS_PER_ENTRY: usize = 8;
+/// Maximum zero-content suppressed MLS ciphertext tombstones retained in `inbox-filtered-recovery.enc`
+/// (isolated from Tier-1 irreplaceable capacity; soonest-to-expire entries evicted first).
+pub const MAX_SUPPRESSED_MLS_FINGERPRINTS: usize = 4_096;
+/// Maximum matching rule hashes kept per suppressed MLS ciphertext tombstone.
+const MAX_RULE_HASHES_PER_MLS_FINGERPRINT: usize = 16;
 /// Maximum wait acquiring the sibling advisory lock file.
 pub const INBOX_RECOVERY_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -168,12 +173,29 @@ impl Drop for RecoveredSuppressedMlsMessage {
     }
 }
 
+/// Zero-content local tombstone for a suppressed non-burned PQ-MLS message, keyed by its
+/// channel-bound ciphertext fingerprint (`mls_ciphertext_fingerprint_hex(channel_id, ct)`).
+///
+/// Ensures `hgy inbox --json` (and plain-text `hgy inbox`) keep suppressing a muted message after
+/// local OpenMLS receive-ratchet advancement (`hgy dm read` / `hgy channel read`) or epoch commits
+/// (`max_past_epochs(0)`), while automatically re-showing the message once every matching mute
+/// rule expires or is removed. Stores zero message plaintext and zero mute rule text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressedMlsFingerprintRecord {
+    pub lane: String,
+    pub rule_hashes_hex: Vec<String>,
+    pub expires_at_ms: u64,
+}
+
 /// Result of preflighting encrypted local recovery **before** any consuming `GET /v1/inbox` or
 /// `GET /v1/stream/sse`.
 pub struct InboxRecoveryPreflight {
     /// Non-expired recovered inbox entries matching the requested lane (and optional `since`),
     /// populated only when `load_items` is `true` (`--include-filtered` / `--no-filter`).
     pub recovered_for_lane: Vec<RecoveredSuppressedInboxItem>,
+    /// Non-expired zero-content suppressed MLS ciphertext tombstones matching the requested lane,
+    /// always populated on preflight so post-ratchet inbox polls keep muted MLS items suppressed.
+    pub suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord>,
     pub retained_irreplaceable_items: usize,
     pub retained_irreplaceable_bytes: usize,
     pub remaining_irreplaceable_items: usize,
@@ -273,6 +295,66 @@ struct LocalInboxRecoveryV1 {
     entries: Vec<RecoveredSuppressedInboxItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mls_entries: Vec<RecoveredSuppressedMlsMessage>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    suppressed_mls_fingerprints: std::collections::BTreeMap<String, SuppressedMlsFingerprintRecord>,
+}
+
+impl LocalInboxRecoveryV1 {
+    fn is_empty_for_unlink(&self) -> bool {
+        self.entries.is_empty()
+            && self.mls_entries.is_empty()
+            && self.suppressed_mls_fingerprints.is_empty()
+    }
+}
+
+fn merge_suppressed_mls_fingerprint(
+    map: &mut std::collections::BTreeMap<String, SuppressedMlsFingerprintRecord>,
+    fp: &str,
+    incoming: &SuppressedMlsFingerprintRecord,
+    now_ms: u64,
+) {
+    if now_ms > incoming.expires_at_ms || incoming.rule_hashes_hex.is_empty() {
+        return;
+    }
+    match map.get_mut(fp) {
+        Some(existing) => {
+            existing.expires_at_ms = existing.expires_at_ms.min(incoming.expires_at_ms);
+            for hash in &incoming.rule_hashes_hex {
+                if existing.rule_hashes_hex.len() < MAX_RULE_HASHES_PER_MLS_FINGERPRINT
+                    && !existing.rule_hashes_hex.iter().any(|h| h == hash)
+                {
+                    existing.rule_hashes_hex.push(hash.clone());
+                }
+            }
+        }
+        None => {
+            let mut rec = incoming.clone();
+            rec.rule_hashes_hex
+                .truncate(MAX_RULE_HASHES_PER_MLS_FINGERPRINT);
+            map.insert(fp.to_string(), rec);
+        }
+    }
+}
+
+fn suppressed_mls_fingerprints_already_present(
+    existing_map: &std::collections::BTreeMap<String, SuppressedMlsFingerprintRecord>,
+    incoming: &[(String, SuppressedMlsFingerprintRecord)],
+    now_ms: u64,
+) -> bool {
+    incoming.iter().all(|(fp, rec)| {
+        if now_ms > rec.expires_at_ms || rec.rule_hashes_hex.is_empty() {
+            return true;
+        }
+        existing_map.get(fp).is_some_and(|existing| {
+            existing.lane == rec.lane
+                && rec.expires_at_ms >= existing.expires_at_ms
+                && rec
+                    .rule_hashes_hex
+                    .iter()
+                    .take(MAX_RULE_HASHES_PER_MLS_FINGERPRINT)
+                    .all(|h| existing.rule_hashes_hex.iter().any(|eh| eh == h))
+        })
+    })
 }
 
 struct RecoveryLock {
@@ -1198,6 +1280,7 @@ fn serialized_json_bytes<T: Serialize>(value: &T) -> usize {
 fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetrics {
     let original_inbox_len = state.entries.len();
     let original_mls_len = state.mls_entries.len();
+    let original_fp_len = state.suppressed_mls_fingerprints.len();
 
     let mut mls_by_id: HashMap<String, (RecoveredSuppressedMlsMessage, usize)> = HashMap::new();
     for entry in state.mls_entries.drain(..) {
@@ -1439,7 +1522,25 @@ fn prune_and_bound(state: &mut LocalInboxRecoveryV1, now_ms: u64) -> BoundMetric
             .then_with(|| a.wire.msg_id.cmp(&b.wire.msg_id))
     });
 
-    let changed = kept_inbox.len() != original_inbox_len || kept_mls.len() != original_mls_len;
+    state
+        .suppressed_mls_fingerprints
+        .retain(|_, rec| now_ms <= rec.expires_at_ms && !rec.rule_hashes_hex.is_empty());
+    if state.suppressed_mls_fingerprints.len() > MAX_SUPPRESSED_MLS_FINGERPRINTS {
+        let excess = state.suppressed_mls_fingerprints.len() - MAX_SUPPRESSED_MLS_FINGERPRINTS;
+        let mut by_exp: Vec<(u64, String)> = state
+            .suppressed_mls_fingerprints
+            .iter()
+            .map(|(fp, rec)| (rec.expires_at_ms, fp.clone()))
+            .collect();
+        by_exp.sort();
+        for (_, fp) in by_exp.into_iter().take(excess) {
+            state.suppressed_mls_fingerprints.remove(&fp);
+        }
+    }
+
+    let changed = kept_inbox.len() != original_inbox_len
+        || kept_mls.len() != original_mls_len
+        || state.suppressed_mls_fingerprints.len() != original_fp_len;
     state.entries = kept_inbox;
     state.mls_entries = kept_mls;
     BoundMetrics {
@@ -1520,7 +1621,7 @@ fn load_and_preflight_state(
 
     let metrics = prune_and_bound(&mut state, ctx.now_ms);
     if metrics.changed {
-        if state.entries.is_empty() && state.mls_entries.is_empty() {
+        if state.is_empty_for_unlink() {
             if require_write_capacity {
                 std::fs::remove_file(&path).map_err(|e| {
                     CliError::local(
@@ -1586,6 +1687,18 @@ pub fn preflight_inbox_recovery(
         .map(str::trim)
         .filter(|s| !s.is_empty() && since_event_raw.is_none());
 
+    let suppressed_mls_fingerprints: HashMap<String, SuppressedMlsFingerprintRecord> = state_opt
+        .as_ref()
+        .map(|state| {
+            state
+                .suppressed_mls_fingerprints
+                .iter()
+                .filter(|(_, rec)| lanes_match(&rec.lane, lane))
+                .map(|(fp, rec)| (fp.clone(), rec.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
     let recovered_for_lane = if load_items
         && let Some(state) = state_opt
     {
@@ -1610,6 +1723,7 @@ pub fn preflight_inbox_recovery(
 
     Ok(InboxRecoveryPreflight {
         recovered_for_lane,
+        suppressed_mls_fingerprints,
         retained_irreplaceable_items,
         retained_irreplaceable_bytes,
         remaining_irreplaceable_items,
@@ -1676,7 +1790,17 @@ pub fn save_suppressed_inbox_items_with_cursors(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[(SealedInboxItemDto, String, Vec<String>)],
 ) -> Result<SaveRecoveryOutcome, CliError> {
-    if suppressed.is_empty() {
+    save_suppressed_inbox_items_with_mls_fingerprints(ctx, suppressed, &[])
+}
+
+/// Variant of [`save_suppressed_inbox_items_with_cursors`] that atomically persists zero-content
+/// suppressed MLS ciphertext tombstones alongside suppressed inbox envelopes in one Argon2id seal.
+pub fn save_suppressed_inbox_items_with_mls_fingerprints(
+    ctx: &InboxRecoveryContext<'_>,
+    suppressed: &[(SealedInboxItemDto, String, Vec<String>)],
+    suppressed_mls_fingerprints: &[(String, SuppressedMlsFingerprintRecord)],
+) -> Result<SaveRecoveryOutcome, CliError> {
+    if suppressed.is_empty() && suppressed_mls_fingerprints.is_empty() {
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
             displaced_ids: Vec::new(),
@@ -1702,13 +1826,14 @@ pub fn save_suppressed_inbox_items_with_cursors(
         trusted_origin: ctx.trusted_origin.to_string(),
         entries: Vec::new(),
         mls_entries: Vec::new(),
+        suppressed_mls_fingerprints: std::collections::BTreeMap::new(),
     });
 
     // Steady-state no-op optimization: if the file already exists, nothing has expired, and every
-    // incoming item is already retained with identical reason/tier/burned_on_read/cursors within
-    // 5 minutes, avoid an unnecessary Argon2id seal + atomic rewrite on repeated muted polling.
-    // Exact `burned_on_read` equality ensures an incoming authoritative `Some(false)` or
-    // `Some(true)` always overrides a stored legacy `None`.
+    // incoming item and MLS tombstone is already retained identically within 5 minutes, avoid an
+    // unnecessary Argon2id seal + atomic rewrite on repeated muted polling. Exact `burned_on_read`
+    // equality ensures an incoming authoritative `Some(false)` or `Some(true)` always overrides a
+    // stored legacy `None`.
     if existed {
         let any_expired = state
             .entries
@@ -1717,9 +1842,13 @@ pub fn save_suppressed_inbox_items_with_cursors(
             || state
                 .mls_entries
                 .iter()
-                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e));
+                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e))
+            || state
+                .suppressed_mls_fingerprints
+                .values()
+                .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
         if !any_expired {
-            let all_already_fresh = suppressed.iter().all(|(item, reason, cursors)| {
+            let all_entries_fresh = suppressed.iter().all(|(item, reason, cursors)| {
                 let incoming_irrep = is_irreplaceable_suppressed_item(item, ctx.now_ms);
                 state.entries.iter().any(|existing| {
                     existing.item.event_id == item.event_id
@@ -1735,7 +1864,12 @@ pub fn save_suppressed_inbox_items_with_cursors(
                             .all(|c| existing.source_cursors.iter().any(|ec| ec == c.trim()))
                 })
             });
-            if all_already_fresh {
+            let all_fps_fresh = suppressed_mls_fingerprints_already_present(
+                &state.suppressed_mls_fingerprints,
+                suppressed_mls_fingerprints,
+                ctx.now_ms,
+            );
+            if all_entries_fresh && all_fps_fresh {
                 return Ok(SaveRecoveryOutcome {
                     retained_total: state.entries.len() + state.mls_entries.len(),
                     displaced_ids: Vec::new(),
@@ -1833,6 +1967,9 @@ pub fn save_suppressed_inbox_items_with_cursors(
         }
         state.entries.push(entry);
     }
+    for (fp, rec) in suppressed_mls_fingerprints {
+        merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
+    }
     let _ = prune_and_bound(&mut state, ctx.now_ms);
     let retained_ids: std::collections::HashSet<&str> = state
         .entries
@@ -1859,7 +1996,7 @@ pub fn save_suppressed_inbox_items_with_cursors(
     capacity_dropped_ids.extend(displaced_ids.iter().cloned());
     capacity_dropped_ids.extend(refused_ids.iter().cloned());
     let capacity_dropped_sources: Vec<String> = dropped_sources_set.into_iter().collect();
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
@@ -1908,7 +2045,18 @@ pub fn save_suppressed_mls_messages(
     ctx: &InboxRecoveryContext<'_>,
     suppressed: &[RecoveredSuppressedMlsMessage],
 ) -> Result<SaveRecoveryOutcome, CliError> {
-    if suppressed.is_empty() {
+    save_suppressed_mls_messages_with_fingerprints(ctx, suppressed, &[])
+}
+
+/// Variant of [`save_suppressed_mls_messages`] that also persists zero-content suppressed MLS
+/// ciphertext tombstones for non-burned muted DM/channel messages so subsequent `hgy inbox --json`
+/// calls keep suppressing them after direct-read OpenMLS ratchet advancement.
+pub fn save_suppressed_mls_messages_with_fingerprints(
+    ctx: &InboxRecoveryContext<'_>,
+    suppressed: &[RecoveredSuppressedMlsMessage],
+    suppressed_mls_fingerprints: &[(String, SuppressedMlsFingerprintRecord)],
+) -> Result<SaveRecoveryOutcome, CliError> {
+    if suppressed.is_empty() && suppressed_mls_fingerprints.is_empty() {
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
             displaced_ids: Vec::new(),
@@ -1925,16 +2073,47 @@ pub fn save_suppressed_mls_messages(
     prune_expired_recovery_backups(&path, ctx.now_ms);
     let lock = acquire_recovery_lock(&lock_path)?;
     prune_orphan_recovery_temps(parent, &path, &lock);
-    let mut state = load_recovery_locked(&path, ctx, &lock, None)?.unwrap_or_else(|| {
-        LocalInboxRecoveryV1 {
-            schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
-            agent_id: ctx.agent_id.to_string(),
-            device_id: ctx.device_id.to_string(),
-            trusted_origin: ctx.trusted_origin.to_string(),
-            entries: Vec::new(),
-            mls_entries: Vec::new(),
-        }
+    let loaded = load_recovery_locked(&path, ctx, &lock, None)?;
+    let existed = loaded.is_some();
+    let mut state = loaded.unwrap_or_else(|| LocalInboxRecoveryV1 {
+        schema_version: INBOX_RECOVERY_SCHEMA_VERSION,
+        agent_id: ctx.agent_id.to_string(),
+        device_id: ctx.device_id.to_string(),
+        trusted_origin: ctx.trusted_origin.to_string(),
+        entries: Vec::new(),
+        mls_entries: Vec::new(),
+        suppressed_mls_fingerprints: std::collections::BTreeMap::new(),
     });
+
+    if existed && suppressed.is_empty() {
+        let any_expired = state
+            .entries
+            .iter()
+            .any(|e| ctx.now_ms > inbox_entry_retain_until_ms(e))
+            || state
+                .mls_entries
+                .iter()
+                .any(|e| ctx.now_ms > mls_entry_retain_until_ms(e))
+            || state
+                .suppressed_mls_fingerprints
+                .values()
+                .any(|r| ctx.now_ms > r.expires_at_ms || r.rule_hashes_hex.is_empty());
+        if !any_expired
+            && suppressed_mls_fingerprints_already_present(
+                &state.suppressed_mls_fingerprints,
+                suppressed_mls_fingerprints,
+                ctx.now_ms,
+            )
+        {
+            return Ok(SaveRecoveryOutcome {
+                retained_total: state.entries.len() + state.mls_entries.len(),
+                displaced_ids: Vec::new(),
+                refused_ids: Vec::new(),
+                capacity_dropped_ids: Vec::new(),
+                capacity_dropped_sources: Vec::new(),
+            });
+        }
+    }
 
     let mut preexisting_live_tier1: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
@@ -1983,6 +2162,9 @@ pub fn save_suppressed_mls_messages(
         }
         state.mls_entries.push(entry.clone());
     }
+    for (fp, rec) in suppressed_mls_fingerprints {
+        merge_suppressed_mls_fingerprint(&mut state.suppressed_mls_fingerprints, fp, rec, ctx.now_ms);
+    }
     let _ = prune_and_bound(&mut state, ctx.now_ms);
     let retained_ids: std::collections::HashSet<&str> = state
         .entries
@@ -2009,7 +2191,7 @@ pub fn save_suppressed_mls_messages(
     capacity_dropped_ids.extend(displaced_ids.iter().cloned());
     capacity_dropped_ids.extend(refused_ids.iter().cloned());
     let capacity_dropped_sources: Vec<String> = dropped_sources_set.into_iter().collect();
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         return Ok(SaveRecoveryOutcome {
             retained_total: 0,
@@ -2066,7 +2248,7 @@ pub fn drain_recovered_inbox_items(
     if drained == 0 && !metrics.changed {
         return Ok(0);
     }
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         sync_parent_dir(parent);
     } else {
@@ -2112,7 +2294,7 @@ pub fn drain_recovered_mls_messages(
     if drained == 0 && !metrics.changed {
         return Ok(0);
     }
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         sync_parent_dir(parent);
     } else {
@@ -2190,18 +2372,24 @@ pub fn tighten_existing_recovered_inbox_deadlines(
 
     let before_entries = state.entries.len();
     let before_mls = state.mls_entries.len();
+    let before_fps = state.suppressed_mls_fingerprints.len();
     state
         .entries
         .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
     state
         .mls_entries
         .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
-    let pruned_any = state.entries.len() != before_entries || state.mls_entries.len() != before_mls;
+    state
+        .suppressed_mls_fingerprints
+        .retain(|_, r| ctx.now_ms <= r.expires_at_ms && !r.rule_hashes_hex.is_empty());
+    let pruned_any = state.entries.len() != before_entries
+        || state.mls_entries.len() != before_mls
+        || state.suppressed_mls_fingerprints.len() != before_fps;
 
     if updated == 0 && !pruned_any {
         return Ok(0);
     }
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         sync_parent_dir(parent);
     } else {
@@ -2303,18 +2491,24 @@ pub fn tighten_existing_recovered_mls_deadlines(
 
     let before_entries = state.entries.len();
     let before_mls = state.mls_entries.len();
+    let before_fps = state.suppressed_mls_fingerprints.len();
     state
         .entries
         .retain(|e| ctx.now_ms <= inbox_entry_retain_until_ms(e));
     state
         .mls_entries
         .retain(|e| ctx.now_ms <= mls_entry_retain_until_ms(e));
-    let pruned_any = state.entries.len() != before_entries || state.mls_entries.len() != before_mls;
+    state
+        .suppressed_mls_fingerprints
+        .retain(|_, r| ctx.now_ms <= r.expires_at_ms && !r.rule_hashes_hex.is_empty());
+    let pruned_any = state.entries.len() != before_entries
+        || state.mls_entries.len() != before_mls
+        || state.suppressed_mls_fingerprints.len() != before_fps;
 
     if updated == 0 && !pruned_any {
         return Ok(0);
     }
-    if state.entries.is_empty() && state.mls_entries.is_empty() {
+    if state.is_empty_for_unlink() {
         let _ = std::fs::remove_file(&path);
         sync_parent_dir(parent);
     } else {
