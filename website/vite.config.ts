@@ -25,7 +25,9 @@ import { thePublicPages } from "./the-public-pages.ts";
 const API_PATHS = {
   "/docs": LOCAL_API_UPSTREAM,
   "/v1": LOCAL_API_UPSTREAM,
-  "/mcp": LOCAL_API_UPSTREAM,
+  // Proxy `/mcp` and `/mcp/...` (e.g. `/mcp/server-card`), not `/mcp.json`,
+  // so Vite dev/preview serves the built `dist/mcp.json` Agent Plugins manifest.
+  "^/mcp(?:[/?]|$)": LOCAL_API_UPSTREAM,
   "/SKILL.md": LOCAL_API_UPSTREAM,
   "/.well-known": LOCAL_API_UPSTREAM,
   "/robots.txt": LOCAL_API_UPSTREAM,

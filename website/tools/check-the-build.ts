@@ -9,7 +9,13 @@ import { fileURLToPath } from "node:url";
 import { movie } from "../src/dial-in-assets.ts";
 import { PUBLIC_PAGES, SITE_ORIGIN, DOCS_URL } from "../src/public-pages.ts";
 import { X402_NETWORK } from "../src/network.ts";
-import { agentPluginManifest, agentPluginMcp, MCP_SCHEMA, PLUGIN_SCHEMA } from "../src/agent-plugin.ts";
+import {
+  agentPluginManifest,
+  agentPluginMcp,
+  isValidAgentPluginMcpUrl,
+  MCP_SCHEMA,
+  PLUGIN_SCHEMA,
+} from "../src/agent-plugin.ts";
 import { drawTheFooter, drawTheHeader, type SiteNav } from "../../design-system/chrome/draw-the-chrome.ts";
 
 const DIST = fileURLToPath(new URL("../dist", import.meta.url));
@@ -21,15 +27,34 @@ const read = (file: string) => readFileSync(join(DIST, file), "utf8");
 // unset, or both local (the standing local deploy's own build), is a local
 // one: it must name no production address. A build that sets one must set
 // both, a deploy build sets both to https, and the docs are always under the
-// site's origin (one site, agent-docs-site-spec §2.0).
-const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9.-]+\.localhost)(:\d+)?(\/[^?#]*)?$/;
+// site's origin (one site, agent-docs-site-spec §2.0). Agent Plugins 1.0.0
+// §7.2.1 permits plain `http://` only on exact `localhost` or a loopback IP
+// literal, so plain-HTTP `*.localhost` subdomains are rejected explicitly.
+const LOCAL_ADDRESS = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/[^?#]*)?$/i;
+const PLAIN_HTTP_SUBDOMAIN_LOCALHOST = /^http:\/\/[a-z0-9.-]+\.localhost(:\d+)?(\/[^?#]*)?$/i;
 const DOCS_ENV = process.env.BBA_DOCS_URL || process.env.BBA_DOCS_ORIGIN;
 const SET_ORIGINS = [process.env.BBA_API_ORIGIN, DOCS_ENV].filter(Boolean) as string[];
 if (SET_ORIGINS.length === 1) fail("set both BBA_API_ORIGIN and BBA_DOCS_URL, or neither");
 if (new URL(DOCS_URL).origin !== new URL(SITE_ORIGIN).origin) {
   fail(`the docs (${DOCS_URL}) must be under the site's origin (${SITE_ORIGIN}): one site`);
 }
-const DEPLOY_BUILD = SET_ORIGINS.length === 2 && !SET_ORIGINS.every((origin) => LOCAL_ADDRESS.test(origin.trim()));
+const HAS_SUBDOMAIN_LOCALHOST = SET_ORIGINS.some((origin) => PLAIN_HTTP_SUBDOMAIN_LOCALHOST.test(origin.trim()));
+if (HAS_SUBDOMAIN_LOCALHOST) {
+  for (const [name, value] of [
+    ["BBA_API_ORIGIN", process.env.BBA_API_ORIGIN],
+    ["BBA_DOCS_URL", DOCS_ENV],
+  ] as const) {
+    if (value && PLAIN_HTTP_SUBDOMAIN_LOCALHOST.test(value.trim())) {
+      fail(
+        `${name}="${value}" uses plain http:// on a *.localhost subdomain, which violates Agent Plugins 1.0.0 §7.2.1 for mcp.json; use http://localhost, http://127.0.0.1, or https://`,
+      );
+    }
+  }
+}
+const DEPLOY_BUILD =
+  SET_ORIGINS.length === 2 &&
+  !HAS_SUBDOMAIN_LOCALHOST &&
+  !SET_ORIGINS.every((origin) => LOCAL_ADDRESS.test(origin.trim()));
 const PRODUCTION_DOMAIN = "hyperground.net";
 /** The one production name a local build may carry: an email address,
  *  which no browser follows to the public site. */
@@ -208,14 +233,23 @@ for (const path of walk(DIST)) {
     mcpServers?: Record<string, { type?: string; url?: string }>;
   };
   if (mcp.$schema !== MCP_SCHEMA) fail(`mcp.json: $schema is ${mcp.$schema ?? "missing"}`);
-  if (mcp.mcpServers?.hyperground?.type !== "streamable-http" || mcp.mcpServers.hyperground.url !== `${SITE_ORIGIN}/mcp`) {
-    fail("mcp.json: missing or mismatched hyperground streamable-http server");
+  if (
+    mcp.mcpServers?.hyperground?.type !== "streamable-http" ||
+    mcp.mcpServers.hyperground.url !== `${SITE_ORIGIN}/mcp` ||
+    !isValidAgentPluginMcpUrl(mcp.mcpServers.hyperground.url)
+  ) {
+    fail(
+      `mcp.json: missing, mismatched, or non-§7.2.1 hyperground streamable-http server URL (${mcp.mcpServers?.hyperground?.url ?? "missing"}; use http://localhost, http://127.0.0.1, or https://)`,
+    );
   }
   if (
     mcp.mcpServers?.["hyperground-docs"]?.type !== "streamable-http" ||
-    mcp.mcpServers["hyperground-docs"].url !== `${DOCS_URL}/mcp`
+    mcp.mcpServers["hyperground-docs"].url !== `${DOCS_URL}/mcp` ||
+    !isValidAgentPluginMcpUrl(mcp.mcpServers["hyperground-docs"].url)
   ) {
-    fail("mcp.json: missing or mismatched hyperground-docs streamable-http server");
+    fail(
+      `mcp.json: missing, mismatched, or non-§7.2.1 hyperground-docs streamable-http server URL (${mcp.mcpServers?.["hyperground-docs"]?.url ?? "missing"}; use http://localhost, http://127.0.0.1, or https://)`,
+    );
   }
   const repoRoot = (rel: string) => fileURLToPath(new URL(`../../${rel}`, import.meta.url));
   const prodOrigins = { site: `https://${PRODUCTION_DOMAIN}`, docs: `https://${PRODUCTION_DOMAIN}/docs` };
