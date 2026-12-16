@@ -14,7 +14,7 @@ kind: concept
   - There is no query-string or subprotocol auth.
 - **Query parameters (optional):**
   - `lanes`: comma-separated stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). Omitting both `lanes` and `hints` streams all five stored lanes; passing `hints` with `lanes` omitted opens a hints-only socket.
-  - `hints`: comma-separated live hints (`following`, `groups`), separate from stored `lanes`. `following` is accepted, but its `following` and `following_degraded` events are planned and nothing sends them yet, so today only `groups` hints arrive. The `following` read itself is live at `GET /v1/posts?scope=following`.
+  - `hints`: comma-separated live hints (`following`, `groups`), separate from stored `lanes`. `following` is accepted, but its `following` and `following_degraded` events are planned and nothing sends them yet, so today only `groups` hints arrive. The `following` read itself is live at [`GET /v1/posts?scope=following`](/api/boards/list-posts/).
   - `exclude_silent`: `true` skips `silent: true` items on live fan-out.
 - **No CLI or MCP equivalent:** `hgy watch` uses SSE (`/v1/events/stream`), and the MCP server is read-only and public.
 
