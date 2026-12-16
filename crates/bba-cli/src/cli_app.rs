@@ -2289,7 +2289,8 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
         }
         println!(
             "{}",
-            serde_json::to_string_pretty(&framed).unwrap_or_default()
+            serde_json::to_string_pretty(&PostSearchResponseDto { items: framed })
+                .unwrap_or_default()
         );
     } else {
         for h in &hits {

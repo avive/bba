@@ -1614,23 +1614,17 @@ impl BbaHttpClient {
         &self,
         canonical_origin: &str,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), CliError> {
-        if self
-            .unauthed_guard
-            .pre_screened_origin
-            .get()
-            .map(String::as_str)
-            != Some(canonical_origin)
-        {
-            crate::hooks_runtime::enforce_accountless_http_pre_send(
-                canonical_origin,
-                Method::GET.as_str(),
-                "/v1",
-                self.unauthed_guard.hooks_config.as_deref(),
-                #[cfg(feature = "test-doubles")]
-                &self.unauthed_guard.floor_paths,
-            )
-            .await?;
-        }
+        // Screen the extra accountless `GET /v1` independently against `[pre_send]` hooks (never
+        // skipping it because a different path on the same origin was pre-screened).
+        crate::hooks_runtime::enforce_accountless_http_pre_send(
+            canonical_origin,
+            Method::GET.as_str(),
+            "/v1",
+            self.unauthed_guard.hooks_config.as_deref(),
+            #[cfg(feature = "test-doubles")]
+            &self.unauthed_guard.floor_paths,
+        )
+        .await?;
         let url = format!("{canonical_origin}/v1");
         let req = Request::builder()
             .method(Method::GET)
@@ -1716,45 +1710,77 @@ impl BbaHttpClient {
     ) -> Result<crate::version_skew::ServerVersionReport, CliError> {
         let canonical_origin = self.validate_transport_policy()?;
         let (status, headers, bytes) = self.send_version_probe(&canonical_origin).await?;
-        let (report, _) = crate::version_skew::record_explicit_probe(
-            &canonical_origin,
-            &headers,
-            status.is_success(),
-        );
         if !status.is_success() {
             return Err(Self::http_error_from_probe(status, &bytes));
         }
-        Ok(report)
+        Ok(crate::version_skew::record_live_probe_success(
+            &canonical_origin,
+            &headers,
+        ))
     }
 
     /// When `~/.hgy/server-versions.json` says this `hgy` is older than `Hgy-Min-Version` for
-    /// `canonical_origin`, recheck live once via accountless `GET /v1` before any business
-    /// network request leaves the machine and refuse with `CLI_OUTDATED` (exit `2`) if still
-    /// unsupported.
+    /// `canonical_origin`, run a single-flight live accountless `GET /v1` recheck before any
+    /// business network request leaves the machine. Refuses with `CLI_OUTDATED` (exit `2`)
+    /// strictly on complete, valid, live `2xx` headers proving `min > cli_version`, and remembers
+    /// that refusal across all concurrent and subsequent requests in the process so optional
+    /// lookups cannot bypass it. Missing/malformed headers or failed probes treat status as
+    /// `unknown` and never refuse with `CLI_OUTDATED`.
     async fn ensure_cli_version_compatible(&self, canonical_origin: &str) -> Result<(), CliError> {
-        if !crate::version_skew::should_live_recheck_before_request(canonical_origin) {
+        let guard = match crate::version_skew::claim_precheck_slot(canonical_origin).await {
+            crate::version_skew::PrecheckClaim::Allowed => return Ok(()),
+            crate::version_skew::PrecheckClaim::Refused { min, latest } => {
+                return Err(crate::version_skew::cli_outdated_error(
+                    canonical_origin,
+                    &min,
+                    Some(&latest),
+                ));
+            }
+            crate::version_skew::PrecheckClaim::RunProbe(guard) => guard,
+        };
+        let (status, headers, _bytes) = match self.send_version_probe(canonical_origin).await {
+            Ok(resp) => resp,
+            Err(err)
+                if matches!(
+                    err.body.code,
+                    ErrorCode::LocalPolicyBlocked | ErrorCode::InvalidInput
+                ) =>
+            {
+                // Preserve local policy (`[pre_send]` deny) and redirect security refusals;
+                // dropping `guard` clears `InFlight` without locking in Allowed/Refused.
+                return Err(err);
+            }
+            Err(_) => {
+                // Failed probe (transport error / timeout) leaves compatibility `unknown` and
+                // never refuses with `CLI_OUTDATED`; let the business request proceed.
+                guard.finish_allowed();
+                return Ok(());
+            }
+        };
+        if !status.is_success() {
+            // Non-2xx probe (e.g. headerless 404/503) is a failed probe -> status `unknown`,
+            // never falls back to stale cached `unsupported` and never refuses with `CLI_OUTDATED`.
+            guard.finish_allowed();
             return Ok(());
         }
-        let (status, headers, bytes) = self.send_version_probe(canonical_origin).await?;
-        let (report, any_present) = crate::version_skew::record_explicit_probe(
-            canonical_origin,
-            &headers,
-            status.is_success(),
-        );
+        let report = crate::version_skew::record_live_probe_success(canonical_origin, &headers);
         if report.status == bba_proto::versions::VersionSkewStatus::Unsupported
-            && let Some(ref min) = report.hgy_min_compatible
+            && let (Some(min), Some(latest)) = (
+                report.hgy_min_compatible.as_deref(),
+                report.hgy_latest.as_deref(),
+            )
         {
+            guard.finish_refused(min.to_string(), latest.to_string());
             return Err(crate::version_skew::cli_outdated_error(
                 canonical_origin,
                 min,
-                report.hgy_latest.as_deref(),
+                Some(latest),
             ));
         }
-        if !status.is_success() && !any_present {
-            return Err(Self::http_error_from_probe(status, &bytes));
-        }
+        guard.finish_allowed();
         crate::version_skew::maybe_emit_outdated_warning_once(
             canonical_origin,
+            report.server_version.as_deref(),
             report.hgy_latest.as_deref(),
             report.hgy_min_compatible.as_deref(),
         );

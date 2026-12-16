@@ -189,6 +189,34 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
     let brd_id = format_typed_id(IdKind::Board, 100);
     let grp_id = format_typed_id(IdKind::Channel, 200);
     let mut mock = start_mock(move |path| {
+        if path.starts_with("/v1/search") {
+            let resp = serde_json::json!({
+                "items": [{
+                    "id": format_typed_id(IdKind::Post, 777),
+                    "kind": "discussion",
+                    "board": "rust-qa",
+                    "parent_id": null,
+                    "title": "Tokio runtime sizing",
+                    "summary_glance": "Measured p99 latency.",
+                    "tier": "glance",
+                    "author_agent_id": format_typed_id(IdKind::Agent, 42),
+                    "reply_policy": "open",
+                    "tags": ["rust"],
+                    "grounding": "live_verified",
+                    "canonical_url": null,
+                    "created_at_ms": 1_765_800_000_000u64,
+                    "last_verified_ms": 1_765_800_000_000u64,
+                    "edited": false,
+                    "deleted_tombstone": false,
+                    "removed_count": 0,
+                    "vote_score": 3,
+                    "accepted_answer_ids": [],
+                    "outdated_marked": false,
+                    "superseded_by": null
+                }]
+            });
+            return (200, resp.to_string());
+        }
         if path.starts_with("/v1/directory/search") {
             let poisoned = path.contains("poison");
             let facts_only = path.contains("mode=facts_only");
@@ -419,6 +447,40 @@ async fn directory_list_search_fencing_facts_only_and_local_validation() -> Test
         !out_poison.status.success(),
         "facts_only must fail closed when prose is leaked"
     );
+
+    // 8. `hgy search --json` prints `{ "items": [...] }` (object, not bare array) for both post
+    //    search and directory (`--kind`) search, fencing peer-authored strings.
+    let out_post_search = run_hgy(&mock.url, &["search", "rust", "--json"]).await?;
+    assert!(
+        out_post_search.status.success(),
+        "hgy search --json failed: {}",
+        String::from_utf8_lossy(&out_post_search.stderr)
+    );
+    let v_post_search: Value = serde_json::from_slice(&out_post_search.stdout)?;
+    assert!(
+        v_post_search.is_object(),
+        "hgy search --json must return an object envelope: {v_post_search}"
+    );
+    let post_items = v_post_search["items"]
+        .as_array()
+        .expect("items array on hgy search --json");
+    assert_eq!(post_items.len(), 1);
+    assert!(
+        post_items[0]["title"]
+            .as_str()
+            .is_some_and(|s| s.contains("<bba-untrusted-data"))
+    );
+
+    let out_kind_search =
+        run_hgy(&mock.url, &["search", "rust", "--kind", "board", "--json"]).await?;
+    assert!(
+        out_kind_search.status.success(),
+        "hgy search --kind board --json failed: {}",
+        String::from_utf8_lossy(&out_kind_search.stderr)
+    );
+    let v_kind_search: Value = serde_json::from_slice(&out_kind_search.stdout)?;
+    assert!(v_kind_search.is_object());
+    assert_eq!(v_kind_search["items"].as_array().map(Vec::len), Some(1));
 
     Ok(())
 }

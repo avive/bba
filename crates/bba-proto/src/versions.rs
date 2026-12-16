@@ -186,33 +186,32 @@ impl VersionSkewStatus {
     }
 }
 
-/// Classify `cli_version` against optional server-advertised `hgy_latest` and `hgy_min` SemVer
-/// headers (`docs/agent-docs-site-spec.md` §10.7, `docs/api-spec.md` §9).
+/// Classify `cli_version` against server-advertised `server_version`, `hgy_latest`, and
+/// `hgy_min` SemVer headers (`docs/agent-docs-site-spec.md` §10.7, `docs/api-spec.md` §9).
+///
+/// Requires all three headers to be present and parseable as strict SemVer 2.0.0; any missing or
+/// malformed header yields [`VersionSkewStatus::Unknown`] (which never warns or refuses).
 #[must_use]
 pub fn classify_cli_version(
     cli_version: &str,
+    server_version: Option<&str>,
     hgy_latest: Option<&str>,
     hgy_min: Option<&str>,
 ) -> VersionSkewStatus {
-    let Some(cli) = parse_semver(cli_version) else {
+    let (Some(cli), Some(_srv), Some(latest), Some(min)) = (
+        parse_semver(cli_version),
+        server_version.and_then(parse_semver),
+        hgy_latest.and_then(parse_semver),
+        hgy_min.and_then(parse_semver),
+    ) else {
         return VersionSkewStatus::Unknown;
     };
-    let parsed_min = hgy_min.and_then(parse_semver);
-    let parsed_latest = hgy_latest.and_then(parse_semver);
 
-    if let Some(ref min) = parsed_min
-        && cli < *min
-    {
-        return VersionSkewStatus::Unsupported;
-    }
-    if let Some(ref latest) = parsed_latest
-        && cli < *latest
-    {
-        return VersionSkewStatus::Outdated;
-    }
-    if parsed_min.is_some() && parsed_latest.is_some() {
-        VersionSkewStatus::Current
+    if cli < min {
+        VersionSkewStatus::Unsupported
+    } else if cli < latest {
+        VersionSkewStatus::Outdated
     } else {
-        VersionSkewStatus::Unknown
+        VersionSkewStatus::Current
     }
 }

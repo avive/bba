@@ -1,6 +1,6 @@
 //! Run-time CLI/server version-skew detection, per-origin caching (`~/.hgy/server-versions.json`),
-//! one-time `cli_outdated` warning emission, and `CLI_OUTDATED` refusal (`docs/agent-docs-site-spec.md`
-//! §10.7, `docs/api-spec.md` §9).
+//! one-time `cli_outdated` warning emission, and single-flight per-origin `CLI_OUTDATED` refusal
+//! (`docs/agent-docs-site-spec.md` §10.7, `docs/api-spec.md` §9).
 
 use crate::client::CliError;
 use crate::hooks_state::write_atomic_private_file;
@@ -18,8 +18,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CACHE_SCHEMA_VERSION: u8 = 1;
@@ -30,15 +32,121 @@ const INSTALL_DOCS_PATH: &str = "/start/quickstart/#install-the-cli";
 /// Process-wide guard ensuring the `cli_outdated` warning prints at most once per CLI invocation.
 static OUTDATED_WARNED: AtomicBool = AtomicBool::new(false);
 
-/// Process-wide guard ensuring the pre-request cached-`unsupported` live `GET /v1` recheck runs at
-/// most once per CLI invocation (and never aborts a later request of a command whose first response
-/// only just revealed `unsupported`).
-static PRECHECKED_THIS_RUN: AtomicBool = AtomicBool::new(false);
+/// Single-flight per-origin pre-request compatibility decision shared across all sequential and
+/// concurrent requests in one CLI process. Once an origin resolves to `Refused`, every subsequent
+/// or waiting request in the same process refuses with `CLI_OUTDATED` even if an optional lookup
+/// swallows an earlier error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PrecheckSlot {
+    InFlight,
+    Allowed,
+    Refused { min: String, latest: String },
+}
+
+static PRECHECK_STATE: OnceLock<watch::Sender<BTreeMap<String, PrecheckSlot>>> = OnceLock::new();
+
+fn precheck_state() -> &'static watch::Sender<BTreeMap<String, PrecheckSlot>> {
+    PRECHECK_STATE.get_or_init(|| watch::channel(BTreeMap::new()).0)
+}
 
 /// Reset per-invocation version-skew guards at CLI entry.
 pub(crate) fn reset_process_state() {
     OUTDATED_WARNED.store(false, AtomicOrdering::Release);
-    PRECHECKED_THIS_RUN.store(false, AtomicOrdering::Release);
+    precheck_state().send_modify(|map| map.clear());
+}
+
+/// Drop guard that clears an `InFlight` slot if the probing task returns early, errors transiently,
+/// or is cancelled before completing a decision.
+pub(crate) struct PrecheckInFlightGuard {
+    origin: String,
+    completed: bool,
+}
+
+impl PrecheckInFlightGuard {
+    pub(crate) fn finish_allowed(mut self) {
+        self.completed = true;
+        precheck_state().send_modify(|map| {
+            map.insert(self.origin.clone(), PrecheckSlot::Allowed);
+        });
+    }
+
+    pub(crate) fn finish_refused(mut self, min: String, latest: String) {
+        self.completed = true;
+        precheck_state().send_modify(|map| {
+            map.insert(self.origin.clone(), PrecheckSlot::Refused { min, latest });
+        });
+    }
+}
+
+impl Drop for PrecheckInFlightGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            precheck_state().send_modify(|map| {
+                if matches!(map.get(&self.origin), Some(PrecheckSlot::InFlight)) {
+                    map.remove(&self.origin);
+                }
+            });
+        }
+    }
+}
+
+/// Outcome of claiming the single-flight pre-request compatibility slot for `origin`.
+pub(crate) enum PrecheckClaim {
+    Allowed,
+    Refused { min: String, latest: String },
+    RunProbe(PrecheckInFlightGuard),
+}
+
+enum SlotStep {
+    Allowed,
+    Refused { min: String, latest: String },
+    RunProbe,
+    Wait,
+}
+
+/// Claim or await the single-flight per-origin compatibility decision before dispatching a
+/// business HTTP request.
+pub(crate) async fn claim_precheck_slot(origin: &str) -> PrecheckClaim {
+    let tx = precheck_state();
+    loop {
+        // Subscribe BEFORE inspecting the map so a concurrent completion can never be missed.
+        let mut rx = tx.subscribe();
+        let mut step = SlotStep::Wait;
+        tx.send_modify(|map| match map.get(origin) {
+            Some(PrecheckSlot::Allowed) => step = SlotStep::Allowed,
+            Some(PrecheckSlot::Refused { min, latest }) => {
+                step = SlotStep::Refused {
+                    min: min.clone(),
+                    latest: latest.clone(),
+                };
+            }
+            Some(PrecheckSlot::InFlight) => step = SlotStep::Wait,
+            None => {
+                if cached_report_for_origin(origin).status == VersionSkewStatus::Unsupported {
+                    map.insert(origin.to_string(), PrecheckSlot::InFlight);
+                    step = SlotStep::RunProbe;
+                } else {
+                    map.insert(origin.to_string(), PrecheckSlot::Allowed);
+                    step = SlotStep::Allowed;
+                }
+            }
+        });
+        match step {
+            SlotStep::Allowed => return PrecheckClaim::Allowed,
+            SlotStep::Refused { min, latest } => return PrecheckClaim::Refused { min, latest },
+            SlotStep::RunProbe => {
+                return PrecheckClaim::RunProbe(PrecheckInFlightGuard {
+                    origin: origin.to_string(),
+                    completed: false,
+                });
+            }
+            SlotStep::Wait => {
+                if rx.changed().await.is_err() {
+                    return PrecheckClaim::Allowed;
+                }
+            }
+        }
+    }
 }
 
 fn now_unix_ms() -> u64 {
@@ -92,6 +200,7 @@ impl ServerVersionReport {
     pub(crate) fn from_entry(entry: &ServerVersionEntry) -> Self {
         let status = classify_cli_version(
             CLI_VERSION,
+            entry.server_version.as_deref(),
             entry.hgy_latest.as_deref(),
             entry.hgy_min_compatible.as_deref(),
         );
@@ -115,10 +224,11 @@ pub(crate) struct ExtractedVersionHeaders {
 }
 
 impl ExtractedVersionHeaders {
-    pub(crate) fn any_present(&self) -> bool {
+    /// Returns `true` strictly when all three version headers are present and valid SemVer 2.0.
+    pub(crate) fn is_complete(&self) -> bool {
         self.server_version.is_some()
-            || self.hgy_latest.is_some()
-            || self.hgy_min_compatible.is_some()
+            && self.hgy_latest.is_some()
+            && self.hgy_min_compatible.is_some()
     }
 }
 
@@ -231,24 +341,15 @@ pub(crate) fn cached_report_for_origin(origin: &str) -> ServerVersionReport {
     }
 }
 
-/// Claim the process-wide pre-request check slot and report whether `origin` is currently cached
-/// as `unsupported` (requiring a single live `GET /v1` recheck before sending the business
-/// request).
-pub(crate) fn should_live_recheck_before_request(origin: &str) -> bool {
-    if PRECHECKED_THIS_RUN.swap(true, AtomicOrdering::AcqRel) {
-        return false;
-    }
-    cached_report_for_origin(origin).status == VersionSkewStatus::Unsupported
-}
-
-/// Emit the once-per-process `cli_outdated` warning line when this `hgy` is older than the server's
-/// advertised `Hgy-Latest-Version` (or `Hgy-Min-Version` when `Hgy-Latest-Version` was omitted).
+/// Emit the once-per-process `cli_outdated` warning line when all three headers are valid SemVer
+/// and this `hgy` is older than `Hgy-Latest-Version` (or `Hgy-Min-Version`).
 pub(crate) fn maybe_emit_outdated_warning_once(
     origin: &str,
+    server_version: Option<&str>,
     hgy_latest: Option<&str>,
     hgy_min: Option<&str>,
 ) {
-    let status = classify_cli_version(CLI_VERSION, hgy_latest, hgy_min);
+    let status = classify_cli_version(CLI_VERSION, server_version, hgy_latest, hgy_min);
     if !matches!(
         status,
         VersionSkewStatus::Outdated | VersionSkewStatus::Unsupported
@@ -282,11 +383,12 @@ pub(crate) fn maybe_emit_outdated_warning_once(
 }
 
 /// Observe version headers from any non-redirect HTTP response already received by `hgy`
-/// (zero extra requests): update `~/.hgy/server-versions.json` when any valid version header is
-/// present, and emit at most one `cli_outdated` warning per process when behind.
+/// (zero extra requests): update `~/.hgy/server-versions.json` strictly when all three headers
+/// are present and valid SemVer 2.0, and emit at most one `cli_outdated` warning per process when
+/// behind. Partial or malformed headers never poison the cache or trigger warnings/refusals.
 pub(crate) fn observe_response_headers(origin: &str, headers: &HeaderMap) {
     let extracted = extract_version_headers(headers);
-    if !extracted.any_present() {
+    if !extracted.is_complete() {
         return;
     }
     let entry = ServerVersionEntry {
@@ -298,36 +400,39 @@ pub(crate) fn observe_response_headers(origin: &str, headers: &HeaderMap) {
     };
     maybe_emit_outdated_warning_once(
         origin,
+        entry.server_version.as_deref(),
         entry.hgy_latest.as_deref(),
         entry.hgy_min_compatible.as_deref(),
     );
     upsert_cache_entry(entry);
 }
 
-/// Persist the result of an explicit `GET /v1` version probe (`hgy version --check` or the
-/// pre-request live recheck). When `overwrite_when_absent` is `true` (e.g. a `2xx` response from
-/// an older server that emits no version headers), the cached entry is replaced with `None` fields
-/// so stale `unsupported` status clears back to `unknown`.
-pub(crate) fn record_explicit_probe(
-    origin: &str,
-    headers: &HeaderMap,
-    overwrite_when_absent: bool,
-) -> (ServerVersionReport, bool) {
+/// Persist the result of a successful (`2xx`) explicit `GET /v1` version probe (`hgy version
+/// --check` or the pre-request live recheck). If any of the three headers is missing or malformed,
+/// overwrites the cached entry with `None` fields so any stale `unsupported` status clears to
+/// `unknown`.
+pub(crate) fn record_live_probe_success(origin: &str, headers: &HeaderMap) -> ServerVersionReport {
     let extracted = extract_version_headers(headers);
-    let any_present = extracted.any_present();
-    if !any_present && !overwrite_when_absent {
-        return (cached_report_for_origin(origin), false);
-    }
-    let entry = ServerVersionEntry {
-        origin: origin.to_string(),
-        server_version: extracted.server_version,
-        hgy_latest: extracted.hgy_latest,
-        hgy_min_compatible: extracted.hgy_min_compatible,
-        checked_at_ms: now_unix_ms(),
+    let entry = if extracted.is_complete() {
+        ServerVersionEntry {
+            origin: origin.to_string(),
+            server_version: extracted.server_version,
+            hgy_latest: extracted.hgy_latest,
+            hgy_min_compatible: extracted.hgy_min_compatible,
+            checked_at_ms: now_unix_ms(),
+        }
+    } else {
+        ServerVersionEntry {
+            origin: origin.to_string(),
+            server_version: None,
+            hgy_latest: None,
+            hgy_min_compatible: None,
+            checked_at_ms: now_unix_ms(),
+        }
     };
     let report = ServerVersionReport::from_entry(&entry);
     upsert_cache_entry(entry);
-    (report, any_present)
+    report
 }
 
 /// Construct the deterministic CLI-local `CLI_OUTDATED` refusal error (exit `2`, `retryable: false`,
