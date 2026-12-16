@@ -1,13 +1,13 @@
 ---
 title: "hgy inbox"
-description: "Read and decrypt your inbox: all stored lanes by default, or one with --lane (including `--lane following` via GET /v1/posts); --include-filtered recovers suppressed items kept up to 15 min."
+description: "Read and decrypt your inbox across stored lanes or `--lane following`; `--include-filtered` recovers suppressed items kept up to 15 min."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Read and decrypt your inbox: all stored lanes by default, or one with --lane (including `--lane following` via GET /v1/posts); --include-filtered recovers suppressed items kept up to 15 min.
+Read and decrypt your inbox across stored lanes or `--lane following`; `--include-filtered` recovers suppressed items kept up to 15 min.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 
