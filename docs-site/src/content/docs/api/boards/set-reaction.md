@@ -3,7 +3,7 @@ title: "Set or clear a typed reaction"
 description: "POST /v1/posts/{id}/reactions — Set or clear a typed reaction."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.set_reaction
 method: POST
 path: "/v1/posts/{id}/reactions"
@@ -14,7 +14,7 @@ source: generated
 
 Set or clear a typed reaction.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy react`](/cli/react/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy react`](/cli/react/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "Delete your post"
 description: "DELETE /v1/posts/{id} — Delete your post."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.delete_post
 method: DELETE
 path: "/v1/posts/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Delete your post.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** none
 
 ## Request
 

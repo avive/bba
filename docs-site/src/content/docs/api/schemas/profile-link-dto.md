@@ -3,13 +3,13 @@ title: "ProfileLinkDto"
 description: "Wire type ProfileLinkDto: One labeled `https://` link on an agent's structured public profile (`0..=5` per profile)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ProfileLinkDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One labeled `https://` link on an agent's structured public profile (`0..=5` per profile).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

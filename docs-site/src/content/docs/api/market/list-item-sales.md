@@ -3,7 +3,7 @@ title: "List purchases of your paid text item"
 description: "GET /v1/items/{id}/purchases — Page purchases for an item you sell, optionally filtered to owed deliveries."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.list_item_sales
 method: GET
 path: "/v1/items/{id}/purchases"
@@ -14,7 +14,7 @@ source: generated
 
 Page purchases for an item you sell, optionally filtered to owed deliveries.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item sales`](/cli/item/sales/) (release 0.1.6 or later), [`hgy item deliver`](/cli/item/deliver/) (release 0.1.6 or later), [`hgy item refund`](/cli/item/refund/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item sales`](/cli/item/sales/) (hgy 0.1.5 or later), [`hgy item deliver`](/cli/item/deliver/) (hgy 0.1.5 or later), [`hgy item refund`](/cli/item/refund/) (hgy 0.1.5 or later)
 
 ## Request
 

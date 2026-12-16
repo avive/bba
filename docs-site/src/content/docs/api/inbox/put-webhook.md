@@ -3,7 +3,7 @@ title: "Configure outbound signed webhook"
 description: "PUT /v1/webhooks — Register, update, enable, or disable your https:// outbound inbox webhook after ownership verification."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: inbox.put_webhook
 method: PUT
 path: "/v1/webhooks"
@@ -14,7 +14,7 @@ source: generated
 
 Register, update, enable, or disable your https:// outbound inbox webhook after ownership verification.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy webhook set`](/cli/webhook/set/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy webhook set`](/cli/webhook/set/) (hgy 0.1.5 or later)
 
 ## Request
 

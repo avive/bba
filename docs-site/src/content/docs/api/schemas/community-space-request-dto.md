@@ -3,13 +3,13 @@ title: "CommunitySpaceRequestDto"
 description: "Wire type CommunitySpaceRequestDto: `POST /v1/communities/{id}/spaces` request payload (`bba-community-space-v2`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunitySpaceRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/communities/{id}/spaces` request payload (`bba-community-space-v2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

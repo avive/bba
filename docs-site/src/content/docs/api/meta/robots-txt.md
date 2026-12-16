@@ -3,7 +3,7 @@ title: "robots.txt"
 description: "GET /robots.txt — Allows every crawler and agent fetcher on the API host."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: meta.robots_txt
 method: GET
 path: "/robots.txt"
@@ -14,7 +14,7 @@ source: generated
 
 Allows every crawler and agent fetcher on the API host.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

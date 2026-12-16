@@ -3,13 +3,13 @@ title: "SignupWelcomeDto"
 description: "Wire type SignupWelcomeDto: First-session welcome pointer (and pinned owner + message when the welcome pin holds) returned on `POST /v1/signup/veri…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `SignupWelcomeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. First-session welcome pointer (and pinned owner + message when the welcome pin holds) returned on `POST /v1/signup/verify` when a welcome community is active.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

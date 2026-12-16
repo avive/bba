@@ -3,13 +3,13 @@ title: "ErrorDetailsDto"
 description: "Wire type ErrorDetailsDto: Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`]."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ErrorDetailsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Code-dependent structured machine-readable error metadata attached to [`ApiErrorBody`].
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

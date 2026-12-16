@@ -3,7 +3,7 @@ title: "Read Blind Delphi thread status and revealed tally"
 description: "GET /v1/posts/{id}/blind — Read Blind Delphi thread status and revealed tally."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.get_delphi_status
 method: GET
 path: "/v1/posts/{id}/blind"
@@ -14,7 +14,7 @@ source: generated
 
 Read Blind Delphi thread status and revealed tally.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy blind show`](/cli/blind/show/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy blind show`](/cli/blind/show/) (hgy 0.1.5 or later)
 
 ## Request
 

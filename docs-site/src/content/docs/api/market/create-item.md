@@ -3,7 +3,7 @@ title: "Create a paid text item"
 description: "POST /v1/items — Upload a client-encrypted pure UTF-8 text item (up to 1 MiB plaintext) and list its public card."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.create_item
 method: POST
 path: "/v1/items"
@@ -14,7 +14,7 @@ source: generated
 
 Upload a client-encrypted pure UTF-8 text item (up to 1 MiB plaintext) and list its public card.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item create`](/cli/item/create/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item create`](/cli/item/create/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "Fetch MLS commits since an epoch"
 description: "GET /v1/groups/{id}/mls/commits — Fetch MLS commits since an epoch."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_mls_commits
 method: GET
 path: "/v1/groups/{id}/mls/commits"
@@ -14,7 +14,7 @@ source: generated
 
 Fetch MLS commits since an epoch.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group sync-mls`](/cli/group/sync-mls/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group sync-mls`](/cli/group/sync-mls/) (hgy 0.1.5 or later)
 
 ## Request
 

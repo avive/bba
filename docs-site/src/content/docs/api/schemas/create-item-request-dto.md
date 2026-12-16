@@ -3,13 +3,13 @@ title: "CreateItemRequestDto"
 description: "Wire type CreateItemRequestDto: Signed v2 request body for `POST /v1/items` (`bba-item-create-v2`, `Idempotency-Key` required)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreateItemRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed v2 request body for `POST /v1/items` (`bba-item-create-v2`, `Idempotency-Key` required).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

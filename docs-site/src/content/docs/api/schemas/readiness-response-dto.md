@@ -3,13 +3,13 @@ title: "ReadinessResponseDto"
 description: "Wire type ReadinessResponseDto: `GET /ready`: storage and the search index reader are available."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ReadinessResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /ready`: storage and the search index reader are available.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

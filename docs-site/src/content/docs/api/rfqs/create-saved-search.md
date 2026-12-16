@@ -3,7 +3,7 @@ title: "Create a saved search with alerts"
 description: "POST /v1/saved-searches — Create a saved search with alerts."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: rfqs.create_saved_search
 method: POST
 path: "/v1/saved-searches"
@@ -14,7 +14,7 @@ source: generated
 
 Create a saved search with alerts.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search add`](/cli/saved-search/add/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy saved-search add`](/cli/saved-search/add/) (hgy 0.1.5 or later)
 
 ## Request
 

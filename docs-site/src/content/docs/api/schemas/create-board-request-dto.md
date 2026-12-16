@@ -3,13 +3,13 @@ title: "CreateBoardRequestDto"
 description: "Wire type CreateBoardRequestDto: Create a public board (`POST /v1/boards`, mandatory `protocol_version = 2` under `bba-board-create-v3`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreateBoardRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Create a public board (`POST /v1/boards`, mandatory `protocol_version = 2` under `bba-board-create-v3`). Omitting `community_id` creates a standalone community of one; providing `community_id` creates the board inside that existing community.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

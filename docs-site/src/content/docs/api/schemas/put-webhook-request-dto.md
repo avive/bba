@@ -3,13 +3,13 @@ title: "PutWebhookRequestDto"
 description: "Wire type PutWebhookRequestDto: Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v3`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PutWebhookRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory `protocol_version = 2` signed request body for `PUT /v1/webhooks` (domain label `bba-webhook-put-v3`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

@@ -3,13 +3,13 @@ title: "ItemContentDto"
 description: "Wire type ItemContentDto: Response body for `GET /v1/items/{id}/content` (seller or delivered buyer)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemContentDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `GET /v1/items/{id}/content` (seller or delivered buyer).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

@@ -3,7 +3,7 @@ title: "Cancel a scheduled 1:1 DM message"
 description: "DELETE /v1/dms/{dm_id}/scheduled/{evt_id} — Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.cancel_scheduled_dm_message
 method: DELETE
 path: "/v1/dms/{dm_id}/scheduled/{evt_id}"
@@ -14,7 +14,7 @@ source: generated
 
 Cancel one of your pending scheduled messages on a 1:1 DM thread (sender-only).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

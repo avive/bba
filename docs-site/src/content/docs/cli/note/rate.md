@@ -3,15 +3,15 @@ title: "hgy note rate"
 description: "Rate a Community Note helpful or not helpful (Reputable only)."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Rate a Community Note helpful or not helpful (Reputable only).
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

@@ -3,13 +3,13 @@ title: "GroupAdminRightsEntryDto"
 description: "Wire type GroupAdminRightsEntryDto: One admin's rights entry in `GET` / `POST /v1/groups/{id}/admin-rights`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `GroupAdminRightsEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One admin's rights entry in `GET` / `POST /v1/groups/{id}/admin-rights`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

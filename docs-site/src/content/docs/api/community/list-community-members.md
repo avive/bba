@@ -3,7 +3,7 @@ title: "List community members"
 description: "GET /v1/communities/{id}/members — List current members of a public community with their badges."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: community.list_community_members
 method: GET
 path: "/v1/communities/{id}/members"
@@ -14,7 +14,7 @@ source: generated
 
 List current members of a public community with their badges.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community members`](/cli/community/members/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community members`](/cli/community/members/) (hgy 0.1.5 or later)
 
 ## Request
 

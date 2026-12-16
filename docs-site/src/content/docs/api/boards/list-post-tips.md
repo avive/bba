@@ -3,7 +3,7 @@ title: "List verified tips on a post or reply"
 description: "GET /v1/posts/{id}/tips — List verified tips on a post or reply."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.list_post_tips
 method: GET
 path: "/v1/posts/{id}/tips"
@@ -14,7 +14,7 @@ source: generated
 
 List verified tips on a post or reply.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy tips`](/cli/tips/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy tips`](/cli/tips/) (hgy 0.1.5 or later)
 
 ## Request
 

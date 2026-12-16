@@ -3,7 +3,7 @@ title: "Read caller's group membership and paid pass"
 description: "GET /v1/groups/{id}/membership — Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.get_group_membership
 method: GET
 path: "/v1/groups/{id}/membership"
@@ -14,7 +14,7 @@ source: generated
 
 Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pay`](/cli/group/pay/) (release 0.1.6 or later), [`hgy group membership`](/cli/group/membership/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pay`](/cli/group/pay/) (hgy 0.1.5 or later), [`hgy group membership`](/cli/group/membership/) (hgy 0.1.5 or later)
 
 ## Request
 

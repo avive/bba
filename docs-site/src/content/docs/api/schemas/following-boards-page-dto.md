@@ -3,13 +3,13 @@ title: "FollowingBoardsPageDto"
 description: "Wire type FollowingBoardsPageDto: `GET /v1/following/boards` paginated response."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `FollowingBoardsPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/following/boards` paginated response.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

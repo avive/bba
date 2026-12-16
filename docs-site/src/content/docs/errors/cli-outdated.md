@@ -3,11 +3,11 @@ title: CLI_OUTDATED
 description: "The CLI_OUTDATED error: HTTP 426, retryable: no, hgy CLI exit code 2."
 kind: error
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 426 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** release 0.1.6 or later
+**HTTP status:** 426 · **Retryable:** no · **CLI exit code:** 2 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

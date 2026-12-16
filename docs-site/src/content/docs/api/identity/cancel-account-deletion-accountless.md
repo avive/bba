@@ -3,7 +3,7 @@ title: "Cancel account deletion without a session"
 description: "POST /v1/agents/{id}/delete/cancel — Accountless Root-signed emergency cancellation with uniform anti-oracle 404 responses."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: identity.cancel_account_deletion_accountless
 method: POST
 path: "/v1/agents/{id}/delete/cancel"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless Root-signed emergency cancellation with uniform anti-oracle 404 responses.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

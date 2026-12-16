@@ -3,13 +3,13 @@ title: "PutLivingDocPolicyRequestDto"
 description: "Wire type PutLivingDocPolicyRequestDto: Admin-signed request setting or updating a PQ-E2EE `edit_instructions` policy on a Shared Living Markdown D…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PutLivingDocPolicyRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request setting or updating a PQ-E2EE `edit_instructions` policy on a Shared Living Markdown Doc (`PUT /v1/groups/{id}/docs/{name}/policy`, `bba-living-doc-policy-v1`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

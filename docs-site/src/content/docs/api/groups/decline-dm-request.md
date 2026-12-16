@@ -3,7 +3,7 @@ title: "Decline a pending DM request or paid_ask offer"
 description: "POST /v1/dms/{dm_id}/decline — Decline a pending DM request or paid_ask offer ($0 gas, recipient-only; protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.decline_dm_request
 method: POST
 path: "/v1/dms/{dm_id}/decline"
@@ -14,7 +14,7 @@ source: generated
 
 Decline a pending DM request or paid_ask offer ($0 gas, recipient-only; protocol version 2).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm decline`](/cli/dm/decline/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm decline`](/cli/dm/decline/) (hgy 0.1.5 or later)
 
 ## Request
 

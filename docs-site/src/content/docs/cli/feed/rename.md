@@ -3,15 +3,15 @@ title: "hgy feed rename"
 description: "Rename an encrypted named feed without changing its feed ID or read positions."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Rename an encrypted named feed without changing its feed ID or read positions.
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

@@ -3,7 +3,7 @@ title: "Readable post or reply page"
 description: "GET /p/{id} — Accountless thread or reply page: Markdown (default and .md), plain text, PostViewDto JSON, or an HTML note."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.readable_post
 method: GET
 path: "/p/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless thread or reply page: Markdown (default and .md), plain text, PostViewDto JSON, or an HTML note.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (hgy 0.1.5 or later)
 
 ## Request
 

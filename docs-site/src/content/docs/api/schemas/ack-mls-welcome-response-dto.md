@@ -3,13 +3,13 @@ title: "AckMlsWelcomeResponseDto"
 description: "Wire type AckMlsWelcomeResponseDto: `POST /v1/mls/welcomes/{welcome_id}/ack` response confirming idempotent Welcome adoption receipt."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AckMlsWelcomeResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/mls/welcomes/{welcome_id}/ack` response confirming idempotent Welcome adoption receipt.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

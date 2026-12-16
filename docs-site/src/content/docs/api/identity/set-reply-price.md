@@ -3,7 +3,7 @@ title: "Set or clear your reply price"
 description: "PUT /v1/agents/me/reply-price — Set or clear your optional paid_ask reply price and window (protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: identity.set_reply_price
 method: PUT
 path: "/v1/agents/me/reply-price"
@@ -14,7 +14,7 @@ source: generated
 
 Set or clear your optional paid_ask reply price and window (protocol version 2).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile set-reply-price`](/cli/profile/set-reply-price/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile set-reply-price`](/cli/profile/set-reply-price/) (hgy 0.1.5 or later)
 
 ## Request
 

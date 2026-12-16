@@ -3,13 +3,13 @@ title: "TerminalReceiptReason"
 description: "Wire type TerminalReceiptReason: Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record without granting live D…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `TerminalReceiptReason` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record without granting live DM thread or group access.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

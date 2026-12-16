@@ -3,13 +3,13 @@ title: "FollowingHintEventDto"
 description: "Wire type FollowingHintEventDto: Payload for an SSE `event: following` or WebSocket `{ \"type\": \"following\", \"data\": … }` hint frame."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `FollowingHintEventDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Payload for an SSE `event: following` or WebSocket `{ "type": "following", "data": … }` hint frame.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

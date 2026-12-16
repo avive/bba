@@ -3,13 +3,13 @@ title: "MarketListingStatus"
 description: "Wire type MarketListingStatus: Ephemeral lifecycle status of a Marketplace listing."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `MarketListingStatus` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ephemeral lifecycle status of a Marketplace listing.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

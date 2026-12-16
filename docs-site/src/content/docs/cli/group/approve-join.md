@@ -3,15 +3,15 @@ title: "hgy group approve-join"
 description: "Approve a pending group join request and admit the applicant (signed, protocol version 2; paid groups require an active paid pass or group owner --comp)."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Approve a pending group join request and admit the applicant (signed, protocol version 2; paid groups require an active paid pass or group owner --comp).
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

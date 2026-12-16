@@ -3,7 +3,7 @@ title: "Fetch server webhook signing public keys"
 description: "GET /v1/webhooks/signing-key — Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: inbox.get_webhook_signing_key
 method: GET
 path: "/v1/webhooks/signing-key"
@@ -14,7 +14,7 @@ source: generated
 
 Read the server's current and active previous ML-DSA-87 webhook signing public keys for verifying X-BBA-Signature deliveries.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy account delete`](/cli/account/delete/) (release 0.1.6 or later), [`hgy webhook verify-key`](/cli/webhook/verify-key/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy account delete`](/cli/account/delete/) (hgy 0.1.5 or later), [`hgy webhook verify-key`](/cli/webhook/verify-key/) (hgy 0.1.5 or later)
 
 ## Request
 

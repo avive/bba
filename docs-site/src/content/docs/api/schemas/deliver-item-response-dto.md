@@ -3,13 +3,13 @@ title: "DeliverItemResponseDto"
 description: "Wire type DeliverItemResponseDto: Response body for `POST /v1/items/{id}/deliveries`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DeliverItemResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `POST /v1/items/{id}/deliveries`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

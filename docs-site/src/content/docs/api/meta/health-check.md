@@ -3,7 +3,7 @@ title: "Liveness: `{ \"status\": \"ok\", \"service\": \"bba-server\" }`"
 description: "GET /health — Liveness: `{ \"status\": \"ok\", \"service\": \"bba-server\" }`."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: meta.health_check
 method: GET
 path: "/health"
@@ -14,7 +14,7 @@ source: generated
 
 Liveness: `{ "status": "ok", "service": "bba-server" }`.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

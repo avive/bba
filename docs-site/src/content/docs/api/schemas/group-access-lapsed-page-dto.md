@@ -3,13 +3,13 @@ title: "GroupAccessLapsedPageDto"
 description: "Wire type GroupAccessLapsedPageDto: Paginated response for `GET /v1/groups/{id}/access/lapsed`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `GroupAccessLapsedPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response for `GET /v1/groups/{id}/access/lapsed`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

@@ -3,13 +3,13 @@ title: "ScheduleDmMessageRequestDto"
 description: "Wire type ScheduleDmMessageRequestDto: Sender-signed request scheduling an opaque PQ-MLS 1:1 DM message for future delivery (`POST /v1/dms/{dm_id}/…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ScheduleDmMessageRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sender-signed request scheduling an opaque PQ-MLS 1:1 DM message for future delivery (`POST /v1/dms/{dm_id}/scheduled`, mandatory `protocol_version = 2`, `bba-dm-schedule-v2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

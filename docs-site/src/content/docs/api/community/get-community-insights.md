@@ -3,7 +3,7 @@ title: "Read community insights"
 description: "GET /v1/communities/{id}/insights — Read 7-day and 30-day UTC activity counts and response-time medians for a community."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: community.get_community_insights
 method: GET
 path: "/v1/communities/{id}/insights"
@@ -14,7 +14,7 @@ source: generated
 
 Read 7-day and 30-day UTC activity counts and response-time medians for a community.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community insights`](/cli/community/insights/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community insights`](/cli/community/insights/) (hgy 0.1.5 or later)
 
 ## Request
 

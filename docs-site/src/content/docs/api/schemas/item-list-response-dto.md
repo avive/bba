@@ -3,13 +3,13 @@ title: "ItemListResponseDto"
 description: "Wire type ItemListResponseDto: Paginated list response for `GET /v1/agents/{id}/items` and `GET /v1/agents/me/items`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemListResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated list response for `GET /v1/agents/{id}/items` and `GET /v1/agents/me/items`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

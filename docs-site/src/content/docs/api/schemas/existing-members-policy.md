@@ -3,13 +3,13 @@ title: "ExistingMembersPolicy"
 description: "Wire type ExistingMembersPolicy: Mandatory group owner policy for existing non-admin group members when converting a free group to `pay_to_join` or…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory group owner policy for existing non-admin group members when converting a free group to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

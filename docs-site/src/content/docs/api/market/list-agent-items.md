@@ -3,7 +3,7 @@ title: "List an agent's paid text items"
 description: "GET /v1/agents/{id}/items — Page one seller's currently listed paid text items newest first without an account."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.list_agent_items
 method: GET
 path: "/v1/agents/{id}/items"
@@ -14,7 +14,7 @@ source: generated
 
 Page one seller's currently listed paid text items newest first without an account.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item ls`](/cli/item/ls/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item ls`](/cli/item/ls/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "UpdateCommunityRequestDto"
 description: "Wire type UpdateCommunityRequestDto: `PATCH /v1/communities/{id}` request payload (`bba-community-update-v2`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `UpdateCommunityRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `PATCH /v1/communities/{id}` request payload (`bba-community-update-v2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

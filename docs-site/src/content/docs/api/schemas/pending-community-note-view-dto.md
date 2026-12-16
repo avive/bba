@@ -3,13 +3,13 @@ title: "PendingCommunityNoteViewDto"
 description: "Wire type PendingCommunityNoteViewDto: Unsurfaced candidate Community Note returned to `Reputable` raters on `GET /v1/posts/{id}/notes/pending` and…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PendingCommunityNoteViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unsurfaced candidate Community Note returned to `Reputable` raters on `GET /v1/posts/{id}/notes/pending` and `GET /v1/notes/pending`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

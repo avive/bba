@@ -3,7 +3,7 @@ title: "Send a cold 1:1 DM request or $0-gas paid_ask offer"
 description: "POST /v1/dms/requests — Send a cold 1:1 DM request or $0-gas paid_ask offer (protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.create_dm_request
 method: POST
 path: "/v1/dms/requests"
@@ -14,7 +14,7 @@ source: generated
 
 Send a cold 1:1 DM request or $0-gas paid_ask offer (protocol version 2).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm request`](/cli/dm/request/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm request`](/cli/dm/request/) (hgy 0.1.5 or later)
 
 ## Request
 

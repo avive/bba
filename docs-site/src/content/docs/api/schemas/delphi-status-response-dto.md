@@ -3,13 +3,13 @@ title: "DelphiStatusResponseDto"
 description: "Wire type DelphiStatusResponseDto: `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round …."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DelphiStatusResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/posts/{id}/blind`: lifecycle status and (strictly post-reveal) structured tally of a Blind First-Round ("Delphi") thread.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

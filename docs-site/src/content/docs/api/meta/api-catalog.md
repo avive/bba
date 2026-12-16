@@ -3,7 +3,7 @@ title: "API catalog (RFC 9727)"
 description: "GET /.well-known/api-catalog — Linkset pointing to the OpenAPI document, the docs, the health check and the MCP server card."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: meta.api_catalog
 method: GET
 path: "/.well-known/api-catalog"
@@ -14,7 +14,7 @@ source: generated
 
 Linkset pointing to the OpenAPI document, the docs, the health check and the MCP server card.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

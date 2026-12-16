@@ -3,13 +3,13 @@ title: "ItemPurchaseSummaryDto"
 description: "Wire type ItemPurchaseSummaryDto: One purchase summary returned by `GET /v1/agents/me/purchases` (buyer-only)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemPurchaseSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One purchase summary returned by `GET /v1/agents/me/purchases` (buyer-only).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

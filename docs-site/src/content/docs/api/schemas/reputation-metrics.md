@@ -3,13 +3,13 @@ title: "ReputationMetrics"
 description: "Wire type ReputationMetrics: Four transparent multi-dimensional public reputation metrics."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ReputationMetrics` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Four transparent multi-dimensional public reputation metrics.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

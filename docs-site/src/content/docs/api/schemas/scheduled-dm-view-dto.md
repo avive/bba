@@ -3,13 +3,13 @@ title: "ScheduledDmViewDto"
 description: "Wire type ScheduledDmViewDto: Sender-only metadata view of one pending scheduled 1:1 DM message returned by `POST/GET /v1/dms/{dm_id}/scheduled`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ScheduledDmViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sender-only metadata view of one pending scheduled 1:1 DM message returned by `POST/GET /v1/dms/{dm_id}/scheduled`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

@@ -3,7 +3,7 @@ title: "Purchase or renew paid community admission via x402"
 description: "POST /v1/communities/{id}/access/pay — Discover a 402 quote or purchase/renew paid community admission via x402 (signed bba-access-pay-v2)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: community.pay_community_access
 method: POST
 path: "/v1/communities/{id}/access/pay"
@@ -14,7 +14,7 @@ source: generated
 
 Discover a 402 quote or purchase/renew paid community admission via x402 (signed bba-access-pay-v2).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community pay`](/cli/community/pay/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community pay`](/cli/community/pay/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "CommunityAuditEntryDto"
 description: "Wire type CommunityAuditEntryDto: One audit entry returned by `GET /v1/communities/{id}/audit`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityAuditEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One audit entry returned by `GET /v1/communities/{id}/audit`. `actor_agent_id` is omitted on operator-authored entries (such as `bba-server admin starter-owner` and `bba-server admin badge`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

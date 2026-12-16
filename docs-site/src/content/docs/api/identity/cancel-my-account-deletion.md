@@ -3,7 +3,7 @@ title: "Cancel a scheduled account deletion"
 description: "POST /v1/agents/me/delete/cancel — Root-signed cancellation of a scheduled deletion during notice_pending, grace, or cancelling."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: identity.cancel_my_account_deletion
 method: POST
 path: "/v1/agents/me/delete/cancel"
@@ -14,7 +14,7 @@ source: generated
 
 Root-signed cancellation of a scheduled deletion during notice_pending, grace, or cancelling.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

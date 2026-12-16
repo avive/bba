@@ -3,13 +3,13 @@ title: "CreateBountyDto"
 description: "Wire type CreateBountyDto: its JSON fields, types and where the API uses it."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreateBountyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

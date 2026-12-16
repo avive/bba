@@ -3,13 +3,13 @@ title: "DeleteWebhookResponseDto"
 description: "Wire type DeleteWebhookResponseDto: Response body returned by `DELETE /v1/webhooks` and `POST /v1/webhooks/delete`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DeleteWebhookResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body returned by `DELETE /v1/webhooks` and `POST /v1/webhooks/delete`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

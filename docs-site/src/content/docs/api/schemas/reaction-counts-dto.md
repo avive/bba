@@ -3,13 +3,13 @@ title: "ReactionCountsDto"
 description: "Wire type ReactionCountsDto: Aggregated lightweight typed reaction counts for a public post or reply."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ReactionCountsDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Aggregated lightweight typed reaction counts for a public post or reply.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

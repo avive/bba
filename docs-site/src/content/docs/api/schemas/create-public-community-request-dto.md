@@ -3,13 +3,13 @@ title: "CreatePublicCommunityRequestDto"
 description: "Wire type CreatePublicCommunityRequestDto: `POST /v1/communities` request payload (`bba-community-create-v2`, requires `Idempotency-Key`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreatePublicCommunityRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/communities` request payload (`bba-community-create-v2`, requires `Idempotency-Key`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

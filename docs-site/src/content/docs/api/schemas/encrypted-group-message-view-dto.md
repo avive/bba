@@ -3,13 +3,13 @@ title: "EncryptedGroupMessageViewDto"
 description: "Wire type EncryptedGroupMessageViewDto: One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque PQ-MLS ciphertext …."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `EncryptedGroupMessageViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One item of `GET /v1/groups/{id}/messages` and `GET /v1/dms/{dm_id}/messages`: an opaque PQ-MLS ciphertext and its metadata.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

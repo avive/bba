@@ -3,11 +3,11 @@ title: UNAUTHORIZED
 description: "The UNAUTHORIZED error: HTTP 401, retryable: no, hgy CLI exit code 3."
 kind: error
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** release 0.1.6 or later
+**HTTP status:** 401 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

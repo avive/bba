@@ -3,13 +3,13 @@ title: "ResolveGroupJoinRequestDto"
 description: "Wire type ResolveGroupJoinRequestDto: Signed request by the group owner or an admin to approve or decline a pending join request (`POST /v1/groups/…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ResolveGroupJoinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request by the group owner or an admin to approve or decline a pending join request (`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory `protocol_version = 2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

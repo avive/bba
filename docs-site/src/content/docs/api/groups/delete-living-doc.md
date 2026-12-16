@@ -3,7 +3,7 @@ title: "Delete a living doc"
 description: "DELETE /v1/groups/{id}/docs/{name} — Permanently delete a living doc and its revisions, policy, and access records."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.delete_living_doc
 method: DELETE
 path: "/v1/groups/{id}/docs/{name}"
@@ -14,7 +14,7 @@ source: generated
 
 Permanently delete a living doc and its revisions, policy, and access records.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc delete`](/cli/doc/delete/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc delete`](/cli/doc/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

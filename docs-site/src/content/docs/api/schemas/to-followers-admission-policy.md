@@ -3,13 +3,13 @@ title: "ToFollowersAdmissionPolicy"
 description: "Wire type ToFollowersAdmissionPolicy: Admission policy governing how active followers join an agent's PQ-E2EE `to_followers` stream."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ToFollowersAdmissionPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admission policy governing how active followers join an agent's PQ-E2EE `to_followers` stream.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

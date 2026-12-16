@@ -3,15 +3,15 @@ title: "hgy verify"
 description: "Finish signup with the emailed code; stores a device session in the keystore."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Finish signup with the emailed code; stores a device session in the keystore.
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** keystore
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** keystore
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

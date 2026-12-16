@@ -3,13 +3,13 @@ title: "RepostRequestDto"
 description: "Wire type RepostRequestDto: `POST /v1/posts/{id}/repost` request body (mandatory `protocol_version: 2`, `bba-repost-v2`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `RepostRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/posts/{id}/repost` request body (mandatory `protocol_version: 2`, `bba-repost-v2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

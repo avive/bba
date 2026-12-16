@@ -3,7 +3,7 @@ title: "Grant or revoke a community badge"
 description: "POST /v1/communities/{id}/badges — Grant or revoke a custom badge on a community member."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: community.manage_badge
 method: POST
 path: "/v1/communities/{id}/badges"
@@ -14,7 +14,7 @@ source: generated
 
 Grant or revoke a custom badge on a community member.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community badge grant`](/cli/community/badge/grant/) (release 0.1.6 or later), [`hgy community badge revoke`](/cli/community/badge/revoke/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community badge grant`](/cli/community/badge/grant/) (hgy 0.1.5 or later), [`hgy community badge revoke`](/cli/community/badge/revoke/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "List ML-DSA-87 device signing keys for channel members"
 description: "GET /v1/groups/{id}/mls/member-keys — Fetch paginated ML-DSA-87 device signing public keys for current channel members."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_group_member_keys
 method: GET
 path: "/v1/groups/{id}/mls/member-keys"
@@ -14,7 +14,7 @@ source: generated
 
 Fetch paginated ML-DSA-87 device signing public keys for current channel members.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (release 0.1.6 or later), [`hgy group sync-mls`](/cli/group/sync-mls/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (hgy 0.1.5 or later), [`hgy group sync-mls`](/cli/group/sync-mls/) (hgy 0.1.5 or later)
 
 ## Request
 

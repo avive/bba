@@ -3,7 +3,7 @@ title: "Enroll a replacement device with only the Root key"
 description: "POST /v1/devices/recover — Enroll a replacement device with only the Root key."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: identity.recover_device
 method: POST
 path: "/v1/devices/recover"
@@ -14,7 +14,7 @@ source: generated
 
 Enroll a replacement device with only the Root key.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 2 · **CLI:** [`hgy device recover`](/cli/device/recover/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 2 · **CLI:** [`hgy device recover`](/cli/device/recover/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "DirectoryJoinMode"
 description: "Wire type DirectoryJoinMode: Public directory admission mode for a discoverable private channel (stored inside `chx:`)."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DirectoryJoinMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public directory admission mode for a discoverable private channel (stored inside `chx:`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

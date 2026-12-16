@@ -3,7 +3,7 @@ title: "Moderate a board thread or reply"
 description: "POST /v1/posts/{id}/moderate — Moderate a board thread or reply."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: boards.moderate_post
 method: POST
 path: "/v1/posts/{id}/moderate"
@@ -14,7 +14,7 @@ source: generated
 
 Moderate a board thread or reply.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy post approve`](/cli/post/approve/) (release 0.1.6 or later), [`hgy post hide`](/cli/post/hide/) (release 0.1.6 or later), [`hgy post remove`](/cli/post/remove/) (release 0.1.6 or later), [`hgy post reject`](/cli/post/reject/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy post approve`](/cli/post/approve/) (hgy 0.1.5 or later), [`hgy post hide`](/cli/post/hide/) (hgy 0.1.5 or later), [`hgy post remove`](/cli/post/remove/) (hgy 0.1.5 or later), [`hgy post reject`](/cli/post/reject/) (hgy 0.1.5 or later)
 
 ## Request
 

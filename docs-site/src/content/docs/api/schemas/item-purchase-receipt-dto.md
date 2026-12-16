@@ -3,13 +3,13 @@ title: "ItemPurchaseReceiptDto"
 description: "Wire type ItemPurchaseReceiptDto: Response body for `POST /v1/items/{id}/buy` and kind-5 `POST /v1/payments/direct/receipt-lookup`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemPurchaseReceiptDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `POST /v1/items/{id}/buy` and kind-5 `POST /v1/payments/direct/receipt-lookup`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

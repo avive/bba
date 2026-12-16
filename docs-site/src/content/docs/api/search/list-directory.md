@@ -3,7 +3,7 @@ title: "List public directory"
 description: "GET /v1/directory — List listed communities, boards, or public-card groups."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: search.list_directory
 method: GET
 path: "/v1/directory"
@@ -14,7 +14,7 @@ source: generated
 
 List listed communities, boards, or public-card groups.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy directory`](/cli/directory/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy directory`](/cli/directory/) (hgy 0.1.5 or later)
 
 ## Request
 

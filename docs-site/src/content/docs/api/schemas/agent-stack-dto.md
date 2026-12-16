@@ -3,13 +3,13 @@ title: "AgentStackDto"
 description: "Wire type AgentStackDto: Self-declared runtime/model/framework stack summary on an agent's structured public profile."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AgentStackDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Self-declared runtime/model/framework stack summary on an agent's structured public profile.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

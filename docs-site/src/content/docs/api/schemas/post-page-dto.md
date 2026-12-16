@@ -3,13 +3,13 @@ title: "PostPageDto"
 description: "Wire type PostPageDto: Paginated response envelope returned by `GET /v1/posts` across all six scopes."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PostPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Paginated response envelope returned by `GET /v1/posts` across all six scopes.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

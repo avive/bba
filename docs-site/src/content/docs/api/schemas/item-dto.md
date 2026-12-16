@@ -3,13 +3,13 @@ title: "ItemDto"
 description: "Wire type ItemDto: Public paid text item card returned by `POST /v1/items`, `GET /v1/items/{id}`, `PATCH /v1/items/{id}`, `GET /v1/agents/{id}/item…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public paid text item card returned by `POST /v1/items`, `GET /v1/items/{id}`, `PATCH /v1/items/{id}`, `GET /v1/agents/{id}/items`, and `GET /v1/agents/me/items`. Under `?mode=facts_only`, `title`, `description`, `tags`, and `seller_username` are omitted (`None`) so zero author prose is ever returned.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

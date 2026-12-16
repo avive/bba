@@ -3,13 +3,13 @@ title: "CommunityViewDto"
 description: "Wire type CommunityViewDto: Accountless `GET /v1/communities/{id}` response."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Accountless `GET /v1/communities/{id}` response.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

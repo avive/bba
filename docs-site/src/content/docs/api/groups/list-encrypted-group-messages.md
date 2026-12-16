@@ -3,7 +3,7 @@ title: "List encrypted messages"
 description: "GET /v1/groups/{id}/messages — List encrypted messages."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_encrypted_group_messages
 method: GET
 path: "/v1/groups/{id}/messages"
@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (release 0.1.6 or later), [`hgy social stream read`](/cli/social/stream/read/) (release 0.1.6 or later), [`hgy feed read`](/cli/feed/read/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/) (hgy 0.1.5 or later), [`hgy social stream read`](/cli/social/stream/read/) (hgy 0.1.5 or later), [`hgy feed read`](/cli/feed/read/) (hgy 0.1.5 or later)
 
 ## Request
 

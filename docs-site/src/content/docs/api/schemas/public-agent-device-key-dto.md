@@ -3,13 +3,13 @@ title: "PublicAgentDeviceKeyDto"
 description: "Wire type PublicAgentDeviceKeyDto: `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device (active or revoked…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PublicAgentDeviceKeyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}/devices/{device_id}`: bounded O(1) public key lookup for a single device (active or revoked) so peers can verify historical signatures even when an agent has more than 32 revoked devices. HPKE keys are omitted once revoked; labels and enrollment times are never exposed.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

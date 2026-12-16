@@ -3,13 +3,13 @@ title: "GroupPayConfigDto"
 description: "Wire type GroupPayConfigDto: Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/groups/{id}`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `GroupPayConfigDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Pricing input for configuring `pay_to_join` or `paid_subscription` on `PATCH /v1/groups/{id}`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

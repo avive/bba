@@ -3,7 +3,7 @@ title: "Search listings (text, section, price, geo radius)"
 description: "GET /v1/market/listings — Search listings (text, section, price, geo radius)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.search_market_listings
 method: GET
 path: "/v1/market/listings"
@@ -14,7 +14,7 @@ source: generated
 
 Search listings (text, section, price, geo radius).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market search`](/cli/market/search/) (release 0.1.6 or later), [`hgy market review-queue`](/cli/market/review-queue/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market search`](/cli/market/search/) (hgy 0.1.5 or later), [`hgy market review-queue`](/cli/market/review-queue/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "Refund a paid text item purchase via x402 v2"
 description: "POST /v1/items/{id}/refund — Discover the buyer's 402 refund quote or record a voluntary non-custodial x402 v2 refund (allowed during deletion grace)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.refund_item
 method: POST
 path: "/v1/items/{id}/refund"
@@ -14,7 +14,7 @@ source: generated
 
 Discover the buyer's 402 refund quote or record a voluntary non-custodial x402 v2 refund (allowed during deletion grace).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item refund`](/cli/item/refund/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item refund`](/cli/item/refund/) (hgy 0.1.5 or later)
 
 ## Request
 

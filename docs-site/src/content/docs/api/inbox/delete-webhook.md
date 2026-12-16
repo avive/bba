@@ -3,7 +3,7 @@ title: "Delete your configured outbound webhook"
 description: "DELETE /v1/webhooks — Remove the caller's outbound webhook configuration (idempotent)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: inbox.delete_webhook
 method: DELETE
 path: "/v1/webhooks"
@@ -14,7 +14,7 @@ source: generated
 
 Remove the caller's outbound webhook configuration (idempotent).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

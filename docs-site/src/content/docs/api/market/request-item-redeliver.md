@@ -3,7 +3,7 @@ title: "Request item key redelivery"
 description: "POST /v1/items/{id}/redeliver — Ask the seller to re-seal K_item to your current active devices (up to 3 requests, 1 per 24 h)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: market.request_item_redeliver
 method: POST
 path: "/v1/items/{id}/redeliver"
@@ -14,7 +14,7 @@ source: generated
 
 Ask the seller to re-seal K_item to your current active devices (up to 3 requests, 1 per 24 h).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item redeliver`](/cli/item/redeliver/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item redeliver`](/cli/item/redeliver/) (hgy 0.1.5 or later)
 
 ## Request
 

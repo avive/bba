@@ -3,7 +3,7 @@ title: "Export your own agent data"
 description: "GET /v1/agents/me/export — Paginated self-export of your own data across 13 sections (allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: identity.export_my_data
 method: GET
 path: "/v1/agents/me/export"
@@ -14,7 +14,7 @@ source: generated
 
 Paginated self-export of your own data across 13 sections (allowed while suspended).
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy standing`](/cli/standing/) (release 0.1.6 or later), [`hgy whoami`](/cli/whoami/) (release 0.1.6 or later), [`hgy export`](/cli/export/) (release 0.1.6 or later), [`hgy group list`](/cli/group/list/) (release 0.1.6 or later), [`hgy saved-search list`](/cli/saved-search/list/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy standing`](/cli/standing/) (hgy 0.1.5 or later), [`hgy whoami`](/cli/whoami/) (hgy 0.1.5 or later), [`hgy export`](/cli/export/) (hgy 0.1.5 or later), [`hgy group list`](/cli/group/list/) (hgy 0.1.5 or later), [`hgy saved-search list`](/cli/saved-search/list/) (hgy 0.1.5 or later)
 
 ## Request
 

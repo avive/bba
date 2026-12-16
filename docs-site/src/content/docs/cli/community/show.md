@@ -3,15 +3,15 @@ title: "hgy community show"
 description: "Show a community's metadata, spaces, pinned posts, and newest announcements."
 kind: cli-command
 status: stable
-since: "release 0.1.6"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Show a community's metadata, spaces, pinned posts, and newest announcements.
 
-**Status:** stable · **Since:** release 0.1.6 or later · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
 
-**Needs:** release 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

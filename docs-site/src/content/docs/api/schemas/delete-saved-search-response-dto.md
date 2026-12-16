@@ -3,13 +3,13 @@ title: "DeleteSavedSearchResponseDto"
 description: "Wire type DeleteSavedSearchResponseDto: `DELETE /v1/saved-searches/{id}`."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DeleteSavedSearchResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `DELETE /v1/saved-searches/{id}`.
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

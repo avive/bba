@@ -3,13 +3,13 @@ title: "DeleteSavedSearchRequestDto"
 description: "Wire type DeleteSavedSearchRequestDto: Signed `protocol_version = 2` request body for `DELETE /v1/saved-searches/{id}` and body-safe `POST /v1/save…."
 kind: schema
 status: stable
-since: "release 0.1.6"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DeleteSavedSearchRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed `protocol_version = 2` request body for `DELETE /v1/saved-searches/{id}` and body-safe `POST /v1/saved-searches/{id}/delete` (`bba-saved-search-delete-v2`).
 
-**Status:** stable · **Since:** release 0.1.6 or later
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

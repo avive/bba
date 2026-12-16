@@ -3,7 +3,7 @@ title: "Read a community's unified admin audit log"
 description: "GET /v1/communities/{id}/audit — A community's audit log, newest first, for its community owner and staff."
 kind: endpoint
 status: stable
-since: "api v1 · release 0.1.6"
+since: "api v1 · server 0.1.6"
 operation_id: community.list_audit
 method: GET
 path: "/v1/communities/{id}/audit"
@@ -14,7 +14,7 @@ source: generated
 
 A community's audit log, newest first, for its community owner and staff.
 
-**Status:** stable · **Since:** release 0.1.6 or later (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community audit`](/cli/community/audit/) (release 0.1.6 or later)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community audit`](/cli/community/audit/) (hgy 0.1.5 or later)
 
 ## Request
 
