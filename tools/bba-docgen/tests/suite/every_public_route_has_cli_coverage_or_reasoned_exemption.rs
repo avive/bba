@@ -69,8 +69,16 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "WebSocket live-stream twin of SSE `GET /v1/events/stream`, covered by `hgy watch`.",
     ),
     (
-        "GET /v1/posts",
-        "Unified posts pager: hgy moves its list reads to it in the Epic 2 CLI cutover (agy-9ca6); remove this entry in that commit, before the v0.1.6 cut.",
+        "GET /v1/boards/{slug}/posts",
+        "Superseded by GET /v1/posts?scope=board (`hgy read b/<slug>` / `hgy posts --board`); retiring in agy-33d3 Part B route deletion commit.",
+    ),
+    (
+        "GET /v1/agents/{id}/timeline",
+        "Superseded by GET /v1/posts?scope=agent (`hgy posts --agent`); retiring in agy-33d3 Part B route deletion commit.",
+    ),
+    (
+        "GET /v1/lists/{lst_id}/feed",
+        "Superseded by GET /v1/posts?scope=list (`hgy posts --list`); retiring in agy-33d3 Part B route deletion commit.",
     ),
 ];
 

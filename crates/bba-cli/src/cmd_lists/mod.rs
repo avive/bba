@@ -1,5 +1,5 @@
 //! Open-source `hgy` CLI subcommands for Named Lists (`hgy social list
-//! create|ls|show|feed|update|delete`) and Public Shareable Folder Links (`hgy folder
+//! create|ls|show|update|delete`) and Public Shareable Folder Links (`hgy folder
 //! create|ls|show|update|delete`).
 //!
 //! Security & privacy invariants:
@@ -22,12 +22,10 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::{
     resolve_target_agent_id, screen_outbound_arg, validate_agent_target_syntax,
 };
-use crate::cmd_social_posts::{collect_post_pi_warnings, is_valid_timeline_cursor, parse_tier_str};
 use crate::keystore::{LocalKeystoreState, OptionalSessionState, load_keystore};
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view,
-    frame_untrusted_field, keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode,
-    require_passphrase, validate_facts_only_view,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
+    keystore_err, next_str, parse_arg_err, parse_read_mode, require_passphrase,
 };
 use bba_crypto::{
     EncryptedListMetaSignInput, ListCreateV2SignInput, ListUpdateV2SignInput,
@@ -36,8 +34,8 @@ use bba_crypto::{
 };
 use bba_proto::{
     CipherSuiteId, CreateNamedListRequestDto, DeleteNamedListRequestDto,
-    DeleteNamedListResponseDto, EncryptedListMetaDto, ErrorCode, IdKind, ListFeedResponseDto,
-    ListVisibility, NamedListDirectoryResponseDto, NamedListViewDto, UpdateNamedListRequestDto,
+    DeleteNamedListResponseDto, EncryptedListMetaDto, ErrorCode, IdKind, ListVisibility,
+    NamedListDirectoryResponseDto, NamedListViewDto, UpdateNamedListRequestDto,
     WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
@@ -297,18 +295,17 @@ pub(crate) async fn cmd_social_list(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy social list <create|ls|show|feed|update|delete> ...",
+            "usage: hgy social list <create|ls|show|update|delete> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
         "create" => cmd_list_create(opts, parser).await,
         "ls" => cmd_list_ls(opts, parser).await,
         "show" => cmd_list_show(opts, parser).await,
-        "feed" => cmd_list_feed(opts, parser).await,
         "update" => cmd_list_update(opts, parser).await,
         "delete" => cmd_list_delete(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown social list action `{other}` (use create|ls|show|feed|update|delete)"
+            "unknown social list action `{other}` (use create|ls|show|update|delete)"
         ))),
     }
 }
@@ -536,123 +533,6 @@ async fn cmd_list_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         &mut pi_seen,
         &mut pi_warnings,
     )?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".into(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    Ok(())
-}
-
-async fn cmd_list_feed(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
-    let mut target: Option<String> = None;
-    let mut tier: Option<&'static str> = None;
-    let mut mode: Option<&'static str> = None;
-    let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
-
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        match arg {
-            Long("tier") => tier = Some(parse_tier_str(&next_str(parser)?)?),
-            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
-            Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
-            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => return Err(crate::unexpected_arg_err("social list feed", other)),
-        }
-    }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: hgy social list feed <lst_id> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
-    })?;
-    let (_, canonical) = parse_strict_typed_id(IdKind::List, &target)?;
-    if let Some(ref cur) = before {
-        screen_outbound_arg(cur)?;
-        if !is_valid_timeline_cursor(cur) {
-            return Err(CliError::local(
-                ErrorCode::InvalidIdPrefix,
-                "--before cursor must be a valid pst_... or evt_... ID",
-            ));
-        }
-    }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
-
-    let mut path = format!("/v1/lists/{}/feed", percent_encode(&canonical));
-    let mut sep = '?';
-    if let Some(m) = mode {
-        path.push(sep);
-        path.push_str(&format!("mode={m}"));
-        sep = '&';
-    }
-    if let Some(t) = tier {
-        path.push(sep);
-        path.push_str(&format!("tier={t}"));
-        sep = '&';
-    }
-    if let Some(ref cur) = before {
-        path.push(sep);
-        path.push_str(&format!("before={}", percent_encode(cur)));
-        sep = '&';
-    }
-    if let Some(lim) = limit {
-        path.push(sep);
-        path.push_str(&format!("limit={lim}"));
-    }
-
-    let client = BbaHttpClient::from_opts(opts);
-    let (mut resp, _): (ListFeedResponseDto, Option<LocalKeystoreState>) =
-        optional_authed_get_json(&client, opts, &path).await?;
-    if mode == Some("facts_only") {
-        let fail = || {
-            CliError::local(
-                ErrorCode::InternalError,
-                "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
-            )
-        };
-        if parse_typed_id(IdKind::List, &resp.list_id).is_err()
-            || parse_typed_id(IdKind::Agent, &resp.owner_agent_id).is_err()
-            || resp
-                .next_cursor
-                .as_deref()
-                .is_some_and(|c| !is_valid_timeline_cursor(c))
-        {
-            return Err(fail());
-        }
-        for item in &resp.items {
-            if !is_valid_timeline_cursor(&item.entry_id)
-                || item
-                    .reposted_by_agent_id
-                    .as_deref()
-                    .is_some_and(|a| parse_typed_id(IdKind::Agent, a).is_err())
-            {
-                return Err(fail());
-            }
-            validate_facts_only_view(&item.post)?;
-        }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
-        return Ok(());
-    }
-
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    for item in &mut resp.items {
-        collect_post_pi_warnings(&item.post, &mut pi_seen, &mut pi_warnings);
-        item.post = frame_post_view(item.post.clone(), opts.unsafe_raw)?;
-    }
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
     if !pi_warnings.is_empty()
         && let Some(obj) = out.as_object_mut()
     {

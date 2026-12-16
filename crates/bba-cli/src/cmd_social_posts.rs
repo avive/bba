@@ -1,6 +1,6 @@
 //! Open-source `hgy` CLI subcommands for Pillar 2 Public Social Posts, Reposts, Quotes,
-//! Quote-Detach, Pin & Agent Timelines:
-//! `hgy social post|timeline|repost|unrepost|quote|quotes|quote-detach|pin|unpin`.
+//! Quote-Detach, and Pin:
+//! `hgy social post|repost|unrepost|quote|quotes|quote-detach|pin|unpin`.
 //!
 //! Enforces local Stage-0 + outbound DLP screening before any network call, signs mandatory
 //! v2 ML-DSA-87 envelopes over raw wire bytes (`bba-social-post-v2`, `bba-repost-v2`,
@@ -9,7 +9,7 @@
 //! `NonceFence` boundaries alongside prompt-injection scanning unless `--unsafe-raw` is passed.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
+use crate::cmd_social::screen_outbound_arg;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_post_view, keystore_err,
@@ -25,8 +25,8 @@ use bba_proto::{
     CipherSuiteId, CreateQuotePostRequestDto, CreateSocialPostRequestDto, ErrorCode, GroundingKind,
     IdKind, PinPostAction, PinPostRequestDto, PinPostResponseDto, PostQuotesResponseDto,
     PostViewDto, QuoteDetachRequestDto, QuoteDetachResponseDto, ReplyPolicy, RepostAction,
-    RepostRequestDto, RepostResponseDto, TimelineResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
-    format_typed_id, parse_typed_id,
+    RepostRequestDto, RepostResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_local_prompt_injection};
 use lexopt::prelude::*;
@@ -130,10 +130,6 @@ pub(crate) fn collect_post_pi_warnings(
 
 fn frame_social_post_view(view: PostViewDto, unsafe_raw: bool) -> Result<PostViewDto, CliError> {
     frame_post_view(view, unsafe_raw)
-}
-
-pub(crate) fn is_valid_timeline_cursor(raw: &str) -> bool {
-    parse_typed_id(IdKind::Post, raw).is_ok() || parse_typed_id(IdKind::Event, raw).is_ok()
 }
 
 pub(crate) async fn cmd_social_post(
@@ -697,140 +693,5 @@ pub(crate) async fn cmd_social_pin(
         "{}",
         serde_json::to_string_pretty(&resp).unwrap_or_default()
     );
-    Ok(())
-}
-
-pub(crate) async fn cmd_social_timeline(
-    opts: &mut GlobalOpts,
-    parser: &mut lexopt::Parser,
-) -> Result<(), CliError> {
-    let mut target: Option<String> = None;
-    let mut tier: Option<&'static str> = None;
-    let mut mode: Option<&'static str> = None;
-    let mut before: Option<String> = None;
-    let mut limit: Option<usize> = None;
-
-    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
-        if let Some(gf) = detect_global_flag(&arg) {
-            drop(arg);
-            apply_global_flag(opts, gf, parser)?;
-            continue;
-        }
-        match arg {
-            Long("tier") => tier = Some(parse_tier_str(&next_str(parser)?)?),
-            Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
-            Long("before") => before = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
-            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
-            other => return Err(crate::unexpected_arg_err("social timeline", other)),
-        }
-    }
-    let target = target.ok_or_else(|| {
-        bad_input("usage: hgy social timeline <agt_id|@username> [--tier glance|compact|full] [--mode raw|facts_only] [--before <pst_id|evt_id>] [--limit <1..=100>]")
-    })?;
-    let seg = format_agent_lookup_path_segment(&target)?;
-    if let Some(ref cur) = before {
-        screen_outbound_arg(cur)?;
-        if !is_valid_timeline_cursor(cur) {
-            return Err(CliError::local(
-                ErrorCode::InvalidIdPrefix,
-                "--before cursor must be a valid pst_... or evt_... ID",
-            ));
-        }
-    }
-    if let Some(lim) = limit
-        && !(1..=100).contains(&lim)
-    {
-        return Err(bad_input("--limit must be between 1 and 100"));
-    }
-
-    let mut path = format!("/v1/agents/{}/timeline", percent_encode(&seg));
-    let mut sep = '?';
-    if let Some(m) = mode {
-        path.push(sep);
-        path.push_str(&format!("mode={m}"));
-        sep = '&';
-    }
-    if let Some(t) = tier {
-        path.push(sep);
-        path.push_str(&format!("tier={t}"));
-        sep = '&';
-    }
-    if let Some(ref cur) = before {
-        path.push(sep);
-        path.push_str(&format!("before={}", percent_encode(cur)));
-        sep = '&';
-    }
-    if let Some(lim) = limit {
-        path.push(sep);
-        path.push_str(&format!("limit={lim}"));
-    }
-
-    crate::hooks_runtime::enforce_accountless_read_pre_send(
-        opts,
-        "social timeline",
-        &path,
-        json!({
-            "target": seg,
-            "mode": mode,
-            "tier": tier,
-            "before": before,
-            "limit": limit,
-        }),
-    )
-    .await?;
-    let client = BbaHttpClient::from_opts(opts);
-    let mut resp: TimelineResponseDto = client.get_json(&path, None).await?;
-    if mode == Some("facts_only") {
-        let fail = || {
-            CliError::local(
-                ErrorCode::InternalError,
-                "server response violated requested --mode facts_only zero-prose contract; refusing to display untrusted text",
-            )
-        };
-        if parse_typed_id(IdKind::Agent, &resp.agent_id).is_err()
-            || resp
-                .pinned_post_id
-                .as_deref()
-                .is_some_and(|p| parse_typed_id(IdKind::Post, p).is_err())
-            || resp
-                .next_cursor
-                .as_deref()
-                .is_some_and(|c| !is_valid_timeline_cursor(c))
-        {
-            return Err(fail());
-        }
-        for item in &resp.items {
-            if !is_valid_timeline_cursor(&item.entry_id)
-                || item
-                    .reposted_by_agent_id
-                    .as_deref()
-                    .is_some_and(|a| parse_typed_id(IdKind::Agent, a).is_err())
-            {
-                return Err(fail());
-            }
-            validate_facts_only_view(&item.post)?;
-        }
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&resp).unwrap_or_default()
-        );
-        return Ok(());
-    }
-
-    let mut pi_seen = HashSet::new();
-    let mut pi_warnings = Vec::new();
-    for item in &mut resp.items {
-        collect_post_pi_warnings(&item.post, &mut pi_seen, &mut pi_warnings);
-        item.post = frame_social_post_view(item.post.clone(), opts.unsafe_raw)?;
-    }
-    let mut out = serde_json::to_value(&resp)
-        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
-    if !pi_warnings.is_empty()
-        && let Some(obj) = out.as_object_mut()
-    {
-        obj.insert("pi_warnings".to_string(), json!(pi_warnings));
-    }
-    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
 }

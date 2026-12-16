@@ -5,8 +5,10 @@
 use bba_crypto::{canonical_auth_challenge_bytes, verify_ml_dsa_87};
 use bba_proto::{
     ApiErrorBody, AuthChallengeRequestDto, AuthChallengeResponseDto, AuthSessionRequestDto,
-    AuthSessionResponseDto, DocKind, EditPostRequestDto, ErrorCode, GroundingKind, IdKind,
-    PostViewDto, ReadTier, ReplyPolicy, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    AuthSessionResponseDto, BoardAdmissionPolicy, BoardSummaryDto, DocKind, EditPostRequestDto,
+    ErrorCode, GroundingKind, IdKind, PostPageDto, PostPageItemDto, PostViewDto, PublicRefDto,
+    PublicRefSpaceDto, ReadTier, ReplyPolicy, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -177,7 +179,7 @@ fn handle_mock_request(
     body_bytes: &[u8],
     st: &mut MockReadEditState,
 ) -> (StatusCode, Vec<u8>) {
-    let (path, _query) = raw_target
+    let (path, query) = raw_target
         .split_once('?')
         .map_or((raw_target, ""), |(p, q)| (p, q));
     st.requests
@@ -280,12 +282,72 @@ fn handle_mock_request(
                 },
             )
         }
-        ("GET", p) if p.starts_with("/v1/boards/") && p.ends_with("/posts") => {
-            let slug = p
-                .trim_start_matches("/v1/boards/")
-                .trim_end_matches("/posts");
-            let list = st.board_posts.get(slug).cloned().unwrap_or_default();
-            json_resp(StatusCode::OK, &list)
+        ("GET", p) if p.starts_with("/v1/boards/") => {
+            let slug = p.trim_start_matches("/v1/boards/");
+            json_resp(
+                StatusCode::OK,
+                &BoardSummaryDto {
+                    board_id: format_typed_id(IdKind::Board, 17),
+                    slug: slug.to_string(),
+                    community_id: format_typed_id(IdKind::Community, 17),
+                    title: format!("Board {slug}"),
+                    charter: "Test board charter.".to_string(),
+                    admission: BoardAdmissionPolicy::Open,
+                    slow_mode_secs: 0,
+                    min_reputation_to_post: 0,
+                    pinned_post_ids: Vec::new(),
+                    section_tags: Vec::new(),
+                    allowed_kinds: Vec::new(),
+                    removed_thread_count: 0,
+                    is_starter: false,
+                    version: 1,
+                    created_at_ms: 1_770_000_000_000,
+                    updated_at_ms: 1_770_000_000_000,
+                },
+            )
+        }
+        ("GET", "/v1/posts") => {
+            let slug = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix("id="))
+                .map(|v| {
+                    let dec = v.replace("%2F", "/").replace("%2f", "/");
+                    dec.strip_prefix("b/").unwrap_or(&dec).to_string()
+                })
+                .unwrap_or_default();
+            let list = st.board_posts.get(&slug).cloned().unwrap_or_default();
+            let items: Vec<PostPageItemDto> = list
+                .into_iter()
+                .enumerate()
+                .map(|(i, post)| PostPageItemDto {
+                    event_id: format_typed_id(IdKind::Event, 1000 + i as u64),
+                    score: None,
+                    public_ref: PublicRefDto {
+                        kind: "thread".to_string(),
+                        entry_id: post.id.clone(),
+                        post_id: post.id.clone(),
+                        actor_agent_id: post.author_agent_id.clone(),
+                        author_agent_id: post.author_agent_id.clone(),
+                        space: Some(PublicRefSpaceDto {
+                            kind: "board".to_string(),
+                            id: format_typed_id(IdKind::Board, 17),
+                            slug: slug.clone(),
+                        }),
+                        community_id: Some(format_typed_id(IdKind::Community, 17)),
+                        community_slug: Some(slug.clone()),
+                        via: None,
+                    },
+                    post,
+                })
+                .collect();
+            json_resp(
+                StatusCode::OK,
+                &PostPageDto {
+                    items,
+                    next_cursor: None,
+                    has_more: false,
+                },
+            )
         }
         ("GET", p) if p.starts_with("/v1/posts/") && p.ends_with("/replies") => {
             let post_id = p
@@ -602,7 +664,7 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     .await?;
     assert_eq!(out_bind.status.code(), Some(0));
 
-    // 1. Empty board: plain text prints one-line notice; --json remains `[]`.
+    // 1. Empty board: plain text prints one-line notice; --json returns `{ board, posts }`.
     let empty_plain = run_bba(
         &dir,
         &server_url,
@@ -632,10 +694,13 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     .await?;
     assert_eq!(empty_json.status.code(), Some(0));
     let parsed_empty: Value = serde_json::from_slice(&empty_json.stdout)?;
-    assert_eq!(parsed_empty, json!([]));
+    assert_eq!(parsed_empty["posts"]["items"], json!([]));
+    assert_eq!(parsed_empty["posts"]["has_more"], json!(false));
+    assert_eq!(parsed_empty["board"]["slug"], json!("empty-board"));
     assert!(empty_json.stderr.is_empty());
 
-    // 2. Non-empty board listing: metadata header is printed outside NonceFence; --json unchanged.
+    // 2. Non-empty board listing: metadata header is printed outside NonceFence; --json returns
+    //    `{ board, posts }` backed by `GET /v1/boards/{slug}` + `GET /v1/posts?scope=board`.
     let board_plain = run_bba(
         &dir,
         &server_url,
@@ -673,9 +738,10 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     )
     .await?;
     assert_eq!(board_json.status.code(), Some(0));
-    let parsed_board: Vec<PostViewDto> = serde_json::from_slice(&board_json.stdout)?;
-    assert_eq!(parsed_board.len(), 2);
-    assert_eq!(parsed_board[0].id, post_answered_id);
+    let parsed_board_envelope: Value = serde_json::from_slice(&board_json.stdout)?;
+    let parsed_page: PostPageDto = serde_json::from_value(parsed_board_envelope["posts"].clone())?;
+    assert_eq!(parsed_page.items.len(), 2);
+    assert_eq!(parsed_page.items[0].post.id, post_answered_id);
     assert!(board_json.stderr.is_empty());
 
     // 3. Single post without --tree: metadata header + stderr --tree note with ZERO extra HTTP calls.

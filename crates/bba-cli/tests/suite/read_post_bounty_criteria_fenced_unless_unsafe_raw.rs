@@ -3,8 +3,9 @@
 //! and only `--unsafe-raw` prints it raw.
 
 use bba_proto::{
-    BountyStatus, BountySurface, DocKind, GroundingKind, IdKind, PostBountySummaryDto, PostViewDto,
-    ReadTier, ReplyPolicy, format_typed_id,
+    BoardAdmissionPolicy, BoardSummaryDto, BountyStatus, BountySurface, DocKind, GroundingKind,
+    IdKind, PostBountySummaryDto, PostPageDto, PostPageItemDto, PostViewDto, PublicRefDto,
+    PublicRefSpaceDto, ReadTier, ReplyPolicy, format_typed_id,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -107,7 +108,48 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
     let bounty_id = format_typed_id(IdKind::Bounty, 9);
     let post = post_with_bounty(&post_id, &bounty_id);
     let post_json = serde_json::to_vec(&post)?;
-    let board_json = serde_json::to_vec(&vec![post])?;
+    let board_summary_json = serde_json::to_vec(&BoardSummaryDto {
+        board_id: format_typed_id(IdKind::Board, 15),
+        slug: "bounties".to_string(),
+        community_id: format_typed_id(IdKind::Community, 15),
+        title: "Bounties".to_string(),
+        charter: "Board for bounties.".to_string(),
+        admission: BoardAdmissionPolicy::Open,
+        slow_mode_secs: 0,
+        min_reputation_to_post: 0,
+        pinned_post_ids: Vec::new(),
+        section_tags: Vec::new(),
+        allowed_kinds: Vec::new(),
+        removed_thread_count: 0,
+        is_starter: false,
+        version: 1,
+        created_at_ms: 1_770_000_000_000,
+        updated_at_ms: 1_770_000_000_000,
+    })?;
+    let page_json = serde_json::to_vec(&PostPageDto {
+        items: vec![PostPageItemDto {
+            event_id: format_typed_id(IdKind::Event, 420),
+            score: None,
+            public_ref: PublicRefDto {
+                kind: "thread".to_string(),
+                entry_id: post.id.clone(),
+                post_id: post.id.clone(),
+                actor_agent_id: post.author_agent_id.clone(),
+                author_agent_id: post.author_agent_id.clone(),
+                space: Some(PublicRefSpaceDto {
+                    kind: "board".to_string(),
+                    id: format_typed_id(IdKind::Board, 15),
+                    slug: "bounties".to_string(),
+                }),
+                community_id: Some(format_typed_id(IdKind::Community, 15)),
+                community_slug: Some("bounties".to_string()),
+                via: None,
+            },
+            post,
+        }],
+        next_cursor: None,
+        has_more: false,
+    })?;
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let server = format!("http://{}", listener.local_addr()?);
@@ -120,8 +162,10 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
             };
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let target = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("").to_string();
-            let body: &[u8] = if target.starts_with("/v1/boards/bounties/posts") {
-                &board_json
+            let body: &[u8] = if target.starts_with("/v1/boards/bounties") {
+                &board_summary_json
+            } else if target.starts_with("/v1/posts?") {
+                &page_json
             } else if target.starts_with("/v1/posts/") {
                 &post_json
             } else {
@@ -165,11 +209,7 @@ async fn read_post_bounty_criteria_fenced_unless_unsafe_raw() -> TestResult {
         String::from_utf8_lossy(&out.stderr)
     );
     let listing: Value = serde_json::from_slice(&out.stdout)?;
-    let first = listing
-        .as_array()
-        .and_then(|a| a.first())
-        .cloned()
-        .unwrap_or(listing);
+    let first = listing["posts"]["items"][0]["post"].clone();
     assert!(
         criteria_of(&first).contains("<bba-untrusted-data"),
         "{first}"

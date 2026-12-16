@@ -165,7 +165,6 @@ pub(crate) async fn cmd_social(
         "following" => cmd_social_edges(opts, parser, "following").await,
         "blocks" => cmd_social_blocks(opts, parser).await,
         "post" => crate::cmd_social_posts::cmd_social_post(opts, parser).await,
-        "timeline" => crate::cmd_social_posts::cmd_social_timeline(opts, parser).await,
         "repost" => {
             crate::cmd_social_posts::cmd_social_repost(
                 opts,

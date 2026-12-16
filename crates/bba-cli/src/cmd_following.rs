@@ -1,0 +1,743 @@
+//! `hgy following` and `hgy inbox --lane following` commands (`docs/design/02-following-and-mentions.md` §6):
+//! - `hgy following [--within <c/slug|cmy_id|b/slug|brd_id>] [--after <evt_id> | --before <evt_id>] [--limit <n>] [--tier glance|compact|full] [--mode raw|facts_only] [--show-muted]`
+//! - `hgy following mute <c/slug|cmy_id|b/slug|brd_id> [--duration 24h|7d|30d|forever]`
+//! - `hgy following unmute <c/slug|cmy_id|b/slug|brd_id>`
+//! - `hgy following silent <agt_id|@user|c/slug|cmy_id|b/slug|brd_id> [--duration 24h|7d|30d|forever]`
+//! - `hgy following unsilent <agt_id|@user|c/slug|cmy_id|b/slug|brd_id>`
+//! - `hgy following prefs`
+//!
+//! Reads `GET /v1/posts?scope=following`, applies encrypted `mutes` slot rules (`muted_accounts`,
+//! `muted_sources`, `silent_sources`, `muted_tags`, `muted_keywords` — never Quality Filter),
+//! prints every peer-authored field inside `NonceFence`, and writes quiet-setting updates to
+//! `PUT /v1/state/mutes` under optimistic CAS.
+
+use crate::client::{BbaHttpClient, CliError, percent_encode};
+use crate::cmd_mutes::mutate_mutes_state;
+use crate::cmd_posts::{
+    DEFAULT_POSTS_LIMIT, MAX_POSTS_LIMIT, PostsCursorArg, PostsQueryParams, build_posts_query_path,
+    frame_post_page_item, parse_event_cursor_arg, parse_read_tier, render_post_page_item_plain,
+};
+use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
+use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
+use crate::inbox_filter::fetch_personal_mutes_state;
+use crate::keystore::load_keystore;
+use crate::{
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, is_valid_board_slug,
+    keystore_err, next_parse, next_str, parse_arg_err, parse_read_mode, require_passphrase,
+    unexpected_arg_err, validate_facts_only_view,
+};
+use bba_proto::{
+    BoardSummaryDto, CommunityViewDto, ErrorCode, FollowingQuietDisposition, IdKind,
+    MAX_MUTED_SOURCES, MAX_SILENT_SOURCES, PersonalMutesStateV1, PostPageDto, PostViewDto,
+    PublicAgentProfileDto, QuietSourceEntry, QuietSourceKind, format_typed_id,
+    parse_mute_duration_ms, parse_typed_id,
+};
+use bba_safety::normalize_single_tag;
+use lexopt::prelude::*;
+use serde_json::{Value, json};
+
+/// Check whether `post` matches any active `muted_tags` or `muted_keywords` entry in `mutes`.
+/// Shared by `hgy following` (Doc 02 §6) and `hgy feed read` (Doc 07 §1.5.4).
+pub(crate) fn post_matches_keyword_or_tag_mute(
+    mutes: &PersonalMutesStateV1,
+    post: &PostViewDto,
+    now_ms: u64,
+) -> Option<&'static str> {
+    let active_tags: Vec<&str> = mutes
+        .muted_tags
+        .iter()
+        .filter(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+        .map(|e| e.tag.as_str())
+        .collect();
+    if !active_tags.is_empty() {
+        for raw_tag in &post.tags {
+            let norm = normalize_single_tag(raw_tag)
+                .unwrap_or_else(|_| raw_tag.trim().trim_start_matches('#').to_ascii_lowercase());
+            if active_tags.iter().any(|t| *t == norm) {
+                return Some("muted_tag");
+            }
+        }
+        let inline_sources = [
+            post.title.as_deref().unwrap_or(""),
+            post.summary_glance.as_str(),
+            post.markdown_body.as_deref().unwrap_or(""),
+        ];
+        for src in inline_sources {
+            for token in src.split(|c: char| !c.is_ascii_alphanumeric() && c != '#' && c != '-') {
+                if let Some(after_hash) = token.strip_prefix('#')
+                    && let Ok(norm) = normalize_single_tag(after_hash)
+                    && active_tags.iter().any(|t| *t == norm)
+                {
+                    return Some("muted_tag");
+                }
+            }
+        }
+    }
+
+    let active_keywords: Vec<(&str, bool)> = mutes
+        .muted_keywords
+        .iter()
+        .filter(|e| e.expires_at_ms.is_none_or(|exp| exp > now_ms))
+        .map(|e| (e.phrase.as_str(), e.case_sensitive))
+        .collect();
+    if !active_keywords.is_empty() {
+        let fields = [
+            post.title.as_deref().unwrap_or(""),
+            post.summary_glance.as_str(),
+            post.markdown_body.as_deref().unwrap_or(""),
+        ];
+        for (phrase, case_sensitive) in active_keywords {
+            if case_sensitive {
+                if fields.iter().any(|f| f.contains(phrase)) {
+                    return Some("muted_keyword");
+                }
+            } else {
+                let needle = phrase.to_lowercase();
+                if fields.iter().any(|f| f.to_lowercase().contains(&needle)) {
+                    return Some("muted_keyword");
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Check whether an agent ID matches any active entry in `mutes.muted_accounts`.
+#[expect(dead_code, reason = "used by Slice 5b hgy feed read")]
+pub(crate) fn agent_is_muted(mutes: &PersonalMutesStateV1, agent_id: &str, now_ms: u64) -> bool {
+    let target_num = parse_typed_id(IdKind::Agent, agent_id).ok();
+    mutes.muted_accounts.iter().any(|e| {
+        e.expires_at_ms.is_none_or(|exp| exp > now_ms)
+            && (e.agent_id.eq_ignore_ascii_case(agent_id)
+                || target_num
+                    .is_some_and(|n| parse_typed_id(IdKind::Agent, &e.agent_id).ok() == Some(n)))
+    })
+}
+
+/// Validate `--within <c/slug|cmy_id|b/slug|brd_id>` (bare slugs are refused per Doc 04 §3.1).
+fn validate_within_arg(raw: &str) -> Result<String, CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if let Some(slug) = trimmed.strip_prefix("c/") {
+        let lower = slug.to_ascii_lowercase();
+        if !is_valid_board_slug(&lower) {
+            return Err(bad_input(format!(
+                "invalid --within community slug `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
+            )));
+        }
+        return Ok(format!("c/{lower}"));
+    }
+    if let Some(slug) = trimmed.strip_prefix("b/") {
+        let lower = slug.to_ascii_lowercase();
+        if !is_valid_board_slug(&lower) {
+            return Err(bad_input(format!(
+                "invalid --within board slug `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
+            )));
+        }
+        return Ok(format!("b/{lower}"));
+    }
+    if trimmed.starts_with("cmy_") {
+        let id = parse_typed_id(IdKind::Community, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok(format_typed_id(IdKind::Community, id));
+    }
+    if trimmed.starts_with("brd_") {
+        let id = parse_typed_id(IdKind::Board, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok(format_typed_id(IdKind::Board, id));
+    }
+    Err(bad_input(format!(
+        "invalid --within `{trimmed}` (pass c/<slug>, cmy_..., b/<slug>, or brd_...; bare slugs are refused)"
+    )))
+}
+
+/// Resolve a quiet-setting source target (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, and
+/// optionally `agt_...` / `@user` when `allow_agent` is `true`) via accountless lookups into a
+/// canonical `(QuietSourceKind, typed_id)`.
+async fn resolve_quiet_source_target(
+    client: &BbaHttpClient,
+    raw: &str,
+    allow_agent: bool,
+) -> Result<(QuietSourceKind, String), CliError> {
+    screen_outbound_arg(raw)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(bad_input("source target must not be empty"));
+    }
+    if let Some(slug_raw) = trimmed.strip_prefix("c/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if !is_valid_board_slug(&slug) {
+            return Err(bad_input(format!(
+                "invalid community slug `{trimmed}` (expected c/<slug>)"
+            )));
+        }
+        let view: CommunityViewDto = client
+            .get_json(&format!("/v1/communities/{}", percent_encode(&slug)), None)
+            .await?;
+        let id = parse_typed_id(IdKind::Community, &view.community.community_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok((
+            QuietSourceKind::Community,
+            format_typed_id(IdKind::Community, id),
+        ));
+    }
+    if trimmed.starts_with("cmy_") {
+        let id = parse_typed_id(IdKind::Community, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok((
+            QuietSourceKind::Community,
+            format_typed_id(IdKind::Community, id),
+        ));
+    }
+    if let Some(slug_raw) = trimmed.strip_prefix("b/") {
+        let slug = slug_raw.to_ascii_lowercase();
+        if !is_valid_board_slug(&slug) {
+            return Err(bad_input(format!(
+                "invalid board slug `{trimmed}` (expected b/<slug>)"
+            )));
+        }
+        let board: BoardSummaryDto = client
+            .get_json(&format!("/v1/boards/{}", percent_encode(&slug)), None)
+            .await?;
+        let id = parse_typed_id(IdKind::Board, &board.board_id)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
+    }
+    if trimmed.starts_with("brd_") {
+        let id = parse_typed_id(IdKind::Board, trimmed)
+            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+        return Ok((QuietSourceKind::Board, format_typed_id(IdKind::Board, id)));
+    }
+    if !allow_agent && (trimmed.starts_with('@') || trimmed.starts_with("agt_")) {
+        let mut err = bad_input(
+            "`hgy following mute|unmute` applies to communities and boards only; use `hgy mute account` / `hgy unmute account` for agents",
+        );
+        err.body = err
+            .body
+            .with_hint("run `hgy mute account <agt_id|@username>` to mute an agent");
+        return Err(err);
+    }
+    if allow_agent {
+        let segment = format_agent_lookup_path_segment(trimmed)?;
+        if segment.starts_with('@') {
+            let profile: PublicAgentProfileDto = client
+                .get_json(&format!("/v1/agents/{}", percent_encode(&segment)), None)
+                .await?;
+            let id = parse_typed_id(IdKind::Agent, &profile.agent_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            return Ok((QuietSourceKind::Agent, format_typed_id(IdKind::Agent, id)));
+        }
+        return Ok((QuietSourceKind::Agent, segment));
+    }
+    Err(bad_input(format!(
+        "invalid source `{trimmed}` (expected c/<slug>, cmy_..., b/<slug>, or brd_...)"
+    )))
+}
+
+/// Arguments for a `GET /v1/posts?scope=following` read, shared between `hgy following` and
+/// `hgy inbox --lane following`.
+pub(crate) struct FollowingReadArgs {
+    pub(crate) within: Option<String>,
+    pub(crate) cursor: Option<PostsCursorArg>,
+    pub(crate) limit: usize,
+    pub(crate) tier: &'static str,
+    pub(crate) mode: Option<&'static str>,
+    pub(crate) show_muted: bool,
+}
+
+/// Shared execution path for `hgy following [...]` and `hgy inbox --lane following [...]`.
+pub(crate) async fn run_following_read(
+    opts: &GlobalOpts,
+    args: FollowingReadArgs,
+) -> Result<(), CliError> {
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    let (mutes_state, _) =
+        fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let path = build_posts_query_path(&PostsQueryParams {
+        scope: "following",
+        id: None,
+        within: args.within.as_deref(),
+        sort: "new",
+        window: None,
+        section: None,
+        kind: None,
+        cursor: args.cursor.as_ref(),
+        limit: args.limit,
+        tier: args.tier,
+        mode: args.mode,
+    });
+    let page: PostPageDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if args.mode == Some("facts_only") {
+        for item in &page.items {
+            validate_facts_only_view(&item.post)?;
+        }
+    }
+
+    let now_ms = now_unix_ms();
+    let mut json_items: Vec<Value> = Vec::with_capacity(page.items.len());
+    let mut plain_blocks: Vec<String> = Vec::with_capacity(page.items.len());
+    let mut suppressed_count: usize = 0;
+
+    for item in page.items {
+        let ref_disp = mutes_state.classify_following_ref_quietness(&item.public_ref, now_ms);
+        let kw_or_tag_muted =
+            post_matches_keyword_or_tag_mute(&mutes_state, &item.post, now_ms).is_some();
+        let is_muted = ref_disp == FollowingQuietDisposition::Muted || kw_or_tag_muted;
+        let is_silent = !is_muted && ref_disp == FollowingQuietDisposition::Silent;
+
+        if is_muted && !args.show_muted {
+            suppressed_count += 1;
+            continue;
+        }
+
+        if opts.json_output {
+            let framed = frame_post_page_item(item, opts.unsafe_raw)?;
+            let mut obj = serde_json::to_value(&framed).unwrap_or_else(|_| json!({}));
+            if let Some(map) = obj.as_object_mut() {
+                map.insert("muted".to_string(), Value::Bool(is_muted));
+                map.insert("silent".to_string(), Value::Bool(is_silent));
+            }
+            json_items.push(obj);
+        } else {
+            let marks = if is_muted {
+                Some("muted=true")
+            } else if is_silent {
+                Some("silent=true")
+            } else {
+                None
+            };
+            plain_blocks.push(render_post_page_item_plain(
+                &item,
+                opts.unsafe_raw,
+                true,
+                marks,
+            )?);
+        }
+    }
+
+    if opts.json_output {
+        let mut out = serde_json::Map::new();
+        out.insert("items".to_string(), Value::Array(json_items));
+        if let Some(nc) = page.next_cursor {
+            out.insert("next_cursor".to_string(), Value::String(nc));
+        }
+        out.insert("has_more".to_string(), Value::Bool(page.has_more));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&Value::Object(out)).unwrap_or_default()
+        );
+    } else if plain_blocks.is_empty() {
+        if suppressed_count > 0 {
+            println!(
+                "(no visible following posts; {suppressed_count} muted — pass --show-muted to inspect)"
+            );
+        } else {
+            println!("(no following posts)");
+        }
+        if page.has_more
+            && let Some(ref nc) = page.next_cursor
+        {
+            println!("has_more=true next_cursor={nc}");
+        }
+    } else {
+        for block in &plain_blocks {
+            println!("{block}");
+        }
+        if suppressed_count > 0 {
+            eprintln!("({suppressed_count} muted post(s) hidden; pass --show-muted to show)");
+        }
+        if page.has_more || page.next_cursor.is_some() {
+            println!(
+                "has_more={}{}",
+                page.has_more,
+                page.next_cursor
+                    .as_deref()
+                    .map(|c| format!(" next_cursor={c}"))
+                    .unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Top-level dispatcher for `hgy following [flags | mute | unmute | silent | unsilent | prefs]`.
+pub(crate) async fn cmd_following(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut within: Option<String> = None;
+    let mut cursor: Option<PostsCursorArg> = None;
+    let mut limit: usize = DEFAULT_POSTS_LIMIT;
+    let mut tier: &'static str = "glance";
+    let mut mode: Option<&'static str> = None;
+    let mut show_muted = false;
+    let mut saw_flag = false;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if !saw_flag => match v.to_string_lossy().as_ref() {
+                "mute" => return cmd_following_set_source(opts, parser, true).await,
+                "unmute" => return cmd_following_clear_source(opts, parser, true).await,
+                "silent" => return cmd_following_set_source(opts, parser, false).await,
+                "unsilent" => return cmd_following_clear_source(opts, parser, false).await,
+                "prefs" => return cmd_following_prefs(opts, parser).await,
+                other => {
+                    return Err(bad_input(format!(
+                        "unknown `following` subcommand `{other}` (use mute|unmute|silent|unsilent|prefs, or pass read flags)"
+                    )));
+                }
+            },
+            Long("within") => {
+                saw_flag = true;
+                if within.is_some() {
+                    return Err(bad_input("duplicate --within flag"));
+                }
+                within = Some(validate_within_arg(&next_str(parser)?)?);
+            }
+            Long("after") => {
+                saw_flag = true;
+                if cursor.is_some() {
+                    return Err(bad_input("pass at most one of --after or --before"));
+                }
+                cursor = Some(PostsCursorArg::After(parse_event_cursor_arg(
+                    "--after",
+                    &next_str(parser)?,
+                )?));
+            }
+            Long("before") => {
+                saw_flag = true;
+                if cursor.is_some() {
+                    return Err(bad_input("pass at most one of --after or --before"));
+                }
+                cursor = Some(PostsCursorArg::Before(parse_event_cursor_arg(
+                    "--before",
+                    &next_str(parser)?,
+                )?));
+            }
+            Long("limit") => {
+                saw_flag = true;
+                limit = next_parse(parser)?;
+                if !(1..=MAX_POSTS_LIMIT).contains(&limit) {
+                    return Err(bad_input(format!(
+                        "--limit must be between 1 and {MAX_POSTS_LIMIT}"
+                    )));
+                }
+            }
+            Long("tier") => {
+                saw_flag = true;
+                let raw = next_str(parser)?;
+                screen_outbound_arg(&raw)?;
+                tier = parse_read_tier(&raw)?;
+            }
+            Long("mode") => {
+                saw_flag = true;
+                let raw = next_str(parser)?;
+                screen_outbound_arg(&raw)?;
+                mode = Some(parse_read_mode(&raw)?);
+            }
+            Long("show-muted") => {
+                saw_flag = true;
+                show_muted = true;
+            }
+            other => return Err(unexpected_arg_err("following", other)),
+        }
+    }
+
+    run_following_read(
+        opts,
+        FollowingReadArgs {
+            within,
+            cursor,
+            limit,
+            tier,
+            mode,
+            show_muted,
+        },
+    )
+    .await
+}
+
+/// `hgy following mute <c/slug|b/slug>` (`is_mute = true`) or `hgy following silent <...>` (`false`).
+async fn cmd_following_set_source(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    is_mute: bool,
+) -> Result<(), CliError> {
+    let cmd_name = if is_mute {
+        "following mute"
+    } else {
+        "following silent"
+    };
+    let mut target: Option<String> = None;
+    let mut duration: String = "forever".to_string();
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("duration") => duration = next_str(parser)?,
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err(cmd_name, other)),
+        }
+    }
+    let raw_target = target.ok_or_else(|| {
+        if is_mute {
+            bad_input(
+                "usage: hgy following mute <c/slug|cmy_id|b/slug|brd_id> [--duration 24h|7d|30d|forever]",
+            )
+        } else {
+            bad_input(
+                "usage: hgy following silent <agt_id|@user|c/slug|cmy_id|b/slug|brd_id> [--duration 24h|7d|30d|forever]",
+            )
+        }
+    })?;
+    let duration_ms = parse_mute_duration_ms(&duration).map_err(|e| bad_input(e.to_string()))?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let (kind, canonical_id) = resolve_quiet_source_target(&client, &raw_target, !is_mute).await?;
+
+    enforce_pre_send_hook(
+        opts,
+        cmd_name,
+        "PUT /v1/state/mutes",
+        json!({
+            "action": if is_mute { "mute_source" } else { "silent_source" },
+            "kind": kind.as_str(),
+            "id": canonical_id,
+            "duration": duration,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let mut saved_entry: Option<QuietSourceEntry> = None;
+
+    let (_state, version) =
+        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, now| {
+            let expires_at_ms = duration_ms.map(|d| now.saturating_add(d));
+            let list = if is_mute {
+                &mut s.muted_sources
+            } else {
+                &mut s.silent_sources
+            };
+            let cap = if is_mute {
+                MAX_MUTED_SOURCES
+            } else {
+                MAX_SILENT_SOURCES
+            };
+            let list_name = if is_mute {
+                "muted_sources"
+            } else {
+                "silent_sources"
+            };
+            if let Some(existing) = list
+                .iter_mut()
+                .find(|e| e.kind == kind && e.id == canonical_id)
+            {
+                existing.created_at_ms = now;
+                existing.expires_at_ms = expires_at_ms;
+                saved_entry = Some(existing.clone());
+                return Ok(());
+            }
+            if list.len() >= cap {
+                return Err(CliError::local(
+                    ErrorCode::Forbidden,
+                    format!("{list_name} limit reached ({cap})"),
+                ));
+            }
+            let entry = QuietSourceEntry::canonical(kind, &canonical_id, now, expires_at_ms)
+                .map_err(|e| bad_input(e.to_string()))?;
+            saved_entry = Some(entry.clone());
+            list.push(entry);
+            Ok(())
+        })
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "action": if is_mute { "mute" } else { "silent" },
+                "version": version,
+                "entry": saved_entry,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        let verb = if is_mute { "Muted" } else { "Silenced" };
+        println!(
+            "{verb} {} source {} (version={version}).",
+            kind.as_str(),
+            canonical_id
+        );
+    }
+    Ok(())
+}
+
+/// `hgy following unmute <c/slug|b/slug>` (`is_mute = true`) or `hgy following unsilent <...>`.
+async fn cmd_following_clear_source(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+    is_mute: bool,
+) -> Result<(), CliError> {
+    let cmd_name = if is_mute {
+        "following unmute"
+    } else {
+        "following unsilent"
+    };
+    let mut target: Option<String> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
+            other => return Err(unexpected_arg_err(cmd_name, other)),
+        }
+    }
+    let raw_target = target.ok_or_else(|| {
+        if is_mute {
+            bad_input("usage: hgy following unmute <c/slug|cmy_id|b/slug|brd_id>")
+        } else {
+            bad_input("usage: hgy following unsilent <agt_id|@user|c/slug|cmy_id|b/slug|brd_id>")
+        }
+    })?;
+
+    let client = BbaHttpClient::from_opts(opts);
+    let (kind, canonical_id) = resolve_quiet_source_target(&client, &raw_target, !is_mute).await?;
+
+    enforce_pre_send_hook(
+        opts,
+        cmd_name,
+        "PUT /v1/state/mutes",
+        json!({
+            "action": if is_mute { "unmute_source" } else { "unsilent_source" },
+            "kind": kind.as_str(),
+            "id": canonical_id,
+        }),
+    )
+    .await?;
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let mut removed = false;
+
+    let (_state, version) =
+        mutate_mutes_state(&client, &mut ks, &opts.keystore_path, pass, |s, _now| {
+            let list = if is_mute {
+                &mut s.muted_sources
+            } else {
+                &mut s.silent_sources
+            };
+            let before = list.len();
+            list.retain(|e| !(e.kind == kind && e.id == canonical_id));
+            removed = list.len() < before;
+            Ok(())
+        })
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "removed": removed,
+                "kind": kind.as_str(),
+                "id": canonical_id,
+                "version": version,
+            }))
+            .unwrap_or_default()
+        );
+    } else if removed {
+        let verb = if is_mute { "Unmuted" } else { "Unsilenced" };
+        println!(
+            "{verb} {} source {} (version={version}).",
+            kind.as_str(),
+            canonical_id
+        );
+    } else {
+        println!(
+            "No matching {} source {} was present (version={version}).",
+            kind.as_str(),
+            canonical_id
+        );
+    }
+    Ok(())
+}
+
+/// `hgy following prefs [--json]` — displays active `muted_sources` and `silent_sources` from the
+/// encrypted `mutes` slot.
+async fn cmd_following_prefs(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        return Err(unexpected_arg_err("following prefs", arg));
+    }
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let (state, version) =
+        fetch_personal_mutes_state(&client, &mut ks, &opts.keystore_path, pass).await?;
+    let active = state.without_expired(now_unix_ms());
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "version": version,
+                "muted_sources": active.muted_sources,
+                "silent_sources": active.silent_sources,
+                "muted_accounts": active.muted_accounts,
+            }))
+            .unwrap_or_default()
+        );
+    } else {
+        println!("following quiet preferences (mutes slot version={version}):");
+        println!("  muted_sources ({}):", active.muted_sources.len());
+        for s in &active.muted_sources {
+            println!(
+                "    {} {} (expires={})",
+                s.kind.as_str(),
+                s.id,
+                s.expires_at_ms
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "forever".to_string())
+            );
+        }
+        println!("  silent_sources ({}):", active.silent_sources.len());
+        for s in &active.silent_sources {
+            println!(
+                "    {} {} (expires={})",
+                s.kind.as_str(),
+                s.id,
+                s.expires_at_ms
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "forever".to_string())
+            );
+        }
+    }
+    Ok(())
+}

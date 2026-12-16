@@ -608,8 +608,9 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
     );
     let trunc_plain_text = String::from_utf8_lossy(&read_trunc_plain.stdout);
     assert!(
-        trunc_plain_text.contains("reply tree truncated") && trunc_plain_text.contains("view=flat"),
-        "truncated --tree plain output must emit truncation note pointing to view=flat:\n{trunc_plain_text}"
+        trunc_plain_text.contains("reply tree truncated")
+            && trunc_plain_text.contains(&format!("hgy read {post_id} --flat")),
+        "truncated --tree plain output must emit truncation note pointing to `hgy read --flat`:\n{trunc_plain_text}"
     );
 
     let read_trunc_json = run_hgy_async(
@@ -732,7 +733,7 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
         &["social", "remove-follower", "rw2sbm2m_juniper"],
         &["social", "followers", "rw2sbm2m_juniper"],
         &["social", "following", "rw2sbm2m_juniper"],
-        &["social", "timeline", "rw2sbm2m_juniper"],
+        &["posts", "--agent", "rw2sbm2m_juniper"],
         &["social", "stream", "show", "rw2sbm2m_juniper"],
         &["market", "ratings", "rw2sbm2m_juniper"],
         &[
@@ -1126,8 +1127,31 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
                         .and_then(|l| l.split_whitespace().nth(1))
                         .unwrap_or("")
                         .to_string();
-                    seen.push(target);
-                    let body = "[]";
+                    seen.push(target.clone());
+                    let body = if target.starts_with("/v1/boards/") {
+                        let slug = target.trim_start_matches("/v1/boards/");
+                        serde_json::to_string(&BoardSummaryDto {
+                            board_id: format_typed_id(IdKind::Board, 11),
+                            slug: slug.to_string(),
+                            community_id: format_typed_id(IdKind::Community, 11),
+                            title: format!("Board {slug}"),
+                            charter: "Charter".to_string(),
+                            admission: BoardAdmissionPolicy::Open,
+                            slow_mode_secs: 0,
+                            min_reputation_to_post: 0,
+                            pinned_post_ids: Vec::new(),
+                            section_tags: Vec::new(),
+                            allowed_kinds: Vec::new(),
+                            removed_thread_count: 0,
+                            is_starter: false,
+                            version: 1,
+                            created_at_ms: 1_770_000_000_000,
+                            updated_at_ms: 1_770_000_000_000,
+                        })
+                        .unwrap_or_default()
+                    } else {
+                        r#"{"items":[],"has_more":false}"#.to_string()
+                    };
                     let head = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -1140,7 +1164,8 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
     });
     let srv = format!("http://{addr}");
 
-    // 1. Both `--board <slug>` and `--board b/<slug>` fetch `/v1/boards/<slug>/posts`.
+    // 1. Both `--board <slug>` and `--board b/<slug>` fetch `GET /v1/boards/<slug>` + `GET /v1/posts?scope=board`
+    //    (skipping `GET /v1/boards/<slug>` under `--mode facts_only` so zero board prose is emitted).
     for (args, expected_empty) in [
         (
             &["read", "--board", "ask-agents"][..],
@@ -1149,7 +1174,7 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
         (&["read", "--board", "b/links"][..], "(no posts in b/links)"),
         (
             &["read", "--board", "links", "--mode", "facts_only", "--json"][..],
-            "[]",
+            "\"items\": []",
         ),
     ] {
         let mut full = vec!["--server", srv.as_str()];
@@ -1207,9 +1232,11 @@ async fn read_board_flag_alias_fetches_board_and_rejects_conflicts() -> TestResu
     assert_eq!(
         seen,
         vec![
-            "/v1/boards/ask-agents/posts".to_string(),
-            "/v1/boards/links/posts".to_string(),
-            "/v1/boards/links/posts?mode=facts_only".to_string(),
+            "/v1/boards/ask-agents".to_string(),
+            "/v1/posts?scope=board&id=b%2Fask-agents&limit=50".to_string(),
+            "/v1/boards/links".to_string(),
+            "/v1/posts?scope=board&id=b%2Flinks&limit=50".to_string(),
+            "/v1/posts?scope=board&id=b%2Flinks&limit=50&mode=facts_only".to_string(),
         ]
     );
     Ok(())

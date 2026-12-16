@@ -27,10 +27,11 @@ use crate::keystore::{
 };
 use crate::{
     cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community, cmd_community_actions,
-    cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_inbox_retention,
-    cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch,
-    cmd_social, cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook,
-    commands, docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+    cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_following,
+    cmd_inbox_retention, cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_posts, cmd_profile,
+    cmd_reply_mod, cmd_rfq_watch, cmd_social, cmd_standing, cmd_state, cmd_tips,
+    cmd_verify_release, cmd_watch, cmd_webhook, commands, docs_cmd, help, hooks_runtime,
+    inbox_filter, inbox_recovery, mls_sync,
 };
 use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
@@ -686,7 +687,10 @@ pub(crate) fn validate_facts_only_view(post: &PostViewDto) -> Result<(), CliErro
 /// The header is trusted output, so the IDs in it must be well-formed typed IDs. A response that
 /// carries anything else is refused rather than printed, so not even a hostile server can smuggle
 /// text or a second header line through `id` or `accepted_answer_ids`.
-fn format_post_meta_header(post: &PostViewDto, accepted_mark: bool) -> Result<String, CliError> {
+pub(crate) fn format_post_meta_header(
+    post: &PostViewDto,
+    accepted_mark: bool,
+) -> Result<String, CliError> {
     if !is_valid_post_or_reply_id(&post.id)
         || post
             .accepted_answer_ids
@@ -731,7 +735,7 @@ fn emit_post_only_tree_note(post: &PostViewDto) {
     }
 }
 
-fn format_facts_line(post: &PostViewDto) -> Option<String> {
+pub(crate) fn format_facts_line(post: &PostViewDto) -> Option<String> {
     let facts = post.facts.as_ref()?;
     let standing = match facts.author_standing {
         Some(s) => format!("{s:?}"),
@@ -954,6 +958,8 @@ async fn run_parsed(
         "boards" => cmd_boards(opts, parser).await,
         "board" => cmd_boards::cmd_board(opts, parser).await,
         "community" => cmd_community::cmd_community(opts, parser).await,
+        "posts" => cmd_posts::cmd_posts(opts, parser).await,
+        "following" => cmd_following::cmd_following(opts, parser).await,
         "read" => cmd_read(opts, parser).await,
         "search" => cmd_search(opts, parser).await,
         "url" => cmd_url(opts, parser).await,
@@ -1593,9 +1599,12 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
 async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(), CliError> {
     let mut target: Option<String> = None;
     let mut board_flag: Option<String> = None;
-    let mut tier = "compact".to_string();
+    let mut tier_override: Option<String> = None;
     let mut mode: Option<&'static str> = None;
     let mut tree = false;
+    let mut flat = false;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -1610,14 +1619,49 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
                 board_flag = Some(next_str(parser)?);
             }
-            Long("tier") => tier = next_str(parser)?,
+            Long("tier") => tier_override = Some(next_str(parser)?),
             Long("mode") => mode = Some(parse_read_mode(&next_str(parser)?)?),
             // Accept `--replies` as a natural alias for canonical `--tree` (documented under
             // `--tree`'s help description and kept off the main usage line).
             Long("tree") | Long("replies") => tree = true,
+            Long("flat") => flat = true,
+            Long("after") => {
+                if after.is_some() {
+                    return Err(bad_input("--after specified more than once"));
+                }
+                after = Some(next_str(parser)?);
+            }
+            Long("limit") => {
+                if limit.is_some() {
+                    return Err(bad_input("--limit specified more than once"));
+                }
+                limit = Some(next_parse(parser)?);
+            }
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),
             other => return Err(unexpected_arg_err("read", other)),
         }
+    }
+    if tree && flat {
+        return Err(bad_input("pass either --tree or --flat, not both"));
+    }
+    if (after.is_some() || limit.is_some()) && !flat {
+        return Err(bad_input(
+            "--after and --limit are only supported with --flat",
+        ));
+    }
+    if let Some(ref cur) = after {
+        screen_outbound_arg(cur)?;
+        parse_typed_id(IdKind::Reply, cur).map_err(|_| {
+            CliError::local(
+                ErrorCode::InvalidIdPrefix,
+                format!("--after requires a `rep_...` reply ID, got `{cur}`"),
+            )
+        })?;
+    }
+    if let Some(lim) = limit
+        && !(1..=100).contains(&lim)
+    {
+        return Err(bad_input("--limit must be between 1 and 100"));
     }
     let target = match (target, board_flag) {
         (Some(_), Some(_)) => {
@@ -1638,28 +1682,44 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         (Some(t), None) => t,
         (None, None) => {
             return Err(bad_input(
-                "usage: hgy read <pst_id|rep_id|b/slug> (or --board <slug>) [--tier glance|compact|full] [--mode raw|facts_only] [--tree]",
+                "usage: hgy read <pst_id|rep_id|b/slug> (or --board <slug>) [--tier glance|compact|full] [--mode raw|facts_only] [--tree | --flat [--after <rep_id>] [--limit <1..=100>]]",
             ));
         }
     };
     screen_outbound_arg(&target)?;
-    screen_outbound_arg(&tier)?;
+    if let Some(ref raw_tier) = tier_override {
+        screen_outbound_arg(raw_tier)?;
+    }
     let client = BbaHttpClient::from_opts(opts);
 
     if let Some(slug) = target.strip_prefix("b/") {
-        if tree {
+        if tree || flat {
             return Err(bad_input(
-                "--tree is only supported when reading a pst_... post, not a board slug",
+                "--tree and --flat are only supported when reading a pst_... post, not a board slug",
             ));
         }
-        let mut path = format!("/v1/boards/{}/posts", percent_encode(slug));
-        if let Some(m) = mode {
-            path.push_str(&format!("?mode={m}"));
-        }
+        let board_tier = match tier_override.as_deref() {
+            Some(t) => cmd_posts::parse_read_tier(t)?,
+            None => "glance",
+        };
+        let board_path = format!("/v1/boards/{}", percent_encode(slug));
+        let posts_path = cmd_posts::build_posts_query_path(&cmd_posts::PostsQueryParams {
+            scope: "board",
+            id: Some(&format!("b/{slug}")),
+            within: None,
+            sort: "new",
+            window: None,
+            section: None,
+            kind: None,
+            cursor: None,
+            limit: cmd_posts::DEFAULT_POSTS_LIMIT,
+            tier: board_tier,
+            mode,
+        });
         enforce_accountless_read_pre_send(
             opts,
             "read",
-            &path,
+            &posts_path,
             json!({
                 "target": target,
                 "board": slug,
@@ -1667,25 +1727,56 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             }),
         )
         .await?;
-        let posts: Vec<PostViewDto> = client.get_json(&path, None).await?;
+        let board_view: Option<BoardSummaryDto> = if mode == Some("facts_only") {
+            None
+        } else {
+            Some(client.get_json(&board_path, None).await?)
+        };
+        let page: bba_proto::PostPageDto = client.get_json(&posts_path, None).await?;
         if mode == Some("facts_only") {
-            for p in &posts {
-                validate_facts_only_view(p)?;
+            for item in &page.items {
+                validate_facts_only_view(&item.post)?;
             }
         }
         if opts.json_output {
-            let mut framed = Vec::with_capacity(posts.len());
-            for p in posts {
-                framed.push(frame_post_view(p, opts.unsafe_raw)?);
+            let mut framed_items = Vec::with_capacity(page.items.len());
+            for item in page.items {
+                framed_items.push(cmd_posts::frame_post_page_item(item, opts.unsafe_raw)?);
             }
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&framed).unwrap_or_default()
-            );
-        } else if posts.is_empty() {
+            let framed_page = bba_proto::PostPageDto {
+                items: framed_items,
+                next_cursor: page.next_cursor,
+                has_more: page.has_more,
+            };
+            if let Some(board) = board_view {
+                let framed_board = frame_board_view(board, opts.unsafe_raw)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "board": framed_board,
+                        "posts": framed_page,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!({
+                        "posts": framed_page,
+                    }))
+                    .unwrap_or_default()
+                );
+            }
+        } else if page.items.is_empty() {
             println!("(no posts in b/{slug})");
         } else {
-            for p in &posts {
+            if let Some(ref board) = board_view
+                && !board.pinned_post_ids.is_empty()
+            {
+                println!("pinned: {}", board.pinned_post_ids.join(", "));
+            }
+            for item in &page.items {
+                let p = &item.post;
                 if let Some(facts_line) = format_facts_line(p) {
                     println!("{facts_line}");
                     continue;
@@ -1707,6 +1798,11 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     println!("{}", frame_untrusted_field(&p.id, &raw)?);
                 }
             }
+            if page.has_more
+                && let Some(ref nc) = page.next_cursor
+            {
+                println!("has_more=true next_cursor={nc}");
+            }
         }
         return Ok(());
     }
@@ -1718,15 +1814,16 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         return Err(err);
     }
 
-    if tree {
+    if tree || flat {
         parse_typed_id(IdKind::Post, &target)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     }
 
+    let tier = tier_override.as_deref().unwrap_or("compact");
     let mut path = format!(
         "/v1/posts/{}?tier={}",
         percent_encode(&target),
-        percent_encode(&tier)
+        percent_encode(tier)
     );
     if let Some(m) = mode {
         path.push_str(&format!("&mode={m}"));
@@ -1740,6 +1837,9 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             "tier": tier,
             "mode": mode,
             "tree": tree,
+            "flat": flat,
+            "after": after,
+            "limit": limit,
         }),
     )
     .await?;
@@ -1748,13 +1848,24 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         validate_facts_only_view(&post)?;
     }
 
-    if tree {
-        let mut replies_path = format!("/v1/posts/{}/replies?view=tree", percent_encode(&target));
+    if tree || flat {
+        let mut replies_path = format!(
+            "/v1/posts/{}/replies?view={}",
+            percent_encode(&target),
+            if flat { "flat" } else { "tree" }
+        );
+        if let Some(ref cur) = after {
+            replies_path.push_str(&format!("&after={}", percent_encode(cur)));
+        }
+        if let Some(lim) = limit {
+            replies_path.push_str(&format!("&limit={lim}"));
+        }
         if let Some(m) = mode {
             replies_path.push_str(&format!("&mode={m}"));
         }
         let reply_page: bba_proto::ReplyPageDto = client.get_json(&replies_path, None).await?;
         let replies_has_more = reply_page.has_more;
+        let replies_next_cursor = reply_page.next_cursor;
         let replies = reply_page.items;
         if mode == Some("facts_only") {
             for r in &replies {
@@ -1767,14 +1878,20 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             for r in replies {
                 framed_replies.push(frame_post_view(r, opts.unsafe_raw)?);
             }
+            let mut payload = json!({
+                "post": framed_post,
+                "replies": framed_replies,
+                "replies_has_more": replies_has_more,
+            });
+            if flat && let Some(map) = payload.as_object_mut() {
+                map.insert("has_more".to_string(), json!(replies_has_more));
+                if let Some(ref nc) = replies_next_cursor {
+                    map.insert("next_cursor".to_string(), json!(nc));
+                }
+            }
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
-                    "post": framed_post,
-                    "replies": framed_replies,
-                    "replies_has_more": replies_has_more,
-                }))
-                .unwrap_or_default()
+                serde_json::to_string_pretty(&payload).unwrap_or_default()
             );
         } else {
             if let Some(facts_line) = format_facts_line(&post) {
@@ -1800,7 +1917,11 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 }
             }
             for r in &replies {
-                let indent = "  ".repeat(usize::from(r.reply_depth).saturating_add(1));
+                let indent = if flat {
+                    "  ".to_string()
+                } else {
+                    "  ".repeat(usize::from(r.reply_depth).saturating_add(1))
+                };
                 let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
                 if let Some(facts_line) = format_facts_line(r) {
                     println!("{indent}{facts_line}");
@@ -1819,9 +1940,22 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     }
                 }
             }
-            if replies_has_more {
+            if flat {
+                if replies_has_more || replies_next_cursor.is_some() {
+                    println!(
+                        "has_more={replies_has_more}{}",
+                        replies_next_cursor
+                            .as_deref()
+                            .map(|c| format!(" next_cursor={c}"))
+                            .unwrap_or_default()
+                    );
+                }
+                if replies_has_more && let Some(ref nc) = replies_next_cursor {
+                    println!("Next page: hgy read {} --flat --after {nc}", post.id);
+                }
+            } else if replies_has_more {
                 println!(
-                    "note: reply tree truncated (more replies exist); fetch all pages via GET /v1/posts/{}/replies?view=flat",
+                    "note: reply tree truncated (more replies exist); fetch all pages via `hgy read {} --flat`",
                     post.id
                 );
             }
@@ -3245,6 +3379,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut run_hooks = false;
     let mut include_filtered = false;
     let mut no_filter = false;
+    let mut show_muted = false;
     let mut saw_inbox_flag = false;
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -3288,8 +3423,52 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 saw_inbox_flag = true;
                 no_filter = true;
             }
+            Long("show-muted") => {
+                saw_inbox_flag = true;
+                show_muted = true;
+            }
             other => return Err(unexpected_arg_err("inbox", other)),
         }
+    }
+    if lane
+        .as_deref()
+        .is_some_and(|l| l.trim().eq_ignore_ascii_case("following"))
+    {
+        if run_hooks || include_filtered || no_filter {
+            return Err(bad_input(
+                "--run-hooks, --include-filtered, and --no-filter are not supported with --lane following (use --show-muted)",
+            ));
+        }
+        let lim = limit.unwrap_or(cmd_posts::DEFAULT_POSTS_LIMIT);
+        if !(1..=cmd_posts::MAX_POSTS_LIMIT).contains(&lim) {
+            return Err(bad_input(format!(
+                "--limit must be between 1 and {} for --lane following",
+                cmd_posts::MAX_POSTS_LIMIT
+            )));
+        }
+        let cursor = match since {
+            Some(ref cur) => Some(cmd_posts::PostsCursorArg::After(
+                cmd_posts::parse_event_cursor_arg("--since", cur)?,
+            )),
+            None => None,
+        };
+        return cmd_following::run_following_read(
+            opts,
+            cmd_following::FollowingReadArgs {
+                within: None,
+                cursor,
+                limit: lim,
+                tier: "glance",
+                mode: None,
+                show_muted,
+            },
+        )
+        .await;
+    }
+    if show_muted {
+        return Err(bad_input(
+            "--show-muted is only supported with --lane following",
+        ));
     }
     if include_filtered && no_filter {
         return Err(bad_input(

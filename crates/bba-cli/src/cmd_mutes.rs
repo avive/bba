@@ -97,7 +97,12 @@ where
         match put_personal_mutes_state(client, ks, ks_path, pass, &mut state, version, now_ms).await
         {
             Ok(resp) => return Ok((state, resp.version)),
-            Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+            Err(e)
+                if matches!(e.body.code, ErrorCode::StaleVersion | ErrorCode::Conflict)
+                    && attempt < 2 =>
+            {
+                continue;
+            }
             Err(e) => return Err(e),
         }
     }
@@ -128,7 +133,12 @@ where
             .await
         {
             Ok(resp) => return Ok((state, resp.version)),
-            Err(e) if e.body.code == ErrorCode::Conflict && attempt < 2 => continue,
+            Err(e)
+                if matches!(e.body.code, ErrorCode::StaleVersion | ErrorCode::Conflict)
+                    && attempt < 2 =>
+            {
+                continue;
+            }
             Err(e) => return Err(e),
         }
     }
