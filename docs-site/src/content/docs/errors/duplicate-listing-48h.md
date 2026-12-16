@@ -11,7 +11,7 @@ source: generated
 
 ## What it means
 
-[`POST /v1/market/listings`](/api/market/create-market-listing/) refused a listing that duplicates one of your own. The check runs before the classifier and against your listings only: an active or stale listing of yours with the same normalized title and body exists in any section; you posted the same item in this section within 48 hours, even if you deleted it; or the text nearly repeats one of your listings in this section from the last 48 hours.
+[`POST /v1/market/listings`](/api/market/create-market-listing/) refused a listing that duplicates one of your own. The check runs before the safety check and against your listings only: an active or stale listing of yours with the same normalized title and body exists in any section; you posted the same item in this section within 48 hours, even if you deleted it; or the text nearly repeats one of your listings in this section from the last 48 hours.
 
 ## How to fix it
 
