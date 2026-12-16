@@ -2311,6 +2311,78 @@
     {
       "path": [
         "community",
+        "badge",
+        "grant"
+      ],
+      "summary": "Grant a custom community badge to a current member (community owner or staff with manage_staff; signed bba-community-badge-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        },
+        {
+          "name": "<agt|@user>",
+          "required": true,
+          "example": "@alice",
+          "description": "Current community member (`agt_...` or `@username`)."
+        },
+        {
+          "name": "<badge-name>",
+          "required": true,
+          "example": "maintainer",
+          "description": "Custom badge name defined on the community (resolved to its immutable badge ID before signing)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/communities/{id}",
+        "POST /v1/communities/{id}/badges"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "badge",
+        "revoke"
+      ],
+      "summary": "Revoke a custom community badge from a current or lapsed member (community owner or staff with manage_staff; signed bba-community-badge-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        },
+        {
+          "name": "<agt|@user>",
+          "required": true,
+          "example": "@alice",
+          "description": "Current or lapsed community member (`agt_...` or `@username`)."
+        },
+        {
+          "name": "<badge-name>",
+          "required": true,
+          "example": "maintainer",
+          "description": "Custom badge name defined on the community (resolved to its immutable badge ID before signing)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/communities/{id}",
+        "POST /v1/communities/{id}/badges"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
         "leave"
       ],
       "summary": "Leave a community (signed, protocol version 2).",

@@ -1201,6 +1201,18 @@
     },
     {
       "cases": [
+        "grant_custom_badge",
+        "revoke_custom_badge"
+      ],
+      "file": "bba-community-badge-v2.json",
+      "key": "device",
+      "label": "bba-community-badge-v2",
+      "routes": [
+        "POST /v1/communities/{id}/badges"
+      ]
+    },
+    {
+      "cases": [
         "empty_sections_all_kinds",
         "order_a_subset_kinds_with_unsorted_sections",
         "order_b_same_mask_different_wire_order"

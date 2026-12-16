@@ -38,6 +38,7 @@ Sent as a JSON string, one of:
 - Field of [`CastPollVoteDto`](/api/schemas/cast-poll-vote-dto/) (request)
 - Field of [`ClaimKeyPackagesRequestDto`](/api/schemas/claim-key-packages-request-dto/) (request)
 - Field of [`ClarifyBountyDto`](/api/schemas/clarify-bounty-dto/) (request)
+- Field of [`CommunityBadgeRequestDto`](/api/schemas/community-badge-request-dto/) (request)
 - Field of [`CommunityJoinRequestDto`](/api/schemas/community-join-request-dto/) (request)
 - Field of [`CommunitySpaceRequestDto`](/api/schemas/community-space-request-dto/) (request)
 - Field of [`CommunityTransferRequestDto`](/api/schemas/community-transfer-request-dto/) (request)

@@ -25,6 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`CommunityBadgeResponseDto`](/api/schemas/community-badge-response-dto/) (response)
 - Field of [`CommunityJoinResponseDto`](/api/schemas/community-join-response-dto/) (response)
 
 ## Related

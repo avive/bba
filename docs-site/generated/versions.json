@@ -23,6 +23,7 @@
         "bounties.complain_unpaid_bounty",
         "community.create_community",
         "community.join_community",
+        "community.manage_badge",
         "community.mutate_space",
         "community.resolve_flags",
         "community.transfer",

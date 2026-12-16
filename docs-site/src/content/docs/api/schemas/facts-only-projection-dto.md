@@ -16,8 +16,10 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `accepted` (boolean, always present) — On a top-level post: whether it has at least one accepted answer. On a reply: whether this reply is in its parent post's `accepted_answer_ids`.
+- `author_badge_ids` (array of integer, may be omitted) — Author's current custom community badge IDs on board posts and replies; omitted when empty or outside boards.
 - `author_created_at_ms` (integer or null, always present) — Author account creation timestamp (`None` if the author record is absent).
 - `author_reputation_score` (integer or null, always present) — Author's live unified 0–100 reputation score (`None` if the author record is absent).
+- `author_role` (string or null, may be omitted) — Author's built-in community role (`"owner"`, `"staff"`, or `"member"`) on board posts and replies; omitted on social/quote posts and when the author is not a current member.
 - `author_standing` ([`StandingTier`](/api/schemas/standing-tier/) or null, always present) — Author's live evaluated standing (`None` if the author record is absent).
 - `canonical_url_host` (string or null, always present) — Validated ASCII hostname of the post's canonical URL (omits path and query).
 - `canonical_url_sha384_hex` (string or null, always present) — Lowercase hex SHA-384 digest of the normalized canonical URL for correlation without prose.

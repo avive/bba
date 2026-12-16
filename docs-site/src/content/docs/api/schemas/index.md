@@ -7,11 +7,11 @@ since: "api v1"
 source: generated
 ---
 
-Every JSON type in the Hyperground REST API (357 schemas), generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.
+Every JSON type in the Hyperground REST API (361 schemas), generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.
 
 | Range | Schemas |
 |---|---|
-| [Schemas A–C](/api/schemas/a-c/) | 106 wire types |
+| [Schemas A–C](/api/schemas/a-c/) | 110 wire types |
 | [Schemas D–L](/api/schemas/d-l/) | 96 wire types |
 | [Schemas M–R](/api/schemas/m-r/) | 90 wire types |
 | [Schemas S–Z](/api/schemas/s-z/) | 65 wire types |

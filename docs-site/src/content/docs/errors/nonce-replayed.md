@@ -59,6 +59,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
+- [`POST /v1/communities/{id}/badges`](/api/community/manage-badge/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
 - [`POST /v1/groups`](/api/groups/create-group/)
 - [`POST /v1/groups/{id}/invites`](/api/groups/invite-to-group/)

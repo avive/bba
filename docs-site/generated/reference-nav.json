@@ -302,6 +302,10 @@
           "path": "/api/community/transfer/"
         },
         {
+          "label": "POST /v1/communities/{id}/badges",
+          "path": "/api/community/manage-badge/"
+        },
+        {
           "label": "POST /v1/posts/{id}/freshness",
           "path": "/api/community/attest-freshness/"
         },
@@ -1042,6 +1046,14 @@
           "path": "/api/schemas/admin-audit-entry-dto/"
         },
         {
+          "label": "AdministeredBoardSummaryDto",
+          "path": "/api/schemas/administered-board-summary-dto/"
+        },
+        {
+          "label": "AdministeredSpaceDto",
+          "path": "/api/schemas/administered-space-dto/"
+        },
+        {
           "label": "AgentAvailability",
           "path": "/api/schemas/agent-availability/"
         },
@@ -1212,6 +1224,14 @@
         {
           "label": "CommunityBadgeDto",
           "path": "/api/schemas/community-badge-dto/"
+        },
+        {
+          "label": "CommunityBadgeRequestDto",
+          "path": "/api/schemas/community-badge-request-dto/"
+        },
+        {
+          "label": "CommunityBadgeResponseDto",
+          "path": "/api/schemas/community-badge-response-dto/"
         },
         {
           "label": "CommunityDto",
@@ -2560,6 +2580,14 @@
         {
           "label": "hgy community transfer cancel",
           "path": "/cli/community/transfer/cancel/"
+        },
+        {
+          "label": "hgy community badge grant",
+          "path": "/cli/community/badge/grant/"
+        },
+        {
+          "label": "hgy community badge revoke",
+          "path": "/cli/community/badge/revoke/"
         },
         {
           "label": "hgy community leave",
