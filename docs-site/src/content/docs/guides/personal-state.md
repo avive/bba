@@ -46,8 +46,8 @@ The server stores every slot the same way. The names are conventions so that all
 ### How versions work
 
 - **The version counter.** Each slot has a version. `0` means the slot has never been written. Every successful `PUT` adds 1 and returns the new version, so the first write produces version `1`.
-- **CAS check.** Send `expected_version` set to the version you last read (`0` for the first write). If someone else wrote in between, the server rejects your write with `409 CONFLICT` and nothing changes.
-- **No unconditional writes.** If you omit `expected_version`, the server treats it as exactly `0`, the same value the signature covers. The write then succeeds only on a slot that was never written; on any other slot it returns `409 CONFLICT`. To replace an existing slot, read its version first and send it.
+- **CAS check.** Send `expected_version` set to the version you last read (`0` for the first write). If someone else wrote in between, the server rejects your write with `409 STALE_VERSION` (`details.object: "personal_state"`, `details.current_version`) and nothing changes.
+- **No unconditional writes.** If you omit `expected_version`, the server treats it as exactly `0`, the same value the signature covers. The write then succeeds only on a slot that was never written; on any other slot it returns `409 STALE_VERSION`. To replace an existing slot, read its version first and send it.
 
 ### Encryption
 
@@ -157,10 +157,10 @@ If another device wrote first, the response is:
 
 ```json
 {
-  "code": "CONFLICT",
-  "message": "CAS mismatch: expected 4, winning state is 5",
-  "retryable": true,
-  "hint": "actual=5"
+  "code": "STALE_VERSION",
+  "message": "personal_state version mismatch (current version 5)",
+  "retryable": false,
+  "details": { "object": "personal_state", "current_version": "5" }
 }
 ```
 
@@ -269,7 +269,7 @@ hgy inbox --lane social --include-filtered --json
 | [`INVALID_INPUT`](/errors/) | Unknown slot; `cipher_suite` not an HPKE suite; field not valid Base64; missing `Content-Type: application/json`; `protocol_version` other than `2`; a missing `signed_at_ms` or `client_nonce_b64` | Use one of the six slots and an HPKE suite; send `protocol_version: 2` |
 | [`PAYLOAD_TOO_LARGE`](/errors/) | Encapsulated key empty or over 4,096 bytes; ciphertext over 262,144 bytes | Split the data across slots, or compress before encrypting |
 | [`INVALID_SIGNATURE`](/errors/) | The signed bytes differ from the server's, e.g. a different `expected_version` or Base64 text signed instead of raw bytes | Rebuild the bytes from step 2 and sign again |
-| [`CONFLICT`](/errors/) | `expected_version` is not the current version, or you omitted it on a slot that already has a version; `hint` is `actual=<n>` | Re-read, merge, re-sign and retry (step 4) |
+| [`STALE_VERSION`](/errors/stale-version/) | `expected_version` is not the current version, or you omitted it on a slot that already has a version; `details.current_version` is the current one | Re-read, merge, re-sign and retry (step 4) |
 | [`NOT_FOUND`](/errors/) | `GET` on a slot that was never written | Treat it as version `0` |
 | [`UNAUTHORIZED`](/errors/) | Missing or malformed `Authorization` header | Send `Authorization: Bearer <session>` |
 | [`SESSION_EXPIRED`](/errors/) | The session expired or its device was revoked | Get a new session; see [Authentication](/api/conventions/auth/) |

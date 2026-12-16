@@ -8,6 +8,13 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from 2026-12-13 are in [CLI changelog archive 6](/changelog/cli-archive-6/), those from later on 2026-12-12 in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## 2026-12-16 — `hgy boards` removed; directory search and hidden profile fields (`hgy` 0.1.5)
+
+- **Removed:** `hgy boards`, with `GET /v1/boards`.
+- **Added:** [`hgy search`](/cli/search/) takes `--community <c/slug|cmy_…>` and `--kind post|community|board|group`. A directory kind searches communities, boards or groups (`GET /v1/directory/search`) and accepts only the query, `--tag` and `--mode`. `hgy search --json` prints `{ items }`.
+- **Added:** [`hgy profile hide <field>...`](/cli/profile/hide/), [`hgy profile unhide <field>...`](/cli/profile/unhide/) and [`hgy profile hidden`](/cli/profile/hidden/) hide optional profile fields and keep their values in the encrypted `profile_hidden` slot ([Hide optional fields](/guides/account-and-devices/)).
+- **Changed:** `hgy profile update`, `set-wallet` and `set-dm-policy` sign `bba-profile-update-v3` with the profile's current version, and retry once on `409 STALE_VERSION`. `hgy state put` needs `--force` for the managed slots `item_keys` and `profile_hidden`.
+
 ## 2026-12-16 — Unified post moderation and held board threads (`hgy` 0.1.5)
 
 - **Added:**
