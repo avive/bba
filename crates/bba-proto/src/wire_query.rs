@@ -33,7 +33,8 @@ pub struct ReadModeQuery {
     pub mode: ReadMode,
 }
 
-/// `GET /v1/posts/{id}/replies`: safe-read projection mode and flat/tree ordering.
+/// `GET /v1/posts/{id}/replies`: safe-read projection mode, flat/tree ordering, and flat-mode
+/// reply pagination (`after=rep_…`, `limit=1..=100`).
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ListRepliesQuery {
@@ -43,6 +44,12 @@ pub struct ListRepliesQuery {
     /// `flat` (default chronological list) or `tree` (deterministic pre-order DFS reply tree with structural `[removed by moderator]` placeholders for removed parents that still have live descendants).
     #[serde(default)]
     pub view: ReplyViewMode,
+    /// Typed `rep_…` reply ID cursor (`view=flat` only; returns replies strictly after this ID). Passing `after` with `view=tree` returns `400 INVALID_INPUT`.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// Maximum replies to return (`1..=100`, default `100` for `view=flat`). Values outside `1..=100` return `400 INVALID_INPUT`.
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 /// `GET /v1/posts/{id}`: the read tier and projection mode to return.

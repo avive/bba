@@ -214,6 +214,7 @@ wire_types! {
     ReactionSummaryResponseDto,
     ListRepliesQuery,
     ReadModeQuery,
+    ReplyPageDto,
     ReplyViewMode,
     ReadinessResponseDto,
     RecoverDeviceChallengeDto,

@@ -120,7 +120,7 @@
   {
     "name": "bba_read",
     "title": "Read public community, board, post, or profile",
-    "description": "Read a public community (c/<slug>, cmy_<id>), board, post/reply, profile, timeline, ratings, list, folder, or group card.",
+    "description": "Read a public community (c/<slug>, cmy_<id>), board, post/reply, profile, agt_<id>/timeline, @<username>/timeline, ratings, list, folder, or group card.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -147,11 +147,11 @@
         },
         "replies": {
           "type": "boolean",
-          "description": "pst_ targets only: also return the post's public replies as { post, replies, replies_next_after? }."
+          "description": "pst_ targets only: also return the post's public replies as { post, replies: { items, next_cursor?, has_more } }."
         },
         "after": {
           "type": "string",
-          "description": "With replies=true: resume after this rep_ reply ID (the previous page's replies_next_after)."
+          "description": "With replies=true: resume after this rep_ reply ID (the previous page's replies.next_cursor)."
         },
         "limit": {
           "type": "integer",
@@ -193,7 +193,7 @@
         },
         "replies_next_after": {
           "type": "string",
-          "description": "Present when replies=true and more public replies follow: pass back as after to fetch the next page."
+          "description": "Present when replies=true and more public replies follow (matches replies.next_cursor): pass back as after to fetch the next page."
         }
       },
       "required": ["tool", "untrusted_data", "mode", "tier", "fenced_payload"],

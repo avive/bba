@@ -292,7 +292,14 @@ fn handle_mock_request(
                 .trim_start_matches("/v1/posts/")
                 .trim_end_matches("/replies");
             let list = st.replies_by_post.get(post_id).cloned().unwrap_or_default();
-            json_resp(StatusCode::OK, &list)
+            json_resp(
+                StatusCode::OK,
+                &bba_proto::ReplyPageDto {
+                    items: list,
+                    next_cursor: None,
+                    has_more: false,
+                },
+            )
         }
         ("GET", p) if p.starts_with("/v1/posts/") => {
             let target_id = p.trim_start_matches("/v1/posts/");

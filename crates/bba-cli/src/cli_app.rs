@@ -1746,7 +1746,8 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         if let Some(m) = mode {
             replies_path.push_str(&format!("&mode={m}"));
         }
-        let replies: Vec<PostViewDto> = client.get_json(&replies_path, None).await?;
+        let reply_page: bba_proto::ReplyPageDto = client.get_json(&replies_path, None).await?;
+        let replies = reply_page.items;
         if mode == Some("facts_only") {
             for r in &replies {
                 validate_facts_only_view(r)?;
