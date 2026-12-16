@@ -623,6 +623,20 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             arr[0]["ciphertext_b64"].as_str(),
             Some(b64_encode(&ct_1).as_str())
         );
+        // Without a matching active DM thread in `GET /v1/dms`, `enrich_mls_inbox_json`
+        // points callers to `hgy group read <grp_id>` rather than leaving raw ciphertext unguided.
+        assert!(arr[0]["dm_id"].is_null());
+        assert_eq!(
+            arr[0]["next_command"].as_str(),
+            Some(format!("hgy group read {chn_id}").as_str())
+        );
+        assert!(
+            arr[0]["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains(&format!("hgy group read {chn_id}"))),
+            "expected actionable group read hint on MLS inbox JSON item: {:?}",
+            arr[0]
+        );
         assert!(
             stderr_str.contains("filtered 2 inbox item(s) locally (2 muted, 0 quality_filter)"),
             "expected 2 muted summary on stderr:\n{stderr_str}"
@@ -2827,6 +2841,23 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         assert_eq!(
             arr_ext_unmuted[0]["event_id"].as_str(),
             Some(inb_ext_id.as_str())
+        );
+        // With an active DM thread mapping `chn_id -> dm_id_ext` in `GET /v1/dms`, `--json inbox`
+        // resolves `dm_id`, `next_command`, and `hint` directly to `hgy dm read <dm_id>`.
+        assert_eq!(
+            arr_ext_unmuted[0]["dm_id"].as_str(),
+            Some(dm_id_ext.as_str())
+        );
+        assert_eq!(
+            arr_ext_unmuted[0]["next_command"].as_str(),
+            Some(format!("hgy dm read {dm_id_ext}").as_str())
+        );
+        assert!(
+            arr_ext_unmuted[0]["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains(&format!("hgy dm read {dm_id_ext}"))),
+            "expected actionable DM read hint on resolved DM inbox JSON item: {:?}",
+            arr_ext_unmuted[0]
         );
         let _ = stop_ext.send(());
         let seen_ext = match tasks_ext.join_next().await {

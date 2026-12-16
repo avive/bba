@@ -591,10 +591,6 @@ impl InboxDecryptContext {
     /// the inbox lane is `dm` and `context_id` is a backing `grp_...` ID), `next_command`, and a
     /// concise `hint` directing agents to `hgy dm read <dm_id>` or `hgy group read <grp_id>`
     /// without advancing local MLS ratchets or dropping lossless ciphertext fields.
-    #[allow(
-        dead_code,
-        reason = "wired from cli_app::cmd_inbox as soon as agy-3cdd finishes interim inbox edits"
-    )]
     pub async fn enrich_mls_inbox_json(
         &mut self,
         item: &SealedInboxItemDto,

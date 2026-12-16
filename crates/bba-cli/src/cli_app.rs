@@ -4260,6 +4260,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     .await?;
                     let effective_mute_reason = mls_mute_reason.or(recovered_reason);
                     if no_filter {
+                        if opts.json_output {
+                            decrypt_ctx
+                                .enrich_mls_inbox_json(
+                                    item,
+                                    &mut view,
+                                    &client,
+                                    &mut ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await;
+                        }
                         decoded_views.push((item_deadline, view));
                         visible_text_items.push((item_deadline, None, text_repr));
                         record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
@@ -4285,6 +4297,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                     }),
                                 );
                             }
+                            if opts.json_output {
+                                decrypt_ctx
+                                    .enrich_mls_inbox_json(
+                                        item,
+                                        &mut view,
+                                        &client,
+                                        &mut ks,
+                                        &opts.keystore_path,
+                                        pass,
+                                    )
+                                    .await;
+                            }
                             decoded_views.push((item_deadline, view));
                             visible_text_items.push((
                                 item_deadline,
@@ -4296,6 +4320,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             newly_suppressed.push((item.clone(), mute_reason.to_string()));
                         }
                     } else {
+                        if opts.json_output {
+                            decrypt_ctx
+                                .enrich_mls_inbox_json(
+                                    item,
+                                    &mut view,
+                                    &client,
+                                    &mut ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await;
+                        }
                         decoded_views.push((item_deadline, view));
                         visible_text_items.push((item_deadline, None, text_repr));
                         hook_eligible_items.push((item_deadline, dec));
@@ -4303,7 +4339,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 }
                 inbox_filter::FilterDecision::Suppress { reason } => {
                     if no_filter {
-                        let view = decrypted_item_to_inbox_json(&dec, item, opts);
+                        let mut view = decrypted_item_to_inbox_json(&dec, item, opts);
                         let (text_repr, _, can_drain) = render_text_item(
                             &mut decrypt_ctx,
                             &mut ks,
@@ -4312,6 +4348,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                             true,
                         )
                         .await?;
+                        if opts.json_output {
+                            decrypt_ctx
+                                .enrich_mls_inbox_json(
+                                    item,
+                                    &mut view,
+                                    &client,
+                                    &mut ks,
+                                    &opts.keystore_path,
+                                    pass,
+                                )
+                                .await;
+                        }
                         decoded_views.push((item_deadline, view));
                         visible_text_items.push((item_deadline, None, text_repr));
                         record_recovered_drain_or_note(can_drain, &mut recovered_displayed_ids);
@@ -4332,6 +4380,18 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                                         "reason": reason,
                                     }),
                                 );
+                            }
+                            if opts.json_output {
+                                decrypt_ctx
+                                    .enrich_mls_inbox_json(
+                                        item,
+                                        &mut view,
+                                        &client,
+                                        &mut ks,
+                                        &opts.keystore_path,
+                                        pass,
+                                    )
+                                    .await;
                             }
                             decoded_views.push((item_deadline, view));
                             let (text_repr, _, can_drain) = render_text_item(
