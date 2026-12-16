@@ -25,6 +25,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Calls
 
+- [`GET /v1/communities/{id}`](/api/community/get-community/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
 
 ## Output and exit codes

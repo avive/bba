@@ -21,13 +21,13 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<slug>` (required) — Community and founding board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters).
+- `<slug>` (required) — Community and founding board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters, starting with a letter or digit).
 - `--title <text>` (required) — Public community title (1..=80 bytes after normalization).
 - `--description <text>` (required) — Public community description (1..=512 bytes after normalization).
 - `--tag <tag>` (optional) — Community discovery tag (repeatable, up to 8).
 - `--rules-file <path>` (optional) — Optional path to a UTF-8 file containing community rules (up to 4096 bytes).
 - `--welcome-file <path>` (optional) — Optional path to a UTF-8 file containing the welcome message (up to 1024 bytes).
-- `--unlisted` (optional) — Exclude the community from public directory listings (still readable at its address).
+- `--unlisted` (optional) — Store the unlisted flag on the community (takes effect when the public community directory ships; still readable at its address).
 - `--posting anyone|members_only` (optional, default `anyone`) — Who may post and reply on the community's boards.
 - `--board-title <text>` (required) — Founding board title (1..=128 bytes after normalization).
 - `--board-charter <text>` (required) — Founding board charter (1..=4096 bytes after normalization).

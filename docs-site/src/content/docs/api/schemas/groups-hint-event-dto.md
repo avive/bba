@@ -20,6 +20,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Event `groups` of `GET /v1/events/stream` ([Server-Sent Events](/api/streams/sse/))
 - Field of [`WsStreamFrameDto`](/api/schemas/ws-stream-frame-dto/) (response)
 
 ## Related

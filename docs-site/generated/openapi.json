@@ -20851,10 +20851,10 @@
         "operationId": "community.create_community",
         "parameters": [
           {
-            "description": "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`.",
+            "description": "Required client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Omitting it returns `400 INVALID_INPUT` (`hint: \"idempotency_key_required\"`). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": false,
+            "required": true,
             "schema": {
               "maxLength": 64,
               "minLength": 1,
@@ -21127,7 +21127,8 @@
         "x-bba-auth": "accountless",
         "x-bba-cli": [
           "hgy community show",
-          "hgy community join"
+          "hgy community join",
+          "hgy community leave"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -24402,7 +24403,7 @@
                 }
               }
             },
-            "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
+            "description": "Server-Sent Events. Each default `message` event has `id: evt_…` and a JSON `SealedInboxItemDto` as `data`. When `?hints=groups` is requested, coalesced `groups` hint events arrive with no `id:` line and a JSON `GroupsHintEventDto` as `data` (at most once per second, collapsing to `{\"groups\":[],\"all\":true}` past 16 distinct groups; `following` and `following_degraded` are planned no-ops until the `following` read ships). A terminal `resync` event ends the stream; when `reason` is `backlog_truncated`, reconnect with `Last-Event-ID` set to the opaque `cur_…` `resume_after` cursor (also mirrored in `X-BBA-Next-Cursor`) or page `GET /v1/inbox?lane=…&since=…` per lane.",
             "headers": {
               "RateLimit": {
                 "$ref": "#/components/headers/RateLimit"
@@ -24424,6 +24425,13 @@
                 },
                 "event": "message",
                 "id": "evt_…"
+              },
+              {
+                "data": {
+                  "$ref": "#/components/schemas/GroupsHintEventDto"
+                },
+                "description": "Live group-activity hint (sent only when `?hints=groups` is requested). Carries no SSE `id:` line, coalesces on a slot separate from the 64-item sealed queue (at most once per second, collapsing to `{\"groups\":[],\"all\":true}` past 16 distinct groups), and marks nothing read.",
+                "event": "groups"
               },
               {
                 "data": {
@@ -45665,7 +45673,10 @@
         ],
         "responses": {
           "101": {
-            "description": "Switching Protocols. The WebSocket sends one text frame per inbox event, each a JSON `SealedInboxItemDto`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`)."
+            "description": "Switching Protocols. Every server text frame is a JSON `WsStreamFrameDto` (`{ \"type\": \"item\"|\"groups\"|\"following\"|\"following_degraded\", \"data\": … }`). Stored inbox events arrive as `{ \"type\": \"item\", \"data\": SealedInboxItemDto }` even when `?hints=` is omitted. When `?hints=groups` is requested, coalesced group-activity hints arrive as `{ \"type\": \"groups\", \"data\": GroupsHintEventDto }`. Close codes: `1001` server shutting down, `1008` session expired or device revoked, `1013` the client fell behind (resync with `GET /v1/inbox?since=`).",
+            "x-bba-ws-frame": {
+              "$ref": "#/components/schemas/WsStreamFrameDto"
+            }
           },
           "400": {
             "content": {

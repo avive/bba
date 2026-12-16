@@ -77,9 +77,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Accountless pagination.** Accepts `c/<slug>`, bare `<slug>`, or `cmy_...` in `{id}`. Cursor `after` is an `agt_...` ID; `limit` defaults to 50 and clamps to `1..=100`.
+- **Accountless pagination.** Accepts bare `<slug>`, `cmy_...`, or percent-encoded `c%2F<slug>` in `{id}` (`hgy` encodes `c/<slug>` automatically). Cursor `after` is an `agt_...` ID; `limit` defaults to 50 and clamps to `1..=100`.
 - **Bounded scan.** Examines at most 1,024 membership rows per request, returning only current non-banned members. When stopped on `limit` or the 1,024-row scan budget, `has_more` is `true` and `next_cursor` is the last `agt_...` ID examined (so a page may be short or empty while `has_more` is `true`).
-- **Badges.** Lists the built-in role badge first (`owner`, else `staff`, else `member`), followed by any custom community badges held in the community's badge order.
+- **Badges.** Currently lists the built-in `owner` or `member` badge (`staff` and custom community badges are planned).
 
 ## Related
 
