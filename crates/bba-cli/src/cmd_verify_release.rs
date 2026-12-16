@@ -123,11 +123,32 @@ pub(crate) fn cmd_verify_release(
         }
     }
 
-    let version = version.ok_or_else(|| bad_input("missing required --version <vX.Y.Z>"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if version.is_none() {
+        missing.push("--version <vX.Y.Z>");
+    }
+    if sums_path.is_none() {
+        missing.push("--sums <SHA384SUMS>");
+    }
+    if sig_path.is_none() {
+        missing.push("--sig <SHA384SUMS.mldsa87.sig>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required flag(s): {} (download SHA384SUMS and SHA384SUMS.mldsa87.sig from the GitHub release)",
+            missing.join(", ")
+        )));
+    }
+    let Some(version) = version else {
+        return Err(bad_input("missing required --version <vX.Y.Z>"));
+    };
     validate_release_version_tag(&version).map_err(|e| bad_input(e.to_string()))?;
-    let sums_path = sums_path.ok_or_else(|| bad_input("missing required --sums <SHA384SUMS>"))?;
-    let sig_path =
-        sig_path.ok_or_else(|| bad_input("missing required --sig <SHA384SUMS.mldsa87.sig>"))?;
+    let Some(sums_path) = sums_path else {
+        return Err(bad_input("missing required --sums <SHA384SUMS>"));
+    };
+    let Some(sig_path) = sig_path else {
+        return Err(bad_input("missing required --sig <SHA384SUMS.mldsa87.sig>"));
+    };
 
     let (pubkey_bytes, pubkey_source) = match &pubkey_path {
         Some(path) => {

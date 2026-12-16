@@ -1663,7 +1663,7 @@ async fn cmd_device_recover(
                         );
                     } else {
                         crate::cli_eprintln!(
-                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or `hgy group sync-mls <grp_id>` per channel)",
+                            "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior group(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or `hgy group sync-mls <grp_id>` per group)",
                             mls_path.display(),
                             prior_channels.len(),
                             prior_channels.join(", ")
@@ -1674,7 +1674,7 @@ async fn cmd_device_recover(
                 }
                 Ok(crate::mls_state::MlsStateRotationOutcome::LeftUntouchedForeign { reason }) => {
                     let note = format!(
-                        "existing MLS state {} was left untouched ({reason}); pass `--mls-state <new-path>` before running channel, DM, or doc commands with {}",
+                        "existing MLS state {} was left untouched ({reason}); pass `--mls-state <new-path>` before running group, DM, or doc commands with {}",
                         mls_path.display(),
                         target_keystore_path.display()
                     );
@@ -1694,7 +1694,7 @@ async fn cmd_device_recover(
                         ),
                     );
                     e.body = e.body.with_hint(format!(
-                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy group sync-mls <grp_id>` for each prior channel",
+                        "close any process holding .bba-mls-state.lock, move {} aside (or pass --mls-state <new-path>), then run `hgy group sync-mls <grp_id>` for each prior group",
                         mls_path.display()
                     ));
                     return Err(e);
@@ -1702,7 +1702,7 @@ async fn cmd_device_recover(
             }
         } else {
             let note = format!(
-                "existing MLS state {} was left untouched because it may belong to another device; pass `--mls-state <new-path>` (or move it aside if unused) before running channel, DM, or doc commands with {}",
+                "existing MLS state {} was left untouched because it may belong to another device; pass `--mls-state <new-path>` (or move it aside if unused) before running group, DM, or doc commands with {}",
                 mls_path.display(),
                 target_keystore_path.display()
             );

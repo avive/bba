@@ -463,15 +463,15 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
     );
     let plain = String::from_utf8_lossy(&out_plain.stdout);
     assert!(
-        plain.contains("README.md  head=v2@e1  policy=v1@e1  updated_at_ms=1770000001000"),
+        plain.contains("README.md  head=v2@e1  policy=v1@e1  updated=2026-02-02T02:40:01Z"),
         "{plain}"
     );
     assert!(
-        plain.contains("notes/plan.md  head=v1@e0  updated_at_ms=1770000002000"),
+        plain.contains("notes/plan.md  head=v1@e0  updated=2026-02-02T02:40:02Z"),
         "{plain}"
     );
     assert!(
-        plain.contains("policy-only.md  head=none  policy=v3@e2  updated_at_ms=1770000003000"),
+        plain.contains("policy-only.md  head=none  policy=v3@e2  updated=2026-02-02T02:40:03Z"),
         "{plain}"
     );
     assert!(

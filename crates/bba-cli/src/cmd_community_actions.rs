@@ -183,8 +183,11 @@ pub(crate) async fn cmd_freshness(
                     .map(|s| format!(", superseded_by={s}"))
                     .unwrap_or_default();
                 println!(
-                    "Attested freshness={status_str} on {} (outdated_marked={}, last_verified_ms={}{})",
-                    framed.id, framed.outdated_marked, framed.last_verified_ms, sup_suffix
+                    "Attested freshness={status_str} on {} (outdated_marked={}, last_verified={}{})",
+                    framed.id,
+                    framed.outdated_marked,
+                    crate::http_date::format_iso8601_utc_ms_or_never(framed.last_verified_ms),
+                    sup_suffix
                 );
             }
             Ok(())

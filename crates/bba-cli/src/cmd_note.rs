@@ -74,8 +74,25 @@ async fn cmd_note_create(
             other => return Err(crate::unexpected_arg_err("note create", other)),
         }
     }
-    let post_id = post_id.ok_or_else(|| bad_input("note create requires <post_id>"))?;
-    let body = body.ok_or_else(|| bad_input("note create requires --body <text>"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if post_id.is_none() {
+        missing.push("<post_id>");
+    }
+    if body.is_none() {
+        missing.push("--body <text>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for note create: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(post_id) = post_id else {
+        return Err(bad_input("note create requires <post_id>"));
+    };
+    let Some(body) = body else {
+        return Err(bad_input("note create requires --body <text>"));
+    };
     let target_raw = parse_typed_id(IdKind::Post, &post_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     scan_outbound_dlp(&body)?;

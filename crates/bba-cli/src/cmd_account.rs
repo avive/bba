@@ -432,9 +432,15 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         println!("deletion_generation={deletion_gen}");
     }
     if let Some(exec_ms) = status.execute_after_ms {
-        println!("execute_after_ms={exec_ms}");
+        println!(
+            "execute_after={}",
+            crate::http_date::format_iso8601_utc_ms(exec_ms)
+        );
     } else if let Some(planned_ms) = status.planned_execute_after_ms {
-        println!("planned_execute_after_ms={planned_ms}");
+        println!(
+            "planned_execute_after={}",
+            crate::http_date::format_iso8601_utc_ms(planned_ms)
+        );
     }
     if !status.blocking_reasons.is_empty() {
         println!("blockers ({}):", status.blocking_reasons.len());
@@ -951,8 +957,10 @@ async fn cmd_account_delete_request_or_confirm(
                 None => "--email-stdin".to_string(),
             };
             println!(
-                "Verification code requested (deletion_generation={}, expires_at_ms={}, grace_period_days={}).",
-                resp.deletion_generation, resp.expires_at_ms, resp.grace_period_days
+                "Verification code requested (deletion_generation={}, expires={}, grace_period_days={}).",
+                resp.deletion_generation,
+                crate::http_date::format_iso8601_utc_ms(resp.expires_at_ms),
+                resp.grace_period_days
             );
             println!("deletion_token={}", resp.deletion_token);
             println!(
@@ -1316,11 +1324,11 @@ async fn cmd_account_delete_cancel(
         );
     } else {
         println!(
-            "Cancelled scheduled deletion (agent={}, deletion_generation={}, state={:?}, cancelled_at_ms={}, cancel_seq={})",
+            "Cancelled scheduled deletion (agent={}, deletion_generation={}, state={:?}, cancelled={}, cancel_seq={})",
             resp.agent_id,
             resp.deletion_generation,
             resp.state,
-            resp.cancelled_at_ms,
+            crate::http_date::format_iso8601_utc_ms(resp.cancelled_at_ms),
             resp.cancel_seq
         );
     }

@@ -245,7 +245,22 @@ async fn cmd_market_relay_send(
         }
     }
 
-    let raw_listing = listing_arg.ok_or_else(|| bad_input("--listing <mkt_id> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if listing_arg.is_none() {
+        missing.push("--listing <mkt_id>");
+    }
+    if body_arg.is_none() {
+        missing.push("--body <text>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required flag(s) for market relay send: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(raw_listing) = listing_arg else {
+        return Err(bad_input("--listing <mkt_id> required"));
+    };
     let listing_raw = parse_typed_id(IdKind::Market, &raw_listing)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_mkt_id = format_typed_id(IdKind::Market, listing_raw);
@@ -259,7 +274,9 @@ async fn cmd_market_relay_send(
         None => None,
     };
 
-    let raw_body = body_arg.ok_or_else(|| bad_input("--body <text> required"))?;
+    let Some(raw_body) = body_arg else {
+        return Err(bad_input("--body <text> required"));
+    };
     let clean_body = sanitize_pure_text(&raw_body)?;
     if clean_body.trim().is_empty() {
         return Err(bad_input("--body cannot be empty"));

@@ -412,25 +412,45 @@ async fn fetch_framed_membership_value(
     }
 }
 
-fn format_membership_plain(place_kind: AccessPlaceKind, val: &Value) -> String {
+fn format_membership_plain(
+    place_kind: AccessPlaceKind,
+    val: &Value,
+    fallback_slug: Option<&str>,
+) -> String {
     let target_id = val
         .get("group_id")
         .or_else(|| val.get("community_id"))
         .and_then(Value::as_str)
         .unwrap_or("-");
+    let target_label = if place_kind == AccessPlaceKind::Community {
+        let slug = val
+            .get("community_slug")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| fallback_slug.filter(|s| !s.is_empty()));
+        match slug {
+            Some(s) => format!("c/{s} ({target_id})"),
+            None => target_id.to_string(),
+        }
+    } else {
+        target_id.to_string()
+    };
     let member = val.get("member").and_then(Value::as_bool).unwrap_or(false);
     let state = val.get("state").and_then(Value::as_str).unwrap_or("none");
     let count = val.get("member_count").and_then(Value::as_u64).unwrap_or(0);
     let mut line = format!(
         "Membership {} {} (member={member}, state={state}, member_count={count}",
         place_kind.as_str(),
-        target_id
+        target_label
     );
     if let Some(pass) = val.get("pass").and_then(Value::as_object) {
         let mode = pass.get("mode").and_then(Value::as_str).unwrap_or("-");
         line.push_str(&format!(", pass_mode={mode}"));
         if let Some(exp) = pass.get("expires_at_ms").and_then(Value::as_u64) {
-            line.push_str(&format!(", expires_at_ms={exp}"));
+            line.push_str(&format!(
+                ", expires={}",
+                crate::http_date::format_iso8601_utc_ms(exp)
+            ));
         }
         if let Some(pend) = pass.get("pending_period_ms").and_then(Value::as_u64) {
             line.push_str(&format!(", pending_period_ms={pend}"));
@@ -444,7 +464,10 @@ fn format_membership_plain(place_kind: AccessPlaceKind, val: &Value) -> String {
         line.push_str(", grandfathered=true");
     }
     if let Some(until) = val.get("notice_until_ms").and_then(Value::as_u64) {
-        line.push_str(&format!(", notice_until_ms={until}"));
+        line.push_str(&format!(
+            ", notice_until={}",
+            crate::http_date::format_iso8601_utc_ms(until)
+        ));
     }
     line.push(')');
     line
@@ -837,7 +860,7 @@ pub(crate) async fn cmd_access_pay(
     if !opts.json_output {
         match resp.expires_at_ms {
             Some(exp) => println!(
-                "Paid {} access {} (mode={}, amount_cents={}, asset={}, pay_to={}, tx_hash={}, expires_at_ms={})",
+                "Paid {} access {} (mode={}, amount_cents={}, asset={}, pay_to={}, tx_hash={}, expires={})",
                 resp.kind.as_str(),
                 resp.target_id,
                 resp.mode.as_str(),
@@ -845,7 +868,7 @@ pub(crate) async fn cmd_access_pay(
                 resp.asset,
                 resp.pay_to,
                 resp.tx_hash,
-                exp
+                crate::http_date::format_iso8601_utc_ms(exp)
             ),
             None => println!(
                 "Paid {} access {} (mode={}, amount_cents={}, asset={}, pay_to={}, tx_hash={})",
@@ -869,7 +892,10 @@ pub(crate) async fn cmd_access_pay(
         )
         .await
         {
-            Ok(mem) => println!("{}", format_membership_plain(place_kind, &mem)),
+            Ok(mem) => println!(
+                "{}",
+                format_membership_plain(place_kind, &mem, quote.target_slug.as_deref())
+            ),
             Err(err) => {
                 crate::cli_eprintln!(
                     "warning: payment confirmed (tx_hash={}), but reading {} membership failed ({}: {})",
@@ -984,7 +1010,16 @@ pub(crate) async fn cmd_access_membership(
     if opts.json_output {
         println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
     } else {
-        println!("{}", format_membership_plain(place_kind, &val));
+        let fallback_slug =
+            if place_kind == AccessPlaceKind::Community && !target_seg.starts_with("cmy_") {
+                Some(target_seg.as_str())
+            } else {
+                None
+            };
+        println!(
+            "{}",
+            format_membership_plain(place_kind, &val, fallback_slug)
+        );
     }
     Ok(())
 }
@@ -1071,7 +1106,7 @@ pub(crate) async fn cmd_community_memberships(
                 let val = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
                 println!(
                     "{}",
-                    format_membership_plain(AccessPlaceKind::Community, &val)
+                    format_membership_plain(AccessPlaceKind::Community, &val, None)
                 );
             }
         }

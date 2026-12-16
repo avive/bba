@@ -459,8 +459,25 @@ pub(crate) async fn cmd_channel_resolve_join(
             other => return Err(crate::unexpected_arg_err(&format!("group {verb}"), other)),
         }
     }
-    let channel = channel.ok_or_else(|| bad_input("<grp_id> or --group <grp_id> required"))?;
-    let agent = agent.ok_or_else(|| bad_input("--agent <agt_id> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if channel.is_none() {
+        missing.push("<grp_id> (or --group <grp_id>)");
+    }
+    if agent.is_none() {
+        missing.push("--agent <agt_id>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for group {verb}: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(channel) = channel else {
+        return Err(bad_input("<grp_id> or --group <grp_id> required"));
+    };
+    let Some(agent) = agent else {
+        return Err(bad_input("--agent <agt_id> required"));
+    };
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let applicant_raw = crate::cmd_social::parse_strict_agent_id_with_username_hint(&agent)?;

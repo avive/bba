@@ -276,9 +276,21 @@ async fn cmd_state_get(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
 
     let client = BbaHttpClient::from_opts(opts);
     let path = format!("/v1/state/{slot}");
-    let view: PersonalStateViewDto = client
+    let view: PersonalStateViewDto = match client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
-        .await?;
+        .await
+    {
+        Ok(view) => view,
+        Err(err) if err.body.code == ErrorCode::NotFound => {
+            if !opts.json_output {
+                println!(
+                    "No personal state stored in slot `{slot}`. Set it with `hgy state put {slot} --value <text>` (or `--file <path>`)."
+                );
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
     let (plain, version) =
         decrypt_personal_state_slot_plain(&agent_id, &device_id, &slot, &ks, &view)?;
 
@@ -355,11 +367,22 @@ async fn cmd_state_put(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
         }
     }
 
-    let slot = slot.ok_or_else(|| {
-        bad_input(
-            "usage: hgy state put <slot> (--value <text> | --file <path>) [--expected-version <n>] [--force]",
-        )
-    })?;
+    let mut missing: Vec<&str> = Vec::new();
+    if slot.is_none() {
+        missing.push("<slot>");
+    }
+    if value_arg.is_none() && file_arg.is_none() {
+        missing.push("--value <text> or --file <path>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for state put: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(slot) = slot else {
+        return Err(bad_input("missing required <slot>"));
+    };
     validate_slot_name(&slot)?;
     guard_managed_slot_write(&slot, force)?;
 

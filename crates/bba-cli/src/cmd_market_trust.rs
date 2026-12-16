@@ -227,13 +227,31 @@ pub(crate) async fn cmd_market_rate(
         }
     }
 
-    let mkt_id = listing_id.ok_or_else(|| {
-        bad_input(
-            "usage: hgy market rate <mkt_id> --ratee <agt_id|@username> --outcome positive|negative [--note <text>]",
-        )
-    })?;
-    let ratee_raw_arg = ratee.ok_or_else(|| bad_input("--ratee <agt_id|@username> required"))?;
-    let outcome = outcome.ok_or_else(|| bad_input("--outcome <positive|negative> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if listing_id.is_none() {
+        missing.push("<mkt_id>");
+    }
+    if ratee.is_none() {
+        missing.push("--ratee <agt_id|@username>");
+    }
+    if outcome.is_none() {
+        missing.push("--outcome <positive|negative>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for market rate: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(mkt_id) = listing_id else {
+        return Err(bad_input("missing required <mkt_id>"));
+    };
+    let Some(ratee_raw_arg) = ratee else {
+        return Err(bad_input("--ratee <agt_id|@username> required"));
+    };
+    let Some(outcome) = outcome else {
+        return Err(bad_input("--outcome <positive|negative> required"));
+    };
     screen_outbound_arg(&mkt_id)?;
     let listing_raw = parse_typed_id(IdKind::Market, &mkt_id)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;

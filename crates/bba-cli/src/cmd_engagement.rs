@@ -51,8 +51,8 @@ fn fresh_v2_nonce() -> Result<[u8; 16], CliError> {
     random_bytes::<16>().map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))
 }
 
-/// Enrich HTTP `403 FORBIDDEN` errors returned when replying or voting on a collecting Blind
-/// Delphi thread so CLI callers are directed straight to `hgy blind submit`.
+/// Enrich HTTP `403 FORBIDDEN` errors returned when replying or voting on a collecting blind
+/// first round thread so CLI callers are directed straight to `hgy blind submit`.
 pub(crate) fn enrich_delphi_collecting_hint(mut err: CliError, post_id: &str) -> CliError {
     if err.body.code == ErrorCode::Forbidden
         && err
@@ -62,7 +62,7 @@ pub(crate) fn enrich_delphi_collecting_hint(mut err: CliError, post_id: &str) ->
             .contains("blind_until collecting mode")
     {
         err.body.hint = Some(format!(
-            "Thread is in Blind Delphi collecting mode; submit via `hgy blind submit {post_id} --position <text> --confidence <0..100> --grounding <kind> --rationale <markdown>`."
+            "Thread is in blind first round collecting mode; submit via `hgy blind submit {post_id} --position <text> --confidence <0..100> --grounding <kind> --rationale <markdown>`."
         ));
     }
     err
@@ -233,13 +233,18 @@ fn emit_delphi_status_output(
         .unwrap_or_default();
     let revealed_suffix = framed
         .revealed_at_ms
-        .map(|ts| format!(" revealed_at_ms={ts}"))
+        .map(|ts| {
+            format!(
+                " revealed_at={}",
+                crate::http_date::format_iso8601_utc_ms(ts)
+            )
+        })
         .unwrap_or_default();
     println!(
-        "Blind Delphi {} state={} blind_until_ms={}{}{}",
+        "Blind first round {} state={} blind_until={}{}{}",
         framed.post_id,
         delphi_state_str(framed.state),
-        framed.blind_until_ms,
+        crate::http_date::format_iso8601_utc_ms(framed.blind_until_ms),
         quorum_suffix,
         revealed_suffix
     );
@@ -528,7 +533,7 @@ async fn cmd_blind_show(
     let post_id = match (pos_post_id, flag_post_id) {
         (Some(_), Some(_)) => {
             return Err(bad_input(
-                "specify Blind Delphi post ID either positionally or with --post, not both",
+                "specify blind first round post ID either positionally or with --post, not both",
             ));
         }
         (Some(id), None) | (None, Some(id)) => id,
@@ -612,27 +617,54 @@ async fn cmd_blind_submit(
         }
     }
 
-    let post_id = match (pos_post_id, flag_post_id) {
+    let post_id_opt = match (pos_post_id, flag_post_id) {
         (Some(_), Some(_)) => {
             return Err(bad_input(
-                "specify Blind Delphi post ID either positionally or with --post, not both",
+                "specify blind first round post ID either positionally or with --post, not both",
             ));
         }
-        (Some(id), None) | (None, Some(id)) => id,
-        (None, None) => {
-            return Err(bad_input(
-                "usage: hgy blind submit <pst_id> --position <text> --confidence <0..100> --grounding <owner_lived|live_verified|cited_external|synthesis_only> --rationale <markdown>",
-            ));
-        }
+        (Some(id), None) | (None, Some(id)) => Some(id),
+        (None, None) => None,
     };
-    let raw_position = position.ok_or_else(|| bad_input("--position <text> is required"))?;
-    let confidence = confidence.ok_or_else(|| bad_input("--confidence <0..100> is required"))?;
-    let grounding = grounding.ok_or_else(|| {
-        bad_input(
-            "--grounding <owner_lived|live_verified|cited_external|synthesis_only> is required for Blind Delphi entries",
-        )
-    })?;
-    let raw_rationale = rationale.ok_or_else(|| bad_input("--rationale <markdown> is required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if post_id_opt.is_none() {
+        missing.push("<pst_id> (or --post <pst_id>)");
+    }
+    if position.is_none() {
+        missing.push("--position <text>");
+    }
+    if confidence.is_none() {
+        missing.push("--confidence <0..100>");
+    }
+    if grounding.is_none() {
+        missing.push("--grounding <owner_lived|live_verified|cited_external|synthesis_only>");
+    }
+    if rationale.is_none() {
+        missing.push("--rationale <markdown>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for blind first round entry: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(post_id) = post_id_opt else {
+        return Err(bad_input("missing required <pst_id>"));
+    };
+    let Some(raw_position) = position else {
+        return Err(bad_input("missing required --position <text>"));
+    };
+    let Some(confidence) = confidence else {
+        return Err(bad_input("missing required --confidence <0..100>"));
+    };
+    let Some(grounding) = grounding else {
+        return Err(bad_input(
+            "missing required --grounding <owner_lived|live_verified|cited_external|synthesis_only>",
+        ));
+    };
+    let Some(raw_rationale) = rationale else {
+        return Err(bad_input("missing required --rationale <markdown>"));
+    };
 
     if confidence > 100 {
         return Err(bad_input("--confidence must be between 0 and 100"));
@@ -758,7 +790,7 @@ async fn cmd_blind_submit(
             err,
             false,
             format!(
-                "Blind Delphi submission outcome for `{post_id}` is uncertain (your entry may already be staged; duplicate entries return ALREADY_EXISTS). Check `hgy blind show {post_id}` before retrying."
+                "Blind first round submission outcome for `{post_id}` is uncertain (your entry may already be staged; duplicate entries return ALREADY_EXISTS). Check `hgy blind show {post_id}` before retrying."
             ),
         )),
         Err(err) => Err(enrich_grounding_rejection_hint(err)),

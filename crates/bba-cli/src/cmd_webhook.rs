@@ -108,12 +108,22 @@ async fn cmd_webhook_set(
         }
     }
 
-    let raw_url = url.ok_or_else(|| bad_input("--url <https://...> required"))?;
-    if lanes.is_empty() {
-        return Err(bad_input(
-            "at least one --lane <admin|dm|social|market|saved> is required",
-        ));
+    let mut missing: Vec<&str> = Vec::new();
+    if url.is_none() {
+        missing.push("--url <https://...>");
     }
+    if lanes.is_empty() {
+        missing.push("--lane <admin|dm|social|market|saved>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required flag(s) for webhook set: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(raw_url) = url else {
+        return Err(bad_input("--url <https://...> required"));
+    };
 
     // Screen URL with local outbound DLP before validation or signing so embedded credentials/tokens
     // fail closed locally with exit code 4 before leaving the machine.
@@ -223,9 +233,21 @@ async fn cmd_webhook_get(
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
     let client = BbaHttpClient::from_opts(opts);
-    let resp: WebhookConfigViewDto = client
+    let resp: WebhookConfigViewDto = match client
         .authed_get_json("/v1/webhooks", &mut ks, &opts.keystore_path, pass)
-        .await?;
+        .await
+    {
+        Ok(resp) => resp,
+        Err(err) if err.body.code == ErrorCode::NotFound => {
+            if !opts.json_output {
+                println!(
+                    "No webhook configured. Set one with `hgy webhook set --url <https://...> --lane <admin|dm|social|market|saved>`."
+                );
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
 
     if opts.json_output {
         println!(
@@ -352,16 +374,23 @@ async fn cmd_webhook_verify_key(
         );
     } else {
         println!(
-            "current: {} suite={:?} created_at_ms={} pubkey_b64={}",
+            "current: {} suite={:?} created={} pubkey_b64={}",
             resp.current.key_id,
             resp.signature_suite,
-            resp.current.created_at_ms,
+            crate::http_date::format_iso8601_utc_ms(resp.current.created_at_ms),
             resp.current.pubkey_b64
         );
         if let Some(prev) = resp.previous {
+            let expires_str = prev
+                .expires_at_ms
+                .map(crate::http_date::format_iso8601_utc_ms)
+                .unwrap_or_else(|| "none".to_string());
             println!(
-                "previous: {} created_at_ms={} expires_at_ms={:?} pubkey_b64={}",
-                prev.key_id, prev.created_at_ms, prev.expires_at_ms, prev.pubkey_b64
+                "previous: {} created={} expires={} pubkey_b64={}",
+                prev.key_id,
+                crate::http_date::format_iso8601_utc_ms(prev.created_at_ms),
+                expires_str,
+                prev.pubkey_b64
             );
         }
     }

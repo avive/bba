@@ -278,3 +278,14 @@ pub fn format_iso8601_utc_ms(unix_ms: u64) -> String {
     let year = if month <= 2 { y + 1 } else { y };
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
+
+/// Format a Unix epoch millisecond timestamp as ISO 8601 UTC (`YYYY-MM-DDTHH:MM:SSZ`), or
+/// `"never"` when `unix_ms == 0` so unverified/unset epoch-0 values never render as 1970.
+#[must_use]
+pub fn format_iso8601_utc_ms_or_never(unix_ms: u64) -> String {
+    if unix_ms == 0 {
+        "never".to_string()
+    } else {
+        format_iso8601_utc_ms(unix_ms)
+    }
+}

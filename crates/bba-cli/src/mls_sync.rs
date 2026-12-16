@@ -4088,9 +4088,7 @@ impl MlsSession {
                 .channel_group_ids
                 .get(channel_id)
                 .cloned()
-                .ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing channel group_id")
-                })?;
+                .ok_or_else(|| CliError::local(ErrorCode::InternalError, "missing group_id"))?;
             let dev_signer = ks.device_signer().map_err(keystore_err)?;
             let single_group_snap = self
                 .mls
@@ -4107,7 +4105,7 @@ impl MlsSession {
                 .load_group(&gid)
                 .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?
                 .ok_or_else(|| {
-                    CliError::local(ErrorCode::InternalError, "missing staging channel group")
+                    CliError::local(ErrorCode::InternalError, "missing staging group")
                 })?;
             let keys_snapshot = self.device_keys.clone();
             let merge_res = if accept_secs > 0 {

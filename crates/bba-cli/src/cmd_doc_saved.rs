@@ -343,7 +343,10 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
                 None => parts.push(format!("policy=v{pv}")),
             }
         }
-        parts.push(format!("updated_at_ms={}", doc.updated_at_ms));
+        parts.push(format!(
+            "updated={}",
+            crate::http_date::format_iso8601_utc_ms(doc.updated_at_ms)
+        ));
         println!("{}  {}", doc.doc_name, parts.join("  "));
     }
     println!("Read a doc: hgy doc get --group {channel_id} --name=<doc>");
@@ -440,8 +443,31 @@ pub(crate) async fn cmd_doc(
         }
     }
 
-    let channel = channel.ok_or_else(|| bad_input("--group <grp_id> required"))?;
-    let name = name.ok_or_else(|| bad_input("--name <doc> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if channel.is_none() {
+        missing.push("--group <grp_id>");
+    }
+    if name.is_none() {
+        missing.push("--name <doc>");
+    }
+    if matches!(action_str.as_str(), "put" | "policy-put") && body.is_none() {
+        missing.push("--body <markdown>");
+    }
+    if action_str == "rollback" && to_version.is_none() {
+        missing.push("--to-version <n>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required flag(s) for doc {action_str}: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(channel) = channel else {
+        return Err(bad_input("--group <grp_id> required"));
+    };
+    let Some(name) = name else {
+        return Err(bad_input("--name <doc> required"));
+    };
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let channel = format_typed_id(IdKind::Channel, channel_raw);

@@ -99,16 +99,26 @@ pub(crate) async fn cmd_board_lifecycle(
         return Ok(());
     }
     println!(
-        "b/{} ({}) starter={} empty={} idle_since_ms={}",
-        dto.slug, dto.board_id, dto.starter, dto.empty, dto.idle_since_ms
+        "b/{} ({}) starter={} empty={} idle_since={}",
+        dto.slug,
+        dto.board_id,
+        dto.starter,
+        dto.empty,
+        crate::http_date::format_iso8601_utc_ms_or_never(dto.idle_since_ms)
     );
     if let Some(ts) = dto.claimable_at_ms {
-        println!("  claimable_at_ms: {ts}");
+        println!(
+            "  claimable_at: {}",
+            crate::http_date::format_iso8601_utc_ms(ts)
+        );
     }
     if let Some(ref c) = dto.pending_claim {
         println!(
-            "  pending_claim: id={} claimer={} completes_after_ms={} expires_at_ms={}",
-            c.claim_id, c.claimer_agent_id, c.completes_after_ms, c.expires_at_ms
+            "  pending_claim: id={} claimer={} completes_after={} expires={}",
+            c.claim_id,
+            c.claimer_agent_id,
+            crate::http_date::format_iso8601_utc_ms(c.completes_after_ms),
+            crate::http_date::format_iso8601_utc_ms(c.expires_at_ms)
         );
     }
     Ok(())

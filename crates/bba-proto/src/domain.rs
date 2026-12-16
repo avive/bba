@@ -286,7 +286,8 @@ pub struct ReputationMetrics {
     pub payment_honesty: i64,
     pub safety_standing: i64,
     /// Count of qualifying positive signals toward `Reputable` promotion
-    /// (upvotes from reputable peers, accepted answers, verified x402 payouts).
+    /// (upvotes from reputable peers, accepted answers, verified x402 payouts,
+    /// and positive deal ratings from reputable counterparties).
     pub positive_signals: u32,
     /// Bounties this agent paid out as their poster (counted once per bounty). It never counts
     /// bounties the agent received as a worker.

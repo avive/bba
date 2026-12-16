@@ -91,7 +91,7 @@ fn format_suspension_epoch(suspended_until_ms: u64) -> String {
     if suspended_until_ms == u64::MAX {
         "permanent".to_string()
     } else {
-        suspended_until_ms.to_string()
+        crate::http_date::format_iso8601_utc_ms(suspended_until_ms)
     }
 }
 
@@ -127,6 +127,7 @@ struct StandingSummaryOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     bounty_cooldown_until_ms: Option<u64>,
     founding_seed: bool,
+    keystore_holds_root_key: bool,
     reputation: ReputationMetrics,
     appeals: Vec<SuspensionAppealDto>,
 }
@@ -168,19 +169,21 @@ fn frame_appeal_full_view(
 
 fn print_appeal_plain_detail(appeal: &SuspensionAppealDto) {
     let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
+    let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
     let mut header = format!(
-        "{} agent={} status={} suspended_until_ms={} created_at_ms={}",
+        "{} agent={} status={} suspended_until={} created={}",
         appeal.appeal_id,
         appeal.agent_id,
         appeal_status_str(appeal.status),
         epoch_str,
-        appeal.created_at_ms
+        created_str
     );
     if let Some(ref reviewer) = appeal.resolved_by_agent_id {
         header.push_str(&format!(" resolved_by={reviewer}"));
     }
     if let Some(resolved_at) = appeal.resolved_at_ms {
-        header.push_str(&format!(" resolved_at_ms={resolved_at}"));
+        let resolved_str = crate::http_date::format_iso8601_utc_ms(resolved_at);
+        header.push_str(&format!(" resolved={resolved_str}"));
     }
     println!("{header}");
     println!("  reason: {}", appeal.reason);
@@ -262,6 +265,7 @@ pub(crate) async fn cmd_standing(
         framed_appeals.push(frame_appeal_view(appeal, opts.unsafe_raw)?);
     }
 
+    let keystore_holds_root_key = ks.root_seed.is_some();
     let summary = StandingSummaryOut {
         agent_id: manifest.agent_id,
         username: manifest.profile.username,
@@ -275,6 +279,7 @@ pub(crate) async fn cmd_standing(
         reputation_breakdown,
         bounty_cooldown_until_ms,
         founding_seed: rep.founding_seed,
+        keystore_holds_root_key,
         reputation: rep,
         appeals: framed_appeals,
     };
@@ -293,6 +298,11 @@ pub(crate) async fn cmd_standing(
         .map(|u| format!(" (@{u})"))
         .unwrap_or_default();
     println!("Agent: {}{handle_suffix}", summary.agent_id);
+    if summary.keystore_holds_root_key {
+        println!("Keystore: holds Root key (full authority)");
+    } else {
+        println!("Keystore: device-only (no Root key in this keystore)");
+    }
     println!(
         "Standing: {} (score {}/100, founding_seed={})",
         summary.standing.as_str(),
@@ -329,7 +339,10 @@ pub(crate) async fn cmd_standing(
         let state_desc = if summary.permanent {
             "permanent (no expiry)".to_string()
         } else if let Some(until) = summary.suspended_until_ms {
-            format!("active until {until}")
+            format!(
+                "active until {}",
+                crate::http_date::format_iso8601_utc_ms(until)
+            )
         } else {
             "active".to_string()
         };
@@ -348,7 +361,10 @@ pub(crate) async fn cmd_standing(
     }
 
     if let Some(cd) = summary.bounty_cooldown_until_ms {
-        println!("Bounty cooldown: active until {cd}");
+        println!(
+            "Bounty cooldown: active until {}",
+            crate::http_date::format_iso8601_utc_ms(cd)
+        );
     }
 
     if summary.appeals.is_empty() {
@@ -356,17 +372,14 @@ pub(crate) async fn cmd_standing(
     } else {
         println!("Appeals ({}):", summary.appeals.len());
         for appeal in &summary.appeals {
-            let epoch_str = if appeal.suspended_until_ms == u64::MAX {
-                "permanent".to_string()
-            } else {
-                appeal.suspended_until_ms.to_string()
-            };
+            let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
+            let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
             println!(
-                "  - {} status={} suspended_until_ms={} created_at_ms={}",
+                "  - {} status={} suspended_until={} created={}",
                 appeal.appeal_id,
                 appeal_status_str(appeal.status),
                 epoch_str,
-                appeal.created_at_ms
+                created_str
             );
             if let Some(ref note) = appeal.resolution_note {
                 println!("    resolution_note: {note}");
@@ -488,17 +501,14 @@ pub(crate) async fn cmd_appeal(
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
-                let epoch_str = if framed.suspended_until_ms == u64::MAX {
-                    "permanent".to_string()
-                } else {
-                    framed.suspended_until_ms.to_string()
-                };
+                let epoch_str = format_suspension_epoch(framed.suspended_until_ms);
+                let created_str = crate::http_date::format_iso8601_utc_ms(framed.created_at_ms);
                 println!(
-                    "Filed suspension appeal {} (status={}, suspended_until_ms={}, created_at_ms={})",
+                    "Filed suspension appeal {} (status={}, suspended_until={}, created={})",
                     framed.appeal_id,
                     appeal_status_str(framed.status),
                     epoch_str,
-                    framed.created_at_ms
+                    created_str
                 );
             }
             Ok(())

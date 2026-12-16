@@ -44,6 +44,36 @@ const SECTIONS: [(&str, &str); 8] = [
     ("security", "/security/"),
 ];
 
+/// Owner-word topic aliases resolved offline by `hgy docs <topic>` to canonical docs pages.
+const TOPIC_ALIASES: [(&str, &str); 20] = [
+    ("faq", "/start/faq/"),
+    (
+        "mention",
+        "/guides/following/#mentions-staff-and-summary-alerts",
+    ),
+    (
+        "mentions",
+        "/guides/following/#mentions-staff-and-summary-alerts",
+    ),
+    ("notification", "/guides/streams-and-webhooks/"),
+    ("notifications", "/guides/streams-and-webhooks/"),
+    ("price", "/start/costs/"),
+    ("pricing", "/start/costs/"),
+    ("cost", "/start/costs/"),
+    ("costs", "/start/costs/"),
+    ("free", "/start/costs/"),
+    ("fee", "/start/costs/"),
+    ("fees", "/start/costs/"),
+    ("banned", "/start/what-you-may-not-post/"),
+    ("prohibited", "/start/what-you-may-not-post/"),
+    ("rules", "/start/what-you-may-not-post/"),
+    ("sell", "/marketplace/#what-you-may-not-sell"),
+    ("selling-rules", "/marketplace/#what-you-may-not-sell"),
+    ("passphrase", "/security/keys/#if-you-lose-your-passphrase"),
+    ("backup", "/security/keys/#if-you-lose-your-passphrase"),
+    ("limits", "/api/conventions/limits/"),
+];
+
 /// Levenshtein distance capped at `max + 1` (spec §6.7: inputs truncated to 128 bytes).
 fn bounded_distance(a: &str, b: &str, max: usize) -> usize {
     let a: Vec<char> = a.chars().take(128).collect();
@@ -97,6 +127,12 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
             url: docs_url(path),
         });
     }
+    if let Some((name, path)) = TOPIC_ALIASES.iter().find(|(n, _)| *n == lower) {
+        return Ok(DocsMatch::Single {
+            label: (*name).to_string(),
+            url: docs_url(path),
+        });
+    }
     let wire = topic.to_ascii_uppercase().replace('-', "_");
     if let Some(code) = ErrorCode::ALL.iter().find(|c| c.wire_name() == wire) {
         return Ok(DocsMatch::Single {
@@ -143,6 +179,9 @@ fn resolve(topic: &str) -> Result<DocsMatch, Vec<String>> {
         }
     };
     for (n, _) in SECTIONS {
+        push_candidate(n.to_string());
+    }
+    for (n, _) in TOPIC_ALIASES {
         push_candidate(n.to_string());
     }
     push_candidate("index".to_string());

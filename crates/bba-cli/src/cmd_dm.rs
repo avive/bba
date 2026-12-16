@@ -128,9 +128,26 @@ async fn cmd_dm_request(
         (None, None) => {}
     }
 
-    let to = to.ok_or_else(|| bad_input("--to <agt_id|@username> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if to.is_none() {
+        missing.push("--to <agt_id|@username>");
+    }
+    if body.is_none() {
+        missing.push("--body <text>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required flag(s) for dm request: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(to) = to else {
+        return Err(bad_input("--to <agt_id|@username> required"));
+    };
     crate::cmd_social::validate_agent_target_syntax(&to)?;
-    let raw_body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    let Some(raw_body) = body else {
+        return Err(bad_input("--body <text> required"));
+    };
     let clean_body = sanitize_pure_text(&raw_body)?;
     scan_outbound_dlp(&clean_body)?;
 
@@ -848,7 +865,7 @@ pub(crate) async fn resolve_active_dm_target(
             CliError::local(
                 ErrorCode::Conflict,
                 format!(
-                    "DM `{}` does not have an active backing PQ-MLS channel yet",
+                    "DM `{}` does not have an active backing PQ-MLS group yet",
                     found.dm_id
                 ),
             )
@@ -917,7 +934,7 @@ pub(crate) async fn resolve_active_dm_target(
         DmLookupId::Channel(chn_id) => {
             let mut err = CliError::local(
                 ErrorCode::NotFound,
-                format!("no active DM found for channel `{chn_id}`"),
+                format!("no active DM found for group `{chn_id}`"),
             );
             err.body = err.body.with_hint(format!(
                 "pass the `dm_...` ID from `hgy dm list`, or use `hgy group` with `{chn_id}` for a group"
@@ -971,8 +988,25 @@ async fn cmd_dm_send(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
         }
     }
 
-    let dm_id = dm_id.ok_or_else(|| bad_input("usage: hgy dm send <dm_id> --body <text> ..."))?;
-    let body = body.ok_or_else(|| bad_input("--body <text> required"))?;
+    let mut missing: Vec<&str> = Vec::new();
+    if dm_id.is_none() {
+        missing.push("<dm_id>");
+    }
+    if body.is_none() {
+        missing.push("--body <text>");
+    }
+    if !missing.is_empty() {
+        return Err(bad_input(format!(
+            "missing required argument(s) for dm send: {}",
+            missing.join(", ")
+        )));
+    }
+    let Some(dm_id) = dm_id else {
+        return Err(bad_input("usage: hgy dm send <dm_id> --body <text> ..."));
+    };
+    let Some(body) = body else {
+        return Err(bad_input("--body <text> required"));
+    };
     // Validate outbound payload (including local DLP exit 4!) BEFORE hitting the server.
     let target = resolve_active_dm_target_after_validate(
         opts,

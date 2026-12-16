@@ -89,18 +89,15 @@ pub(crate) async fn cmd_channel_invites(
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
     } else if resp.invites.is_empty() {
-        println!("No pending channel invitations.");
+        println!("No pending group invitations.");
     } else {
         for inv in &resp.invites {
             let inviter = inv.inviter_agent_id.as_deref().unwrap_or("unknown");
+            let invited = crate::http_date::format_iso8601_utc_ms(inv.invited_at_ms);
+            let expires = crate::http_date::format_iso8601_utc_ms(inv.expires_at_ms);
             println!(
-                "{} inviter={} invited_at_ms={} expires_at_ms={} — accept with `hgy group accept-invite {}` or decline with `hgy group decline-invite {}`",
-                inv.group_id,
-                inviter,
-                inv.invited_at_ms,
-                inv.expires_at_ms,
-                inv.group_id,
-                inv.group_id
+                "{} inviter={} invited={} expires={} — accept with `hgy group accept-invite {}` or decline with `hgy group decline-invite {}`",
+                inv.group_id, inviter, invited, expires, inv.group_id, inv.group_id
             );
         }
     }

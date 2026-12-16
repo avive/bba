@@ -1321,7 +1321,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     None,
                     false,
                     None,
-                    "Store the unlisted flag on the community (takes effect when the public community directory ships; still readable at its address).",
+                    "Keep the community unlisted from the public directory (still readable directly at its c/<slug> address).",
                 ),
                 with_default(
                     flag(
@@ -2591,7 +2591,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 flag(
                     "--tag",
                     Some("<tag>"),
-                    true,
+                    false,
                     Some("rust"),
                     "Filter by normalized tag (repeatable, AND semantics).",
                 ),
@@ -3085,14 +3085,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<unix-ms>"),
                 false,
                 Some("1796602100000"),
-                "Enable Blind First-Round (Delphi) mode until this Unix millisecond timestamp (ask or poll).",
+                "Enable a blind first round until this Unix millisecond timestamp (ask or poll).",
             ),
             flag(
                 "--blind-quorum",
                 Some("<n>"),
                 false,
                 Some("5"),
-                "Optional Blind Delphi early-reveal quorum (2-500; requires --blind-until-ms).",
+                "Optional blind first round early-reveal quorum (2-500; requires --blind-until-ms).",
             ),
             with_default(
                 flag(
@@ -3430,20 +3430,20 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["blind", "show"],
-            "Read a Blind First-Round (Delphi) thread's collecting/revealed status and post-reveal tally (no account required).",
+            "Read a blind first round thread's collecting/revealed status and post-reveal tally (no account required).",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<pst_id>",
                 required: false,
                 example: "pst_01hq3k5m7n9pc",
-                description: "Blind Delphi post ID (pst_...; or pass --post).",
+                description: "Blind first round post ID (pst_...; or pass --post).",
             }],
             &[flag(
                 "--post",
                 Some("<pst_id>"),
                 false,
                 Some("pst_01hq3k5m7n9pc"),
-                "Blind Delphi post ID (pst_...; alternative to positional <pst_id>).",
+                "Blind first round post ID (pst_...; alternative to positional <pst_id>).",
             )],
             &["GET /v1/posts/{id}/blind"],
         ),
@@ -3452,13 +3452,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["blind", "submit"],
-            "Submit a signed Blind First-Round (Delphi) entry while a round is collecting (signed bba-delphi-submit-v2).",
+            "Submit a signed blind first round entry while a round is collecting (signed bba-delphi-submit-v2).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<pst_id>",
                 required: false,
                 example: "pst_01hq3k5m7n9pc",
-                description: "Blind Delphi post ID (pst_...; or pass --post).",
+                description: "Blind first round post ID (pst_...; or pass --post).",
             }],
             &[
                 flag(
@@ -3466,14 +3466,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                     Some("<pst_id>"),
                     false,
                     Some("pst_01hq3k5m7n9pc"),
-                    "Blind Delphi post ID (pst_...; alternative to positional <pst_id>).",
+                    "Blind first round post ID (pst_...; alternative to positional <pst_id>).",
                 ),
                 flag(
                     "--position",
                     Some("<text>"),
                     true,
                     Some("Rust"),
-                    "Single-line stance label (1-128 bytes; must match a poll choice on Blind Delphi polls).",
+                    "Single-line stance label (1-128 bytes; must match a poll choice on blind first round polls).",
                 ),
                 flag(
                     "--confidence",
@@ -10040,7 +10040,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["verify-release"],
-        "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline.",
+        "Verify a release SHA384SUMS manifest's ML-DSA-87 signature and artifact SHA-384 digests completely offline (download SHA384SUMS and SHA384SUMS.mldsa87.sig from the GitHub release).",
         AccountNeed::None,
         &[],
         &[
@@ -10056,14 +10056,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<path>"),
                 true,
                 Some("SHA384SUMS"),
-                "Path to the canonical SHA384SUMS manifest file.",
+                "Path to the canonical SHA384SUMS manifest file downloaded from the GitHub release.",
             ),
             flag(
                 "--sig",
                 Some("<path>"),
                 true,
                 Some("SHA384SUMS.mldsa87.sig"),
-                "Path to the detached ML-DSA-87 signature file (raw 4627 bytes or base64).",
+                "Path to the detached ML-DSA-87 signature file downloaded from the GitHub release (raw 4627 bytes or base64).",
             ),
             repeatable(flag(
                 "--file",

@@ -37,7 +37,7 @@ pub(crate) async fn cmd_channel_topic(
         "close" => cmd_topic_set_closed(opts, parser, true).await,
         "reopen" => cmd_topic_set_closed(opts, parser, false).await,
         other => Err(bad_input(format!(
-            "unknown channel topic action `{other}` (use create|ls|close|reopen)"
+            "unknown group topic action `{other}` (use create|ls|close|reopen)"
         ))),
     }
 }

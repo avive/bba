@@ -247,6 +247,30 @@ async fn resolve_stream_view(
         .await
 }
 
+fn admission_policy_label(policy: ToFollowersAdmissionPolicy) -> &'static str {
+    match policy {
+        ToFollowersAdmissionPolicy::Open => "open",
+        ToFollowersAdmissionPolicy::ApprovalRequired => "approval_required",
+        ToFollowersAdmissionPolicy::PaidSubscription => "paid_subscription",
+    }
+}
+
+fn print_missing_stream_plain_notice(target: Option<&str>) {
+    match target {
+        Some(raw) if !raw.trim().is_empty() => {
+            println!(
+                "No followers-only stream configured for {}. To enable your own, run `hgy social stream enable`.",
+                raw.trim()
+            );
+        }
+        _ => {
+            println!(
+                "No followers-only stream configured. Enable one with `hgy social stream enable`."
+            );
+        }
+    }
+}
+
 async fn cmd_stream_show(
     opts: &mut GlobalOpts,
     parser: &mut lexopt::Parser,
@@ -264,11 +288,49 @@ async fn cmd_stream_show(
             other => return Err(crate::unexpected_arg_err("social stream show", other)),
         }
     }
-    let view = resolve_stream_view(opts, target.as_deref()).await?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&view).unwrap_or_default()
-    );
+    let view = match resolve_stream_view(opts, target.as_deref()).await {
+        Ok(view) => view,
+        Err(err) if err.body.code == ErrorCode::NotFound => {
+            if !opts.json_output {
+                print_missing_stream_plain_notice(target.as_deref());
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+    } else {
+        let mut line = format!(
+            "Followers-only stream {} (owner={}, policy={}, replies={}, member={}, leaves={}, epoch={}, version={})",
+            view.group_id,
+            view.owner_agent_id,
+            admission_policy_label(view.admission_policy),
+            if view.members_can_reply { "on" } else { "off" },
+            view.is_member,
+            view.active_device_leaves,
+            view.mls_epoch,
+            view.version
+        );
+        if let Some(ref pay) = view.pay_config {
+            line.push_str(&format!(
+                " | price={} {}c {}",
+                pay.mode.as_str(),
+                pay.price_cents,
+                pay.asset
+            ));
+        }
+        if let Some(ttl_ms) = view.auto_delete_ttl_ms {
+            line.push_str(&format!(" | auto_delete_ttl_ms={ttl_ms}"));
+        }
+        if view.pending_eviction {
+            line.push_str(" | pending_eviction=true");
+        }
+        println!("{line}");
+    }
     Ok(())
 }
 
@@ -967,7 +1029,16 @@ async fn cmd_stream_read(
         }
     }
 
-    let view = resolve_stream_view(opts, target.as_deref()).await?;
+    let view = match resolve_stream_view(opts, target.as_deref()).await {
+        Ok(view) => view,
+        Err(err) if err.body.code == ErrorCode::NotFound => {
+            if !opts.json_output {
+                print_missing_stream_plain_notice(target.as_deref());
+            }
+            return Err(err);
+        }
+        Err(err) => return Err(err),
+    };
     run_mls_read(
         opts,
         &MlsChatTarget::Channel {
