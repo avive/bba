@@ -16,7 +16,7 @@ source: generated
 Sent as a JSON string, one of:
 
 - `direct_join` — Bearer token directly authorizes fetching `GroupInfo` and submitting an External Commit.
-- `request_to_join` — Bearer token allows submitting a join request into the SysOp approval queue.
+- `request_to_join` — Bearer token allows submitting a join request into the group owner and admins' approval queue.
 
 ## Used by
 

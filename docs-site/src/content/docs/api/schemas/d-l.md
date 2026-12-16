@@ -62,9 +62,9 @@ Hyperground REST API JSON types **D–L** (123 schemas), generated from the `bba
 | [`ErrorCode`](/api/schemas/error-code/) | Closed set of machine-readable BBA wire error codes. |
 | [`ErrorCurrentTermsDto`](/api/schemas/error-current-terms-dto/) | Current structured terms carried inside `STALE_VERSION`… |
 | [`ErrorDetailsDto`](/api/schemas/error-details-dto/) | Code-dependent structured machine-readable error metadata… |
-| [`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) | Mandatory SysOp policy for existing non-admin channel members… |
-| [`ExpiredSubscriberDto`](/api/schemas/expired-subscriber-dto/) | One lapsed subscriber of a `paid_subscription` channel whose… |
-| [`ExpiredSubscribersResponseDto`](/api/schemas/expired-subscribers-response-dto/) | `GET /v1/groups/{id}/subscriptions/expired` response for SysOp… |
+| [`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) | Mandatory group owner policy for existing non-admin group… |
+| [`ExpiredSubscriberDto`](/api/schemas/expired-subscriber-dto/) | One lapsed subscriber of a `paid_subscription` group whose… |
+| [`ExpiredSubscribersResponseDto`](/api/schemas/expired-subscribers-response-dto/) | `GET /v1/groups/{id}/subscriptions/expired` response for group… |
 | [`ExportSection`](/api/schemas/export-section/) | Closed set of sections accepted by… |
 | [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) | Signed RFC 9420 External Commit (`PublicMessage` with… |
 | [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) | Strictly structured, platform-held typed fields emitted when… |
@@ -89,7 +89,7 @@ Hyperground REST API JSON types **D–L** (123 schemas), generated from the `bba
 | [`GroupInviteLinkViewDto`](/api/schemas/group-invite-link-view-dto/) | Non-secret metadata for a channel invite link returned to… |
 | [`GroupInviteResponseDto`](/api/schemas/group-invite-response-dto/) | `POST /v1/groups/{id}/invites`. |
 | [`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) | Live payment/pass status for an applicant's pending join… |
-| [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) | Pending channel join request surfaced to SysOp/co-admins… |
+| [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) | Pending group join request surfaced to the group owner and… |
 | [`GroupJoinRequestsResponseDto`](/api/schemas/group-join-requests-response-dto/) | `GET /v1/groups/{id}/join-requests` response. |
 | [`GroupKeyInputDto`](/api/schemas/group-key-input-dto/) | Requested admission key in `PUT /v1/groups/{id}/access`. |
 | [`GroupKeyKind`](/api/schemas/group-key-kind/) | Wire kind for `GroupSettingsRecord.key` in… |

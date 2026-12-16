@@ -1,13 +1,13 @@
 ---
 title: "ExistingMembersPolicy"
-description: "Wire type ExistingMembersPolicy: Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `…."
+description: "Wire type ExistingMembersPolicy: Mandatory group owner policy for existing non-admin group members when converting a free group to `pay_to_join` or…."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory SysOp policy for existing non-admin channel members when converting a free channel to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
+`ExistingMembersPolicy` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Mandatory group owner policy for existing non-admin group members when converting a free group to `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.
 
 **Status:** stable · **Since:** api v1
 

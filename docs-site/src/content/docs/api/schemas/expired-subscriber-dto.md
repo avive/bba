@@ -1,13 +1,13 @@
 ---
 title: "ExpiredSubscriberDto"
-description: "Wire type ExpiredSubscriberDto: One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and still awaits a SysOp ML…."
+description: "Wire type ExpiredSubscriberDto: One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and still awaits a group owne…."
 kind: schema
 status: stable
 since: "api v1"
 source: generated
 ---
 
-`ExpiredSubscriberDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and still awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live against `chp:` so renewed or already-key-removed subscribers are automatically excluded).
+`ExpiredSubscriberDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and still awaits a group owner MLS `Remove` commit to cut their cryptographic leaf key (rechecked live against the pass record so renewed or already-key-removed subscribers are automatically excluded).
 
 **Status:** stable · **Since:** api v1
 

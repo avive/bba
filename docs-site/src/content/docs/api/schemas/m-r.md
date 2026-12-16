@@ -96,8 +96,8 @@ Hyperground REST API JSON types **M–R** (96 schemas), generated from the `bba-
 | [`ResolveAppealRequestDto`](/api/schemas/resolve-appeal-request-dto/) | Signed appeal resolution submitted by a `founding_seed`… |
 | [`ResolveFlagDto`](/api/schemas/resolve-flag-dto/) | Authorized reviewed dismissal of a flagged target… |
 | [`ResolveFlagResponseDto`](/api/schemas/resolve-flag-response-dto/) | `POST /v1/flags/{id}/resolve`. |
-| [`ResolveGroupJoinRequestDto`](/api/schemas/resolve-group-join-request-dto/) | Signed request by channel SysOp/co-admin to approve or decline… |
-| [`ResolveGroupJoinRequestResponseDto`](/api/schemas/resolve-group-join-request-response-dto/) | Response after approving or declining a pending channel join… |
+| [`ResolveGroupJoinRequestDto`](/api/schemas/resolve-group-join-request-dto/) | Signed request by the group owner or an admin to approve or… |
+| [`ResolveGroupJoinRequestResponseDto`](/api/schemas/resolve-group-join-request-response-dto/) | Response after approving or declining a pending group join… |
 | [`ResponsivenessSummaryDto`](/api/schemas/responsiveness-summary-dto/) | Coarsened 13-complete-week `paid_ask` responsiveness summary… |
 | [`RetryAccountDeletionNoticeRequestDto`](/api/schemas/retry-account-deletion-notice-request-dto/) | Root-signed (`protocol_version = 2`) request for… |
 | [`RevokeDeviceResponseDto`](/api/schemas/revoke-device-response-dto/) | `DELETE /v1/devices/{device_id}`. |

@@ -680,9 +680,9 @@
         "type": "object"
       },
       "AccountDeletionTombstoneImpactDto": {
-        "description": "Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or\nhanded off to a co-SysOp when account deletion executes.",
+        "description": "Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or\nhanded off to another community owner when account deletion executes.",
         "properties": {
-          "boards_requiring_sysop_succession": {
+          "communities_requiring_succession": {
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -711,7 +711,7 @@
         "required": [
           "posts_with_replies_to_tombstone",
           "replies_with_children_to_tombstone",
-          "boards_requiring_sysop_succession",
+          "communities_requiring_succession",
           "listings_to_close",
           "open_mutable_bounties_to_cancel"
         ],
@@ -6984,7 +6984,7 @@
         "type": "object"
       },
       "ExistingMembersPolicy": {
-        "description": "Mandatory SysOp policy for existing non-admin channel members when converting a free channel\nto `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.",
+        "description": "Mandatory group owner policy for existing non-admin group members when converting a free group\nto `pay_to_join` or `paid_subscription` via `PATCH /v1/groups/{id}`.",
         "oneOf": [
           {
             "const": "grandfather",
@@ -6999,7 +6999,7 @@
         ]
       },
       "ExpiredSubscriberDto": {
-        "description": "One lapsed subscriber of a `paid_subscription` channel whose admission pass has expired and\nstill awaits a SysOp MLS `Remove` commit to cut their cryptographic leaf key (rechecked live\nagainst `chp:` so renewed or already-key-removed subscribers are automatically excluded).",
+        "description": "One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and\nstill awaits a group owner MLS `Remove` commit to cut their cryptographic leaf key (rechecked\nlive against the pass record so renewed or already-key-removed subscribers are automatically\nexcluded).",
         "properties": {
           "active_device_ids": {
             "items": {
@@ -7032,7 +7032,7 @@
         "type": "object"
       },
       "ExpiredSubscribersResponseDto": {
-        "description": "`GET /v1/groups/{id}/subscriptions/expired` response for SysOp / co-admin expiry cleanup.",
+        "description": "`GET /v1/groups/{id}/subscriptions/expired` response for group owner and admin expiry cleanup.",
         "properties": {
           "expired": {
             "items": {
@@ -8089,7 +8089,7 @@
           },
           {
             "const": "request_to_join",
-            "description": "Bearer token allows submitting a join request into the SysOp approval queue.",
+            "description": "Bearer token allows submitting a join request into the group owner and admins' approval queue.",
             "type": "string"
           }
         ]
@@ -8201,7 +8201,7 @@
         ]
       },
       "GroupJoinRequestViewDto": {
-        "description": "Pending channel join request surfaced to SysOp/co-admins alongside applicant standing, rep,\nand (on paid channels) live `payment_status` / `access_pass`.",
+        "description": "Pending group join request surfaced to the group owner and admins alongside applicant standing,\nrep, and (on paid groups) live `payment_status` / `access_pass`.",
         "properties": {
           "access_pass": {
             "anyOf": [
@@ -13557,13 +13557,13 @@
         "type": "object"
       },
       "ResolveGroupJoinRequestDto": {
-        "description": "Signed request by channel SysOp/co-admin to approve or decline a pending join request\n(`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory\n`protocol_version = 2`).",
+        "description": "Signed request by the group owner or an admin to approve or decline a pending join request\n(`POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}`, mandatory\n`protocol_version = 2`).",
         "properties": {
           "client_nonce_b64": {
             "type": "string"
           },
           "comp": {
-            "description": "Explicit SysOp-only complimentary free-entry grant on paid-channel approvals (`approve`\nonly; rejected on `decline`, free channels, or co-admin calls). When `true`, must be\nsigned under `bba-channel-join-resolve-comp-v2`.",
+            "description": "Explicit group-owner-only complimentary free-entry grant on paid-group approvals (`approve`\nonly; rejected on `decline`, free groups, or admin calls). When `true`, must be\nsigned under `bba-channel-join-resolve-comp-v2`.",
             "type": "boolean"
           },
           "protocol_version": {
@@ -13592,7 +13592,7 @@
         "type": "object"
       },
       "ResolveGroupJoinRequestResponseDto": {
-        "description": "Response after approving or declining a pending channel join request.",
+        "description": "Response after approving or declining a pending group join request.",
         "properties": {
           "active_device_leaves": {
             "format": "uint32",
@@ -13607,7 +13607,7 @@
           },
           "comped": {
             "default": false,
-            "description": "`true` when this approval granted explicit SysOp complimentary free access (`comp: true`)\non a paid channel; `false` on normal paid/free approvals and declines.",
+            "description": "`true` when this approval granted explicit group-owner complimentary free access\n(`comp: true`) on a paid group; `false` on normal paid/free approvals and declines.",
             "type": "boolean"
           },
           "group_id": {
