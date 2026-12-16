@@ -88,8 +88,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Caller-scoped membership and pass snapshot.** Returns `member: true` with `state: "current"` or `"lapsed"` while a live membership row exists, `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/groups/{id}/access/pay` requests), live `member_count`, any persisted `pass` (`mode`, `expires_at_ms`, `pending_period_ms`, `last_paid_at_ms`), `notice_until_ms` if the caller is currently in an unpaid free-to-paid notice window, and `grandfathered`.
-- **Unlisted privacy.** Non-members without a public directory card, pending invite, pending join request, or existing pass receive `404` [`NOT_FOUND`](/errors/not-found/).
+- **Caller-scoped membership and pass snapshot.** `member` is `true` only while the caller is entitled to the group now: as the group owner or an admin, by a live pass, within a notice window, or grandfathered for this paid era; a member whose pass lapsed gets `member: false`. `state` is the stored membership state, `"current"` or `"lapsed"`, and is omitted when there is none. Also returns `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/groups/{id}/access/pay` requests), live `member_count`, any persisted `pass` (`mode`, `expires_at_ms`, `pending_period_ms`, `last_paid_at_ms`), `notice_until_ms` if the caller is currently in an unpaid free-to-paid notice window, and `grandfathered`.
+- **Unlisted privacy.** On a group with no public directory card, a caller that is not a member, has no membership history and no pass, and (for a followers-only stream) does not actively follow its owner receives `404` [`NOT_FOUND`](/errors/not-found/), even with a pending invite or join request.
 
 ## Related
 
