@@ -581,7 +581,7 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	// release. Changelogs, frozen release trees and "Changed in" lines name past versions by design.
 	// Warnings until the generated pages are regenerated with the baseline (bba-docgen) and the
 	// guides' few pre-launch mentions are rewritten; then HAND_TYPED_VERSIONS_FAIL turns them into failures.
-	const HAND_TYPED_VERSIONS_FAIL = false;
+	const HAND_TYPED_VERSIONS_FAIL = true;
 	const lo = { server: compareVersions(SERVER_VERSION, BASELINE.server) < 0 ? SERVER_VERSION : BASELINE.server, hgy: compareVersions(CLI_VERSION, BASELINE.hgy) < 0 ? CLI_VERSION : BASELINE.hgy };
 	// A version named after a product word, or an hgy release tag in an install command (`--tag v0.1.4`,
 	// `/download/v0.1.4`, `hgy-v0.1.4-…`, `--version v0.1.4`), which must be %CLI_TAG%.
