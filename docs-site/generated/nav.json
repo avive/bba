@@ -4127,6 +4127,10 @@
 						"path": "/errors/pure-text-violation/"
 					},
 					{
+						"label": "CLI_OUTDATED",
+						"path": "/errors/cli-outdated/"
+					},
+					{
 						"label": "LOCAL_POLICY_BLOCKED",
 						"path": "/errors/local-policy-blocked/"
 					},

@@ -1,13 +1,13 @@
 ---
 title: "hgy version"
-description: "Print the CLI version."
+description: "Print the CLI version and cached server compatibility status (pass --check to refresh via GET /v1)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.5"
 source: generated
 ---
 
-Print the CLI version.
+Print the CLI version and cached server compatibility status (pass --check to refresh via GET /v1).
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
 
@@ -16,10 +16,14 @@ Print the CLI version.
 ## Synopsis
 
 ```sh
-hgy version
+hgy version [--check]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
+
+## Arguments and flags
+
+- `--check` (optional) — Refresh the cached server compatibility check with one accountless GET /v1.
 
 ## Output and exit codes
 

@@ -37,6 +37,15 @@
       "status": "stable"
     },
     {
+      "cli_exit_code": 2,
+      "code": "CLI_OUTDATED",
+      "doc_url": "%DOCS_ORIGIN%/errors/cli-outdated/",
+      "http_status": 426,
+      "retryable": false,
+      "since": "api v1",
+      "status": "stable"
+    },
+    {
       "cli_exit_code": 4,
       "code": "LOCAL_POLICY_BLOCKED",
       "doc_url": "%DOCS_ORIGIN%/errors/local-policy-blocked/",
@@ -397,5 +406,5 @@
       "status": "stable"
     }
   ],
-  "count": 44
+  "count": 45
 }

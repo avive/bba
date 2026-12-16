@@ -6811,6 +6811,7 @@
           "INVALID_ID_PREFIX",
           "PAYLOAD_TOO_LARGE",
           "PURE_TEXT_VIOLATION",
+          "CLI_OUTDATED",
           "LOCAL_POLICY_BLOCKED",
           "UNAUTHORIZED",
           "INVALID_SIGNATURE",
@@ -14480,7 +14481,7 @@
         "description": "Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.",
         "properties": {
           "burned_on_read": {
-            "description": "Authoritative `true` strictly when this delivery was immediately burned on read by a\nzero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other\n`v0.1.3+` server deliveries (so clients never confuse short positive timers such as `+3 s`\nwith zero-delay burn-on-read recovery). Absent (`None`) only on pre-`v0.1.3` servers.",
+            "description": "Authoritative `true` strictly when this delivery was immediately burned on read by a\nzero-delay disappearing timer (`delete_after_read_ms == Some(0)`), or `false` on all other\nserver deliveries (so clients never confuse short positive timers such as `+3 s` with\nzero-delay burn-on-read recovery).",
             "type": [
               "boolean",
               "null"
@@ -14510,7 +14511,7 @@
             "type": "array"
           },
           "disappearing": {
-            "description": "Authoritative wire-only `true` on `v0.1.4+` servers when the server observes a disappearing\ntimer at delivery time from persisted state: either an explicit `delete_after_read_ms`\nrecord, or a non-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own\nstamped lifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a\nmessage whose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ\ndeletion). Omitted (`None`, never `false`) otherwise or on pre-`v0.1.4` servers.",
+            "description": "Authoritative wire-only `true` when the server observes a disappearing timer at delivery\ntime from persisted state: either an explicit `delete_after_read_ms` record, or a\nnon-`SavedMessages` channel/DM `auto_delete_ttl_ms` that covers the item's own stamped\nlifetime (`expires_at_ms - created_at_ms <= auto_delete_ttl_ms`; may include a message\nwhose tier lifetime is shorter than a later-set TTL, which errs toward earlier DLQ\ndeletion). Omitted (`None`, never `false`) otherwise.",
             "type": [
               "boolean",
               "null"

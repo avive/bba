@@ -190,6 +190,7 @@
       "error_codes": [
         "INVALID_INPUT",
         "INVALID_ID_PREFIX",
+        "CLI_OUTDATED",
         "METHOD_NOT_ALLOWED"
       ]
     },
@@ -249,10 +250,21 @@
       "path": [
         "version"
       ],
-      "summary": "Print the CLI version.",
+      "summary": "Print the CLI version and cached server compatibility status (pass --check to refresh via GET /v1).",
       "account": "none",
       "args": [],
-      "flags": [],
+      "flags": [
+        {
+          "name": "--check",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Refresh the cached server compatibility check with one accountless GET /v1."
+        }
+      ],
       "api": [],
       "status": "stable",
       "since": "0.1.0"
