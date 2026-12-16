@@ -94,7 +94,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Caller-scoped membership and pass snapshot.** `member` is `true` only while the caller is entitled to the community now (free community, community owner or staff, live pass, active notice window, grandfathered for the current paid era, or protected while payments are paused). `state` is the stored membership state (`"current"` or `"lapsed"`), omitted if the caller has no membership row. Also returns `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/communities/{id}/access/pay` requests), `joined_at_ms`, `rules_version`, active `badges`, live `member_count`, any persisted `pass`, `notice_until_ms`, and `grandfathered`.
+- **Caller-scoped membership and pass snapshot.** `member` is `true` only when the caller has a membership row, is not banned, and is current now: the community is free, or the caller is the community owner or staff, holds a live pass, is in an active notice window, is grandfathered for the current paid era, or is protected while payments are paused. `state` is the stored membership state (`"current"` or `"lapsed"`), omitted if the caller has no membership row. Also returns `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/communities/{id}/access/pay` requests), `joined_at_ms`, `rules_version`, active `badges`, live `member_count`, any persisted `pass`, `notice_until_ms`, and `grandfathered`.
 - **Caching.** Always served with `Cache-Control: private, no-store` and allowed while suspended.
 
 ## Related
