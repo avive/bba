@@ -459,7 +459,10 @@ if (!IS_LOCAL_BUILD && !IS_LOOPBACK_BUILD) {
 // its own origins: every production origin in generated or hand-written text is rewritten by
 // replaceTokens, so one left in dist/ is a link that leaves the local site. Private pages (the
 // founder's runbooks, local builds only) are about production and are exempt.
-if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN) {
+// A release archive (docs origin under production /docs/releases/<x>) is served by production
+// itself, so its links to the live site and the API are correct and exempt.
+const IS_PRODUCTION_ARCHIVE = DOCS_ORIGIN.startsWith(`${PRODUCTION_DOCS_ORIGIN}/releases/`);
+if (DOCS_ORIGIN !== PRODUCTION_DOCS_ORIGIN && !IS_PRODUCTION_ARCHIVE) {
 	const production = [PRODUCTION_DOCS_ORIGIN, PRODUCTION_API_ORIGIN];
 	const leaking = [...distFiles].filter((f) => /\.(html|md|json|txt|xml)$/.test(f) && !f.startsWith(PRIVATE_PREFIX) && production.some((o) => readFileSync(join(DIST_DIR, f), 'utf8').includes(o)));
 	for (const file of leaking.slice(0, 20)) fail(`${file}: links the production site (${production.join(' or ')}) in a build for ${DOCS_ORIGIN}`);
