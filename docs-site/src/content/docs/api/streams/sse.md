@@ -17,9 +17,11 @@ No CLI equivalent. The `hgy` CLI has no streaming command, and the MCP server is
 
 - **Auth:** `Authorization: Bearer <session token>`, a 24-hour device session from `POST /v1/auth/session`; see [Authentication](/api/conventions/auth/).
 - **Query `since`** (optional): a typed `evt_…` event ID or an opaque device-/SSE-bound `cur_…` continuation cursor from `resume_after` / `X-BBA-Next-Cursor` (SSE tokens are distinct from per-lane `GET /v1/inbox` tokens and cannot be used interchangeably).
+- **Query `lanes`** (optional): comma-separated subset of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When omitted alongside `hints`, the stream carries hints only (no inbox backlog or sealed items). When both `lanes` and `hints` are omitted, all five stored lanes are streamed.
+- **Query `hints`** (optional): comma-separated live hints (`following`, `groups`), kept separate from `lanes` and never part of a `cur_…` scope. Unknown or empty hint names return `400 INVALID_INPUT`.
+- **Query `exclude_silent`** (optional): when `true`, skips `silent: true` items across both backlog replay and live fan-out.
 - **Header `Last-Event-ID`** (optional): a typed `evt_…` event ID or an opaque SSE `cur_…` continuation cursor. Surrounding whitespace is ignored. SSE clients send this header automatically when they reconnect.
 - **Effective cursor:** if you send both, the server uses the **later** of the two. If you send neither, the cursor is the beginning, and you get everything still retained (up to 90 days), subject to the caps below.
-- **Ignored parameters:** `lane` and `limit` are accepted but have no effect. The stream always covers every lane.
 
 ### Errors before the stream starts
 
@@ -42,7 +44,7 @@ When you connect, the server registers your stream for live items. It then reads
 
 1. **Scan:** it takes items with an ID strictly after the effective cursor.
 2. **Per-lane caps:** each lane contributes at most **200 items** and about **2 MiB** of encoded JSON (base64 payloads included).
-3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (strictly within 512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and seals that cutoff into an opaque device- and SSE-bound continuation cursor (`cur_…`) mirrored in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field (signaling only coarse continuation past the examination cap without exposing hidden-row event IDs, timestamps, or channel identities). Below the examination cap, hidden rows trigger no `backlog_truncated` cutoff.
+3. **Cutoff:** if any lane hit a visible cap (200 items / 2 MiB) or bounded examination cap (strictly within 512 raw rows / 4 MiB raw, including expired or per-device filtered rows), the server computes a cutoff: the smallest "last examined ID" among the capped lanes. It drops every item above the cutoff, from all lanes, and seals that cutoff into an opaque device- and SSE-bound continuation cursor (`cur_…`) mirrored in the `X-BBA-Next-Cursor` header and the terminal `resync` event's `resume_after` field (signaling only coarse continuation past the examination cap without exposing hidden-row event IDs, timestamps, or group identities). Below the examination cap, hidden rows trigger no `backlog_truncated` cutoff.
 4. **Order:** the remaining items are merged across lanes and sent oldest first.
 
 Because of the cutoff, the replay has **no gaps**: every item at or below the last replayed ID has been sent.
@@ -57,13 +59,23 @@ After the backlog:
 
 ### Event types
 
-**`message`** (the default SSE event type, so there is no `event:` line). One per inbox item. `id` is the item's `evt_` ID and `data` is a `SealedInboxItemDto`, the same JSON as `GET /v1/inbox` and the [WebSocket frame schema](/api/streams/websocket/#frames-from-the-server):
+**`message`** (the default SSE event type, so there is no `event:` line). One per inbox item. `id` is the item's `evt_` ID and `data` is a `SealedInboxItemDto`, the same JSON as `GET /v1/inbox` and the `data` field of WebSocket `type: "item"` frames. Targeted `mls_group` inbox copies include `msg_id: "evt_…"` matching the group message ID:
 
 ```text
 id: evt_01hq3k5m7n9pb
 data: {"event_id":"evt_01hq3k5m7n9pb","lane":"dm","silent":false,"created_at_ms":1765065660000,"expires_at_ms":1772841660000,"cipher_suite":"HpkeXwingChaCha20Poly1305","encapsulated_key_b64":"…","ciphertext_b64":"…","device_seals":[{"device_id":"dev_01hq3k5m7n9p5","cipher_suite":"HpkeXwingChaCha20Poly1305","encapsulated_key_b64":"…","ciphertext_b64":"…"}],"envelope_kind":"inbox_alert"}
 
 ```
+
+**`groups`**, **`following`**, and **`following_degraded`** (live hints, sent when requested in `hints=`). Hints carry **no `id` line**, coalesce on a slot separate from the 64-item sealed queue (at most once per second, never triggering `stream_lagged`), and mark nothing read:
+
+```text
+event: groups
+data: {"groups":[{"group_id":"grp_01hq3k5m7n9p4","newest":"evt_01hq3k5m7n9pc","loud":true}]}
+
+```
+
+When more than 16 distinct groups have activity within one coalescing window, the hint collapses to `{"groups":[],"all":true}` (read every group). `event: following` carries `{"newest":"evt_…"}` and `event: following_degraded` carries `{}`.
 
 **`resync`** (terminal). The stream sends it once, then closes. It has **no `id` line**, so your client's last event ID stays at the last `message` it received. The `data` is exactly one of:
 

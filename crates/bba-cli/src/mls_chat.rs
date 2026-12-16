@@ -3524,6 +3524,7 @@ pub(crate) fn load_kept_burned_inbox_items(
                     dm_recipient_agent_id: None,
                     burned_on_read: Some(true),
                     disappearing: Some(true),
+                    msg_id: None,
                 },
                 entry.retain_until_ms,
             ));

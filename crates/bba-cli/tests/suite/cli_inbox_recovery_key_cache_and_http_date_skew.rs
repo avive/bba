@@ -154,6 +154,7 @@ fn make_inbox_item(
         dm_recipient_agent_id: Some(format_typed_id(IdKind::Agent, 9_000)),
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     }
 }
 
@@ -227,6 +228,7 @@ fn seal_dm_request_item(
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 
@@ -1424,6 +1426,9 @@ async fn cli_dm_read_skewed_http_date_preserves_cached_and_recovered_mls_message
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         }],
         next_cursor: None,
     })?;
@@ -1742,6 +1747,9 @@ async fn cli_corrected_fast_clock_prunes_and_unlinks_expired_recovery_on_empty_r
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         }],
         next_cursor: None,
     })?;

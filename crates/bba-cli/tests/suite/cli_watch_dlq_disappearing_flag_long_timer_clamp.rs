@@ -156,6 +156,7 @@ fn seal_dm_request_item(
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
         disappearing,
+        msg_id: None,
     })
 }
 

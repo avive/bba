@@ -156,6 +156,7 @@ fn seal_dm_request_item(
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 
@@ -1553,6 +1554,9 @@ async fn cli_dm_schedule_delayed_response_anchors_date_at_header_arrival()
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         }],
         next_cursor: None,
     })?;

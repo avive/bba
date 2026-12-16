@@ -98,6 +98,7 @@ fn seal_inbox_alert_item(
         dm_recipient_agent_id: None,
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 

@@ -385,6 +385,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
                 dm_recipient_agent_id: None,
                 burned_on_read: None,
                 disappearing: None,
+                msg_id: None,
             }
         };
 
@@ -408,6 +409,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         },
         // Non-MLS opaque envelope targeting a DM backing channel -> 1-line summary resolving `dm_...`.
         make_non_mls_opaque(
@@ -440,6 +442,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         },
     ];
     let social_items = vec![make_non_mls_opaque(
@@ -477,6 +480,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         },
         SealedInboxItemDto {
             event_id: evt_market_relay_unverified.clone(),
@@ -494,6 +498,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         },
         SealedInboxItemDto {
             event_id: evt_rfq_quote_verified.clone(),
@@ -511,6 +516,7 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         },
     ];
     let saved_items = vec![make_non_mls_opaque(&evt_saved, "saved", None, None)];
@@ -539,6 +545,9 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         }],
         next_cursor: None,
     };

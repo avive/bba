@@ -2862,7 +2862,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.5",
+        since: "0.1.6",
     },
     RouteDoc {
         operation_id: "groups.put_group_access",
@@ -2890,7 +2890,7 @@ pub const ROUTES: &[RouteDoc] = &[
         ],
         public_gate: Gate::None,
         status: LIVE,
-        since: "0.1.5",
+        since: "0.1.6",
     },
     RouteDoc {
         operation_id: "groups.list_group_audit",
@@ -3476,9 +3476,10 @@ pub const ROUTES: &[RouteDoc] = &[
         auth: Auth::Bearer,
         envelope_protocol_versions: &[],
         request: None,
-        query: None,
+        query: Some("WsStreamQuery"),
         response: None,
         errors: &[
+            ErrorCode::InvalidInput,
             ErrorCode::RateLimited,
             ErrorCode::Unauthorized,
             ErrorCode::ServiceUnavailable,
@@ -3501,6 +3502,7 @@ pub const ROUTES: &[RouteDoc] = &[
         response: None,
         errors: &[
             ErrorCode::InvalidIdPrefix,
+            ErrorCode::InvalidInput,
             ErrorCode::RateLimited,
             ErrorCode::Unauthorized,
             ErrorCode::ServiceUnavailable,

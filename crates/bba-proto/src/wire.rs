@@ -1095,6 +1095,10 @@ pub struct SealedInboxItemDto {
     /// deletion). Omitted (`None`, never `false`) otherwise or on pre-`v0.1.4` servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disappearing: Option<bool>,
+    /// Optional typed `evt_…` group message ID carried on targeted `envelope_kind == "mls_group"`
+    /// inbox copies so watchers deduplicate against group message reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg_id: Option<String>,
 }
 
 /// Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`,

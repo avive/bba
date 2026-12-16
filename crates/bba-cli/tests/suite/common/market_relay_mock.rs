@@ -1254,6 +1254,7 @@ fn handle_http_request(
             dm_recipient_agent_id: None,
             burned_on_read: None,
             disappearing: None,
+            msg_id: None,
         };
         st.inboxes
             .entry(recipient_agent_id)

@@ -203,6 +203,7 @@ fn make_mls_inbox_item(
         dm_recipient_agent_id: None,
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     }
 }
 
@@ -1701,6 +1702,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         };
         let dm_msgs_6 = vec![
             EncryptedGroupMessageViewDto {
@@ -2692,6 +2696,9 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
             receipt_only: false,
             terminal_receipt_reason: None,
             receipt_sha384_hex: None,
+            reply_by_ms: None,
+            reply_state: None,
+            reply_price_cents: None,
         };
         let dm_msg_ext = EncryptedGroupMessageViewDto {
             msg_id: msg_ext_id,
@@ -3134,6 +3141,9 @@ async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failur
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     };
 
     let bind_bob_state = |server_url: &str,
@@ -3640,6 +3650,9 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     };
 
     let bind_bob_with_client = |client: &MlsAgentClient,
@@ -4402,6 +4415,9 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
                 receipt_only: false,
                 terminal_receipt_reason: None,
                 receipt_sha384_hex: None,
+                reply_by_ms: None,
+                reply_state: None,
+                reply_price_cents: None,
             }],
             dm_messages: Vec::new(),
         })
@@ -4613,6 +4629,9 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
                 receipt_only: false,
                 terminal_receipt_reason: None,
                 receipt_sha384_hex: None,
+                reply_by_ms: None,
+                reply_state: None,
+                reply_price_cents: None,
             }],
             next_cursor: None,
         })?;
@@ -4898,6 +4917,9 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
                 receipt_only: false,
                 terminal_receipt_reason: None,
                 receipt_sha384_hex: None,
+                reply_by_ms: None,
+                reply_state: None,
+                reply_price_cents: None,
             }],
             next_cursor: None,
         })?;

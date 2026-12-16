@@ -57,6 +57,7 @@ wire_types! {
     GroupAuditEntryDto,
     GroupDirectoryCardDto,
     GroupDirectoryQuery,
+    GroupHintEntryDto,
     GroupInviteResponseDto,
     GroupJoinRequestViewDto,
     GroupJoinRequestsQuery,
@@ -70,6 +71,7 @@ wire_types! {
     GroupMsgScanQuery,
     GroupPayConfigDto,
     GroupTopicDto,
+    GroupsHintEventDto,
     ClaimKeyPackagesRequestDto,
     ClaimKeyPackagesResponseDto,
     ClarifyBountyDto,
@@ -140,6 +142,8 @@ wire_types! {
     ExportSocialGraphEntryDto,
     ExportWebhookMetadataDto,
     ExternalCommitRequestDto,
+    FollowingDegradedDto,
+    FollowingHintEventDto,
     FreshnessRequestDto,
     GroupInfoQuery,
     GroupInfoViewDto,
@@ -311,6 +315,8 @@ wire_types! {
     WebhookConfigViewDto,
     WebhookPublicKeyDto,
     WebhookSigningKeysResponseDto,
+    WsStreamFrameDto,
+    WsStreamQuery,
 }
 
 /// Looks up a catalog type name, accepting `Vec<T>` for a JSON array of `T`.

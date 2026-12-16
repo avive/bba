@@ -311,6 +311,7 @@ async fn market_relay_key_lookup_cache_and_rate_limit_recovery()
                 dm_recipient_agent_id: None,
                 burned_on_read: None,
                 disappearing: None,
+                msg_id: None,
             },
         )
         .await;

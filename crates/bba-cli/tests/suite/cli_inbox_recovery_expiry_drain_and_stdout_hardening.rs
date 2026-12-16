@@ -121,6 +121,7 @@ fn seal_dm_request_item(
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 
@@ -215,6 +216,7 @@ fn burned_on_read_retention_upgrade_and_dlq_self_eviction() -> Result<(), Box<dy
             dm_recipient_agent_id: None,
             burned_on_read,
             disappearing: None,
+            msg_id: None,
         };
 
     // 1. Strict `burned_on_read` retention check:
@@ -637,6 +639,9 @@ async fn delayed_post_decrypt_hook_omits_expired_items_and_broken_stdout_preserv
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     };
     let dm_list_body = serde_json::to_vec(&DmListResponseDto {
         dms: vec![dm_view],
@@ -1091,6 +1096,7 @@ async fn unsynced_plain_text_mls_inspection_retains_recovery_until_synced_retry_
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
         disappearing: None,
+        msg_id: None,
     };
     let rec_ctx = InboxRecoveryContext {
         keystore_path: &ks_path,

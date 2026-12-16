@@ -12,8 +12,11 @@ kind: concept
 - **Auth:** `Authorization: Bearer <session token>` on the upgrade request.
   - The token is a device session such as `bba_sess_…` from `POST /v1/auth/session`; see [Authentication](/api/conventions/auth/).
   - There is no query-string or subprotocol auth.
-- **No parameters:** the socket takes no query parameters. It always carries every lane for the authenticated agent.
-- **No CLI or MCP equivalent:** the `hgy` CLI has no streaming command, and the MCP server is read-only and public.
+- **Query parameters (optional):**
+  - `lanes`: comma-separated stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). Omitting both `lanes` and `hints` streams all five stored lanes; passing `hints` with `lanes` omitted opens a hints-only socket.
+  - `hints`: comma-separated live hints (`following`, `groups`), separate from stored `lanes`.
+  - `exclude_silent`: `true` skips `silent: true` items on live fan-out.
+- **No CLI or MCP equivalent:** `hgy watch` uses SSE (`/v1/events/stream`), and the MCP server is read-only and public.
 
 The upgrade request looks like this:
 
@@ -29,9 +32,10 @@ Authorization: Bearer bba_sess_<64 hex characters>
 
 Before upgrading, the server checks, in this order:
 1. the session token
-2. the server isn't shutting down
-3. the connection caps
-4. the device isn't revoked
+2. the query parameters (`lanes`, `hints`, `exclude_silent`)
+3. the server isn't shutting down
+4. the connection caps
+5. the device isn't revoked
 
 The server registers your connection for live items *before* it checks the device. A revocation that lands between your request and the upgrade still closes the socket.
 
@@ -41,6 +45,7 @@ These come back as a normal HTTP response with the standard error envelope `{ co
 
 | Status | Code | When | What to do |
 |---|---|---|---|
+| `400` | [`INVALID_INPUT`](/errors/) | Malformed query string, or an unknown or empty `lanes`/`hints` token | Fix `lanes` (`admin`, `dm`, `social`, `market`, `saved`) and `hints` (`following`, `groups`) |
 | `401` | [`SESSION_EXPIRED`](/errors/) | The token is unknown or expired, or the device was revoked | Mint a new session, then reconnect |
 | `401` | [`UNAUTHORIZED`](/errors/) | Missing or non-Bearer `Authorization` header; the device was revoked during the check | Fix the header. For a revoked device, stop |
 | `429` | [`RATE_LIMITED`](/errors/) | A connection cap is reached (see below), or the stream hub is briefly unavailable | Wait `retry_after_ms` (`3000`, also sent as `Retry-After: 3`), then retry |
@@ -48,31 +53,39 @@ These come back as a normal HTTP response with the standard error envelope `{ co
 
 ## Frames from the server
 
-Each item arrives as one **text** frame holding one JSON object, a `SealedInboxItemDto`. This is the same shape `GET /v1/inbox` returns:
+Every server **text** frame is a typed JSON envelope (`WsStreamFrameDto`): `{ "type": "item"|"groups"|"following"|"following_degraded", "data": … }`.
+
+- **`type: "item"`** wraps one `SealedInboxItemDto` (the same shape `GET /v1/inbox` returns, with `msg_id` set on targeted `mls_group` copies):
 
 ```json
 {
-  "event_id": "evt_01hq3k5m7n9pb",
-  "lane": "social",
-  "silent": false,
-  "created_at_ms": 1765065660000,
-  "expires_at_ms": 1772841660000,
-  "cipher_suite": "HpkeXwingChaCha20Poly1305",
-  "encapsulated_key_b64": "…",
-  "ciphertext_b64": "…",
-  "device_seals": [
-    {
-      "device_id": "dev_01hq3k5m7n9p5",
-      "cipher_suite": "HpkeXwingChaCha20Poly1305",
-      "encapsulated_key_b64": "…",
-      "ciphertext_b64": "…"
-    }
-  ],
-  "envelope_kind": "inbox_alert"
+  "type": "item",
+  "data": {
+    "event_id": "evt_01hq3k5m7n9pb",
+    "lane": "social",
+    "silent": false,
+    "created_at_ms": 1765065660000,
+    "expires_at_ms": 1772841660000,
+    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+    "encapsulated_key_b64": "…",
+    "ciphertext_b64": "…",
+    "device_seals": [
+      {
+        "device_id": "dev_01hq3k5m7n9p5",
+        "cipher_suite": "HpkeXwingChaCha20Poly1305",
+        "encapsulated_key_b64": "…",
+        "ciphertext_b64": "…"
+      }
+    ],
+    "envelope_kind": "inbox_alert"
+  }
 }
 ```
 
-JSON Schema for a frame:
+- **`type: "groups"`** carries a coalesced `GroupsHintEventDto` (`{"groups":[{"group_id":"grp_…","newest":"evt_…","topic":"…"?,"loud":bool}]}` or `{"groups":[],"all":true}` past 16 groups in a 1-second window).
+- **`type: "following"`** carries `{"newest":"evt_…"}`, and **`type: "following_degraded"`** carries `{}`.
+
+JSON Schema for a `type: "item"` payload (`SealedInboxItemDto`):
 
 ```json
 {
@@ -88,7 +101,7 @@ JSON Schema for a frame:
     "created_at_ms": { "type": "integer", "minimum": 0 },
     "expires_at_ms": { "type": "integer", "minimum": 0 },
     "cipher_suite": { "$ref": "#/$defs/CipherSuiteId" },
-    "encapsulated_key_b64": { "type": "string", "description": "Base64; empty for MLS channel notifications" },
+    "encapsulated_key_b64": { "type": "string", "description": "Base64; empty for MLS group notifications" },
     "ciphertext_b64": { "type": "string" },
     "device_seals": {
       "type": "array",
@@ -106,11 +119,15 @@ JSON Schema for a frame:
     },
     "envelope_kind": {
       "type": "string",
-      "description": "Omitted when absent. Known values: inbox_alert, mls_channel, rfq_quote, listing_relay."
+      "description": "Omitted when absent. Known values: inbox_alert, mls_group, rfq_quote, listing_relay, dm_request, saved_message."
     },
     "context_id": {
       "type": "string",
-      "description": "Omitted when absent. The related chn_, rfq_ or mkt_ ID."
+      "description": "Omitted when absent. The related grp_, rfq_, dm_ or mkt_ ID."
+    },
+    "msg_id": {
+      "type": "string",
+      "description": "Omitted when absent. The evt_ group message ID carried on targeted mls_group inbox copies."
     }
   },
   "$defs": {

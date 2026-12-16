@@ -5,9 +5,14 @@
 //! parameters are ignored. The docs generator reads their JSON Schemas (feature `json-schema`)
 //! to document every query parameter.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{AppealStatus, ReadMode, ReadTier, ReplyViewMode};
+use crate::{AppealStatus, ReadMode, ReadTier, ReplyViewMode, SealedInboxItemDto};
+
+/// Bitmask flag for the `following` live stream hint (`?hints=following`).
+pub const STREAM_HINT_FOLLOWING: u8 = 0x01;
+/// Bitmask flag for the `groups` live stream hint (`?hints=groups`).
+pub const STREAM_HINT_GROUPS: u8 = 0x02;
 
 /// `GET /v1/boards`: list boards, paginated by slug.
 #[derive(Debug, Deserialize, Default)]
@@ -111,16 +116,84 @@ pub struct InboxScanQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/events/stream`: the Server-Sent Events inbox stream.
+/// `GET /v1/events/stream`: the Server-Sent Events inbox and hint stream.
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct EventStreamQuery {
     /// Typed `evt_…` event ID or opaque device-/SSE-bound `cur_…` continuation cursor to resume after; `Last-Event-ID` does the same on reconnect.
     pub since: Option<String>,
-    /// Optional comma-separated list of inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered.
+    /// Optional comma-separated list of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). When set, the server scans and streams strictly those lanes so excluded lanes (including disappearing messages) are never read or marked delivered. Omitting `lanes` streams all five stored lanes unless `hints` is set (in which case the stream is hints-only).
     pub lanes: Option<String>,
+    /// Optional comma-separated list of live hints (`following`, `groups`), kept separate from stored `lanes` and never part of a `cur_…` scope. With `lanes` absent and `hints` present, the stream delivers hints only.
+    pub hints: Option<String>,
     /// When `true`, excludes `silent: true` inbox items across both backlog replay and live fan-out so silent disappearing messages are never read, finalized, or marked delivered by watchers that suppress silent events.
     pub exclude_silent: Option<bool>,
+}
+
+/// `GET /v1/ws`: the live WebSocket inbox and hint stream.
+#[derive(Debug, Deserialize, Default)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct WsStreamQuery {
+    /// Optional comma-separated list of stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). Omitting `lanes` streams all five stored lanes unless `hints` is set (in which case the socket delivers hints only).
+    pub lanes: Option<String>,
+    /// Optional comma-separated list of live hints (`following`, `groups`), kept separate from stored `lanes`. With `lanes` absent and `hints` present, the socket delivers hints only.
+    pub hints: Option<String>,
+    /// When `true`, excludes `silent: true` inbox items on live fan-out so silent disappearing messages are never marked delivered by watchers that suppress silent events.
+    pub exclude_silent: Option<bool>,
+}
+
+/// One coalesced group activity entry inside a live `groups` stream hint (`event: groups` / WS `type: "groups"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupHintEntryDto {
+    /// Typed `grp_…` group identifier.
+    pub group_id: String,
+    /// Typed `evt_…` ID of the newest committed message seen in this group during the coalescing window.
+    pub newest: String,
+    /// Optional topic slug of the newest message when sent into a group topic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// `true` if at least one merged message in this coalescing window was not `silent`.
+    pub loud: bool,
+}
+
+/// Payload for an SSE `event: groups` or WebSocket `{ "type": "groups", "data": … }` hint frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupsHintEventDto {
+    /// Up to 16 groups with new messages since the last hint flush; empty when `all` is `true`.
+    pub groups: Vec<GroupHintEntryDto>,
+    /// Set to `true` when more than 16 distinct groups had activity in one coalescing window, signaling the client to read all its groups.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
+}
+
+/// Payload for an SSE `event: following` or WebSocket `{ "type": "following", "data": … }` hint frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct FollowingHintEventDto {
+    /// Typed `evt_…` ID of the newest publication seen in the caller's `following` scope.
+    pub newest: String,
+}
+
+/// Empty payload object `{}` for `following_degraded` stream notices.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct FollowingDegradedDto {}
+
+/// Typed JSON frame envelope emitted by `GET /v1/ws` (`{ "type": "item"|"groups"|"following"|"following_degraded", "data": … }`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum WsStreamFrameDto {
+    /// Live opaque sealed inbox item (`SealedInboxItemDto`).
+    Item(Box<SealedInboxItemDto>),
+    /// Coalesced live group-message activity hint (`?hints=groups`).
+    Groups(GroupsHintEventDto),
+    /// Coalesced live `following` publication hint (`?hints=following`).
+    Following(FollowingHintEventDto),
+    /// One-shot notice that live `following` hints are degraded under hub memory pressure; poll `GET /v1/posts?scope=following`.
+    FollowingDegraded(FollowingDegradedDto),
 }
 
 /// `GET /v1/groups/invites`: your pending channel invitations.

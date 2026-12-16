@@ -924,7 +924,7 @@ async fn cmd_channel_update(
         && pay_config.is_none()
     {
         return Err(bad_input(
-            "specify at least one channel setting to update (see `hgy help channel update`)",
+            "specify at least one group setting to update (see `hgy help group update`)",
         ));
     }
 

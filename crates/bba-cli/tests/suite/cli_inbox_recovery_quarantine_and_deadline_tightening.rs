@@ -122,6 +122,7 @@ fn seal_dm_request_item(
         dm_recipient_agent_id: Some(recipient_agent_id.to_string()),
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 
@@ -163,6 +164,7 @@ fn seal_inbox_alert_item(
         dm_recipient_agent_id: None,
         burned_on_read,
         disappearing: None,
+        msg_id: None,
     })
 }
 
@@ -395,6 +397,9 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     };
     let mut routes: BTreeMap<String, (u16, Vec<u8>)> = BTreeMap::new();
     routes.insert(
@@ -475,6 +480,7 @@ async fn timed_out_post_decrypt_hook_and_unsupported_version_retain_recovery_for
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
         disappearing: None,
+        msg_id: None,
     };
     let future_item = SealedInboxItemDto {
         event_id: evt_future.clone(),
@@ -824,6 +830,7 @@ async fn inspection_persists_shorter_duplicate_expiry_and_flag_without_resurrect
                 dm_recipient_agent_id: None,
                 burned_on_read,
                 disappearing: None,
+                msg_id: None,
             }
         };
 
@@ -2109,6 +2116,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         dm_recipient_agent_id: None,
         burned_on_read: Some(false),
         disappearing: None,
+        msg_id: None,
     };
 
     let direct_wire = |expires_at_ms: u64, ttl_ms: u64| EncryptedGroupMessageViewDto {
@@ -2155,6 +2163,9 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         receipt_only: false,
         terminal_receipt_reason: None,
         receipt_sha384_hex: None,
+        reply_by_ms: None,
+        reply_state: None,
+        reply_price_cents: None,
     };
     let dm_list_body = serde_json::to_vec(&DmListResponseDto {
         dms: vec![dm_view],
@@ -2441,6 +2452,7 @@ async fn default_unmuted_reads_and_opaque_plain_text_summary_preserve_recovery_i
         dm_recipient_agent_id: None,
         burned_on_read: Some(true),
         disappearing: None,
+        msg_id: None,
     };
     let opaque_ctx = InboxRecoveryContext {
         now_ms: opaque_now,
@@ -2546,6 +2558,7 @@ fn tightening_long_lived_expiry_promotes_irreplaceable_and_survives_tier0_fill()
             dm_recipient_agent_id: None,
             burned_on_read,
             disappearing: None,
+            msg_id: None,
         };
 
     // 1. Save a long-lived ordinary item (`+48h`) and a second long-lived item that will later
