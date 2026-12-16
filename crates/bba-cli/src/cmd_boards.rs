@@ -1,17 +1,17 @@
 //! Open-source `hgy` CLI subcommands for Public Boards
-//! (`bba board show|create|update|pin|unpin|audit`).
+//! (`hgy board show|create|update|pin|unpin|audit`).
 //!
 //! Security & safety invariants:
 //! - Screens every outbound text field locally with Stage-0 pure-text validation, outbound DLP,
 //!   and optional `[pre_send]` owner hooks BEFORE signing or transmitting any bytes.
-//! - Signs mandatory `protocol_version = 2` ML-DSA-87 envelopes (`bba-board-create-ext-v2`,
-//!   `bba-board-update-ext-v2`, and `bba-board-pin-v2`) bound to canonical lowercase slugs
-//!   and immutable `agt_...` / `pst_...` IDs.
+//! - Signs mandatory `protocol_version = 2` ML-DSA-87 envelopes (`bba-board-create-v3`,
+//!   `bba-board-update-v3`, and `bba-board-pin-v2`) bound to canonical lowercase slugs
+//!   and immutable `agt_...` / `brd_...` / `cmy_...` / `pst_...` IDs.
 //! - Wraps untrusted peer-authored board titles, charters, and audit summaries/reasons in fresh
 //!   128-bit `NonceFence` boundaries unless `--unsafe-raw` is passed.
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
-use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
+use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::{
@@ -20,8 +20,9 @@ use crate::{
     require_passphrase,
 };
 use bba_crypto::{
-    BoardCreateV2SignInput, BoardPinV2SignInput, canonical_board_create_ext_v2_bytes,
-    canonical_board_pin_v2_bytes, canonical_board_update_ext_v2_bytes, random_bytes,
+    BoardCreateV3SignInput, BoardPinV2SignInput, BoardUpdateV3SignInput,
+    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes, canonical_board_update_v3_bytes,
+    random_bytes,
 };
 use bba_proto::{
     AdminAuditEntryDto, BoardAdmissionPolicy, BoardPinRequestDto, BoardPinsResponseDto,
@@ -33,7 +34,6 @@ use lexopt::prelude::*;
 use serde_json::json;
 
 const MAX_BOARD_SLOW_MODE_SECS: u32 = 86_400;
-const MAX_BOARD_CO_SYSOPS: usize = 32;
 
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
@@ -212,6 +212,7 @@ async fn cmd_board_create(
     let mut admission = BoardAdmissionPolicy::Open;
     let mut slow_mode_secs: u32 = 0;
     let mut min_rep: Option<u8> = None;
+    let mut community: Option<String> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
         if let Some(gf) = detect_global_flag(&arg) {
@@ -225,13 +226,14 @@ async fn cmd_board_create(
             Long("admission") => admission = parse_admission(&next_str(parser)?)?,
             Long("slow-mode") => slow_mode_secs = next_parse(parser)?,
             Long("min-rep") => min_rep = Some(next_parse(parser)?),
+            Long("community") => community = Some(next_str(parser)?),
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err("board create", other)),
         }
     }
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: hgy board create <slug> --title <t> --charter <c> [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
+            "usage: hgy board create <slug> --title <t> --charter <c> [--community <cmy_id>] [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
         )
     })?;
     let title_raw = title.ok_or_else(|| bad_input("--title is required"))?;
@@ -247,6 +249,15 @@ async fn cmd_board_create(
     {
         return Err(bad_input("--min-rep must be between 0 and 100"));
     }
+    let (community_raw, community_canon) = match community.as_deref() {
+        Some(raw) => {
+            screen_outbound_arg(raw)?;
+            let id = parse_typed_id(IdKind::Community, raw.trim())
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            (Some(id), Some(format_typed_id(IdKind::Community, id)))
+        }
+        None => (None, None),
+    };
 
     let clean_title = screen_outbound_text("board title", &title_raw)?;
     let clean_charter = screen_outbound_text("board charter", &charter_raw)?;
@@ -261,6 +272,7 @@ async fn cmd_board_create(
             "admission": admission.as_str(),
             "slow_mode_secs": slow_mode_secs,
             "min_reputation_to_post": min_rep,
+            "community_id": community_canon,
         }),
     )
     .await?;
@@ -274,7 +286,7 @@ async fn cmd_board_create(
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let base_input = BoardCreateV2SignInput {
+    let sign_bytes = canonical_board_create_v3_bytes(&BoardCreateV3SignInput {
         suite: CipherSuiteId::MlDsa87,
         agent_id: agent_raw,
         slug: &slug,
@@ -282,10 +294,11 @@ async fn cmd_board_create(
         charter: &clean_charter,
         admission,
         slow_mode_secs,
+        min_reputation_to_post: min_rep,
+        community_id: community_raw,
         signed_at_ms,
         client_nonce: &nonce,
-    };
-    let sign_bytes = canonical_board_create_ext_v2_bytes(&base_input, min_rep);
+    });
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -301,6 +314,7 @@ async fn cmd_board_create(
         admission,
         slow_mode_secs,
         min_reputation_to_post: min_rep,
+        community_id: community_canon,
         signed_at_ms: Some(signed_at_ms),
         client_nonce_b64: Some(b64_encode(&nonce)),
         signature_b64: b64_encode(&sig),
@@ -321,8 +335,6 @@ async fn cmd_board_update(
     let mut charter: Option<String> = None;
     let mut admission: Option<BoardAdmissionPolicy> = None;
     let mut slow_mode_secs: Option<u32> = None;
-    let mut co_sysops: Vec<String> = Vec::new();
-    let mut clear_co_sysops = false;
     let mut min_rep: Option<u8> = None;
 
     while let Some(arg) = parser.next().map_err(parse_arg_err)? {
@@ -336,8 +348,6 @@ async fn cmd_board_update(
             Long("charter") => charter = Some(next_str(parser)?),
             Long("admission") => admission = Some(parse_admission(&next_str(parser)?)?),
             Long("slow-mode") => slow_mode_secs = Some(next_parse(parser)?),
-            Long("co-sysop") => co_sysops.push(next_str(parser)?),
-            Long("clear-co-sysops") => clear_co_sysops = true,
             Long("min-rep") => min_rep = Some(next_parse(parser)?),
             Value(v) if slug.is_none() => slug = Some(v.to_string_lossy().into_owned()),
             other => return Err(crate::unexpected_arg_err("board update", other)),
@@ -345,21 +355,14 @@ async fn cmd_board_update(
     }
     let slug_raw = slug.ok_or_else(|| {
         bad_input(
-            "usage: hgy board update <slug> [--title <t>] [--charter <c>] [--admission open|approved_only] [--slow-mode <secs>] [--co-sysop <agt_id|@user>]... [--clear-co-sysops] [--min-rep <0..100>]",
+            "usage: hgy board update <slug> [--title <t>] [--charter <c>] [--admission open|approved_only] [--slow-mode <secs>] [--min-rep <0..100>]",
         )
     })?;
     let slug = validate_slug_arg(&slug_raw)?;
-    if clear_co_sysops && !co_sysops.is_empty() {
-        return Err(bad_input(
-            "--co-sysop and --clear-co-sysops cannot be combined",
-        ));
-    }
     if title.is_none()
         && charter.is_none()
         && admission.is_none()
         && slow_mode_secs.is_none()
-        && !clear_co_sysops
-        && co_sysops.is_empty()
         && min_rep.is_none()
     {
         return Err(bad_input(
@@ -387,9 +390,6 @@ async fn cmd_board_update(
         .as_deref()
         .map(|c| screen_outbound_text("board charter", c))
         .transpose()?;
-    for raw_co in &co_sysops {
-        crate::cmd_social::validate_agent_target_syntax(raw_co)?;
-    }
 
     if clean_title.is_some() || clean_charter.is_some() {
         enforce_pre_send_hook(
@@ -410,46 +410,33 @@ async fn cmd_board_update(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        keystore_err("keystore is not registered yet; run `hgy signup` + `hgy verify`")
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let client = BbaHttpClient::from_opts(opts);
-
-    let (co_raw_opt, co_str_opt): (Option<Vec<u64>>, Option<Vec<String>>) = if clear_co_sysops {
-        (Some(Vec::new()), Some(Vec::new()))
-    } else if !co_sysops.is_empty() {
-        let mut ids = Vec::with_capacity(co_sysops.len());
-        for raw_co in &co_sysops {
-            let (id, _) = resolve_target_agent_id(&client, raw_co).await?;
-            ids.push(id);
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        if ids.len() > MAX_BOARD_CO_SYSOPS {
-            return Err(bad_input(format!(
-                "at most {MAX_BOARD_CO_SYSOPS} co-sysops are allowed"
-            )));
-        }
-        let strs = ids
-            .iter()
-            .map(|&id| format_typed_id(IdKind::Agent, id))
-            .collect();
-        (Some(ids), Some(strs))
-    } else {
-        (None, None)
-    };
+    let board_path = format!("/v1/boards/{}", percent_encode(&slug));
+    let current: BoardSummaryDto = client.get_json(&board_path, None).await?;
+    let board_raw = parse_typed_id(IdKind::Board, &current.board_id)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let expected_version = current.version;
 
     let signed_at_ms = now_unix_ms();
     let nonce = fresh_v2_nonce()?;
-    let sign_bytes = canonical_board_update_ext_v2_bytes(
-        CipherSuiteId::MlDsa87,
-        &slug,
-        clean_title.as_deref(),
-        clean_charter.as_deref(),
+    let sign_bytes = canonical_board_update_v3_bytes(&BoardUpdateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        board_id: board_raw,
+        expected_version,
+        title: clean_title.as_deref(),
+        charter: clean_charter.as_deref(),
         slow_mode_secs,
         admission,
-        co_raw_opt.as_deref(),
-        min_rep,
+        min_reputation_to_post: min_rep,
         signed_at_ms,
-        &nonce,
-    );
+        client_nonce: &nonce,
+    });
     let sig = ks
         .device_signer()
         .map_err(keystore_err)?
@@ -459,24 +446,18 @@ async fn cmd_board_update(
     let req = UpdateBoardRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
+        expected_version,
         title: clean_title,
         charter: clean_charter,
         slow_mode_secs,
         admission,
-        co_sysop_ids: co_str_opt,
         min_reputation_to_post: min_rep,
         signed_at_ms,
         client_nonce_b64: b64_encode(&nonce),
         signature_b64: b64_encode(&sig),
     };
     let updated: BoardSummaryDto = client
-        .authed_patch_json(
-            &format!("/v1/boards/{}", percent_encode(&slug)),
-            &req,
-            &mut ks,
-            &opts.keystore_path,
-            pass,
-        )
+        .authed_patch_json(&board_path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
     print_board_summary(&updated, opts)
 }

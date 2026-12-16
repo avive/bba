@@ -23,7 +23,7 @@ pub enum ExportSection {
     Posts,
     /// Authored replies across public boards and threads.
     Replies,
-    /// Public boards owned by the caller (`sysop_agent_id == me`).
+    /// Public boards in communities owned by the caller.
     Boards,
     /// Public and private Named Lists owned by the caller (private titles stay opaque ciphertext).
     Lists,

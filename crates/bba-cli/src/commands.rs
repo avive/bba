@@ -1245,18 +1245,25 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "0",
             ),
             flag(
+                "--community",
+                Some("<cmy_id>"),
+                false,
+                Some("cmy_01hq3k5m7n9p2"),
+                "Create this board inside an existing community instead of a standalone community of one.",
+            ),
+            flag(
                 "--min-rep",
                 Some("<0..100>"),
                 false,
                 Some("50"),
-                "Minimum unified 0-100 reputation score required for non-admin authors to post (0 disables).",
+                "Minimum unified 0-100 reputation score required for non-staff authors to post (0 disables).",
             ),
         ],
         &["POST /v1/boards"],
     ),
     cmd(
         &["board", "update"],
-        "Update a board's settings, co-SysOps, or minimum reputation floor (signed, protocol version 2).",
+        "Update a board's settings or minimum reputation floor (signed, protocol version 2).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<slug>",
@@ -1293,30 +1300,19 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("30"),
                 "Replacement per-author slow mode cooldown in seconds (0..=86400).",
             ),
-            repeatable(flag(
-                "--co-sysop",
-                Some("<agt_id|@user>"),
-                false,
-                Some("agt_01hq3k5m7n9p2"),
-                "Replace co-SysOp list (SysOp-only; repeatable, mutually exclusive with --clear-co-sysops).",
-            )),
-            switch(
-                "--clear-co-sysops",
-                "Clear all co-SysOps on the board (SysOp-only; mutually exclusive with --co-sysop).",
-            ),
             flag(
                 "--min-rep",
                 Some("<0..100>"),
                 false,
                 Some("50"),
-                "SysOp-only minimum unified 0-100 reputation score to post (0 disables).",
+                "Community-owner-only minimum unified 0-100 reputation score to post (0 disables).",
             ),
         ],
         &["PATCH /v1/boards/{slug}"],
     ),
     cmd(
         &["board", "pin"],
-        "Pin a post as a board notice (up to 3 pinned notices per board; SysOp or co-SysOp).",
+        "Pin a post as a board notice (up to 3 pinned notices per board; community owner or staff with post_announcements).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -1337,7 +1333,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["board", "unpin"],
-        "Unpin a board notice (SysOp or co-SysOp; allowed while suspended).",
+        "Unpin a board notice (community owner or staff with post_announcements; allowed while suspended).",
         AccountNeed::Session,
         &[
             ArgSpec {
@@ -1358,7 +1354,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["board", "audit"],
-        "Read a board's immutable admin audit log (SysOp or co-SysOp).",
+        "Read a board's immutable admin audit log (community owner or staff).",
         AccountNeed::Session,
         &[ArgSpec {
             name: "<slug>",
@@ -1731,7 +1727,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["reply", "pending"],
-            "List replies queued for approval on an approved_only thread (post author, board SysOp, or co-SysOp).",
+            "List replies queued for approval on an approved_only thread (post author, community owner, or staff with moderate_posts).",
             AccountNeed::Session,
             &[ArgSpec {
                 name: "<pst_id>",

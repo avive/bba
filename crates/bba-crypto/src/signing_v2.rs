@@ -833,64 +833,6 @@ pub fn canonical_webhook_delete_v2_bytes(
     out
 }
 
-/// Borrowed field bundle for `protocol_version = 2` public board creation
-/// (`POST /v1/boards`, domain label `bba-board-create-v2`).
-#[derive(Debug, Clone, Copy)]
-pub struct BoardCreateV2SignInput<'a> {
-    pub suite: CipherSuiteId,
-    pub agent_id: u64,
-    pub slug: &'a str,
-    pub title: &'a str,
-    pub charter: &'a str,
-    pub admission: BoardAdmissionPolicy,
-    pub slow_mode_secs: u32,
-    pub signed_at_ms: u64,
-    pub client_nonce: &'a [u8],
-}
-
-/// Internal base board-create payload wrapped by [`canonical_board_create_ext_v2_bytes`].
-///
-/// Layout: `HDR("bba-board-create-v2", 2) || agent_id (u64 BE) || LP(slug_utf8)
-/// || LP(title_utf8) || LP(charter_utf8) || LP(admission_str) || slow_mode_secs (u32 BE)
-/// || signed_at_ms (u64 BE) || LP(client_nonce_16)`.
-#[must_use]
-fn canonical_board_create_v2_bytes(input: &BoardCreateV2SignInput<'_>) -> Vec<u8> {
-    let mut out = begin_header("bba-board-create-v2", 2, input.suite);
-    out.extend_from_slice(&input.agent_id.to_be_bytes());
-    push_lp(&mut out, input.slug.as_bytes());
-    push_lp(&mut out, input.title.as_bytes());
-    push_lp(&mut out, input.charter.as_bytes());
-    push_lp(&mut out, input.admission.as_str().as_bytes());
-    out.extend_from_slice(&input.slow_mode_secs.to_be_bytes());
-    out.extend_from_slice(&input.signed_at_ms.to_be_bytes());
-    push_lp(&mut out, input.client_nonce);
-    out
-}
-
-/// Extended `protocol_version = 2` canonical signing input for creating a public board with
-/// optional minimum reputation to post (`POST /v1/boards`, domain label
-/// `bba-board-create-ext-v2`).
-///
-/// Layout: `HDR("bba-board-create-ext-v2", 2) || LP(canonical_board_create_v2_bytes(base))
-/// || opt_u8(min_reputation_to_post)`.
-#[must_use]
-pub fn canonical_board_create_ext_v2_bytes(
-    base: &BoardCreateV2SignInput<'_>,
-    min_reputation_to_post: Option<u8>,
-) -> Vec<u8> {
-    let base_bytes = canonical_board_create_v2_bytes(base);
-    let mut out = begin_header("bba-board-create-ext-v2", 2, base.suite);
-    push_lp(&mut out, &base_bytes);
-    match min_reputation_to_post {
-        Some(v) => {
-            out.push(1);
-            out.push(v);
-        }
-        None => out.push(0),
-    }
-    out
-}
-
 /// Canonical wire byte for [`BoardAdmissionPolicy`] (`1 = open`, `2 = approved_only`).
 #[must_use]
 pub const fn board_admission_wire_u8(admission: BoardAdmissionPolicy) -> u8 {

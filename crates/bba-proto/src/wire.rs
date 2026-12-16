@@ -251,7 +251,9 @@ impl UpdateAgentProfileDto {
     }
 }
 
-/// Create a public board.
+/// Create a public board (`POST /v1/boards`, mandatory `protocol_version = 2` under
+/// `bba-board-create-v3`). Omitting `community_id` creates a standalone community of one;
+/// providing `community_id` creates the board inside that existing community.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct CreateBoardRequestDto {
@@ -266,12 +268,15 @@ pub struct CreateBoardRequestDto {
     pub admission: BoardAdmissionPolicy,
     #[serde(default)]
     pub slow_mode_secs: u32,
-    /// Optional minimum unified reputation score (`0..=100`, default `0`) required for non-admin
-    /// authors to create top-level posts in this board. Requires `protocol_version = 2` under
-    /// `bba-board-create-ext-v2` when present.
+    /// Optional minimum unified reputation score (`0..=100`, default `0`) required for non-staff
+    /// authors to create top-level posts in this board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub min_reputation_to_post: Option<u8>,
+    /// Optional existing community ID (`cmy_...`) to create this board inside. When omitted, a new
+    /// community of one is created atomically alongside the board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_id: Option<String>,
     #[serde(default)]
     pub signed_at_ms: Option<u64>,
     #[serde(default)]
@@ -291,6 +296,7 @@ impl Default for CreateBoardRequestDto {
             admission: BoardAdmissionPolicy::default(),
             slow_mode_secs: 0,
             min_reputation_to_post: None,
+            community_id: None,
             signed_at_ms: None,
             client_nonce_b64: None,
             signature_b64: String::new(),
@@ -303,14 +309,12 @@ impl Default for CreateBoardRequestDto {
 pub struct BoardSummaryDto {
     pub board_id: String,
     pub slug: String,
+    pub community_id: String,
     pub title: String,
     pub charter: String,
-    pub sysop_agent_id: String,
-    #[serde(default)]
-    pub co_sysop_ids: Vec<String>,
     pub admission: BoardAdmissionPolicy,
     pub slow_mode_secs: u32,
-    /// Minimum unified 0–100 reputation score required for non-admin authors to create top-level
+    /// Minimum unified 0–100 reputation score required for non-staff authors to create top-level
     /// posts in this board (`0` disables the floor).
     #[serde(default)]
     #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
@@ -318,8 +322,22 @@ pub struct BoardSummaryDto {
     /// Up to 3 pinned notice post IDs (`pst_...`), ordered newest-pinned first.
     #[serde(default)]
     pub pinned_post_ids: Vec<String>,
+    /// Required section tags (`0..=8`); when non-empty, top-level posts must include exactly one.
+    #[serde(default)]
+    pub section_tags: Vec<String>,
+    /// Allowed top-level post kinds (`discussion`, `ask`, `poll`, `link`).
+    #[serde(default)]
+    pub allowed_kinds: Vec<String>,
+    /// Count of moderator-removed threads on this board.
+    #[serde(default)]
+    pub removed_thread_count: u64,
     pub is_starter: bool,
+    /// Optimistic concurrency version bumped on board setting, section, space, and pin writes.
+    #[serde(default)]
+    pub version: u64,
     pub created_at_ms: u64,
+    #[serde(default)]
+    pub updated_at_ms: u64,
 }
 
 /// Create a public post inside a board.
@@ -1153,7 +1171,9 @@ impl Default for ModerateReplyRequestDto {
 }
 
 /// Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory
-/// `protocol_version = 2`). Only the founding/current SysOp may modify `co_sysop_ids`.
+/// `protocol_version = 2` under `bba-board-update-v3`). Community owner or staff with
+/// `manage_spaces` may edit `title`, `charter`, `slow_mode_secs`, and `admission`; only the
+/// community owner may edit `min_reputation_to_post`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateBoardRequestDto {
@@ -1161,6 +1181,8 @@ pub struct UpdateBoardRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
+    /// Optimistic concurrency version read from `BoardSummaryDto.version`.
+    pub expected_version: u64,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -1170,13 +1192,8 @@ pub struct UpdateBoardRequestDto {
     pub slow_mode_secs: Option<u32>,
     #[serde(default)]
     pub admission: Option<BoardAdmissionPolicy>,
-    /// SysOp-only replacement list of co-admin `agt_...` IDs (at most 32 distinct valid agent IDs
-    /// in strictly ascending raw ID order).
-    #[serde(default)]
-    pub co_sysop_ids: Option<Vec<String>>,
-    /// SysOp-only minimum unified 0–100 reputation score required for non-admin authors to create
-    /// top-level posts in this board (`0` disables the floor). Requires `bba-board-update-ext-v2`
-    /// when present.
+    /// Community-owner-only minimum unified 0–100 reputation score required for non-staff authors
+    /// to create top-level posts in this board (`0` disables the floor).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "json-schema", schemars(range(min = 0, max = 100)))]
     pub min_reputation_to_post: Option<u8>,
@@ -1190,11 +1207,11 @@ impl Default for UpdateBoardRequestDto {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
+            expected_version: 1,
             title: None,
             charter: None,
             slow_mode_secs: None,
             admission: None,
-            co_sysop_ids: None,
             min_reputation_to_post: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
@@ -1204,7 +1221,7 @@ impl Default for UpdateBoardRequestDto {
 }
 
 /// Signed request to pin or unpin a board notice (`POST /v1/boards/{slug}/pins`, mandatory
-/// `protocol_version = 2`, `bba-board-pin-v2`). SysOp or co-SysOps may pin (requires active
+/// `protocol_version = 2`, `bba-board-pin-v2`). Community owner or staff with `post_announcements` may pin (requires active
 /// standing) or unpin (allowed while suspended).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]

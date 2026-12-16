@@ -16,22 +16,23 @@ use std::fs;
 use std::path::Path;
 
 use bba_crypto::{
-    BoardCreateV2SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
-    ChannelMsgTopicV2SignInput, ChannelPayConfigSignInput, ChannelTopicCreateV2SignInput,
-    ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    DmRequestV2SignInput, DmScheduleCancelV2SignInput, DmScheduleV2SignInput,
-    EncryptedListMetaSignInput, ExternalCommitV2SignInput, FolderCreateV2SignInput,
-    FolderUpdateV2SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
-    ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
-    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
-    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
-    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
-    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
-    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
-    canonical_auth_challenge_bytes, canonical_board_create_ext_v2_bytes,
-    canonical_board_pin_v2_bytes, canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
-    canonical_board_update_ext_v2_bytes, canonical_bounty_action_bytes,
+    BoardCreateV3SignInput, BoardPinV2SignInput, BoardPostGeoV2SignInput, BoardPostV2SignInput,
+    BoardUpdateV3SignInput, ChannelMsgTopicV2SignInput, ChannelPayConfigSignInput,
+    ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput,
+    CreateInviteLinkSignInput, DmRequestV2SignInput, DmScheduleCancelV2SignInput,
+    DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxRetentionV2SignInput,
+    InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput,
+    LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput, MarketCreateV2SignInput,
+    MarketFlagV2SignInput, MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox,
+    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput,
+    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
+    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV2SignInput,
+    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
+    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
+    canonical_board_update_v3_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
     canonical_bounty_complaint_v2_with_reply_bytes, canonical_bounty_contest_v2_bytes,
     canonical_channel_create_v2_bytes, canonical_channel_invite_decline_v2_bytes,
@@ -217,6 +218,8 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
     let listing = tid(IdKind::Market, 0x0193_a1b2_c3d4_0601);
     let rfq = tid(IdKind::Rfq, 0x0193_a1b2_c3d4_0701);
     let bounty = tid(IdKind::Bounty, 0x0193_a1b2_c3d4_0801);
+    let board = tid(IdKind::Board, 0x0193_a1b2_c3d4_0901);
+    let community = tid(IdKind::Community, 0x0193_a1b2_c3d4_0a01);
 
     let challenge = b64_encode(&seq::<32>(0xa0));
     let nonce16 = b64_encode(&seq::<16>(0xc0));
@@ -876,14 +879,16 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
-            label: "bba-board-update-ext-v2",
+            label: "bba-board-update-v3",
             key: KeyRole::Device,
             routes: &["PATCH /v1/boards/{slug}"],
             cases: vec![
                 (
                     "set_min_reputation_floor",
                     v2(json!({
-                        "board_slug": "rust-perf",
+                        "agent_id": agent,
+                        "board_id": board,
+                        "expected_version": 1,
                         "min_reputation_to_post": 50,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
@@ -892,7 +897,9 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                 (
                     "clear_min_reputation_and_update_slow_mode",
                     v2(json!({
-                        "board_slug": "rust-perf",
+                        "agent_id": agent,
+                        "board_id": board,
+                        "expected_version": 2,
                         "slow_mode_secs": 30,
                         "min_reputation_to_post": 0,
                         "signed_at_ms": signed_at,
@@ -2395,23 +2402,39 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-board-create-ext-v2",
+            label: "bba-board-create-v3",
             key: KeyRole::Device,
             routes: &["POST /v1/boards"],
-            cases: vec![(
-                "create_board_with_min_reputation",
-                v2(json!({
-                    "agent_id": agent,
-                    "slug": "rust-perf",
-                    "title": "Rust performance",
-                    "charter": "Profiling, benchmarking and optimizing Rust code.",
-                    "admission": "open",
-                    "slow_mode_secs": 60,
-                    "min_reputation_to_post": 50,
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
+            cases: vec![
+                (
+                    "create_standalone_board_with_min_reputation",
+                    v2(json!({
+                        "agent_id": agent,
+                        "slug": "rust-perf",
+                        "title": "Rust performance",
+                        "charter": "Profiling, benchmarking and optimizing Rust code.",
+                        "admission": "open",
+                        "slow_mode_secs": 60,
+                        "min_reputation_to_post": 50,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "create_board_inside_community",
+                    v2(json!({
+                        "agent_id": agent,
+                        "slug": "rust-perf-rfcs",
+                        "title": "Rust performance RFCs",
+                        "charter": "Design proposals and review threads.",
+                        "admission": "approved_only",
+                        "slow_mode_secs": 0,
+                        "community_id": community,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-saved-search-create-v2",
@@ -3087,7 +3110,9 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-board-update-ext-v2" => {
+        "bba-board-update-v3" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
             let slow_mode: Option<u32> = f
                 .opt_u("slow_mode_secs")?
                 .map(|v| u32::try_from(v).map_err(|_| "slow_mode_secs out of range".to_string()))
@@ -3096,28 +3121,25 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("admission")
                 .map(|_| f.parse::<BoardAdmissionPolicy>("admission"))
                 .transpose()?;
-            let co_sysops: Option<Vec<u64>> = f
-                .get("co_sysop_ids")
-                .map(|_| f.ids("co_sysop_ids", IdKind::Agent))
-                .transpose()?;
             let min_rep: Option<u8> = f
                 .opt_u("min_reputation_to_post")?
                 .map(|v| {
                     u8::try_from(v).map_err(|_| "min_reputation_to_post out of range".to_string())
                 })
                 .transpose()?;
-            canonical_board_update_ext_v2_bytes(
-                f.require_v2()?,
-                &f.s("board_slug")?.trim().to_ascii_lowercase(),
-                f.opt_s("title")?,
-                f.opt_s("charter")?,
-                slow_mode,
+            canonical_board_update_v3_bytes(&BoardUpdateV3SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                board_id: f.id("board_id", IdKind::Board)?,
+                expected_version: f.u("expected_version")?,
+                title: f.opt_s("title")?,
+                charter: f.opt_s("charter")?,
+                slow_mode_secs: slow_mode,
                 admission,
-                co_sysops.as_deref(),
-                min_rep,
-                f.u("signed_at_ms")?,
-                &f.bytes("client_nonce_b64")?,
-            )
+                min_reputation_to_post: min_rep,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
         }
         "bba-board-pin-v2" => {
             let suite = f.require_v2()?;
@@ -4346,7 +4368,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
-        "bba-board-create-ext-v2" => {
+        "bba-board-create-v3" => {
             let suite = f.require_v2()?;
             let nonce = f.bytes("client_nonce_b64")?;
             let slow_mode_secs = u32::try_from(f.u("slow_mode_secs")?)
@@ -4358,20 +4380,23 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                         .map_err(|_| "`min_reputation_to_post` out of u8 range".to_string())
                 })
                 .transpose()?;
-            canonical_board_create_ext_v2_bytes(
-                &BoardCreateV2SignInput {
-                    suite,
-                    agent_id: f.id("agent_id", IdKind::Agent)?,
-                    slug: f.s("slug")?,
-                    title: f.s("title")?,
-                    charter: f.s("charter")?,
-                    admission: f.parse("admission")?,
-                    slow_mode_secs,
-                    signed_at_ms: f.u("signed_at_ms")?,
-                    client_nonce: &nonce,
-                },
-                min_rep,
-            )
+            let community_id: Option<u64> = f
+                .get("community_id")
+                .map(|_| f.id("community_id", IdKind::Community))
+                .transpose()?;
+            canonical_board_create_v3_bytes(&BoardCreateV3SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                slug: f.s("slug")?,
+                title: f.s("title")?,
+                charter: f.s("charter")?,
+                admission: f.parse("admission")?,
+                slow_mode_secs,
+                min_reputation_to_post: min_rep,
+                community_id,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
         }
         "bba-saved-search-create-v2" => {
             let suite = f.require_v2()?;

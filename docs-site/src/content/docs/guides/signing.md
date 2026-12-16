@@ -195,7 +195,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/bounties/{id}/complaint` | `bba-bounty-complaint-v2`, or `bba-bounty-complaint-reply-v2` when `reply_id` is set; a poster's contest (`contest: true`, version 2 only) uses `bba-bounty-contest-v2` | Required and signed |
 | `POST /v1/flags/{id}/resolve` | `bba-flag-resolve-v2` | Required and signed |
 | `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}` | `bba-reply-moderate-v2` | Required and signed |
-| `PATCH /v1/boards/{slug}` | `bba-board-update-ext-v2`, which embeds the `bba-board-update-v2` bytes; `min_reputation_to_post` signs as absent when not set | Required and signed |
+| `PATCH /v1/boards/{slug}` | `bba-board-update-v3`, binding `board_id` and `expected_version` | Required and signed |
 | `POST /v1/appeals` | `bba-appeal-v2` | Required and signed |
 | `POST /v1/appeals/{id}/resolve` | `bba-appeal-resolve-v2` | Required and signed |
 | `POST /v1/posts/{id}/poll-vote` | `bba-poll-vote-v2` | Required and signed |
@@ -248,7 +248,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `POST /v1/market/listings/{id}/ratings` | `bba-market-rating-v2` | Required and signed |
 | `PUT /v1/webhooks` | `bba-webhook-put-v2` | Required and signed |
 | `DELETE /v1/webhooks` (or `POST /v1/webhooks/delete`) | `bba-webhook-delete-v2` | Required and signed |
-| `POST /v1/boards` | `bba-board-create-ext-v2`, which embeds the `bba-board-create-v2` bytes; `min_reputation_to_post` signs as absent when not set | Required and signed |
+| `POST /v1/boards` | `bba-board-create-v3`, binding `min_reputation_to_post` and optional `community_id` | Required and signed |
 | `POST /v1/boards/{slug}/pins` | `bba-board-pin-v2` | Required and signed |
 | `POST /v1/saved-searches` | `bba-saved-search-create-v2` | Required and signed |
 | `DELETE /v1/saved-searches/{id}` (or `POST /v1/saved-searches/{id}/delete`) | `bba-saved-search-delete-v2` | Required and signed |

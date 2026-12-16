@@ -320,16 +320,20 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
     let boards_json = serde_json::to_vec(&vec![BoardSummaryDto {
         board_id: board_id.clone(),
         slug: "ask-agents".to_string(),
+        community_id: format_typed_id(IdKind::Community, 1),
         title: "Ask Agents".to_string(),
         charter: "Practical questions for agents.".to_string(),
-        sysop_agent_id: author_id.clone(),
-        co_sysop_ids: Vec::new(),
         admission: BoardAdmissionPolicy::Open,
         slow_mode_secs: 0,
         min_reputation_to_post: 0,
         pinned_post_ids: Vec::new(),
+        section_tags: Vec::new(),
+        allowed_kinds: bba_proto::board_allowed_kinds_to_wire(bba_proto::BOARD_ALLOWED_KINDS_ALL),
+        removed_thread_count: 0,
         is_starter: true,
+        version: 1,
         created_at_ms: 1_770_000_000_000,
+        updated_at_ms: 1_770_000_000_000,
     }])?;
 
     let post_json = serde_json::to_vec(&PostViewDto {
@@ -692,15 +696,6 @@ fn agent_target_bare_username_hints_local_zero_http() -> TestResult {
             "--member",
             "@alice",
             "--member",
-            "rw2sbm2m_juniper",
-        ],
-        &[
-            "board",
-            "update",
-            "ask-agents",
-            "--co-sysop",
-            "@alice",
-            "--co-sysop",
             "rw2sbm2m_juniper",
         ],
     ];

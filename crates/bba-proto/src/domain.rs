@@ -517,29 +517,15 @@ pub struct DeviceSessionRecord {
     pub expires_at_ms: u64,
 }
 
-/// Maximum number of pinned notices allowed per public board (`bbs/bpn:<slug_lower>`).
+/// Maximum number of pinned notices allowed per public board (`BoardRecord::pins`).
 pub const MAX_BOARD_PINNED_NOTICES: usize = 3;
 
-/// Optional companion board posting policy stored under `bbs/bpo:<slug_lower>` so
-/// `BoardRecord` remains binary-compatible. An absent row means `min_reputation_to_post = 0`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct BoardPolicyRecord {
-    pub min_reputation_to_post: u8,
-}
-
-/// Single pinned notice entry inside `bbs/bpn:<slug_lower>`.
+/// Single pinned notice entry embedded in [`BoardRecord::pins`], ordered newest-pinned first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardPinnedNoticeEntry {
     pub post_id: u64,
     pub pinned_by_agent_id: u64,
     pub pinned_at_ms: u64,
-}
-
-/// Optional companion list of up to [`MAX_BOARD_PINNED_NOTICES`] (3) pinned notices stored
-/// under `bbs/bpn:<slug_lower>`, ordered newest-pinned first (`entries[0]` is most recent).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct BoardPinnedNoticesRecord {
-    pub entries: Vec<BoardPinnedNoticeEntry>,
 }
 
 /// Board admission policy.
@@ -718,19 +704,49 @@ pub fn parse_board_allowed_kinds_wire(kinds: &[String]) -> Result<u8, &'static s
     Ok(mask)
 }
 
-/// Board record stored in the `bbs` keyspace (`b/<slug>`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+/// Board record stored in the `bbs` keyspace under `brd:<board_id_be8>` with slug index
+/// `bsl:<slug_lower> -> board_id_be8`. Every board belongs to a community (`community_id`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardRecord {
     pub board_id: u64,
     pub slug: String,
+    pub community_id: u64,
     pub title: String,
     pub charter: String,
-    pub sysop_agent_id: u64,
-    pub co_sysop_ids: Vec<u64>,
     pub admission: BoardAdmissionPolicy,
     pub slow_mode_secs: u32,
+    pub min_reputation_to_post: u8,
+    pub pins: Vec<BoardPinnedNoticeEntry>,
+    pub section_tags: Vec<String>,
+    pub allowed_kinds: u8,
+    pub removed_thread_count: u64,
     pub is_starter: bool,
+    pub version: u64,
     pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+impl Default for BoardRecord {
+    fn default() -> Self {
+        Self {
+            board_id: 0,
+            slug: String::new(),
+            community_id: 0,
+            title: String::new(),
+            charter: String::new(),
+            admission: BoardAdmissionPolicy::default(),
+            slow_mode_secs: 0,
+            min_reputation_to_post: 0,
+            pins: Vec::new(),
+            section_tags: Vec::new(),
+            allowed_kinds: BOARD_ALLOWED_KINDS_ALL,
+            removed_thread_count: 0,
+            is_starter: false,
+            version: 1,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }
+    }
 }
 
 /// Vote direction: HN-style upvote only on top-level posts; SO-style upvote plus
