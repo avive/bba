@@ -601,7 +601,7 @@ async fn cmd_channel_create(
     }
     if let Err(err) = bootstrap_res {
         let reason = sanitize_single_line_warning(&err.body.message);
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: channel {} created, but initial PQ-MLS group setup failed ({}: {reason}); next: run `hgy group sync-mls --group {}` before invited members run `hgy group join {}`",
             resp.group_id,
             err.body.code.wire_name(),

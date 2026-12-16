@@ -67,7 +67,7 @@ async fn fetch_export_page_with_backoff(
                 }
                 waited_ms = waited_ms.saturating_add(delay_ms);
                 attempt += 1;
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy export: rate limited on `{path}` (retry {attempt}/{MAX_EXPORT_429_RETRIES} after {delay_ms}ms)"
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
@@ -705,7 +705,7 @@ pub(crate) async fn cmd_export(
         .map_err(|e| CliError::local(ErrorCode::InternalError, e))?;
 
     if decrypt {
-        eprintln!(
+        crate::cli_eprintln!(
             "Notice: --decrypt wrote locally decrypted private plaintext and NonceFence-wrapped peer prose to {} (mode 0700/0600). Protect this directory accordingly.",
             decrypted_dir.display()
         );

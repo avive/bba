@@ -679,9 +679,10 @@ impl MlsReadCommitHandle {
                 }
             }
             if removed_any && let Err(err) = self.session.save_core_only(pass) {
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: failed to drop flushed timer message(s) from kept set on {}: {}",
-                    self.channel_id, err.body.message
+                    self.channel_id,
+                    err.body.message
                 );
             }
         }
@@ -707,7 +708,7 @@ impl MlsReadCommitHandle {
                 self.mls_server_clock.map(|a| a.now_ms()),
                 Some(&mut self.recovery_key_cache),
             ) {
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: failed to drain inspected recovered message(s) from local recovery: {}",
                     err.body.message
                 );
@@ -1189,7 +1190,7 @@ pub(crate) async fn ingest_mls_channel_page(
                 });
             }
             drain_local_pending_only = true;
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: local kept/muted space on {channel_id} is full ({reason}; {} retained); draining locally retained messages without consuming new server pages",
                 local_pending_pre.len()
             );
@@ -1597,7 +1598,7 @@ pub(crate) async fn ingest_mls_channel_page(
                         Some(&mut recovery_key_cache),
                     )
                 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: failed to persist tightened recovery deadline(s) for {channel_id}: {}",
                         err.body.message
                     );
@@ -2281,7 +2282,7 @@ pub(crate) async fn ingest_mls_channel_page(
             }
         };
         let dm_arg = resolved_dm.as_deref().unwrap_or("<dm_id>");
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy mls: received {} scheduled DM message(s) on channel {channel_id}; deferred epoch advance at epoch {group_epoch_after} and retained encrypted delivery — run `hgy dm read {dm_arg}` to decrypt",
             unresolved_scheduled_dm_indices.len()
         );
@@ -2314,7 +2315,7 @@ pub(crate) async fn ingest_mls_channel_page(
             ) => {
                 pagination_epoch_advance_deferred = true;
                 if let Some(ref last_id) = effective_next_since {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: newer MLS commits exist past local epoch {group_epoch_after} on {channel_id}; deferred epoch advance until all pages at epoch {group_epoch_after} are read — run `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned (or `hgy group sync-mls {channel_id} --skip-unread`)"
                     );
                 }
@@ -2322,7 +2323,7 @@ pub(crate) async fn ingest_mls_channel_page(
             Ok(crate::mls_sync::JoinCommitProbeOutcome::UpToDate { .. }) => {}
             Err(probe_err) => {
                 if let Some(ref last_id) = effective_next_since {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: warning: could not check for newer MLS commits past local epoch {group_epoch_after} on {channel_id} ({}: {}); continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned",
                         probe_err.body.code.wire_name(),
                         probe_err.body.message
@@ -2337,7 +2338,7 @@ pub(crate) async fn ingest_mls_channel_page(
         && !pagination_epoch_advance_deferred
         && let Some(ref last_id) = effective_next_since
     {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy mls: locally retained pending messages remain past {last_id} on {channel_id}; continue paging with `{read_cmd} {target_arg} --since {last_id}` until no `next_since` is returned"
         );
     }
@@ -2595,7 +2596,7 @@ pub(crate) async fn ingest_mls_channel_page(
     }
 
     if ratchet_distance_deferred_count > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy mls: deferred {ratchet_distance_deferred_count} message(s) at epoch {group_epoch_after} on {channel_id} because more than 1,000 intervening same-epoch messages sit ahead of the local receive ratchet; retained encrypted wire envelope(s) — run unfiltered `{read_cmd} {target_arg}` to advance the receive ratchet and decrypt them"
         );
     }
@@ -3120,7 +3121,7 @@ pub(crate) async fn ingest_mls_channel_page(
             if can_drain_recovered {
                 recovered_displayed_msg_ids.push((rec_deadline, entry.wire.msg_id.clone()));
             } else {
-                eprintln!(
+                crate::cli_eprintln!(
                     "retained recovery copy for {} because usable plaintext could not be displayed",
                     entry.wire.msg_id
                 );
@@ -3179,7 +3180,7 @@ pub(crate) async fn ingest_mls_channel_page(
                         }
                     }
                     if !outcome.capacity_dropped_ids.is_empty() {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "{}",
                             crate::inbox_recovery::format_capacity_drop_stderr(
                                 "",
@@ -3205,7 +3206,7 @@ pub(crate) async fn ingest_mls_channel_page(
                         });
                         recovery_save_err = Some(err);
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "warning: could not save muted MLS tombstone(s) to encrypted local recovery ({})",
                             err.body.message
                         );
@@ -3227,7 +3228,7 @@ pub(crate) async fn ingest_mls_channel_page(
     }
 
     if !args.include_filtered && suppressed_filtered_count > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "filtered {suppressed_filtered_count} message(s) locally; pass --include-filtered or --no-filter within 15 min to inspect"
         );
     }
@@ -3913,7 +3914,7 @@ pub(crate) fn reconcile_suppressed_burned_inbox_items(
         }
     }
     if mutated && let Err(err) = session.save_core_only(pass) {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: failed to reconcile suppressed burned inbox message(s) in kept set: {}",
             err.body.message
         );
@@ -4551,7 +4552,7 @@ pub(crate) fn finish_burned_inbox_items(
         }
     }
     if removed_any && let Err(err) = session.save_core_only(pass) {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: failed to drop flushed burned inbox message(s) from kept set: {}",
             err.body.message
         );

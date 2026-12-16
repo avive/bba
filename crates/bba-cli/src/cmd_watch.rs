@@ -235,7 +235,7 @@ pub async fn run_inbox_hooks_for_items(
                     Ok(out) if out.appended > 0 => failed += 1,
                     Ok(_) => expired_omitted_ids.push(dec.event_id.clone()),
                     Err(e) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy inbox --run-hooks: failed writing DLQ for {}: {e}",
                             dec.event_id
                         );
@@ -315,7 +315,7 @@ pub async fn run_inbox_hooks_for_items(
                     Ok(out) if out.appended > 0 => failed += 1,
                     Ok(_) => expired_omitted_ids.push(dlq_entry.event_id),
                     Err(e) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy inbox --run-hooks: failed writing DLQ for {}: {e}",
                             dlq_entry.event_id
                         );
@@ -325,7 +325,7 @@ pub async fn run_inbox_hooks_for_items(
         }
     }
     if !expired_omitted_ids.is_empty() {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy inbox --run-hooks: {} callback(s) failed or hit queue/rate limits past disappearing deadline and were omitted from DLQ ({})",
             expired_omitted_ids.len(),
             format_bounded_event_ids(&expired_omitted_ids)
@@ -491,20 +491,20 @@ async fn run_replay_dlq(
         .pruned_expired_callback_failures
         .saturating_add(expired_before_dispatch);
     if claim.skipped_recovery_only > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch --replay-dlq: left {} non-dispatchable suppressed_recovery_only record(s) untouched (never dispatched to callbacks; inspect directly in {} before their retain_until_ms expiry)",
             claim.skipped_recovery_only,
             watch_cfg.dead_letter_path.display()
         );
     }
     if withheld_server > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch --replay-dlq: withheld {} timed disappearing callback record(s): expiry could not be verified (offline or pre_send refused); they will be dropped at their deadline unless replayed online",
             withheld_server
         );
     }
     if withheld_legacy > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch --replay-dlq: withheld {} legacy timed disappearing callback record(s) with no server deadline: expiry cannot be verified against server time; they will remain withheld until dropped at their local deadline",
             withheld_legacy
         );
@@ -564,14 +564,16 @@ async fn execute_heartbeat_pass(
                     continue;
                 }
                 Ok(out) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy watch: on_availability_heartbeat hook exited {:?} for {mkt_id}; skipping",
                         out.exit_code
                     );
                     continue;
                 }
                 Err(e) => {
-                    eprintln!("hgy watch: on_availability_heartbeat hook error for {mkt_id}: {e}");
+                    crate::cli_eprintln!(
+                        "hgy watch: on_availability_heartbeat hook error for {mkt_id}: {e}"
+                    );
                     continue;
                 }
             }
@@ -581,11 +583,11 @@ async fn execute_heartbeat_pass(
             continue;
         };
         let Ok(mut ks) = load_keystore(ks_path, pass) else {
-            eprintln!("hgy watch: heartbeat failed to load keystore for {mkt_id}");
+            crate::cli_eprintln!("hgy watch: heartbeat failed to load keystore for {mkt_id}");
             continue;
         };
         let Ok(dev_signer) = ks.device_signer() else {
-            eprintln!("hgy watch: heartbeat missing device signer for {mkt_id}");
+            crate::cli_eprintln!("hgy watch: heartbeat missing device signer for {mkt_id}");
             continue;
         };
         let sign_bytes = canonical_market_action_bytes(
@@ -596,7 +598,7 @@ async fn execute_heartbeat_pass(
             b"",
         );
         let Ok(sig) = dev_signer.sign_bytes(&sign_bytes) else {
-            eprintln!("hgy watch: heartbeat failed signing for {mkt_id}");
+            crate::cli_eprintln!("hgy watch: heartbeat failed signing for {mkt_id}");
             continue;
         };
         let path = format!("/v1/market/listings/{}/heartbeat", percent_encode(mkt_id));
@@ -614,7 +616,7 @@ async fn execute_heartbeat_pass(
             )
             .await
         {
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy watch: heartbeat POST failed for {mkt_id}: {}",
                 e.body.message
             );
@@ -775,7 +777,7 @@ async fn cmd_watch_inner(
     if let Err(err) =
         crate::hooks_state::prune_expired_watch_dlq_recovery_entries(&watch_cfg.dead_letter_path)
     {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch: warning: failed pruning expired recovery-only DLQ entries in {}: {err}",
             watch_cfg.dead_letter_path.display()
         );
@@ -895,7 +897,7 @@ async fn cmd_watch_inner(
         hb_set.spawn(async move {
             let run_once = || async {
                 let Ok(mut item_ks) = load_keystore(&item_ks_path, &item_pass_z) else {
-                    eprintln!("hgy watch: item auto-deliver failed to load keystore");
+                    crate::cli_eprintln!("hgy watch: item auto-deliver failed to load keystore");
                     return;
                 };
                 match crate::cmd_item::deliver::run_watch_auto_deliver_round(
@@ -911,13 +913,13 @@ async fn cmd_watch_inner(
                     Ok(report) => {
                         const MAX_WATCH_SKIP_DIAGNOSTICS: usize = 16;
                         for skip in report.local_skipped.iter().take(MAX_WATCH_SKIP_DIAGNOSTICS) {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: item auto-deliver skipped (local): item={} buyer={} reason={}",
                                 skip.item_id, skip.buyer_agent_id, skip.reason
                             );
                         }
                         if report.local_skipped.len() > MAX_WATCH_SKIP_DIAGNOSTICS {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: item auto-deliver skipped (local): ... and {} more",
                                 report.local_skipped.len() - MAX_WATCH_SKIP_DIAGNOSTICS
                             );
@@ -925,20 +927,20 @@ async fn cmd_watch_inner(
                         for (item_id, skip) in
                             report.server_skipped.iter().take(MAX_WATCH_SKIP_DIAGNOSTICS)
                         {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: item auto-deliver skipped (server): item={} buyer={} reason={}",
                                 item_id, skip.buyer_agent_id, skip.reason
                             );
                         }
                         if report.server_skipped.len() > MAX_WATCH_SKIP_DIAGNOSTICS {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: item auto-deliver skipped (server): ... and {} more",
                                 report.server_skipped.len() - MAX_WATCH_SKIP_DIAGNOSTICS
                             );
                         }
                     }
                     Err(err) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy watch: item auto-deliver round failed: {}",
                             err.body.message
                         );
@@ -1115,7 +1117,10 @@ async fn cmd_watch_inner(
                         continue;
                     }
                     Err(auth_err) => {
-                        eprintln!("hgy watch: re-auth failed: {}", auth_err.body.message);
+                        crate::cli_eprintln!(
+                            "hgy watch: re-auth failed: {}",
+                            auth_err.body.message
+                        );
                         if once {
                             let _ = stop_tx.send(true);
                             drain_and_flush(
@@ -1148,7 +1153,7 @@ async fn cmd_watch_inner(
                 }
             }
             Err(err) => {
-                eprintln!("hgy watch: stream connect error: {}", err.body.message);
+                crate::cli_eprintln!("hgy watch: stream connect error: {}", err.body.message);
                 if once {
                     let _ = stop_tx.send(true);
                     drain_and_flush(
@@ -1201,7 +1206,7 @@ async fn cmd_watch_inner(
                     Some(connect_srv),
                 )
             {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy watch: warning: failed server-clock DLQ prune on connect in {}: {err}",
                     watch_cfg.dead_letter_path.display()
                 );
@@ -1248,13 +1253,13 @@ async fn cmd_watch_inner(
                     }
                     Ok((Err(err), returned_cache)) => {
                         recovery_key_cache = returned_cache;
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy watch: warning: failed server-clock recovery prune on connect: {}",
                             err.body.message
                         );
                     }
                     Err(err) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy watch: warning: recovery prune worker failed on connect: {err}"
                         );
                     }
@@ -1352,7 +1357,7 @@ async fn cmd_watch_inner(
                     }
                     f = body.frame() => f,
                     () = tokio::time::sleep_until(idle_deadline) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy watch: stream read idle timeout ({}s); reconnecting",
                             STREAM_READ_IDLE_TIMEOUT.as_secs()
                         );
@@ -1368,7 +1373,7 @@ async fn cmd_watch_inner(
             let frame = match frame_res {
                 Ok(f) => f,
                 Err(e) => {
-                    eprintln!("hgy watch: stream frame error: {e}");
+                    crate::cli_eprintln!("hgy watch: stream frame error: {e}");
                     break;
                 }
             };
@@ -1378,7 +1383,7 @@ async fn cmd_watch_inner(
             let messages = match sse_parser.push_bytes(chunk) {
                 Ok(m) => m,
                 Err(e) => {
-                    eprintln!("hgy watch: SSE parse error: {e}");
+                    crate::cli_eprintln!("hgy watch: SSE parse error: {e}");
                     break;
                 }
             };
@@ -1416,7 +1421,9 @@ async fn cmd_watch_inner(
                 let item: SealedInboxItemDto = match serde_json::from_str(&msg.data) {
                     Ok(i) => i,
                     Err(e) => {
-                        eprintln!("hgy watch: ignoring malformed SSE event payload: {e}");
+                        crate::cli_eprintln!(
+                            "hgy watch: ignoring malformed SSE event payload: {e}"
+                        );
                         continue;
                     }
                 };
@@ -1506,13 +1513,13 @@ async fn cmd_watch_inner(
                             }
                             Ok((Err(err), returned_cache)) => {
                                 recovery_key_cache = returned_cache;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy watch: warning: failed persisting tightened recovery deadline for {}: {}",
                                     item.event_id, err.body.message
                                 );
                             }
                             Err(err) => {
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy watch: warning: recovery tighten worker failed for {}: {err}",
                                     item.event_id
                                 );
@@ -1535,9 +1542,10 @@ async fn cmd_watch_inner(
                 {
                     Ok(d) => d,
                     Err(e) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy watch: decrypt error on {}: {}",
-                            item.event_id, e.body.message
+                            item.event_id,
+                            e.body.message
                         );
                         tracker.record_failed_blocking(&ev_id);
                         continue;
@@ -1635,7 +1643,7 @@ async fn cmd_watch_inner(
                                     .as_deref()
                                     .or(item.context_id.as_deref())
                                     .unwrap_or(&item.lane);
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "{}",
                                     crate::inbox_recovery::format_capacity_drop_stderr(
                                         "hgy watch: ",
@@ -1651,9 +1659,10 @@ async fn cmd_watch_inner(
                             }
                         }
                         Err(err) => {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: failed saving suppressed item {} to encrypted local recovery: {}",
-                                item.event_id, err.body.message
+                                item.event_id,
+                                err.body.message
                             );
                             if irreplaceable {
                                 let entry = dlq_entry_for_suppressed_recovery_fallback(
@@ -1675,14 +1684,14 @@ async fn cmd_watch_inner(
                                 .await
                                 {
                                     Ok(out) if out.skipped_expired > 0 => {
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy watch: suppressed disappearing event {} expired before recovery-failure DLQ fallback; omitted from DLQ",
                                             item.event_id
                                         );
                                     }
                                     Ok(_) => {}
                                     Err(dlq_err) => {
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy watch: failed writing recovery-failure DLQ: {dlq_err}"
                                         );
                                         tracker.dlq_write_failed = true;
@@ -1768,7 +1777,7 @@ async fn cmd_watch_inner(
                                     // is already past its disappearing deadline so it cannot be
                                     // persisted to the DLQ. Deliver it ONCE via the existing
                                     // fenced stdout fallback while still respecting callback limits.
-                                    eprintln!(
+                                    crate::cli_eprintln!(
                                         "hgy watch: {reason} for expired disappearing event {}; omitted from DLQ and delivering once on stdout",
                                         dec.event_id
                                     );
@@ -1784,7 +1793,7 @@ async fn cmd_watch_inner(
                                         None
                                     };
                                     if let Some(err_str) = stdout_err {
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy watch: failed stdout fallback for {dlq_label} expired event {}: {err_str}",
                                             dec.event_id
                                         );
@@ -1796,7 +1805,9 @@ async fn cmd_watch_inner(
                                 }
                                 Ok(_) => {}
                                 Err(e) => {
-                                    eprintln!("hgy watch: failed writing {dlq_label} DLQ: {e}");
+                                    crate::cli_eprintln!(
+                                        "hgy watch: failed writing {dlq_label} DLQ: {e}"
+                                    );
                                     if stdout_broken_reason.is_none() {
                                         let _ = write_watch_stdout(&payload);
                                     }
@@ -1845,7 +1856,7 @@ async fn cmd_watch_inner(
                             } else if let Err(e) = write_watch_stdout(&payload) {
                                 // Keep the registered/spawned callback active; merely stop mirroring
                                 // and record stdout failure without discarding the delivered item.
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy watch: --stdout mirror write failed (configured callback remains active): {e}"
                                 );
                                 stdout_broken_reason = Some(e.to_string());
@@ -1870,7 +1881,9 @@ async fn cmd_watch_inner(
                             None
                         };
                         if let Some(reason) = stdout_err {
-                            eprintln!("hgy watch: failed writing event to stdout: {reason}");
+                            crate::cli_eprintln!(
+                                "hgy watch: failed writing event to stdout: {reason}"
+                            );
                             template.error = format!("stdout write failed: {reason}");
                             template.failed_at_ms = now_unix_ms();
                             match append_watch_dlq_with_retry(
@@ -1880,14 +1893,14 @@ async fn cmd_watch_inner(
                             .await
                             {
                                 Ok(out) if out.skipped_expired > 0 => {
-                                    eprintln!(
+                                    crate::cli_eprintln!(
                                         "hgy watch: unrouted disappearing event {} expired before stdout-failure DLQ fallback; omitted from DLQ",
                                         dec.event_id
                                     );
                                 }
                                 Ok(_) => {}
                                 Err(dlq_err) => {
-                                    eprintln!(
+                                    crate::cli_eprintln!(
                                         "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
                                     );
                                     tracker.dlq_write_failed = true;

@@ -805,7 +805,9 @@ pub async fn cmd_rfq(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
                 .filter(|s| !s.is_empty())
                 .map(str::to_string);
             if has_more && let Some(ref cursor) = next_cursor {
-                eprintln!("hgy rfq list: more RFQs available; resume with --before {cursor}");
+                crate::cli_eprintln!(
+                    "hgy rfq list: more RFQs available; resume with --before {cursor}"
+                );
             }
             let mut framed = Vec::with_capacity(rfqs.len());
             for r in rfqs {
@@ -1783,7 +1785,7 @@ pub async fn cmd_bounty(
             };
             let framed = frame_bounty_view(view, opts.unsafe_raw)?;
             if let Some(warning) = fallback_warning {
-                eprintln!("{warning}");
+                crate::cli_eprintln!("{warning}");
             }
             println!(
                 "{}",

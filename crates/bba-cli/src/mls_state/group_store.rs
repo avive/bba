@@ -795,7 +795,7 @@ impl MlsGroupStore {
             sync_parent_dir(&self.device_dir)?;
         }
         if foreign_count > 0 {
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: warning: {foreign_count} quarantined foreign MLS state file(s) ({foreign_bytes} bytes) remain under {}; inspect or remove them once backups are no longer needed",
                 self.device_dir.display()
             );
@@ -1147,7 +1147,7 @@ impl MlsGroupStore {
                 );
                 let recovered = self.reconcile_orphan_group_files_inner(&mut rebuilt, true)?;
                 if old_state.group_index_generation > 0 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: warning: {} was missing during device recovery rotation; reconstructed {recovered} group(s) read-only from {}",
                         self.index_path().display(),
                         self.device_dir.display()
@@ -1730,7 +1730,7 @@ impl MlsGroupStore {
                     recovered += 1;
                 }
                 Some(ContainerOpenOutcome::WrongKeyFingerprint) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: warning: skipping unindexed {canon_grp}.enc with mismatched key fingerprint under {}",
                         self.device_dir.display()
                     );
@@ -1800,7 +1800,7 @@ impl MlsGroupStore {
                 if state.group_index_generation == 0 {
                     let (q_count, q_bytes) = self.quarantine_wrong_key_files(now_ms)?;
                     if q_count > 0 {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy mls: warning: quarantined {q_count} stale foreign-key file(s) ({q_bytes} bytes) under {} to *.foreign-{now_ms} because mls-state.enc was freshly initialized with a new external_store_key",
                             self.device_dir.display()
                         );
@@ -1866,7 +1866,7 @@ impl MlsGroupStore {
                     if dir_exists {
                         let (q_count, q_bytes) = self.quarantine_wrong_key_files(now_ms)?;
                         if q_count > 0 {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy mls: warning: quarantined {q_count} stale foreign-key file(s) ({q_bytes} bytes) under {} to *.foreign-{now_ms}",
                                 self.device_dir.display()
                             );
@@ -1903,7 +1903,7 @@ impl MlsGroupStore {
                     if state_existed {
                         save_mls_state_locked(&self.mls_state_path, passphrase, state, lock)?;
                     }
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: warning: {} was missing; rebuilt device group index from {} recovering {recovered} group(s) (any group whose <grp_id>.enc was also deleted must be rejoined with `hgy group join <grp_id>`)",
                         self.index_path().display(),
                         self.device_dir.display()

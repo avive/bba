@@ -216,7 +216,7 @@ async fn cmd_note_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     }
 
     if more_remaining && let Some(ref cursor) = resume_cursor {
-        eprintln!("hgy note list: more notes available; resume with --after {cursor}");
+        crate::cli_eprintln!("hgy note list: more notes available; resume with --after {cursor}");
     }
 
     let mut out = Vec::with_capacity(notes.len());

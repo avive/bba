@@ -538,7 +538,7 @@ impl InboxFilterEngine {
                                 self.version = next_ver;
                             }
                             Err(e) => {
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy watch: keeping previous mutes state after decrypt error: {}",
                                     e.body.message
                                 );
@@ -551,7 +551,7 @@ impl InboxFilterEngine {
                     self.version = 0;
                 }
                 Err(e) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy watch: transient error refreshing mutes state (keeping cached state): {}",
                         e.body.message
                     );
@@ -578,7 +578,7 @@ impl InboxFilterEngine {
                                 self.dm_prefs_version = next_ver;
                             }
                             Err(e) => {
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy watch: keeping previous dm_prefs state after decrypt error: {}",
                                     e.body.message
                                 );
@@ -594,7 +594,7 @@ impl InboxFilterEngine {
                     self.dm_prefs_version = 0;
                 }
                 Err(e) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy watch: transient error refreshing dm_prefs state (keeping cached state): {}",
                         e.body.message
                     );

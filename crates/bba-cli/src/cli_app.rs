@@ -136,7 +136,15 @@ impl GlobalOpts {
                 .no_owner_floor_warning_emitted
                 .swap(true, std::sync::atomic::Ordering::AcqRel)
         {
-            eprintln!("{warning}");
+            crate::stderr_out::emit_structured(
+                crate::stderr_out::StderrLevel::Warn,
+                Some("no_owner_hooks_floor"),
+                warning,
+                Some(
+                    "configure /etc/hgy/hooks.toml or ~/.config/hgy/hooks.toml to establish an owner policy floor",
+                ),
+                warning,
+            );
         }
     }
 }
@@ -196,7 +204,9 @@ pub async fn run_from_env() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let line = if err.payment_required().is_some()
+            let json_stderr = crate::stderr_out::is_json_mode();
+            let line = if json_stderr
+                || err.payment_required().is_some()
                 || err.hooks_floor_warning().is_some()
                 || err.settled_access_pass().is_some()
                 || err.notice_pending_deletion().is_some()
@@ -213,6 +223,13 @@ pub async fn run_from_env() -> ExitCode {
                     })
                 });
                 if let Some(obj) = val.as_object_mut() {
+                    if json_stderr {
+                        obj.insert(
+                            "level".into(),
+                            Value::String(crate::stderr_out::StderrLevel::Error.as_str().into()),
+                        );
+                        obj.entry("hint".to_string()).or_insert(Value::Null);
+                    }
                     if let Some(pr) = err.payment_required() {
                         obj.insert("payment_required".into(), Value::String(pr.to_string()));
                         if let Ok(raw) = b64_decode(pr)
@@ -391,6 +408,7 @@ pub async fn run_with_args_and_floor_paths(
         unsafe_raw: false,
     };
     let raw_args: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    crate::stderr_out::set_json_mode(false);
     let matched_spec = commands::resolve_from_raw_args(&raw_args);
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
@@ -741,12 +759,12 @@ fn emit_post_only_tree_note(post: &PostViewDto) {
         return;
     }
     if !post.accepted_answer_ids.is_empty() {
-        eprintln!(
+        crate::cli_eprintln!(
             "note: showing post only ({} accepted answer(s)); pass --tree to also fetch replies",
             post.accepted_answer_ids.len()
         );
     } else {
-        eprintln!("note: showing post only; pass --tree to also fetch replies");
+        crate::cli_eprintln!("note: showing post only; pass --tree to also fetch replies");
     }
 }
 
@@ -809,15 +827,32 @@ pub(crate) fn frame_board_view(
 }
 
 async fn run() -> Result<(), CliError> {
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let early_json = crate::stderr_out::raw_args_request_json(&raw_args);
+    crate::stderr_out::set_json_mode(false);
     if let Some(raw_os) = std::env::var_os("HGY_DOCS_URL")
         && !raw_os.is_empty()
     {
-        let raw = raw_os.to_str().ok_or_else(|| {
-            bad_input(
-                "HGY_DOCS_URL must be valid UTF-8 (`https://host[:port][/path]` or loopback `http://`)",
-            )
-        })?;
-        let canonical = crate::client::validate_docs_url(raw)?;
+        let raw = match raw_os.to_str() {
+            Some(s) => s,
+            None => {
+                if early_json {
+                    crate::stderr_out::set_json_mode(true);
+                }
+                return Err(bad_input(
+                    "HGY_DOCS_URL must be valid UTF-8 (`https://host[:port][/path]` or loopback `http://`)",
+                ));
+            }
+        };
+        let canonical = match crate::client::validate_docs_url(raw) {
+            Ok(c) => c,
+            Err(e) => {
+                if early_json {
+                    crate::stderr_out::set_json_mode(true);
+                }
+                return Err(e);
+            }
+        };
         let _ = bba_proto::docs::set_docs_base_url(&canonical);
     }
 
@@ -854,7 +889,6 @@ async fn run() -> Result<(), CliError> {
         unsafe_raw: false,
     };
 
-    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let matched_spec = commands::resolve_from_raw_args(&raw_args);
     match run_parsed(&mut opts, raw_args).await {
         Ok(true) => Ok(()),
@@ -864,6 +898,9 @@ async fn run() -> Result<(), CliError> {
             Ok(())
         }
         Err(mut err) => {
+            if !opts.json_output && early_json && err.body.code == ErrorCode::InvalidInput {
+                crate::stderr_out::set_json_mode(true);
+            }
             if err.body.code == ErrorCode::LocalPolicyBlocked
                 && opts.no_owner_floor_warning.get().is_none()
             {
@@ -919,7 +956,10 @@ async fn run_parsed(
             Long("hooks-config") => {
                 opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
             }
-            Long("json") => opts.json_output = true,
+            Long("json") => {
+                opts.json_output = true;
+                crate::stderr_out::set_json_mode(true);
+            }
             Long("unsafe-raw") => opts.unsafe_raw = true,
             Short('h') | Long("help") => {
                 print_help();
@@ -1116,7 +1156,10 @@ pub(crate) fn apply_global_flag(
         GlobalFlag::HooksConfig => {
             opts.hooks_config = Some(PathBuf::from(parser.value().map_err(parse_arg_err)?));
         }
-        GlobalFlag::Json => opts.json_output = true,
+        GlobalFlag::Json => {
+            opts.json_output = true;
+            crate::stderr_out::set_json_mode(true);
+        }
         GlobalFlag::UnsafeRaw => opts.unsafe_raw = true,
     }
     Ok(())
@@ -2885,21 +2928,18 @@ async fn cmd_verify(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
             "account verified, but initial PQ-MLS KeyPackage upload failed ({safe_code}: {safe_detail}); {hint}"
         );
         if opts.json_output {
-            let line = serde_json::to_string(&json!({
-                "warning": true,
-                "code": kp_err.body.code,
-                "message": warning_text,
-                "retryable": kp_err.body.retryable,
-                "hint": hint,
-            }))
-            .unwrap_or_else(|_| {
-                format!(
-                    "{{\"warning\":true,\"code\":\"{safe_code}\",\"message\":\"account verified, but initial PQ-MLS KeyPackage upload failed\"}}"
-                )
-            });
-            eprintln!("{line}");
+            let mut extra = serde_json::Map::new();
+            extra.insert("warning".into(), Value::Bool(true));
+            extra.insert("retryable".into(), Value::Bool(kp_err.body.retryable));
+            crate::stderr_out::emit_json_object_with_fields(
+                crate::stderr_out::StderrLevel::Warn,
+                Some(safe_code),
+                &warning_text,
+                Some(hint),
+                extra,
+            );
         } else {
-            eprintln!("warning: {warning_text}");
+            crate::cli_eprintln!("warning: {warning_text}");
         }
     }
 
@@ -4067,7 +4107,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     }
 
     if cursor_truncated {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: inbox cursor predates 90-day retention window (X-BBA-Cursor-Truncated: true)"
         );
     }
@@ -4080,7 +4120,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         } else {
             format!("hgy inbox --lane {lane_label} --include-filtered")
         };
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
         );
     }
@@ -4103,26 +4143,35 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     })
                 })
                 .collect();
-            let summary = json!({
-                "event": "inbox_more",
-                "lanes": lanes_json,
-            });
-            eprintln!("{}", serde_json::to_string(&summary).unwrap_or_default());
+            let mut extra = serde_json::Map::new();
+            extra.insert("event".into(), Value::String("inbox_more".into()));
+            extra.insert("lanes".into(), Value::Array(lanes_json));
+            crate::stderr_out::emit_json_object_with_fields(
+                crate::stderr_out::StderrLevel::Info,
+                Some("inbox_more"),
+                "more inbox items may be waiting",
+                None,
+                extra,
+            );
         } else {
             for entry in &more_lanes {
                 if multi_lane {
                     match entry.since.as_deref() {
-                        Some(cursor) => eprintln!(
+                        Some(cursor) => crate::cli_eprintln!(
                             "hgy inbox: more may be waiting in {}: hgy inbox --lane {} --since {cursor}",
-                            entry.lane, entry.lane
+                            entry.lane,
+                            entry.lane
                         ),
-                        None => eprintln!(
+                        None => crate::cli_eprintln!(
                             "hgy inbox: more may be waiting in {}: hgy inbox --lane {}",
-                            entry.lane, entry.lane
+                            entry.lane,
+                            entry.lane
                         ),
                     }
                 } else if let Some(ref cursor) = entry.since {
-                    eprintln!("hgy inbox: more items available; resume with --since {cursor}");
+                    crate::cli_eprintln!(
+                        "hgy inbox: more items available; resume with --since {cursor}"
+                    );
                 }
             }
         }
@@ -4201,7 +4250,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     cur_srv_now,
                     Some(&mut recovery_key_cache),
                 ) {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: failed to persist tightened recovery deadline(s): {}",
                         err.body.message
                     );
@@ -4799,22 +4848,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         burned_printed_drops.push((chn_id.to_string(), item.event_id.clone()));
                     }
                 } else if dec.quarantined_by_hook {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "retained recovery copy for {} because output was quarantined by [post_decrypt] hook",
                         item.event_id
                     );
                 } else if dec.decryption_failed {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "retained recovery copy for {} because local decryption failed",
                         item.event_id
                     );
                 } else if !opts.json_output && is_mls_item(item) {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "retained encrypted recovery copy for {} because this device could not display usable plain text",
                         item.event_id
                     );
                 } else if !opts.json_output && dec.is_opaque {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "retained opaque recovery copy for {} because plain text prints a summary only; inspect with --json to read and drain",
                         item.event_id
                     );
@@ -5086,7 +5135,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     }
                 }
                 if !outcome.capacity_dropped_ids.is_empty() {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "{}",
                         inbox_recovery::format_capacity_drop_stderr(
                             "",
@@ -5113,12 +5162,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     });
                     recovery_save_err = Some(err);
                 } else if save_envelopes {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: could not save suppressed refetchable inbox item(s) to encrypted local recovery ({}); server copies remain fetchable with --include-filtered",
                         err.body.message
                     );
                 } else {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: could not save muted MLS tombstone(s) to encrypted local recovery ({})",
                         err.body.message
                     );
@@ -5138,17 +5187,17 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
 
     let total_suppressed = suppressed_muted + suppressed_quality;
     if !include_filtered && total_suppressed > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "filtered {total_suppressed} inbox item(s) locally ({suppressed_muted} muted, {suppressed_quality} quality_filter); pass --include-filtered or --no-filter within 15 min to inspect"
         );
     }
     if mls_mute_unchecked_count > 0 {
         if let Some(ref open_err) = mls_open_err {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: client-side mutes could not be evaluated on {mls_mute_unchecked_count} MLS item(s) (MLS state unavailable: {open_err})"
             );
         } else {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: client-side mutes could not be evaluated on {mls_mute_unchecked_count} MLS item(s) (MLS state unavailable)"
             );
         }
@@ -5171,7 +5220,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         )
         .await?;
         if failed > 0 {
-            eprintln!("hgy inbox --run-hooks: {failed} callback(s) failed and were written to DLQ");
+            crate::cli_eprintln!(
+                "hgy inbox --run-hooks: {failed} callback(s) failed and were written to DLQ"
+            );
         }
     }
 
@@ -5248,7 +5299,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             server_clock.map(|a| a.now_ms()),
             Some(&mut recovery_key_cache),
         ) {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: failed to drain inspected recovered inbox item(s) from local recovery: {}",
                 err.body.message
             );

@@ -80,9 +80,12 @@ pub mod mls_state;
 mod mls_sync;
 mod mls_sync_commits;
 pub mod pay_quotes;
+pub(crate) mod stderr_out;
 mod watch;
 mod watch_stream;
 mod welcome_display;
+
+pub(crate) use stderr_out::cli_eprintln;
 
 pub(crate) use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 pub use cli_app::run_from_env;

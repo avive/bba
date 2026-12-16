@@ -2017,7 +2017,7 @@ impl MlsSession {
                 if err.parsed_from_api_error
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) =>
             {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: post-remove living-doc re-seal on {channel_id} skipped ({}: {}); run `hgy group sync-mls --group {channel_id}` if any cached doc still needs re-sealing",
                     err.body.code.wire_name(),
                     err.body.message
@@ -2025,7 +2025,7 @@ impl MlsSession {
                 (docs, None)
             }
             Ok((docs, Some(err))) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy group sync-mls --group {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),
@@ -2034,7 +2034,7 @@ impl MlsSession {
                 (docs, Some(err))
             }
             Err(err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: member removal committed on {channel_id} at epoch {}, but post-remove living-doc re-seal failed ({}: {}); retry with `hgy group sync-mls --group {channel_id}`",
                     group.epoch().as_u64(),
                     err.body.code.wire_name(),

@@ -778,9 +778,10 @@ pub(crate) async fn join_or_leave_community_target(
                 frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
             };
             if opts.json_output {
-                eprintln!(
+                crate::cli_eprintln!(
                     "Community c/{} rules (v{}):\n{shown}",
-                    view.community.slug, view.community.rules_version
+                    view.community.slug,
+                    view.community.rules_version
                 );
             } else {
                 println!(
@@ -933,7 +934,7 @@ pub(crate) async fn join_or_leave_community_target(
                     frame_untrusted_field(&format!("{community_id_str}:rules"), rules_txt)
                         .unwrap_or_else(|_| rules_txt.to_string())
                 };
-                eprintln!(
+                crate::cli_eprintln!(
                     "Community rules changed to version {} while joining; review the updated rules and run `hgy community join` again:\n{shown}",
                     fresh.community.rules_version
                 );

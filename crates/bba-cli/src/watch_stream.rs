@@ -100,12 +100,12 @@ pub(crate) fn load_watch_cursor(
         Ok(Some(r)) => r,
         Ok(None) => return None,
         Err(err) => {
-            eprintln!("hgy watch: ignoring unsafe cursor file: {err}");
+            crate::cli_eprintln!("hgy watch: ignoring unsafe cursor file: {err}");
             return None;
         }
     };
     let Ok(rec) = serde_json::from_slice::<WatchCursorFile>(&raw) else {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch: ignoring unreadable cursor file {}",
             path.display()
         );
@@ -118,7 +118,7 @@ pub(crate) fn load_watch_cursor(
         || rec_lanes != canonical_lanes
         || rec.exclude_silent != exclude_silent
     {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy watch: ignoring cursor file {} bound to a different (server_url, agent_id, device_id, lanes, exclude_silent)",
             path.display()
         );
@@ -362,7 +362,7 @@ impl WatchAckTracker {
                     // Disappearing item already expired while the callback was in flight; never
                     // persist expired plaintext into the DLQ, and emit only a fixed category plus
                     // event ID on stderr (never callback URLs or socket response text from `err`).
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy watch: callback failed for event {} past disappearing deadline; omitted from DLQ",
                         entry.event_id
                     );
@@ -374,7 +374,7 @@ impl WatchAckTracker {
                 match append_watch_dlq_entry(dlq_path, &entry) {
                     Ok(append_out) => {
                         if append_out.skipped_expired > 0 {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy watch: callback failed for event {} past disappearing deadline; omitted from DLQ",
                                 entry.event_id
                             );
@@ -382,7 +382,7 @@ impl WatchAckTracker {
                         self.done_jobs.insert(job_id);
                     }
                     Err(e) => {
-                        eprintln!("hgy watch: failed writing DLQ: {e}");
+                        crate::cli_eprintln!("hgy watch: failed writing DLQ: {e}");
                         // Preserve unacknowledged state so cursor never skips an unrecorded failure.
                         self.in_flight.insert(job_id, entry);
                         self.dlq_write_failed = true;
@@ -412,7 +412,7 @@ impl WatchAckTracker {
             }
         }
         if !expired_ids.is_empty() {
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy watch: {} interrupted callback(s) past disappearing deadline omitted from DLQ ({})",
                 expired_ids.len(),
                 format_bounded_event_ids(&expired_ids)
@@ -434,7 +434,7 @@ impl WatchAckTracker {
         match append_watch_dlq_entries(dlq_path, &entries) {
             Ok(append_out) => {
                 if append_out.skipped_expired > 0 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy watch: {} interrupted callback(s) past disappearing deadline omitted from DLQ while persisting shutdown batch",
                         append_out.skipped_expired
                     );
@@ -444,7 +444,9 @@ impl WatchAckTracker {
                 }
             }
             Err(e) => {
-                eprintln!("hgy watch: failed persisting interrupted callbacks to DLQ: {e}");
+                crate::cli_eprintln!(
+                    "hgy watch: failed persisting interrupted callbacks to DLQ: {e}"
+                );
                 for (id, entry) in live_batch {
                     self.in_flight.insert(id, entry);
                 }
@@ -496,7 +498,7 @@ impl WatchAckTracker {
                 exclude_silent,
                 &cur,
             ) {
-                eprintln!("hgy watch: failed saving cursor: {e}");
+                crate::cli_eprintln!("hgy watch: failed saving cursor: {e}");
             } else {
                 self.acked_cursor = Some(cur);
             }

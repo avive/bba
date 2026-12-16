@@ -514,7 +514,7 @@ pub(crate) async fn cmd_account_delete_wipe_local(
                 KeychainWipeOutcome::Removed => keychain_removed = true,
                 KeychainWipeOutcome::NotPresentOrUnavailable => {}
                 KeychainWipeOutcome::Failed(e) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: local files wiped, but deleting OS keychain entry `{account}` failed: {e}"
                     );
                 }

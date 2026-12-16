@@ -639,7 +639,7 @@ async fn cmd_stream_join(
                     next_server_epoch,
                 }) => {
                     pending_commits_deferred = true;
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: stream {} ({}) has pending MLS commits starting at epoch {next_server_epoch} past local epoch {local_epoch}; keeping local epoch {local_epoch} so unread stream posts remain readable — run `hgy social stream read {target}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread posts epoch-by-epoch (or `hgy group sync-mls {} --skip-unread` to advance without reading)",
                         target, view.group_id, view.group_id
                     );
@@ -662,7 +662,7 @@ async fn cmd_stream_join(
                             &view.group_id,
                         )
                         .await?;
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: stream {} ({}) requires External Commit resync ({reason}); rejoining at latest epoch",
                         target, view.group_id
                     );

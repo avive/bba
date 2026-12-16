@@ -368,7 +368,7 @@ pub(crate) async fn cmd_feed_read(
     let (doc, feeds_version) = fetch_feeds_doc(&client, &mut ks, &opts.keystore_path, pass).await?;
     if doc.is_future_version() {
         if peek {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: encrypted `feeds` slot uses newer format v{} (this `hgy` supports v1); reading with --peek only — upgrade `hgy` before modifying feeds",
                 doc.v
             );

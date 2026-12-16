@@ -389,7 +389,7 @@ impl MlsSession {
                     {
                         let _ = self.save(passphrase);
                     }
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy doc: skipping pre-advance doc capture for {channel_id} ({}: {}); local cached docs preserved",
                         err.body.code.wire_name(),
                         err.body.message
@@ -595,7 +595,7 @@ impl MlsSession {
                                                     "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                 }
                                             };
-                                            eprintln!(
+                                            crate::cli_eprintln!(
                                                 "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
@@ -648,7 +648,7 @@ impl MlsSession {
                                                     "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                 }
                                             };
-                                            eprintln!(
+                                            crate::cli_eprintln!(
                                                 "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache policy `{doc_name}` (pv{})",
                                                 pol.policy_version
                                             );
@@ -660,7 +660,7 @@ impl MlsSession {
                                         || (err.parsed_from_api_error
                                             && err.server_http_status == Some(404)) =>
                                 {
-                                    eprintln!(
+                                    crate::cli_eprintln!(
                                         "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name} (pv{}): {}: {}",
                                         pol.policy_version,
                                         err.body.code.wire_name(),
@@ -681,7 +681,7 @@ impl MlsSession {
                         cache_updated |= self.state.evict_doc_policy_cache(channel_id, &doc_name);
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping pre-advance capture of policy {channel_id}/{doc_name}: {}: {}",
                             err.body.code.wire_name(),
                             err.body.message
@@ -790,7 +790,7 @@ impl MlsSession {
                                                         "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                     }
                                                 };
-                                                eprintln!(
+                                                crate::cli_eprintln!(
                                                     "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
@@ -843,7 +843,7 @@ impl MlsSession {
                                                         "local 12 MiB rollback cache cap (or collide with awaiting-rewrap docs)"
                                                     }
                                                 };
-                                                eprintln!(
+                                                crate::cli_eprintln!(
                                                     "hgy doc: warning: channel {channel_id} living docs exceed {limit_label}; could not cache `{doc_name}` (v{})",
                                                     doc.version
                                                 );
@@ -855,7 +855,7 @@ impl MlsSession {
                                             || (err.parsed_from_api_error
                                                 && err.server_http_status == Some(404)) =>
                                     {
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy doc: skipping pre-advance capture of doc {channel_id}/{doc_name} (v{}): {}: {}",
                                             doc.version,
                                             err.body.code.wire_name(),
@@ -876,7 +876,7 @@ impl MlsSession {
                         cache_updated |= self.state.evict_doc_snapshots_only(channel_id, &doc_name);
                     }
                     Err(err) if is_non_retryable_structured_client_skip(&err) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping pre-advance capture of doc {channel_id}/{doc_name}: {}: {}",
                             err.body.code.wire_name(),
                             err.body.message
@@ -1456,7 +1456,7 @@ impl MlsSession {
         {
             Ok(names) => names,
             Err(err) if best_effort_for_remove && is_non_retryable_structured_client_skip(&err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: skipping pre-remove living-doc discovery on {channel_id} ({}: {}); local cached docs preserved",
                     err.body.code.wire_name(),
                     err.body.message
@@ -1580,7 +1580,7 @@ impl MlsSession {
                                 } else {
                                     "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
                                 };
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); {cache_note}",
                                     pol.policy_version,
                                     err.body.code.wire_name(),
@@ -1601,7 +1601,7 @@ impl MlsSession {
                                     && is_doc_content_or_policy_refusal(&err) =>
                             {
                                 policy_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and the policy can be re-published via `hgy doc policy-put`",
                                     pol.policy_version,
                                     err.body.code.wire_name(),
@@ -1631,7 +1631,7 @@ impl MlsSession {
                                     | HookCircuitDecision::SkipBudgetExhausted => {
                                         policy_skipped = true;
                                         let reason = pd_decision.skip_reason("post_decrypt");
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
                                             pol.policy_version
                                         );
@@ -1675,7 +1675,7 @@ impl MlsSession {
                                                     active_breaker.record_post_decrypt_hang();
                                                 }
                                                 policy_skipped = true;
-                                                eprintln!(
+                                                crate::cli_eprintln!(
                                                     "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}` or `hgy doc policy-put`",
                                                     pol.policy_version,
                                                     err.body.code.wire_name(),
@@ -1696,22 +1696,24 @@ impl MlsSession {
                                 }
                             } else if cached.ciphertext_sha384.is_none() {
                                 policy_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest; re-publish via `hgy doc policy-put`",
                                     pol.policy_version
                                 );
                             } else if best_effort_for_remove {
                                 policy_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `hgy doc policy-put`",
-                                    pol.policy_version, pol.mls_epoch
+                                    pol.policy_version,
+                                    pol.mls_epoch
                                 );
                             }
                         } else if best_effort_for_remove {
                             policy_skipped = true;
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{}): live policy is sealed at older epoch {} with no local cached copy",
-                                pol.policy_version, pol.mls_epoch
+                                pol.policy_version,
+                                pol.mls_epoch
                             );
                         }
                     }
@@ -1725,7 +1727,7 @@ impl MlsSession {
                     if best_effort_for_remove && is_non_retryable_structured_client_skip(&err) =>
                 {
                     policy_skipped = true;
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy doc: skipping live policy fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
                         err.body.code.wire_name(),
                         err.body.message
@@ -1825,7 +1827,7 @@ impl MlsSession {
                                 } else {
                                     "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
                                 };
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); {cache_note}",
                                     doc.version,
                                     err.body.code.wire_name(),
@@ -1846,7 +1848,7 @@ impl MlsSession {
                                     && is_doc_content_or_policy_refusal(&err) =>
                             {
                                 doc_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`",
                                     doc.version,
                                     err.body.code.wire_name(),
@@ -1877,7 +1879,7 @@ impl MlsSession {
                                     | HookCircuitDecision::SkipBudgetExhausted => {
                                         doc_skipped = true;
                                         let reason = pd_decision.skip_reason("post_decrypt");
-                                        eprintln!(
+                                        crate::cli_eprintln!(
                                             "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal after {reason}; cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`",
                                             doc.version
                                         );
@@ -1919,7 +1921,7 @@ impl MlsSession {
                                                     active_breaker.record_post_decrypt_hang();
                                                 }
                                                 doc_skipped = true;
-                                                eprintln!(
+                                                crate::cli_eprintln!(
                                                     "hgy doc: skipping cached doc head re-wrap for {channel_id}/{doc_name} (v{}) during member removal ({}: {}); removal will proceed and cached plaintext remains for retry via `hgy group sync-mls --group {channel_id}`, `hgy doc rollback`, or `hgy doc put`",
                                                     doc.version,
                                                     err.body.code.wire_name(),
@@ -1940,22 +1942,24 @@ impl MlsSession {
                                 }
                             } else if cached.ciphertext_sha384.is_none() {
                                 doc_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest; re-publish via `hgy doc put`",
                                     doc.version
                                 );
                             } else if best_effort_for_remove {
                                 doc_skipped = true;
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry does not match live older-epoch {} envelope digest; re-publish via `hgy doc put`",
-                                    doc.version, doc.mls_epoch
+                                    doc.version,
+                                    doc.mls_epoch
                                 );
                             }
                         } else if best_effort_for_remove {
                             doc_skipped = true;
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{}): live doc is sealed at older epoch {} with no local cached copy",
-                                doc.version, doc.mls_epoch
+                                doc.version,
+                                doc.mls_epoch
                             );
                         }
                     }
@@ -1967,7 +1971,7 @@ impl MlsSession {
                     if best_effort_for_remove && is_non_retryable_structured_client_skip(&err) =>
                 {
                     doc_skipped = true;
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy doc: skipping live doc fetch for {channel_id}/{doc_name} during member removal ({}: {}); removal will proceed",
                         err.body.code.wire_name(),
                         err.body.message
@@ -2002,7 +2006,7 @@ impl MlsSession {
                         } else {
                             "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc policy-put`".to_string()
                         };
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal after {reason}; {cache_note}"
                         );
                         planned_pol = None;
@@ -2047,7 +2051,7 @@ impl MlsSession {
                                     "the policy can be re-published via `hgy doc policy-put`"
                                         .to_string()
                                 };
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -2087,7 +2091,7 @@ impl MlsSession {
                         } else {
                             "local 12 MiB rollback cache cap prevented local retention; re-publish via `hgy doc put`".to_string()
                         };
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal after {reason}; {cache_note}"
                         );
                         planned_doc = None;
@@ -2131,7 +2135,7 @@ impl MlsSession {
                                 } else {
                                     "the doc can be repaired via `hgy doc rollback` (if an earlier clean snapshot is cached) or `hgy doc put`".to_string()
                                 };
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping live doc head re-wrap for {channel_id}/{doc_name} (v{doc_ver}) during member removal ({}: {}); removal will proceed and {recovery}",
                                     err.body.code.wire_name(),
                                     err.body.message
@@ -2436,7 +2440,7 @@ impl MlsSession {
         if first_err.is_some()
             && let Some(ref se) = save_err
         {
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy doc: warning: failed to save updated local MLS state after living-doc re-seal ({}: {})",
                 se.body.code.wire_name(),
                 se.body.message
@@ -2489,7 +2493,7 @@ impl MlsSession {
                 if cache_updated {
                     let _ = self.save(passphrase);
                 }
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: skipping pending living-doc re-seal check on {channel_id} ({}: {}); local cached docs preserved",
                     err.body.code.wire_name(),
                     err.body.message
@@ -2545,7 +2549,7 @@ impl MlsSession {
                             planned_pol =
                                 Some((live_pol.policy_version, cached_pol.body_markdown.clone()));
                         } else if cached_pol.ciphertext_sha384.is_none() {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy doc: skipping cached policy re-wrap for {channel_id}/{doc_name} (pv{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc policy-put` / `hgy doc delete`",
                                 live_pol.policy_version
                             );
@@ -2575,7 +2579,7 @@ impl MlsSession {
                             .as_deref()
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping live policy GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `hgy doc policy-put` / `hgy doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
@@ -2650,7 +2654,7 @@ impl MlsSession {
                                     cached_doc.body_markdown.clone(),
                                 ));
                             } else if cached_doc.ciphertext_sha384.is_none() {
-                                eprintln!(
+                                crate::cli_eprintln!(
                                     "hgy doc: skipping cached doc re-wrap for {channel_id}/{doc_name} (v{}): cached entry lacks SHA-384 envelope digest — unpinned for epoch {cur_epoch}; replace or delete via `hgy doc put` / `hgy doc delete`",
                                     live_doc.version
                                 );
@@ -2687,7 +2691,7 @@ impl MlsSession {
                             .as_deref()
                             .map(|h| format!(" (hint: {h})"))
                             .unwrap_or_default();
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping live doc GET for {channel_id}/{doc_name} ({}: {}){hint_suffix} (replace/remove via `hgy doc put` / `hgy doc delete` once permitted)",
                             err.body.code.wire_name(),
                             err.body.message
@@ -2714,12 +2718,12 @@ impl MlsSession {
                         cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                             channel_id, &doc_name, true, cur_epoch,
                         );
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
                             err.body.message
                         );
@@ -2736,12 +2740,12 @@ impl MlsSession {
                         cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                             channel_id, &doc_name, true, cur_epoch,
                         );
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc policy-put`, `hgy doc put`, or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping policy re-wrap for {channel_id}/{doc_name} (pv{pol_ver}): {}",
                             err.body.message
                         );
@@ -2766,12 +2770,12 @@ impl MlsSession {
                         cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                             channel_id, &doc_name, false, cur_epoch,
                         );
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
                             err.body.message
                         );
@@ -2787,12 +2791,12 @@ impl MlsSession {
                         cache_updated |= self.state.mark_doc_rewrap_settled_at_epoch(
                             channel_id, &doc_name, false, cur_epoch,
                         );
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {} — unpinned for epoch {cur_epoch}; re-run targeted `hgy group sync-mls {channel_id}` once resolved, or replace/remove via `hgy doc put` or `hgy doc delete`",
                             err.body.message
                         );
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc: skipping doc re-wrap for {channel_id}/{doc_name} (v{doc_ver}): {}",
                             err.body.message
                         );
@@ -2919,7 +2923,7 @@ impl MlsSession {
                 if err.parsed_from_api_error
                     && matches!(err.body.code, ErrorCode::Forbidden | ErrorCode::Conflict) => {}
             Err(err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy doc: deferred automatic living-doc re-seal on {channel_id} ({}: {}); retry with `hgy group sync-mls --group {channel_id}` (add `--skip-unread` if newer commits are deferred)",
                     err.body.code.wire_name(),
                     err.body.message

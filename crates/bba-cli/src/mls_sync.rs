@@ -1265,7 +1265,7 @@ impl MlsSession {
 
         if let Some(rem_desc) = describe_staged_removal(staged_payload) {
             let rerun_cmd = format_removal_rerun_command(channel_id, staged_payload);
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: warning: staged removal of {rem_desc} on {channel_id} (epoch {expected_epoch} -> {target_epoch}) was NOT applied ({reason}); re-run `{rerun_cmd}`"
             );
             let caller_restages_all = options.restaging_remove_agents.is_some_and(|targets| {
@@ -1912,9 +1912,10 @@ impl MlsSession {
                 && h.commit_sha384 == pending.commit_sha384
         });
         if !header_matches_pending {
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: warning: local mls-state.enc pending_commits header for {canon} is missing or stale relative to verified staged commit (epoch {} -> {}); reconciling the live staged commit against the server",
-                pending.expected_epoch, pending.target_epoch
+                pending.expected_epoch,
+                pending.target_epoch
             );
         }
 
@@ -3111,9 +3112,10 @@ impl MlsSession {
                 let welcome_bytes = match b64_decode(&w.welcome_b64) {
                     Ok(bytes) => bytes,
                     Err(_) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy mls: skipping Welcome {} for {}: invalid welcome_b64 from server",
-                            w.welcome_id, w.group_id
+                            w.welcome_id,
+                            w.group_id
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                             let _ = self.save(passphrase);
@@ -3146,9 +3148,12 @@ impl MlsSession {
                                     .message
                                     .contains("refusing MLS group_id collision:")) =>
                     {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy mls: skipping permanently invalid Welcome {} for {} (epoch {}): {}",
-                            w.welcome_id, w.group_id, w.epoch, err.body.message
+                            w.welcome_id,
+                            w.group_id,
+                            w.epoch,
+                            err.body.message
                         );
                         if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                             let _ = self.save(passphrase);
@@ -3169,9 +3174,12 @@ impl MlsSession {
                     {
                         let attempts = self.state.record_welcome_transient_failure(&w.welcome_id);
                         if attempts >= crate::mls_state::WELCOME_TRANSIENT_ACK_THRESHOLD {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy mls: acknowledging Welcome {} for {} (epoch {}) after {attempts} consecutive failures: {}",
-                                w.welcome_id, w.group_id, w.epoch, err.body.message
+                                w.welcome_id,
+                                w.group_id,
+                                w.epoch,
+                                err.body.message
                             );
                             self.state.clear_welcome_transient_failure(&w.welcome_id);
                             let _ = self.save(passphrase);
@@ -3179,7 +3187,7 @@ impl MlsSession {
                                 .ack_welcome(client, ks, opts, passphrase, &w.welcome_id)
                                 .await;
                         } else {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy mls: retaining Welcome {} for {} (epoch {}) for retry ({attempts}/{}): {}",
                                 w.welcome_id,
                                 w.group_id,
@@ -3200,9 +3208,12 @@ impl MlsSession {
                                 | ErrorCode::InternalError
                         ) || !err.parsed_from_api_error =>
                     {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy mls: pausing Welcome sync at {} for {} (epoch {}): {}",
-                            w.welcome_id, w.group_id, w.epoch, err.body.message
+                            w.welcome_id,
+                            w.group_id,
+                            w.epoch,
+                            err.body.message
                         );
                         early_stop_channels
                             .entry(w.group_id.clone())
@@ -3220,9 +3231,11 @@ impl MlsSession {
                 if let Err(err) =
                     self.ensure_group_id_not_bound_to_other_channel(&w.group_id, &verified_gid)
                 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: skipping Welcome {} for {}: {}",
-                        w.welcome_id, w.group_id, err.body.message
+                        w.welcome_id,
+                        w.group_id,
+                        err.body.message
                     );
                     if self.state.clear_welcome_transient_failure(&w.welcome_id) {
                         let _ = self.save(passphrase);
@@ -3265,9 +3278,11 @@ impl MlsSession {
                     Ok(o) => o,
                     Err(err) => {
                         let msg = err.to_string();
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy mls: skipping unadoptable Welcome {} for {} (epoch {}): {msg}",
-                            w.welcome_id, w.group_id, w.epoch
+                            w.welcome_id,
+                            w.group_id,
+                            w.epoch
                         );
                         // Acknowledge permanently unadoptable Welcomes (delayed rollback, expired
                         // own KeyPackage, mismatched group_id, or missing local KeyPackage when
@@ -3848,7 +3863,7 @@ impl MlsSession {
                         ),
                     ));
                 }
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
                 );
                 match self
@@ -3918,7 +3933,7 @@ impl MlsSession {
                 } else {
                     Vec::new()
                 };
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: commit history after local epoch {local_ep} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
                 );
                 match self
@@ -3981,7 +3996,7 @@ impl MlsSession {
                 } else {
                     Vec::new()
                 };
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                     c.epoch
                 );
@@ -4138,7 +4153,7 @@ impl MlsSession {
                 } else {
                     Vec::new()
                 };
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                     c.epoch
                 );
@@ -4219,7 +4234,7 @@ impl MlsSession {
                     None if dm_peer_agent_raw.is_some() => "hgy dm read <dm_id>".to_string(),
                     None => format!("hgy group read {channel_id}"),
                 };
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: deferred advancing {channel_id} past local epoch {local_ep} (commit epoch {} available) to preserve unread messages; run `{read_hint}` (paging with `--since <next_since>` until no `next_since` is returned) to decrypt unread messages epoch-by-epoch, or re-run `hgy group sync-mls {channel_id} --skip-unread` to advance without reading",
                     c.epoch
                 );
@@ -4369,7 +4384,7 @@ impl MlsSession {
                     format!("hgy group read {channel_id}"),
                 )
             };
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: advanced {display_target} from epoch {prev_epoch} to {new_epoch} without draining prior-epoch messages (forward secrecy discards retired epoch keys; run `{read_hint}` before syncing or sending if unread messages may exist)"
             );
         }
@@ -4471,7 +4486,7 @@ impl MlsSession {
             // Local group was deactivated (for example our own lost-response External Commit was
             // merged as a self-removal); rejoin cleanly at the live epoch instead of reporting
             // up-to-date on a dead group.
-            eprintln!(
+            crate::cli_eprintln!(
                 "hgy mls: local MLS group on {channel_id} is inactive; resyncing at latest epoch via External Commit"
             );
             match self
@@ -4563,7 +4578,7 @@ impl MlsSession {
                 // pruned while newer epochs exist, possibly returning an empty page). Recover by
                 // self-rejoining the live epoch via External Commit rather than stalling as if
                 // up to date.
-                eprintln!(
+                crate::cli_eprintln!(
                     "hgy mls: commit history after local epoch {cur_epoch} on {channel_id} was pruned (X-BBA-Epoch-Pruned: true); resyncing at latest epoch via External Commit"
                 );
                 match self
@@ -4652,7 +4667,7 @@ impl MlsSession {
                     };
                     // Older commit history was pruned or skipped; recover by self-rejoining the
                     // live epoch via External Commit (self-Remove + ExternalInit).
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: non-contiguous commit epoch {} (local epoch {local_ep}) on {channel_id}; resyncing at latest epoch via External Commit",
                         c.epoch
                     );
@@ -4792,7 +4807,7 @@ impl MlsSession {
                     // GroupInfo + RatchetTree, verifies the GroupInfo signature and group_id
                     // binding, and re-verifies every live member leaf's BBA device credential
                     // before promoting.
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: commit at epoch {} on {channel_id} rejected locally ({msg}); resyncing at latest epoch via External Commit",
                         c.epoch
                     );
@@ -4879,7 +4894,7 @@ impl MlsSession {
                             ),
                         ));
                     }
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy mls: commit at epoch {} on {channel_id} deactivated local leaf; resyncing at latest epoch via External Commit",
                         c.epoch
                     );

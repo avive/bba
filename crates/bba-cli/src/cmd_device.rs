@@ -1656,13 +1656,13 @@ async fn cmd_device_recover(
                 }) => {
                     let backup_str = backup_path.display().to_string();
                     if prior_channels.is_empty() {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy device recover: moved previous device MLS state {} to {backup_str} and initialized fresh state for {}; run `hgy group sync-mls` to upload KeyPackages and process new Welcomes",
                             mls_path.display(),
                             resp.device_id
                         );
                     } else {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy device recover: moved previous device MLS state {} to {backup_str} and preserved {} prior channel(s) ({}) for automatic rejoin; run `hgy group sync-mls` (or `hgy group sync-mls <grp_id>` per channel)",
                             mls_path.display(),
                             prior_channels.len(),
@@ -1678,7 +1678,7 @@ async fn cmd_device_recover(
                         mls_path.display(),
                         target_keystore_path.display()
                     );
-                    eprintln!("hgy device recover: {note}");
+                    crate::cli_eprintln!("hgy device recover: {note}");
                     mls_state_note = Some(note);
                 }
                 Err(rot_err) => {
@@ -1706,7 +1706,7 @@ async fn cmd_device_recover(
                 mls_path.display(),
                 target_keystore_path.display()
             );
-            eprintln!("hgy device recover: {note}");
+            crate::cli_eprintln!("hgy device recover: {note}");
             mls_state_note = Some(note);
         }
     }
@@ -1736,7 +1736,7 @@ async fn cmd_device_recover(
             ) {
                 Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::NotPresent) => {}
                 Ok(crate::inbox_recovery::InboxRecoveryRotationOutcome::RemovedExpired) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy device recover: removed expired previous device inbox recovery store {}",
                         inbox_rec_path.display()
                     );
@@ -1745,7 +1745,7 @@ async fn cmd_device_recover(
                     backup_path,
                 }) => {
                     let backup_str = backup_path.display().to_string();
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "hgy device recover: moved previous device inbox recovery store {} to {backup_str} for replacement device {}",
                         inbox_rec_path.display(),
                         resp.device_id
@@ -1760,7 +1760,7 @@ async fn cmd_device_recover(
                         inbox_rec_path.display(),
                         target_keystore_path.display()
                     );
-                    eprintln!("hgy device recover: {note}");
+                    crate::cli_eprintln!("hgy device recover: {note}");
                     inbox_recovery_note = Some(note);
                 }
                 Err(rot_err) => {
@@ -1788,7 +1788,7 @@ async fn cmd_device_recover(
                 inbox_rec_path.display(),
                 target_keystore_path.display()
             );
-            eprintln!("hgy device recover: {note}");
+            crate::cli_eprintln!("hgy device recover: {note}");
             inbox_recovery_note = Some(note);
         }
     }

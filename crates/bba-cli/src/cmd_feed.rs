@@ -48,7 +48,7 @@ use std::collections::BTreeSet;
 
 fn warn_if_future_version(doc: &NamedFeedsDocV1) {
     if doc.is_future_version() {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: encrypted `feeds` slot uses newer format v{} (this `hgy` supports v1); displaying read-only — upgrade `hgy` before modifying feeds",
             doc.v
         );
@@ -320,7 +320,9 @@ async fn cmd_feed_create(
             final_version
         );
         if skipped_folder_tags > 0 {
-            eprintln!("note: skipped {skipped_folder_tags} folder tag(s) (tags are not sources)");
+            crate::cli_eprintln!(
+                "note: skipped {skipped_folder_tags} folder tag(s) (tags are not sources)"
+            );
         }
     } else {
         println!("Feed `{name}` create completed with no change (version={final_version}).");

@@ -2633,7 +2633,7 @@ pub fn save_suppressed_inbox_items_with_mls_fingerprints_cached(
     }
     let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry / {MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES}-byte cap",
             metrics.evicted_mls_fingerprints
         );
@@ -2867,7 +2867,7 @@ pub fn save_suppressed_mls_messages_with_fingerprints_cached(
     }
     let metrics = prune_and_bound_at_server_time(&mut state, ctx.now_ms, server_now_ms);
     if metrics.evicted_mls_fingerprints > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: evicted {} oldest-expiring MLS mute tombstone(s) at local {MAX_SUPPRESSED_MLS_FINGERPRINTS}-entry / {MAX_SUPPRESSED_MLS_FINGERPRINT_BYTES}-byte cap",
             metrics.evicted_mls_fingerprints
         );

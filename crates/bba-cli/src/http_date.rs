@@ -129,7 +129,7 @@ pub fn warn_if_large_clock_skew(
         } else {
             "behind"
         };
-        eprintln!(
+        crate::cli_eprintln!(
             "{prefix}warning: local clock is ~{}s {direction} server HTTP Date; using server Date only for disappearing-message expiry comparisons (check system clock / NTP)",
             diff_ms / 1_000
         );

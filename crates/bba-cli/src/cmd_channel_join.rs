@@ -180,7 +180,7 @@ pub(crate) async fn cmd_channel_join_request(
                     return Err(e);
                 }
                 Err(e) => {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: could not fetch admin `{admin_id}` HPKE keys to seal --note ({}); that admin will not be able to decrypt the note",
                         e.body.message
                     );
@@ -189,7 +189,7 @@ pub(crate) async fn cmd_channel_join_request(
             };
             if keys.active_devices.is_empty() {
                 let role = if idx == 0 { "group owner" } else { "admin" };
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: {role} `{admin_id}` has zero active devices; that admin will not be able to decrypt --note"
                 );
                 continue;
@@ -230,7 +230,7 @@ pub(crate) async fn cmd_channel_join_request(
             }
         }
         if truncated_seals {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: group admins have more devices than the 16-seal / 64 KiB join-note budget; sealed --note to the first {} active admin devices (group owner first)",
                 sealed_items.len()
             );

@@ -637,13 +637,13 @@ pub fn load_or_init_mls_state(
     let cleared_stale_marks =
         state.clear_pending_doc_rewraps_for_inactive_channels(&active_channels);
     if cleared_stale_marks > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy doc: cleared {cleared_stale_marks} awaiting-rewrap mark(s) for inactive or removed groups on load"
         );
     }
     let trimmed_unpinned_docs = state.prune_unpinned_doc_cache_to_bounds();
     if trimmed_unpinned_docs > 0 {
-        eprintln!(
+        crate::cli_eprintln!(
             "hgy doc: trimmed {trimmed_unpinned_docs} unpinned local doc cache entr(ies) on load to stay within the 12 MiB local doc cache cap (all active awaiting-rewrap docs preserved)"
         );
     }

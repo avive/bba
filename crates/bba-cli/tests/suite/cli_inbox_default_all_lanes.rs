@@ -424,6 +424,10 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     assert_eq!(
         lim1_more,
         json!({
+            "level": "info",
+            "code": "inbox_more",
+            "message": "more inbox items may be waiting",
+            "hint": Value::Null,
             "event": "inbox_more",
             "lanes": [
                 {
@@ -707,6 +711,10 @@ async fn default_inbox_priority_budget_keeps_admin_alert_above_busy_social_lane(
     assert_eq!(
         more_json,
         json!({
+            "level": "info",
+            "code": "inbox_more",
+            "message": "more inbox items may be waiting",
+            "hint": Value::Null,
             "event": "inbox_more",
             "lanes": [
                 {
@@ -952,14 +960,26 @@ async fn default_inbox_fetches_dm_page_zero_when_recovery_full_and_notes_unvisit
     assert_eq!(paused_arr.len(), 1);
     assert_eq!(paused_arr[0]["event_id"].as_str(), Some(evt_admin.as_str()));
     let paused_stderr = String::from_utf8_lossy(&paused_out.stderr);
-    let more_line = paused_stderr
+    let paused_objs: Vec<Value> = paused_stderr
         .lines()
-        .find(|line| line.starts_with('{'))
+        .filter(|l| !l.trim().is_empty())
+        .map(serde_json::from_str)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        paused_objs.len() >= 2,
+        "expected paused warning JSON line + inbox_more JSON line on stderr: {paused_stderr}"
+    );
+    let more_val = paused_objs
+        .into_iter()
+        .find(|v| v["event"] == "inbox_more")
         .ok_or_else(|| format!("expected inbox_more JSON line on stderr: {paused_stderr}"))?;
-    let more_val: Value = serde_json::from_str(more_line)?;
     assert_eq!(
         more_val,
         json!({
+            "level": "info",
+            "code": "inbox_more",
+            "message": "more inbox items may be waiting",
+            "hint": Value::Null,
             "event": "inbox_more",
             "lanes": [
                 {

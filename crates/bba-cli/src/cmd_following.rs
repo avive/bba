@@ -360,7 +360,7 @@ pub(crate) async fn run_following_read(
             now_ms,
         };
         if let Err(err) = save_suppressed_following_entries(&rec_ctx, &suppressed_log_entries) {
-            eprintln!(
+            crate::cli_eprintln!(
                 "warning: failed to record {} suppressed following post(s) in local log: {}",
                 suppressed_log_entries.len(),
                 err.body.message
@@ -402,7 +402,9 @@ pub(crate) async fn run_following_read(
             println!("{block}");
         }
         if suppressed_count > 0 {
-            eprintln!("({suppressed_count} muted post(s) hidden; pass --show-muted to show)");
+            crate::cli_eprintln!(
+                "({suppressed_count} muted post(s) hidden; pass --show-muted to show)"
+            );
         }
         if page.has_more || page.next_cursor.is_some() {
             println!(

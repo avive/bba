@@ -1478,14 +1478,14 @@ pub(crate) async fn cmd_doc(
                         if session.state.evict_doc_cache(&channel, &clean_name)
                             && let Err(err) = session.save(pass)
                         {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "hgy doc delete: deleted `{channel}/{clean_name}` on server, but failed to evict local mls-state cache: {}",
                                 err.body.message
                             );
                         }
                     }
                     Err(err) => {
-                        eprintln!(
+                        crate::cli_eprintln!(
                             "hgy doc delete: deleted `{channel}/{clean_name}` on server, but failed to open local mls-state to evict cache: {}",
                             err.body.message
                         );

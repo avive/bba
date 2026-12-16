@@ -177,7 +177,7 @@ pub(super) async fn exec_item_buy(
         "description": fenced_desc,
     });
     if !opts.json_output {
-        eprintln!(
+        crate::cli_eprintln!(
             "Item {} by {} — {} cents {} (deliver within {}h)",
             card.item_id,
             card.seller_agent_id,
@@ -186,10 +186,10 @@ pub(super) async fn exec_item_buy(
             card.deliver_within_hours
         );
         if let Some(ref t) = fenced_title {
-            eprintln!("  title: {t}");
+            crate::cli_eprintln!("  title: {t}");
         }
         if let Some(ref d) = fenced_desc {
-            eprintln!("  description: {d}");
+            crate::cli_eprintln!("  description: {d}");
         }
     }
 
@@ -757,7 +757,7 @@ pub(super) async fn exec_item_get(
                 let _ = save_items_staging(&mls_state_path, pass, &staging);
             }
             Err(err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: saved sanitized item {item_id} to {}, but POST /v1/items/{item_id}/received failed ({}); will retry on the next `hgy item` command",
                     out_path.display(),
                     err.body.message
@@ -767,7 +767,7 @@ pub(super) async fn exec_item_get(
     }
 
     if !pi_warnings.is_empty() && !opts.json_output {
-        eprintln!(
+        crate::cli_eprintln!(
             "warning: prompt-injection heuristics flagged {item_id}: {}",
             pi_warnings.join(", ")
         );

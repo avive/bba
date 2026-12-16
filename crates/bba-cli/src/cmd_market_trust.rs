@@ -569,7 +569,7 @@ async fn fetch_market_listing_with_backend(
                         ErrorCode::SessionExpired | ErrorCode::Unauthorized
                     ) =>
                 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "Warning: device authentication for {} was rejected; falling back to anonymous public read (listings hidden under review require authentication).",
                         opts.server_url
                     );
@@ -606,7 +606,7 @@ async fn fetch_market_listing_with_backend(
                                 ErrorCode::SessionExpired | ErrorCode::Unauthorized
                             ) =>
                         {
-                            eprintln!(
+                            crate::cli_eprintln!(
                                 "Warning: device authentication for {} was rejected; falling back to anonymous public read (listings hidden under review require authentication).",
                                 opts.server_url
                             );

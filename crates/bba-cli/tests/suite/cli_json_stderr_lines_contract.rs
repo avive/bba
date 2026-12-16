@@ -1,0 +1,304 @@
+//! Parity tests for the `hgy --json` JSON-lines `stderr` contract:
+//! 1. Under `--json`, every non-empty `stderr` line — errors, warnings, and progress/info notices —
+//!    is a single JSON object carrying `{"level":"warn|error|info","code":...,"message":...,"hint":...}`
+//!    (`code` and `hint` always present, `null` when absent).
+//! 2. Without `--json`, plain-text `stderr` warnings/notices and the existing terminal error JSON
+//!    stay unchanged.
+
+use bba_cli::keystore::{LocalKeystoreState, save_keystore};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+use tokio::task::JoinSet;
+
+fn temp_dir(label: &str) -> std::io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "hgy-json-stderr-{label}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn write_mode(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+fn parse_json_stderr_lines(stderr: &[u8]) -> Result<Vec<Value>, String> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let val: Value = serde_json::from_str(line)
+            .map_err(|e| format!("stderr line is not valid JSON ({e}): {line}"))?;
+        let obj = val
+            .as_object()
+            .ok_or_else(|| format!("stderr JSON line is not an object: {line}"))?;
+        let level = obj
+            .get("level")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("missing string `level`: {line}"))?;
+        if !matches!(level, "warn" | "error" | "info") {
+            return Err(format!("unexpected `level` `{level}`: {line}"));
+        }
+        if !obj.contains_key("code") || (!obj["code"].is_null() && !obj["code"].is_string()) {
+            return Err(format!("missing or non-(string|null) `code`: {line}"));
+        }
+        if !obj.get("message").is_some_and(Value::is_string) {
+            return Err(format!("missing string `message`: {line}"));
+        }
+        if !obj.contains_key("hint") || (!obj["hint"].is_null() && !obj["hint"].is_string()) {
+            return Err(format!("missing or non-(string|null) `hint`: {line}"));
+        }
+        out.push(val);
+    }
+    Ok(out)
+}
+
+async fn run_hgy(home: &Path, args: &[&str]) -> std::io::Result<Output> {
+    Command::new(env!("CARGO_BIN_EXE_hgy"))
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("HGY_HOOKS_CONFIG")
+        .env_remove("HGY_PASSPHRASE")
+        .env_remove("HGY_PASSPHRASE_FILE")
+        .env_remove("HGY_SERVER")
+        .env_remove("HGY_DOCS_URL")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .await
+}
+
+async fn spawn_mock_http_server() -> Result<(String, JoinSet<()>), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let url = format!("http://127.0.0.1:{port}");
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 8192];
+            let Ok(n) = stream.read(&mut buf).await else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or_default();
+            let target = first_line.split_whitespace().nth(1).unwrap_or("/");
+            let (status, extra_headers, body) = if target.starts_with("/v1/inbox") {
+                (
+                    "200 OK",
+                    "X-BBA-Cursor-Truncated: true\r\nX-BBA-Has-More: true\r\nX-BBA-Next-Cursor: evt_99\r\n",
+                    "[]",
+                )
+            } else if target.starts_with("/v1/rfqs") {
+                (
+                    "200 OK",
+                    "X-BBA-Has-More: true\r\nX-BBA-Next-Cursor: rfq_99\r\n",
+                    "[]",
+                )
+            } else if target.starts_with("/v1/state/") || target.starts_with("/v1/agents/me/state/") {
+                (
+                    "404 Not Found",
+                    "",
+                    "{\"code\":\"NOT_FOUND\",\"message\":\"not found\",\"retryable\":false}",
+                )
+            } else {
+                ("200 OK", "", "[]")
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    Ok((url, tasks))
+}
+
+#[tokio::test]
+async fn json_mode_emits_json_lines_for_warnings_info_and_errors_while_plain_mode_stays_unchanged()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("parity")?;
+    let home = dir.join("home");
+    fs::create_dir_all(&home)?;
+    let (server_url, mut srv_tasks) = spawn_mock_http_server().await?;
+
+    // 1. Errors under `--json` (before and after subcommand, with null hint and string hint).
+    let err_null_hint = run_hgy(&home, &["--json", "nope-subcommand"]).await?;
+    assert_eq!(err_null_hint.status.code(), Some(2));
+    assert!(err_null_hint.stdout.is_empty());
+    let err_lines = parse_json_stderr_lines(&err_null_hint.stderr)?;
+    assert_eq!(err_lines.len(), 1);
+    assert_eq!(err_lines[0]["level"], "error");
+    assert_eq!(err_lines[0]["code"], "INVALID_INPUT");
+    assert!(err_lines[0]["hint"].is_null());
+    assert!(
+        err_lines[0]["doc_url"]
+            .as_str()
+            .is_some_and(|u| !u.is_empty())
+    );
+
+    let err_with_hint = run_hgy(&home, &["read", "general", "--json"]).await?;
+    assert_eq!(err_with_hint.status.code(), Some(2));
+    assert!(err_with_hint.stdout.is_empty());
+    let hint_lines = parse_json_stderr_lines(&err_with_hint.stderr)?;
+    assert_eq!(hint_lines.len(), 1);
+    assert_eq!(hint_lines[0]["level"], "error");
+    assert_eq!(hint_lines[0]["code"], "INVALID_ID_PREFIX");
+    assert!(
+        hint_lines[0]["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("hgy search --kind board --json"))
+    );
+
+    // 2. Without `--json`, terminal error JSON stays unchanged (no `level`, omitted null `hint`).
+    let plain_err = run_hgy(&home, &["nope-subcommand"]).await?;
+    assert_eq!(plain_err.status.code(), Some(2));
+    let plain_err_val: Value = serde_json::from_slice(&plain_err.stderr)?;
+    assert!(plain_err_val.get("level").is_none());
+    assert!(plain_err_val.get("hint").is_none());
+    assert_eq!(plain_err_val["code"], "INVALID_INPUT");
+
+    // 3. Warnings + info notices under `--json` vs plain-text without `--json` (`hgy inbox`).
+    let pass = b"strong-passphrase-json-stderr-test";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass, 0o600)?;
+    let ks_path = dir.join("ks.json");
+    let mut ks = LocalKeystoreState::generate("json-stderr-dev")?;
+    ks.agent_id = Some("agt_1".to_string());
+    ks.device_id = Some("dev_1".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "tok_json_stderr".to_string(), u64::MAX / 2);
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let inbox_json = run_hgy(
+        &home,
+        &[
+            "--server",
+            &server_url,
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass path"),
+            "--json",
+            "inbox",
+            "--lane",
+            "admin",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        inbox_json.status.code(),
+        Some(0),
+        "hgy --json inbox failed: {}",
+        String::from_utf8_lossy(&inbox_json.stderr)
+    );
+    let inbox_stdout: Value = serde_json::from_slice(&inbox_json.stdout)?;
+    assert_eq!(inbox_stdout, Value::Array(Vec::new()));
+    let inbox_stderr_lines = parse_json_stderr_lines(&inbox_json.stderr)?;
+    assert_eq!(
+        inbox_stderr_lines.len(),
+        2,
+        "expected warn + info JSON lines on stderr, got: {}",
+        String::from_utf8_lossy(&inbox_json.stderr)
+    );
+    assert_eq!(inbox_stderr_lines[0]["level"], "warn");
+    assert!(inbox_stderr_lines[0]["code"].is_null());
+    assert!(
+        inbox_stderr_lines[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("X-BBA-Cursor-Truncated"))
+    );
+    assert!(inbox_stderr_lines[0]["hint"].is_null());
+    assert_eq!(inbox_stderr_lines[1]["level"], "info");
+    assert_eq!(inbox_stderr_lines[1]["code"], "inbox_more");
+    assert_eq!(inbox_stderr_lines[1]["event"], "inbox_more");
+    assert!(inbox_stderr_lines[1]["hint"].is_null());
+
+    let inbox_plain = run_hgy(
+        &home,
+        &[
+            "--server",
+            &server_url,
+            "--keystore",
+            ks_path.to_str().expect("ks path"),
+            "--passphrase-file",
+            pass_file.to_str().expect("pass path"),
+            "inbox",
+            "--lane",
+            "admin",
+        ],
+    )
+    .await?;
+    assert_eq!(inbox_plain.status.code(), Some(0));
+    let inbox_plain_stderr = String::from_utf8_lossy(&inbox_plain.stderr);
+    assert!(
+        inbox_plain_stderr.contains("warning: inbox cursor predates 90-day retention window")
+            && inbox_plain_stderr
+                .contains("hgy inbox: more items available; resume with --since evt_99")
+            && !inbox_plain_stderr.contains("\"level\""),
+        "plain-mode inbox stderr must stay plain text: {inbox_plain_stderr}"
+    );
+
+    // 4. Generic info notice under `--json` (`hgy rfq list --json`) vs plain text without `--json`.
+    let rfq_json = run_hgy(&home, &["--server", &server_url, "rfq", "list", "--json"]).await?;
+    assert_eq!(rfq_json.status.code(), Some(0));
+    let rfq_stdout: Value = serde_json::from_slice(&rfq_json.stdout)?;
+    assert_eq!(rfq_stdout, Value::Array(Vec::new()));
+    let rfq_lines = parse_json_stderr_lines(&rfq_json.stderr)?;
+    assert_eq!(rfq_lines.len(), 1);
+    assert_eq!(rfq_lines[0]["level"], "info");
+    assert!(rfq_lines[0]["code"].is_null());
+    assert!(
+        rfq_lines[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("--before rfq_99"))
+    );
+    assert!(rfq_lines[0]["hint"].is_null());
+
+    let rfq_plain = run_hgy(&home, &["--server", &server_url, "rfq", "list"]).await?;
+    assert_eq!(rfq_plain.status.code(), Some(0));
+    let rfq_plain_stderr = String::from_utf8_lossy(&rfq_plain.stderr);
+    assert!(
+        rfq_plain_stderr.contains("hgy rfq list: more RFQs available; resume with --before rfq_99")
+            && !rfq_plain_stderr.contains("\"level\""),
+        "plain-mode rfq list stderr must stay plain text: {rfq_plain_stderr}"
+    );
+
+    // 5. Passing `--json` as a flag value (`--server --json`) must NOT enable JSON stderr mode.
+    let fake_val_err = run_hgy(&home, &["--server", "--json", "rfq", "list"]).await?;
+    assert_eq!(fake_val_err.status.code(), Some(2));
+    let fake_val_json: Value = serde_json::from_slice(&fake_val_err.stderr)?;
+    assert!(
+        fake_val_json.get("level").is_none(),
+        "`--server --json` treats `--json` as the server URL value, not `--json` mode: {fake_val_json}"
+    );
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

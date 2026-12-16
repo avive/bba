@@ -571,7 +571,7 @@ pub(crate) async fn cmd_access_pay(
                     now_ms,
                 ) && let Err(save_err) = save_pay_quote(&opts.keystore_path, quote, now_ms)
                 {
-                    eprintln!(
+                    crate::cli_eprintln!(
                         "warning: received 402 payment quote for {target_id}, but failed saving pay-quotes.json: {}",
                         sanitize_single_line_warning(&save_err.body.message)
                     );
@@ -830,7 +830,7 @@ pub(crate) async fn cmd_access_pay(
         {
             Ok(mem) => println!("{}", format_membership_plain(place_kind, &mem)),
             Err(err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: payment confirmed (tx_hash={}), but reading {} membership failed ({}: {})",
                     resp.tx_hash,
                     place_word,
@@ -843,7 +843,7 @@ pub(crate) async fn cmd_access_pay(
         // Surface payment receipt confirmation on stderr before the follow-up `/membership`
         // read so an interrupted or failing read never hides an already-confirmed payment, while
         // stdout continues to emit one valid JSON object.
-        eprintln!(
+        crate::cli_eprintln!(
             "Paid {} access {} (tx_hash={})",
             resp.kind.as_str(),
             resp.target_id,
@@ -860,7 +860,7 @@ pub(crate) async fn cmd_access_pay(
                 }
             }
             Err(err) => {
-                eprintln!(
+                crate::cli_eprintln!(
                     "warning: payment confirmed (tx_hash={}), but reading {} membership failed ({}: {})",
                     resp.tx_hash,
                     place_word,

@@ -240,7 +240,7 @@ fn finish_item_create_output(opts: &GlobalOpts, created: &ItemDto) {
         .flatten()
         .is_some_and(|cfg| cfg.items_auto_deliver());
     if !auto_deliver_on {
-        eprintln!(
+        crate::cli_eprintln!(
             "note: `[items] auto_deliver` is off in hooks.toml; run `hgy item deliver {}` after sales (or set `[items] auto_deliver = true` for `hgy watch`)",
             created.item_id
         );
