@@ -24,9 +24,10 @@
 
 use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_feed_resolve::{
-    FEEDS_SLOT, commit_feed_mutation, fetch_feeds_doc, fresh_feed_hex_id, map_named_feeds_err,
-    match_existing_source_in_feed, max_ingested_event_id_for_channel, resolve_source_arg,
-    resolve_sources_from_folder, validate_feed_name_arg,
+    FEEDS_SLOT, HGY_DM_GROUP_ID_EXTRA_KEY, ResolvedFeedSource, commit_feed_mutation,
+    fetch_feeds_doc, fresh_feed_hex_id, map_named_feeds_err, match_existing_source_in_feed,
+    max_ingested_event_id_for_channel, resolve_source_arg, resolve_sources_from_folder,
+    validate_feed_name_arg,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::now_unix_ms;
@@ -42,7 +43,7 @@ use bba_proto::{
     NamedFeedV1, NamedFeedsDocV1, NamedFeedsError, PostPageDto, format_typed_id, parse_typed_id,
 };
 use lexopt::prelude::*;
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeSet;
 
 fn warn_if_future_version(doc: &NamedFeedsDocV1) {
@@ -254,7 +255,7 @@ async fn cmd_feed_create(
         }));
     }
 
-    let mut resolved: Vec<(FeedSourceKind, String, Option<String>)> = Vec::new();
+    let mut resolved: Vec<ResolvedFeedSource> = Vec::new();
     let mut skipped_folder_tags = 0usize;
     if let Some(ref fld_id) = from_folder {
         let (folder_sources, tag_count) = resolve_sources_from_folder(&client, fld_id).await?;
@@ -267,10 +268,10 @@ async fn cmd_feed_create(
 
     let mut dedup_keys: BTreeSet<(FeedSourceKind, String)> = BTreeSet::new();
     let mut initial_sources: Vec<FeedSourceV1> = Vec::with_capacity(resolved.len());
-    for (kind, target_ref, label) in resolved {
-        if dedup_keys.insert((kind, target_ref.clone())) {
+    for item in resolved {
+        if dedup_keys.insert((item.kind, item.target_ref.clone())) {
             let sid = fresh_feed_hex_id()?;
-            initial_sources.push(FeedSourceV1::new(sid, kind, target_ref, label));
+            initial_sources.push(item.into_source(sid));
         }
     }
 
@@ -378,19 +379,18 @@ async fn cmd_feed_add(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
     let mut seen_batch: BTreeSet<(FeedSourceKind, String)> = BTreeSet::new();
     let mut already_present: Vec<String> = Vec::new();
     for raw in &raw_sources {
-        let (kind, target_ref, label) =
-            resolve_source_arg(&client, &mut ks, &opts.keystore_path, pass, raw).await?;
+        let item = resolve_source_arg(&client, &mut ks, &opts.keystore_path, pass, raw).await?;
         if feed
             .sources
             .iter()
-            .any(|s| s.kind == kind && s.target_ref == target_ref)
+            .any(|s| s.kind == item.kind && s.target_ref == item.target_ref)
         {
-            already_present.push(target_ref);
+            already_present.push(item.target_ref);
             continue;
         }
-        if seen_batch.insert((kind, target_ref.clone())) {
+        if seen_batch.insert((item.kind, item.target_ref.clone())) {
             let sid = fresh_feed_hex_id()?;
-            new_sources.push(FeedSourceV1::new(sid, kind, target_ref, label));
+            new_sources.push(item.into_source(sid));
         }
     }
 
@@ -842,34 +842,61 @@ async fn cmd_feed_mark_read(
                 updates.push((src.sid.clone(), evt_raw, now_ms));
             }
         } else if let Some(ref mls_state) = mls_state_opt {
-            let mut newest = max_ingested_event_id_for_channel(mls_state, &src.target_ref);
-            if newest == 0
-                && src.kind == FeedSourceKind::Dm
-                && let Ok(dm_raw) = parse_typed_id(IdKind::Dm, &src.target_ref)
-            {
-                // Metadata-only lookup to map `dm_...` -> backing `grp_...` channel ID; fetches
-                // zero DM messages and never consumes disappearing timers.
-                let dm_path = match dm_raw.checked_add(1) {
-                    Some(next) => format!(
-                        "/v1/dms?limit=1&before={}",
-                        percent_encode(&format_typed_id(IdKind::Dm, next))
-                    ),
-                    None => "/v1/dms?limit=1".to_string(),
-                };
-                if let Ok(dm_page) = client
-                    .authed_get_json::<DmListResponseDto>(
-                        &dm_path,
-                        &mut ks,
-                        &opts.keystore_path,
-                        pass,
-                    )
-                    .await
-                    && let Some(dm) = dm_page.dms.into_iter().find(|d| d.dm_id == src.target_ref)
-                    && let Some(ref grp_id) = dm.group_id
+            let newest = if src.kind == FeedSourceKind::Dm {
+                // Prefer the local `dm_ -> grp_` mapping recorded at add time so DM `mark-read`
+                // fetches nothing over the network (Design Doc 07 §1.4).
+                if let Some(grp_id) = src
+                    .extra
+                    .get(HGY_DM_GROUP_ID_EXTRA_KEY)
+                    .and_then(JsonValue::as_str)
                 {
-                    newest = max_ingested_event_id_for_channel(mls_state, grp_id);
+                    max_ingested_event_id_for_channel(mls_state, grp_id, now_ms)
+                } else {
+                    let direct =
+                        max_ingested_event_id_for_channel(mls_state, &src.target_ref, now_ms);
+                    if direct > 0 {
+                        direct
+                    } else if let Ok(dm_raw) = parse_typed_id(IdKind::Dm, &src.target_ref) {
+                        // Third-party or pre-active DM entry lacking a cached `hgy_dm_group_id`:
+                        // resolve the backing `grp_...` via metadata-only O(1) cursor lookup
+                        // (fetches zero `/messages` and surfaces lookup errors rather than
+                        // skipping silently).
+                        let dm_path = match dm_raw.checked_add(1) {
+                            Some(next) => format!(
+                                "/v1/dms?limit=1&before={}",
+                                percent_encode(&format_typed_id(IdKind::Dm, next))
+                            ),
+                            None => "/v1/dms?limit=1".to_string(),
+                        };
+                        let dm_page: DmListResponseDto = client
+                            .authed_get_json(&dm_path, &mut ks, &opts.keystore_path, pass)
+                            .await?;
+                        let dm = dm_page
+                            .dms
+                            .into_iter()
+                            .find(|d| d.dm_id == src.target_ref)
+                            .ok_or_else(|| {
+                                CliError::local(
+                                    ErrorCode::NotFound,
+                                    format!(
+                                        "DM `{}` not found while resolving backing group for mark-read",
+                                        src.target_ref
+                                    ),
+                                )
+                            })?;
+                        match dm.group_id.as_deref() {
+                            Some(grp_id) => {
+                                max_ingested_event_id_for_channel(mls_state, grp_id, now_ms)
+                            }
+                            None => 0,
+                        }
+                    } else {
+                        0
+                    }
                 }
-            }
+            } else {
+                max_ingested_event_id_for_channel(mls_state, &src.target_ref, now_ms)
+            };
             if newest > 0 {
                 updates.push((src.sid.clone(), newest, now_ms));
             }

@@ -8023,7 +8023,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     name: "<source>",
                     required: false,
                     example: "b/rust-help",
-                    description: "Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
+                    description: "Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
                 },
             ],
             &[flag(
@@ -8058,7 +8058,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     name: "<source>",
                     required: true,
                     example: "b/rust-help",
-                    description: "One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
+                    description: "One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable).",
                 },
             ],
             &[],

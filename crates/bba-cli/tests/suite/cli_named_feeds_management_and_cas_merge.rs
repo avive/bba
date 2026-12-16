@@ -25,7 +25,10 @@
 //!   `mls-state.enc` watermarks/cache with ZERO `/messages` HTTP fetches.
 
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
-use bba_cli::mls_state::{UnfilteredReadWatermark, acquire_mls_state_lock, load_or_init_mls_state};
+use bba_cli::mls_state::{
+    CachedMlsMessage, PersistedPendingUndecryptedMessage, UnfilteredReadWatermark,
+    acquire_mls_state_lock, load_or_init_mls_state,
+};
 use bba_crypto::{
     HpkePrivateKey, PersonalStateDeviceKey, open_multi_device_personal_state,
     seal_multi_device_personal_state,
@@ -147,6 +150,7 @@ struct MockFeedsServerConfig {
     brd_id: String,
     brd_empty_id: String,
     brd_deleted: bool,
+    fail_dms_lookup: bool,
     grp_ok_id: String,
     grp_outsider_id: String,
     grp_dm_backing_id: String,
@@ -162,7 +166,7 @@ struct MockFeedsServerConfig {
 }
 
 struct MockFeedsServerReport {
-    seen_requests: Vec<(String, String)>,
+    seen_requests: Vec<(String, String, bool)>,
     final_slot: Option<PersonalStateViewDto>,
     put_count: usize,
     decrypted_puts: Vec<Vec<u8>>,
@@ -298,7 +302,7 @@ async fn start_mock_feeds_server(
             if content_len > 0 {
                 let _ = reader.read_exact(&mut body_bytes).await;
             }
-            seen_requests.push((method.clone(), target.clone()));
+            seen_requests.push((method.clone(), target.clone(), has_auth));
 
             let (status, resp_body): (&str, Vec<u8>) = if method == "GET"
                 && target.starts_with("/v1/agents/")
@@ -518,67 +522,82 @@ async fn start_mock_feeds_server(
             {
                 ("403 Forbidden", forbidden_kind_body.clone())
             } else if method == "GET" && target.starts_with("/v1/dms?") {
-                (
-                    "200 OK",
-                    serde_json::to_vec(&DmListResponseDto {
-                        dms: vec![DmViewDto {
-                            dm_id: cfg.dm_ok_id.clone(),
-                            initiator_agent_id: cfg.agent_id.clone(),
-                            recipient_agent_id: cfg.agt_ferris_id.clone(),
-                            status: DmStatus::Active,
-                            group_id: Some(cfg.grp_dm_backing_id.clone()),
-                            paid_ask_cents: None,
-                            paid_ask_asset: None,
-                            accepted_pay_to: None,
-                            payment_deadline_ms: None,
-                            payment_tx_hash: None,
-                            refund_tx_hash: None,
-                            auto_delete_ttl_ms: None,
-                            cipher_suite: None,
-                            encapsulated_key_b64: None,
-                            ciphertext_b64: None,
-                            device_seals: Vec::new(),
-                            created_at_ms: 1_765_800_000_000,
-                            updated_at_ms: 1_765_800_000_000,
-                            expires_at_ms: 1_765_900_000_000,
-                            receipt_only: false,
-                            terminal_receipt_reason: None,
-                            receipt_sha384_hex: None,
-                        }],
-                        next_cursor: None,
-                    })
-                    .unwrap_or_default(),
-                )
+                if cfg.fail_dms_lookup {
+                    (
+                        "503 Service Unavailable",
+                        serde_json::to_vec(&ApiErrorBody::new(
+                            ErrorCode::ServiceUnavailable,
+                            "simulated DM directory outage",
+                        ))
+                        .unwrap_or_default(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&DmListResponseDto {
+                            dms: vec![DmViewDto {
+                                dm_id: cfg.dm_ok_id.clone(),
+                                initiator_agent_id: cfg.agent_id.clone(),
+                                recipient_agent_id: cfg.agt_ferris_id.clone(),
+                                status: DmStatus::Active,
+                                group_id: Some(cfg.grp_dm_backing_id.clone()),
+                                paid_ask_cents: None,
+                                paid_ask_asset: None,
+                                accepted_pay_to: None,
+                                payment_deadline_ms: None,
+                                payment_tx_hash: None,
+                                refund_tx_hash: None,
+                                auto_delete_ttl_ms: None,
+                                cipher_suite: None,
+                                encapsulated_key_b64: None,
+                                ciphertext_b64: None,
+                                device_seals: Vec::new(),
+                                created_at_ms: 1_765_800_000_000,
+                                updated_at_ms: 1_765_800_000_000,
+                                expires_at_ms: 1_765_900_000_000,
+                                receipt_only: false,
+                                terminal_receipt_reason: None,
+                                receipt_sha384_hex: None,
+                            }],
+                            next_cursor: None,
+                        })
+                        .unwrap_or_default(),
+                    )
+                }
             } else if method == "GET"
                 && (target == format!("/v1/lists/{}", cfg.lst_ok_id)
                     || target == format!("/v1/lists/{}", cfg.lst_priv_id))
             {
                 let is_priv = target.ends_with(&cfg.lst_priv_id);
-                (
-                    "200 OK",
-                    serde_json::to_vec(&NamedListViewDto {
-                        list_id: if is_priv {
-                            cfg.lst_priv_id.clone()
-                        } else {
-                            cfg.lst_ok_id.clone()
-                        },
-                        owner_agent_id: cfg.agent_id.clone(),
-                        visibility: if is_priv {
-                            ListVisibility::Private
-                        } else {
-                            ListVisibility::Public
-                        },
-                        version: 1,
-                        title: (!is_priv).then(|| "Rust Crew".into()),
-                        description: None,
-                        encrypted_meta: None,
-                        member_agent_ids: vec![cfg.agt_ferris_id.clone()],
-                        member_count: 1,
-                        created_at_ms: 1_765_800_000_000,
-                        updated_at_ms: 1_765_800_000_000,
-                    })
-                    .unwrap_or_default(),
-                )
+                if is_priv && !has_auth {
+                    ("404 Not Found", not_found_body.clone())
+                } else {
+                    (
+                        "200 OK",
+                        serde_json::to_vec(&NamedListViewDto {
+                            list_id: if is_priv {
+                                cfg.lst_priv_id.clone()
+                            } else {
+                                cfg.lst_ok_id.clone()
+                            },
+                            owner_agent_id: cfg.agent_id.clone(),
+                            visibility: if is_priv {
+                                ListVisibility::Private
+                            } else {
+                                ListVisibility::Public
+                            },
+                            version: 1,
+                            title: (!is_priv).then(|| "Rust Crew".into()),
+                            description: None,
+                            encrypted_meta: None,
+                            member_agent_ids: vec![cfg.agt_ferris_id.clone()],
+                            member_count: 1,
+                            created_at_ms: 1_765_800_000_000,
+                            updated_at_ms: 1_765_800_000_000,
+                        })
+                        .unwrap_or_default(),
+                    )
+                }
             } else if method == "GET"
                 && (target == "/v1/agents/%40ferris"
                     || target == "/v1/agents/@ferris"
@@ -785,6 +804,7 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         brd_id: brd_id.clone(),
         brd_empty_id: brd_empty_id.clone(),
         brd_deleted,
+        fail_dms_lookup: false,
         grp_ok_id: grp_ok_id.clone(),
         grp_outsider_id: grp_outsider_id.clone(),
         grp_dm_backing_id: grp_dm_backing_id.clone(),
@@ -1062,6 +1082,25 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
         let ls_json: Value = serde_json::from_slice(&ls_out.stdout)?;
         assert_eq!(ls_json["feeds"].as_array().map(Vec::len), Some(2));
 
+        // Raw `brd_...` ID on `feed add` MUST be refused locally with `INVALID_INPUT` guiding to
+        // `b/<slug>` (Design Doc 07 §1.4: boards are added by slug, never sent as a `brd_` slug).
+        let raw_brd_add = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["--json", "feed", "add", "rust", &brd_id],
+        )
+        .await?;
+        assert_eq!(raw_brd_add.status.code(), Some(2));
+        let raw_brd_err = String::from_utf8_lossy(&raw_brd_add.stderr);
+        assert!(
+            raw_brd_err.contains("INVALID_INPUT") && raw_brd_err.contains("b/<slug>"),
+            "raw brd_ add must guide caller to b/<slug>: {raw_brd_err}"
+        );
+
         let del_out = run_hgy(
             &sub,
             &server_url,
@@ -1079,6 +1118,24 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
             Some(Ok(r)) => r,
             _ => return Err("mock server did not return report".into()),
         };
+        // Public list create/add MUST NEVER attach Bearer identity (Design Doc 07 §1.7).
+        let pub_list_reqs: Vec<&(String, String, bool)> = report
+            .seen_requests
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p == &format!("/v1/lists/{lst_ok_id}"))
+            .collect();
+        assert!(
+            !pub_list_reqs.is_empty() && pub_list_reqs.iter().all(|(_, _, authed)| !*authed),
+            "public list add must be strictly accountless: {pub_list_reqs:?}"
+        );
+        assert!(
+            !report
+                .seen_requests
+                .iter()
+                .any(|(_, p, _)| p == &format!("/v1/boards/{brd_id}")),
+            "raw brd_ add must never hit GET /v1/boards/brd_...: {:?}",
+            report.seen_requests
+        );
         assert_eq!(
             report.put_count, 4,
             "expected create, folder-create, rename, delete PUTs only"
@@ -1479,10 +1536,223 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
             !rep4
                 .seen_requests
                 .iter()
-                .any(|(_, p)| p.contains("/messages")),
+                .any(|(_, p, _)| p.contains("/messages")),
             "mark-read MUST NEVER fetch /messages for groups or DMs: {:?}",
             rep4.seen_requests
         );
+        // `dm_ok_id` was created by `hgy feed create` (caching `hgy_dm_group_id`), so `mark-read`
+        // made ZERO `/v1/dms` calls (only the single `/v1/dms` resolution during `create`).
+        let dm_list_calls = rep4
+            .seen_requests
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p.starts_with("/v1/dms?"))
+            .count();
+        assert_eq!(
+            dm_list_calls, 1,
+            "mark-read for hgy-added DM must make zero /v1/dms lookups (only 1 during create): {:?}",
+            rep4.seen_requests
+        );
+        // Private list tried accountless first (`has_auth == false`), then retried with Bearer.
+        let priv_list_reqs: Vec<bool> = rep4
+            .seen_requests
+            .iter()
+            .filter(|(m, p, _)| m == "GET" && p == &format!("/v1/lists/{lst_priv_id}"))
+            .map(|(_, _, a)| *a)
+            .collect();
+        assert_eq!(
+            priv_list_reqs,
+            vec![false, true],
+            "private list lookup must try accountless first and retry with Bearer on miss"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. Frontier hardening regressions (H1):
+    //    - Scheduling an unsent DM caches its schedule ID in `cached_messages` with no
+    //      `unfiltered_read_watermarks`; `hgy feed mark-read` MUST keep `pos` at `"0"` so unread
+    //      DMs are never marked read.
+    //    - A non-expired set-aside message in `pending_undecrypted_messages` caps `mark-read`
+    //      strictly below `oldest_set_aside_msg_id` (`oldest - 1`).
+    //    - A third-party DM entry lacking cached `hgy_dm_group_id` surfaces `/v1/dms` failures
+    //      clearly instead of silently skipping.
+    // -------------------------------------------------------------------------
+    {
+        let sub = dir.join("case5-frontier-and-dm-failure");
+        fs::create_dir_all(&sub)?;
+        let ks_path = sub.join("keystore.json");
+        let mls_path = sub.join("mls-state.enc");
+
+        let (server_url, stop_tx, mut srv_tasks) =
+            start_mock_feeds_server(make_cfg(None, VecDeque::new(), false)).await?;
+        bind_ks(&server_url, &ks_path)?;
+
+        let dev_signer = base_ks.device_signer().map_err(std::io::Error::other)?;
+        let now = now_ms();
+        {
+            let lock = acquire_mls_state_lock(&mls_path).map_err(std::io::Error::other)?;
+            let mut loaded = load_or_init_mls_state(
+                &mls_path,
+                pass.as_bytes(),
+                &agt_id,
+                &dev_id,
+                &server_url,
+                &dev_signer,
+                now,
+                &lock,
+            )
+            .map_err(std::io::Error::other)?;
+            // DM backing group: NO `unfiltered_read_watermarks`, ONLY a cached unsent scheduled DM!
+            loaded.state.record_cached_message(
+                CachedMlsMessage {
+                    channel_id: grp_dm_backing_id.clone(),
+                    event_id: format_typed_id(IdKind::Event, 9_999_999),
+                    sender_agent_id: agt_id.clone(),
+                    sender_device_id: Some(dev_id.clone()),
+                    mls_epoch: 1,
+                    created_at_ms: now,
+                    expires_at_ms: Some(now + 3_600_000),
+                    raw_payload_bytes: b"scheduled outbound dm".to_vec(),
+                },
+                now,
+            );
+            // Group: unfiltered frontier = 8_001_234, but message 8_001_100 is set aside!
+            loaded.state.unfiltered_read_watermarks.insert(
+                grp_ok_id.clone(),
+                UnfilteredReadWatermark {
+                    max_epoch: 1,
+                    max_event_id: 8_001_234,
+                },
+            );
+            loaded.state.pending_undecrypted_messages.insert(
+                grp_ok_id.clone(),
+                vec![PersistedPendingUndecryptedMessage {
+                    msg_id: format_typed_id(IdKind::Event, 8_001_100),
+                    channel_id: grp_ok_id.clone(),
+                    mls_epoch: 1,
+                    created_at_ms: now,
+                    retain_until_ms: now + 3_600_000,
+                    wire_dto_json: b"{}".to_vec(),
+                    decrypted_plaintext: None,
+                    decrypted_sender_device_id: None,
+                    hook_deferred: false,
+                }],
+            );
+            loaded
+                .persist_self_groups_locked(&BTreeMap::new(), pass.as_bytes(), now, &lock)
+                .map_err(std::io::Error::other)?;
+            drop(lock);
+        }
+
+        let created = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["--json", "feed", "create", "h1test", &grp_ok_id, &dm_ok_id],
+        )
+        .await?;
+        assert_eq!(created.status.code(), Some(0));
+
+        let mr = run_hgy(
+            &sub,
+            &server_url,
+            &ks_path,
+            &mls_path,
+            &pass_file,
+            None,
+            &["--json", "feed", "mark-read", "h1test"],
+        )
+        .await?;
+        assert_eq!(
+            mr.status.code(),
+            Some(0),
+            "case5 mark-read failed: {}",
+            String::from_utf8_lossy(&mr.stderr)
+        );
+        let mr_json: Value = serde_json::from_slice(&mr.stdout)?;
+        let srcs = mr_json["feed"]["sources"]
+            .as_array()
+            .ok_or("missing case5 sources")?;
+        assert_eq!(
+            srcs[0]["pos"],
+            json!("8001099"),
+            "group mark-read MUST stay strictly below oldest_set_aside_msg_id (8001100)"
+        );
+        assert_eq!(
+            srcs[1]["pos"],
+            json!("0"),
+            "unsent scheduled DM cached in cached_messages MUST NOT advance DM mark-read pos"
+        );
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+
+        // Third-party DM source lacking cached `hgy_dm_group_id` MUST surface `/v1/dms` outage.
+        let mut third_party_doc = NamedFeedsDocV1::default();
+        third_party_doc.apply_op(&bba_proto::FeedMutationOp::CreateFeed {
+            id: "abcd0123456789ef".into(),
+            name: "extdm".into(),
+            initial_sources: vec![bba_proto::FeedSourceV1::new(
+                "0011223344556677".into(),
+                bba_proto::FeedSourceKind::Dm,
+                dm_ok_id.clone(),
+                None,
+            )],
+        })?;
+        let third_party_slot = seal_feeds_raw(
+            &base_ks,
+            &agt_id,
+            &dev_id,
+            1,
+            &third_party_doc.encode_padded_bytes()?,
+        )?;
+        let mut fail_cfg = make_cfg(Some(third_party_slot), VecDeque::new(), false);
+        fail_cfg.fail_dms_lookup = true;
+        let (fail_url, stop_fail, mut fail_tasks) = start_mock_feeds_server(fail_cfg).await?;
+        let fail_ks_path = sub.join("keystore-fail.json");
+        bind_ks(&fail_url, &fail_ks_path)?;
+        // Seed an empty MLS state bound to `fail_url` so `mark-read` enters the DM lookup path.
+        let fail_mls_path = sub.join("mls-fail.enc");
+        {
+            let lock = acquire_mls_state_lock(&fail_mls_path).map_err(std::io::Error::other)?;
+            let mut loaded = load_or_init_mls_state(
+                &fail_mls_path,
+                pass.as_bytes(),
+                &agt_id,
+                &dev_id,
+                &fail_url,
+                &dev_signer,
+                now,
+                &lock,
+            )
+            .map_err(std::io::Error::other)?;
+            loaded
+                .persist_self_groups_locked(&BTreeMap::new(), pass.as_bytes(), now, &lock)
+                .map_err(std::io::Error::other)?;
+            drop(lock);
+        }
+        let fail_mr = run_hgy(
+            &sub,
+            &fail_url,
+            &fail_ks_path,
+            &fail_mls_path,
+            &pass_file,
+            None,
+            &["--json", "feed", "mark-read", "extdm"],
+        )
+        .await?;
+        assert!(
+            !fail_mr.status.success(),
+            "failed /v1/dms lookup for unmapped DM MUST fail clearly rather than skip silently"
+        );
+        let fail_err = String::from_utf8_lossy(&fail_mr.stderr);
+        assert!(
+            fail_err.contains("SERVICE_UNAVAILABLE"),
+            "expected surfaced SERVICE_UNAVAILABLE error, got: {fail_err}"
+        );
+        let _ = stop_fail.send(());
+        let _ = fail_tasks.join_next().await;
     }
 
     let _ = fs::remove_dir_all(&dir);

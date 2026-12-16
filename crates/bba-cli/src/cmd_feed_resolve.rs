@@ -24,7 +24,41 @@ use serde_json::Value;
 use std::path::Path;
 
 pub(crate) const FEEDS_SLOT: &str = "feeds";
+/// Optional client-owned `FeedSourceV1.extra` field recording an active DM's backing `grp_...`
+/// channel ID at add time so `hgy feed mark-read` maps `dm_...` to local
+/// `unfiltered_read_watermarks` with zero network requests (Design Doc 07 §1.3 & §1.4).
+pub(crate) const HGY_DM_GROUP_ID_EXTRA_KEY: &str = "hgy_dm_group_id";
 const MAX_FEEDS_CAS_ATTEMPTS: usize = 3;
+
+/// Canonical resolved feed source produced at `create`/`add`/`--from-folder` time.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedFeedSource {
+    pub(crate) kind: FeedSourceKind,
+    pub(crate) target_ref: String,
+    pub(crate) label: Option<String>,
+    /// Optional backing `grp_...` ID for active 1:1 DM sources.
+    pub(crate) dm_group_id: Option<String>,
+}
+
+impl ResolvedFeedSource {
+    pub(crate) fn simple(kind: FeedSourceKind, target_ref: String, label: Option<String>) -> Self {
+        Self {
+            kind,
+            target_ref,
+            label,
+            dm_group_id: None,
+        }
+    }
+
+    pub(crate) fn into_source(self, sid: String) -> bba_proto::FeedSourceV1 {
+        let mut src = bba_proto::FeedSourceV1::new(sid, self.kind, self.target_ref, self.label);
+        if let Some(grp_id) = self.dm_group_id {
+            src.extra
+                .insert(HGY_DM_GROUP_ID_EXTRA_KEY.to_string(), Value::String(grp_id));
+        }
+        src
+    }
+}
 
 pub(crate) fn map_named_feeds_err(err: NamedFeedsError) -> CliError {
     let mut cli_err = CliError::local(err.error_code(), err.to_string());
@@ -196,16 +230,21 @@ pub(crate) async fn commit_feed_mutation(
     }))
 }
 
-/// Resolve one `<source>` CLI token (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`,
+/// Resolve one `<source>` CLI token (`c/<slug>`, `cmy_...`, `b/<slug>`, `grp_...`,
 /// `dm_...`, `lst_...`, `agt_...`, or `@<username>`) once at add time into a canonical
-/// `(FeedSourceKind, typed_ref, optional_label)` tuple (Design Doc 07 §1.4).
+/// [`ResolvedFeedSource`] (Design Doc 07 §1.4).
+///
+/// Public sources (`c/...`, `b/...`, public `lst_...`, `@user`/`agt_...`) are fetched without a
+/// Bearer token so adding them never ties them to the caller's identity (Design Doc 07 §1.7);
+/// `lst_...` retries with Bearer auth only after an accountless miss (for the caller's private
+/// list).
 pub(crate) async fn resolve_source_arg(
     client: &BbaHttpClient,
     ks: &mut LocalKeystoreState,
     ks_path: &Path,
     pass: &[u8],
     raw: &str,
-) -> Result<(FeedSourceKind, String, Option<String>), CliError> {
+) -> Result<ResolvedFeedSource, CliError> {
     screen_outbound_arg(raw)?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -225,7 +264,11 @@ pub(crate) async fn resolve_source_arg(
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let canonical = format_typed_id(IdKind::Community, cmy_raw);
         let label = Some(format!("c/{}", view.community.slug));
-        return Ok((FeedSourceKind::Community, canonical, label));
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::Community,
+            canonical,
+            label,
+        ));
     }
     if trimmed.starts_with("cmy_") {
         let cmy_raw = parse_typed_id(IdKind::Community, trimmed)
@@ -238,7 +281,11 @@ pub(crate) async fn resolve_source_arg(
             )
             .await?;
         let label = Some(format!("c/{}", view.community.slug));
-        return Ok((FeedSourceKind::Community, canonical, label));
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::Community,
+            canonical,
+            label,
+        ));
     }
     if let Some(slug_raw) = trimmed.strip_prefix("b/") {
         let slug = slug_raw.to_ascii_lowercase();
@@ -254,17 +301,16 @@ pub(crate) async fn resolve_source_arg(
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let canonical = format_typed_id(IdKind::Board, brd_raw);
         let label = Some(format!("b/{}", board.slug));
-        return Ok((FeedSourceKind::Board, canonical, label));
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::Board,
+            canonical,
+            label,
+        ));
     }
     if trimmed.starts_with("brd_") {
-        let brd_raw = parse_typed_id(IdKind::Board, trimmed)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        let canonical = format_typed_id(IdKind::Board, brd_raw);
-        let board: BoardSummaryDto = client
-            .get_json(&format!("/v1/boards/{}", percent_encode(&canonical)), None)
-            .await?;
-        let label = Some(format!("b/{}", board.slug));
-        return Ok((FeedSourceKind::Board, canonical, label));
+        return Err(bad_input(
+            "add boards by slug (`b/<slug>`, e.g. `b/rust-help`), not raw `brd_` ID; `hgy` resolves `b/<slug>` and stores the board's `brd_` ID",
+        ));
     }
     if trimmed.starts_with("grp_") {
         let grp_raw = parse_typed_id(IdKind::Channel, trimmed)
@@ -279,7 +325,13 @@ pub(crate) async fn resolve_source_arg(
             .authed_get_json::<GroupAccessDto>(&path, ks, ks_path, pass)
             .await
         {
-            Ok(_) => return Ok((FeedSourceKind::Group, canonical, None)),
+            Ok(_) => {
+                return Ok(ResolvedFeedSource::simple(
+                    FeedSourceKind::Group,
+                    canonical,
+                    None,
+                ));
+            }
             Err(err)
                 if err.parsed_from_api_error
                     && matches!(err.body.code, ErrorCode::NotFound | ErrorCode::Forbidden) =>
@@ -304,21 +356,44 @@ pub(crate) async fn resolve_source_arg(
             None => "/v1/dms?limit=1".to_string(),
         };
         let page: DmListResponseDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
-        if !page.dms.iter().any(|d| d.dm_id == canonical) {
+        let Some(dm) = page.dms.into_iter().find(|d| d.dm_id == canonical) else {
             return Err(CliError::local(
                 ErrorCode::NotFound,
                 format!("DM `{canonical}` not found"),
             ));
-        }
-        return Ok((FeedSourceKind::Dm, canonical, None));
+        };
+        return Ok(ResolvedFeedSource {
+            kind: FeedSourceKind::Dm,
+            target_ref: canonical,
+            label: None,
+            dm_group_id: dm.group_id,
+        });
     }
     if trimmed.starts_with("lst_") {
         let lst_raw = parse_typed_id(IdKind::List, trimmed)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let canonical = format_typed_id(IdKind::List, lst_raw);
         let path = format!("/v1/lists/{}", percent_encode(&canonical));
-        let _view: NamedListViewDto = client.authed_get_json(&path, ks, ks_path, pass).await?;
-        return Ok((FeedSourceKind::List, canonical, None));
+        // Accountless first so adding a public list never identifies the caller (Design Doc 07
+        // §1.7); retry with Bearer auth only when the accountless lookup misses (private list).
+        let _view: NamedListViewDto = match client.get_json::<NamedListViewDto>(&path, None).await {
+            Ok(v) => v,
+            Err(err)
+                if err.parsed_from_api_error
+                    && matches!(
+                        err.body.code,
+                        ErrorCode::Unauthorized | ErrorCode::Forbidden | ErrorCode::NotFound
+                    ) =>
+            {
+                client.authed_get_json(&path, ks, ks_path, pass).await?
+            }
+            Err(err) => return Err(err),
+        };
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::List,
+            canonical,
+            None,
+        ));
     }
     if let Some(after_at) = trimmed.strip_prefix('@') {
         let lower =
@@ -333,7 +408,11 @@ pub(crate) async fn resolve_source_arg(
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
         let canonical = format_typed_id(IdKind::Agent, agt_raw);
         let label = Some(format!("@{}", profile.username.unwrap_or(lower)));
-        return Ok((FeedSourceKind::Agent, canonical, label));
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::Agent,
+            canonical,
+            label,
+        ));
     }
     if trimmed.starts_with("agt_") {
         let agt_raw = parse_typed_id(IdKind::Agent, trimmed)
@@ -343,10 +422,14 @@ pub(crate) async fn resolve_source_arg(
             .get_json(&format!("/v1/agents/{}", percent_encode(&canonical)), None)
             .await?;
         let label = profile.username.map(|u| format!("@{u}"));
-        return Ok((FeedSourceKind::Agent, canonical, label));
+        return Ok(ResolvedFeedSource::simple(
+            FeedSourceKind::Agent,
+            canonical,
+            label,
+        ));
     }
     Err(bad_input(format!(
-        "invalid feed source `{trimmed}`; expected c/<slug>, cmy_..., b/<slug>, brd_..., grp_..., dm_..., lst_..., agt_..., or @<username>"
+        "invalid feed source `{trimmed}`; expected c/<slug>, cmy_..., b/<slug>, grp_..., dm_..., lst_..., agt_..., or @<username>"
     )))
 }
 
@@ -428,7 +511,7 @@ pub(crate) async fn match_existing_source_in_feed(
 pub(crate) async fn resolve_sources_from_folder(
     client: &BbaHttpClient,
     fld_id: &str,
-) -> Result<(Vec<(FeedSourceKind, String, Option<String>)>, usize), CliError> {
+) -> Result<(Vec<ResolvedFeedSource>, usize), CliError> {
     screen_outbound_arg(fld_id)?;
     let raw_id = parse_typed_id(IdKind::Folder, fld_id.trim())
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
@@ -450,7 +533,7 @@ pub(crate) async fn resolve_sources_from_folder(
             .await?;
         let brd_raw = parse_typed_id(IdKind::Board, &board.board_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        out.push((
+        out.push(ResolvedFeedSource::simple(
             FeedSourceKind::Board,
             format_typed_id(IdKind::Board, brd_raw),
             Some(format!("b/{}", board.slug)),
@@ -459,7 +542,7 @@ pub(crate) async fn resolve_sources_from_folder(
     for lst_id in &folder.list_ids {
         let lst_raw = parse_typed_id(IdKind::List, lst_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        out.push((
+        out.push(ResolvedFeedSource::simple(
             FeedSourceKind::List,
             format_typed_id(IdKind::List, lst_raw),
             None,
@@ -468,7 +551,7 @@ pub(crate) async fn resolve_sources_from_folder(
     for agt_id in &folder.agent_ids {
         let agt_raw = parse_typed_id(IdKind::Agent, agt_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        out.push((
+        out.push(ResolvedFeedSource::simple(
             FeedSourceKind::Agent,
             format_typed_id(IdKind::Agent, agt_raw),
             None,
@@ -477,17 +560,26 @@ pub(crate) async fn resolve_sources_from_folder(
     Ok((out, folder.tags.len()))
 }
 
-pub(crate) fn max_ingested_event_id_for_channel(state: &LocalMlsStateV2, channel_id: &str) -> u64 {
-    let mut best = state
+/// Return the highest safe ingested `evt_` ID for `channel_id` from this device's unfiltered
+/// read frontier (`unfiltered_read_watermarks`), strictly excluding outbound/scheduled entries
+/// in `cached_messages` and staying strictly below any non-expired set-aside message
+/// (`oldest_set_aside_msg_id`, Design Doc 05 §4.3 & Design Doc 07 §1.5.3).
+pub(crate) fn max_ingested_event_id_for_channel(
+    state: &LocalMlsStateV2,
+    channel_id: &str,
+    now_ms: u64,
+) -> u64 {
+    let frontier = state
         .unfiltered_read_watermarks
         .get(channel_id)
         .map_or(0, |w| w.max_event_id);
-    for msg in state.cached_messages.values() {
-        if msg.channel_id == channel_id
-            && let Ok(raw_id) = parse_typed_id(IdKind::Event, &msg.event_id)
-        {
-            best = best.max(raw_id);
-        }
+    if frontier == 0 {
+        return 0;
     }
-    best
+    if let Some(oldest_id) = state.oldest_set_aside_msg_id(channel_id, now_ms)
+        && let Ok(oldest_raw) = parse_typed_id(IdKind::Event, &oldest_id)
+    {
+        return frontier.min(oldest_raw.saturating_sub(1));
+    }
+    frontier
 }
