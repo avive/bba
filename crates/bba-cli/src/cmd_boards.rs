@@ -649,7 +649,7 @@ async fn cmd_board_audit(
                 "{} [{}] actor={} target={} summary={}{}",
                 entry.event_id,
                 entry.action,
-                entry.actor_agent_id,
+                entry.actor_agent_id.as_deref().unwrap_or("operator"),
                 entry.target_id.as_deref().unwrap_or("-"),
                 summary_disp,
                 reason_part
