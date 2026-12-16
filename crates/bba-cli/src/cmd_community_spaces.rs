@@ -157,7 +157,7 @@ async fn cmd_community_space_action(
     let community_raw = community_target.ok_or_else(|| {
         bad_input(match action {
             SpaceSubAction::Add => {
-                "usage: hgy community space add <c/slug|cmy_id> (<b/slug|brd_id> | <grp_id>) [--position <n>]"
+                "usage: hgy community space add <c/slug|cmy_id> (<b/slug> | <grp_id>) [--position <n>]"
             }
             SpaceSubAction::Remove => {
                 "usage: hgy community space remove <c/slug|cmy_id> (<b/slug|brd_id> | <grp_id>)"
@@ -167,8 +167,13 @@ async fn cmd_community_space_action(
             }
         })
     })?;
-    let space_raw = space_target
-        .ok_or_else(|| bad_input("missing space target (<b/slug>, <brd_id>, or <grp_id>)"))?;
+    let space_raw = space_target.ok_or_else(|| {
+        bad_input(if action == SpaceSubAction::Add {
+            "missing space target (<b/slug> or <grp_id>)"
+        } else {
+            "missing space target (<b/slug>, <brd_id>, or <grp_id>)"
+        })
+    })?;
     if action == SpaceSubAction::Move && position.is_none() {
         return Err(bad_input(
             "`hgy community space move` requires --position <n>",
@@ -177,6 +182,11 @@ async fn cmd_community_space_action(
 
     let community_norm = normalize_community_target(&community_raw)?;
     let parsed_space = parse_space_arg(&space_raw)?;
+    if action == SpaceSubAction::Add && matches!(parsed_space, ParsedSpaceArg::BoardId { .. }) {
+        return Err(bad_input(
+            "`hgy community space add` requires a board slug (`b/<slug>`) or group ID (`grp_...`), not a raw `brd_` ID",
+        ));
+    }
 
     let space_kind_preview = match parsed_space {
         ParsedSpaceArg::Group { .. } => "group",
@@ -246,36 +256,9 @@ async fn cmd_community_space_action(
             )
         }
         ParsedSpaceArg::BoardId { raw_id, canonical } => {
-            let src_ver = if action == SpaceSubAction::Add {
-                let boards: Vec<BoardSummaryDto> = client.get_json("/v1/boards", None).await?;
-                let found = boards
-                    .into_iter()
-                    .find(|b| b.board_id == canonical)
-                    .ok_or_else(|| {
-                        CliError::local(
-                            ErrorCode::NotFound,
-                            format!(
-                                "board {canonical} not found; pass b/<slug> to resolve unlisted boards"
-                            ),
-                        )
-                    })?;
-                let src_view: CommunityViewDto = client
-                    .get_json(
-                        &format!("/v1/communities/{}", percent_encode(&found.community_id)),
-                        None,
-                    )
-                    .await?;
-                Some(src_view.community.version)
-            } else {
-                None
-            };
-            (
-                "board",
-                COMMUNITY_SPACE_KIND_BOARD,
-                raw_id,
-                canonical,
-                src_ver,
-            )
+            // `add` rejects `BoardId` above before any network call; `remove` and `move` do not
+            // need `source_version` and therefore never list boards.
+            ("board", COMMUNITY_SPACE_KIND_BOARD, raw_id, canonical, None)
         }
     };
 

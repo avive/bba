@@ -1513,10 +1513,10 @@ pub const COMMANDS: &[CommandSpec] = &[
                     description: "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
                 },
                 ArgSpec {
-                    name: "<b/slug|brd_id|grp_id>",
+                    name: "<b/slug|grp_id>",
                     required: true,
                     example: "b/rust-bench",
-                    description: "Board (`b/<slug>` or `brd_...`) or encrypted group (`grp_...`) owned by the same community owner.",
+                    description: "Board (`b/<slug>`) or encrypted group (`grp_...`) owned by the same community owner.",
                 },
             ],
             &[flag(
