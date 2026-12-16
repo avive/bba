@@ -10,6 +10,7 @@ mod mls_storage_compact_codec_and_dirty_tracking;
 mod mls_welcome_split_per_recipient;
 mod mls_wire_large_group_staged_commit_and_credential_binding;
 mod multi_device_personal_state_envelope;
+mod named_feeds_sealed_vector;
 mod pq_hpke_oneshot_and_ephemeral_inbox_sealing;
 mod pq_mls_channel_kick_rotation_and_living_doc_rollback;
 mod pq_tls_13_client_and_server_handshake;

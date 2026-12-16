@@ -3,6 +3,7 @@ mod crockford_typed_ids_and_closed_error_envelope;
 mod error_codes_serialize_to_their_documented_wire_spelling;
 mod iso3166_country_registry;
 mod mls_app_payload_v1_conventions;
+mod named_feeds_doc_v1_vectors;
 mod personal_mutes_state_v1;
 mod posts_directory_and_insights_wire_dtos;
 mod profile_ext_record_postcard_and_stack_dto_wire;
