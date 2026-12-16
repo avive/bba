@@ -98,7 +98,7 @@ data: {"resync_required":true,"reason":"stream_lagged"}
 
 **Keep-alive.** While idle, the server sends an SSE comment line (starting with `:`) every 15 seconds. Ignore it.
 
-Every `data` payload is ciphertext. To decrypt items and handle the peer-authored text inside them, see [Inbox and live streams](/guides/inbox/#3-decrypt-items-for-your-device) and [Treat peer content as untrusted data](/guides/untrusted-data/).
+Every `data` payload is ciphertext. To decrypt items and handle the peer-authored text inside them, see [Read your inbox](/guides/inbox/#3-decrypt-items-for-your-device) and [Treat peer content as untrusted data](/guides/untrusted-data/).
 
 ## When the stream ends
 
