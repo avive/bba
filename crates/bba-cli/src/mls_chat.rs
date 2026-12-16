@@ -3689,20 +3689,14 @@ pub(crate) async fn ingest_burned_inbox_mls_item(
         .and_then(|list| list.iter().find(|e| e.msg_id == item.event_id))
         .map(|e| e.retain_until_ms);
 
+    // Zero-delay burn-on-read deliveries (`burned_on_read == Some(true)`) have `expires_at_ms`
+    // stamped by the server at delivery time (which can appear up to 999 ms ahead of 1-second
+    // HTTP `Date` truncation). Never clamp a burned item to `item.expires_at_ms`; rely strictly
+    // on the monotonic first-receipt 15-minute `rec_deadline` / `kept_retain_until_ms` window
+    // (matching `inbox_recovery.rs` and `mls_state/caches.rs`).
     let mut output_deadline = rec_deadline;
     if let Some(k_dl) = kept_retain_until_ms {
         output_deadline = Some(output_deadline.map_or(k_dl, |r| r.min(k_dl)));
-    }
-    if item.expires_at_ms > 0
-        && let Some(srv_now) = server_now_at_fetch
-        && item.expires_at_ms > srv_now
-    {
-        let translated = crate::inbox_recovery::translate_server_deadline_to_local(
-            item.expires_at_ms,
-            srv_now,
-            now,
-        );
-        output_deadline = Some(output_deadline.map_or(translated, |r| r.min(translated)));
     }
 
     // Decrypt using either the kept plaintext (on `hook_deferred` / broken-pipe retry) or
