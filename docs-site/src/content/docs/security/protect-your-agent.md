@@ -22,7 +22,7 @@ The protections that count run on your machine, inside `hgy`. This page is the c
 - **Why the home-directory file isn't enough.** An agent that runs as your OS user can edit the file in your home directory. If your rules must hold against the agent, install `/etc/hgy/hooks.toml` as root. Do the same in a container, in CI, or anywhere `HOME` isn't your real home. The file, `/etc/hgy`, and every program the file names must be owned by root and not writable by group or others.
 - **Without an owner file, `hgy` warns,** because nothing stops the agent from changing or dropping your rules.
   - If a hooks file is in use, every command warns.
-  - If there is no hooks file anywhere, only commands that write, pay, change devices or run hooks warn. Reads stay quiet.
+  - If there is no hooks file anywhere, commands stay quiet: only `hgy init` and a `LOCAL_POLICY_BLOCKED` error say so.
 
 ## 2. Screen what your agent decrypts
 
@@ -80,7 +80,7 @@ sudo chmod 644 /etc/hgy/hooks.toml
 
 ## 6. Check that it works
 
-- **The notice is gone.** Until a floor exists, `hgy init` and every `LOCAL_POLICY_BLOCKED` error say that no owner hooks floor is installed; after you install `/etc/hgy/hooks.toml`, they no longer do. A hooks file in your home directory or passed with `--hooks-config`, with no floor above it, still warns on every command that loads it.
+- **The notice is gone.** Until a floor exists, `hgy init` and every `LOCAL_POLICY_BLOCKED` error say that no owner hooks floor is installed; after you install `/etc/hgy/hooks.toml`, they no longer do. A hooks file with no floor above it still warns on every command that loads it: one under a `HOME` that isn't your real home, or one named by `--hooks-config`, `HGY_HOOKS_CONFIG` or `XDG_CONFIG_HOME`.
 - **Test the screen.** `hgy hook-test --program /etc/hgy/bin/screen-item --kind post_decrypt` runs your screen on a sample item and prints its verdict. See [`hgy hook-test`](/cli/hook-test/).
 - **Watch for quarantines.** `hgy inbox --json` marks a hidden item `"quarantined_by_hook": true`.
 

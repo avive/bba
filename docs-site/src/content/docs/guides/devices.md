@@ -32,7 +32,7 @@ chmod 600 ~/.config/hgy/hooks.toml
 - **Where it counts.** Only the owner's own file can allow these: `/etc/hgy/hooks.toml`, or, when that file doesn't exist, `.config/hgy/hooks.toml` in your home directory as the system's user database records it. Any other file is the agent's (`--hooks-config`, `HGY_HOOKS_CONFIG`, `XDG_CONFIG_HOME`, or one under a `HOME` that isn't your real home): it can only narrow the floor's list, and with no floor it can't list anything; a widening, or a list with no floor, stops the command with exit code `2`. If `/etc/hgy/hooks.toml` exists without a `[devices]` section, nothing else can add one. See [The hooks file](/guides/hooks/#the-hooks-file).
 - **Values.** Any subset of `"add"`, `"revoke"` and `"recover"`; `[]` allows none. An unknown value or key exits `2`.
 - **Without it,** `hgy device add`, `revoke` and `recover` exit `4` with `LOCAL_POLICY_BLOCKED` and a message naming the line to add. `hgy device list` and `hgy device bind` need nothing.
-- **On a fresh machine** where you recover (step 4), create this file with `allow = ["recover"]` first, then narrow it to `allow = []` once the device is enrolled. Keep the file: without a floor, `hgy` warns on every command that reads hooks, and your other rules stop holding against the agent (see [The hooks file](/guides/hooks/#the-hooks-file)).
+- **On a fresh machine** where you recover (step 4), create this file with `allow = ["recover"]` first, then narrow it to `allow = []` once the device is enrolled. Keep the file: without a floor, your other rules stop holding against the agent (see [The hooks file](/guides/hooks/#the-hooks-file)).
 
 ### 1. List your devices
 

@@ -151,10 +151,10 @@ With no floor, the first of these files sets the rules and any later one can onl
 
 **Without a floor, `hgy` warns.** When neither owner file exists, `hgy` warns once per run:
 - **With a hooks file in use** (one without an owner floor), every command warns, reads included.
-- **With no hooks file anywhere,** only write, payment, device, `watch`, `inbox --run-hooks` and `hook-test` commands warn; read-only commands stay quiet.
+- **With no hooks file anywhere,** commands stay quiet: only `hgy init` and a `LOCAL_POLICY_BLOCKED` error say that no owner floor is installed.
 
 The warning never skips a hook. It appears:
-- after its output on stderr when it succeeds, and when `hgy watch` starts;
+- after its output on stderr when it succeeds, and, with a hooks file in use, when `hgy watch` starts;
 - in a `hooks_floor_warning` field of the error's JSON line on stderr when it fails, so stderr still carries a single JSON object.
 
 The warning says where your hooks came from, if anywhere. In a container, in CI, or anywhere `HOME` isn't your home in the user database, install a root-owned `/etc/hgy/hooks.toml`; otherwise the rules don't hold against the agent.
