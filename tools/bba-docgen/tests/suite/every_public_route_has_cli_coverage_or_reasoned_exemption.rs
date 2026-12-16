@@ -5,8 +5,9 @@
 //!    equal to `hgy help --all --format json` by `help_json_matches_committed_docs_cli_table`), or
 //! 2. Appear in one of the explicit, reasoned exemption tables below (strictly limited to
 //!    read-only discovery, operator health/readiness probes, MCP-only endpoints, alternate
-//!    live-stream transports, or unused HTTP `DELETE` ↔ `POST .../delete` twins whose partner
-//!    route is verified covered).
+//!    live-stream transports, unused HTTP `DELETE` ↔ `POST .../delete` twins whose partner
+//!    route is verified covered, or a route whose `hgy` command lands in a named later commit
+//!    of the same release).
 //!
 //! Also fails on stale exemptions (exempted routes removed from the catalog or now covered by
 //! `hgy`) and on unknown/typo API routes declared in `cli.json`.
@@ -66,6 +67,10 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
     (
         "GET /v1/ws",
         "WebSocket live-stream twin of SSE `GET /v1/events/stream`, covered by `hgy watch`.",
+    ),
+    (
+        "GET /v1/posts",
+        "Unified posts pager: hgy moves its list reads to it in the Epic 2 CLI cutover (agy-9ca6); remove this entry in that commit, before the v0.1.6 cut.",
     ),
 ];
 

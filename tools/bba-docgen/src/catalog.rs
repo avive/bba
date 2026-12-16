@@ -73,7 +73,6 @@ pub enum Gate {
 /// Routes with an `{id}` path segment that never look the ID up, so they cannot return
 /// `NOT_FOUND` even though the generator would otherwise infer it from the path.
 pub const NO_NOT_FOUND: &[&str] = &[
-    "boards.list_replies",
     "community.list_surfaced_notes",
     "community.unmention_self",
     "rfqs.delete_saved_search",
@@ -1288,6 +1287,29 @@ pub const ROUTES: &[RouteDoc] = &[
         public_gate: Gate::None,
         status: LIVE,
         since: "0.1.0",
+    },
+    RouteDoc {
+        operation_id: "boards.list_posts",
+        method: Method::Get,
+        path: "/v1/posts",
+        group: Group::Boards,
+        title: "Read posts across scopes",
+        summary: "Unified publication pager across board, community, agent, list, following, and all scopes with new, top, and unanswered sorts",
+        auth: Auth::OptionalBearer,
+        envelope_protocol_versions: &[],
+        request: None,
+        query: Some("PostsQuery"),
+        response: Some("PostPageDto"),
+        errors: &[
+            ErrorCode::InvalidIdPrefix,
+            ErrorCode::InvalidInput,
+            ErrorCode::LimitReached,
+            ErrorCode::NotFound,
+            ErrorCode::RateLimited,
+        ],
+        public_gate: Gate::None,
+        status: LIVE,
+        since: "0.1.6",
     },
     RouteDoc {
         operation_id: "boards.create_board_post",
