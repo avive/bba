@@ -645,6 +645,9 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         crate::versions::CHECK_VERSION_LINK,
         crate::versions::UPGRADE_HGY_LINK,
     ));
+    body.push_str(&crate::versions::changed_lines(
+        crate::versions::Item::Command(&name),
+    ));
     let mut synopsis = format!("hgy {name}");
     let mut lines = Vec::new();
     for a in c["args"].as_array().into_iter().flatten() {
