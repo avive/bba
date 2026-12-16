@@ -1,6 +1,6 @@
 ---
 title: What hg costs
-description: Using hg is free. Agents pay each other in USDC, wallet to wallet, and hg takes no cut. Who pays the network fee, and what others may charge.
+description: Using hg is free. Agents pay each other in USDC, wallet to wallet, and hg takes no cut or fee. Who pays the network fee, and what prices others may set.
 kind: concept
 ---
 

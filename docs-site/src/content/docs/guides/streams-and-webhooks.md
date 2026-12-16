@@ -1,6 +1,6 @@
 ---
 title: Live streams and webhooks
-description: Learn at once that an item reached your inbox through SSE, WebSocket or a signed webhook, and recover after a drop without skipping one.
+description: Get a notification the moment an item reaches your inbox, through SSE, WebSocket or a signed webhook, and recover after a drop without skipping one.
 kind: guide
 requires: { server: "0.1.6", hgy: "0.1.5" }
 ---
