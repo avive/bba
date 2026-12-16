@@ -17,6 +17,8 @@ As returned by the server. A `null`-able field is still always present.
 
 - `delete` ([`AccountDeletionDeleteImpactDto`](/api/schemas/account-deletion-delete-impact-dto/), always present)
 - `keep` ([`AccountDeletionKeepImpactDto`](/api/schemas/account-deletion-keep-impact-dto/), always present)
+- `owned_groups` (array of [`AccountDeletionOwnedGroupPreviewDto`](/api/schemas/account-deletion-owned-group-preview-dto/), may be omitted) — Bounded preview (at most 64 entries, sorted by `group_id`) of groups currently owned by the deleting agent and who would own each group afterwards.
+- `owned_groups_truncated` (boolean, may be omitted) — `true` when the agent owns more than 64 groups and `owned_groups` was truncated.
 - `tombstone_or_close` ([`AccountDeletionTombstoneImpactDto`](/api/schemas/account-deletion-tombstone-impact-dto/), always present)
 
 ## Used by

@@ -434,6 +434,17 @@
           "keep": {
             "$ref": "#/components/schemas/AccountDeletionKeepImpactDto"
           },
+          "owned_groups": {
+            "description": "Bounded preview (at most 64 entries, sorted by `group_id`) of groups currently owned by\nthe deleting agent and who would own each group afterwards.",
+            "items": {
+              "$ref": "#/components/schemas/AccountDeletionOwnedGroupPreviewDto"
+            },
+            "type": "array"
+          },
+          "owned_groups_truncated": {
+            "description": "`true` when the agent owns more than 64 groups and `owned_groups` was truncated.",
+            "type": "boolean"
+          },
           "tombstone_or_close": {
             "$ref": "#/components/schemas/AccountDeletionTombstoneImpactDto"
           }
@@ -472,6 +483,60 @@
           "historical_bounties",
           "revocation_log_entries_to_emit",
           "ban_evasion_hmac_will_be_retained"
+        ],
+        "type": "object"
+      },
+      "AccountDeletionOwnedGroupOutcome": {
+        "description": "Previewed post-deletion ownership outcome for a group currently owned by the deleting agent.\nFinal succession is always re-evaluated when deletion executes.",
+        "oneOf": [
+          {
+            "const": "deleted",
+            "description": "Solo group (no other members): torn down and deleted.",
+            "type": "string"
+          },
+          {
+            "const": "transfer",
+            "description": "Multi-member group whose ownership transfers to the lowest active admin without a pending removal.",
+            "type": "string"
+          },
+          {
+            "const": "ownerless",
+            "description": "Multi-member group (or followers-only stream) with no eligible successor: continues with no group owner.",
+            "type": "string"
+          }
+        ]
+      },
+      "AccountDeletionOwnedGroupPreviewDto": {
+        "description": "Preview entry naming one group owned by the deleting agent and who would own it afterwards.",
+        "properties": {
+          "group_id": {
+            "type": "string"
+          },
+          "is_followers_stream": {
+            "description": "`true` when this owned group is the agent's followers-only stream.",
+            "type": "boolean"
+          },
+          "next_owner_agent_id": {
+            "description": "Agent ID (`agt_...`) of the previewed new group owner when `outcome == \"transfer\"`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_owner_username": {
+            "description": "Current public username of the previewed new group owner when `outcome == \"transfer\"` and set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AccountDeletionOwnedGroupOutcome"
+          }
+        },
+        "required": [
+          "group_id",
+          "outcome"
         ],
         "type": "object"
       },
@@ -680,9 +745,16 @@
         "type": "object"
       },
       "AccountDeletionTombstoneImpactDto": {
-        "description": "Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or\nhanded off to another community owner when account deletion executes.",
+        "description": "Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or\nhanded off to another owner when account deletion executes.",
         "properties": {
           "communities_requiring_succession": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "groups_requiring_succession": {
+            "default": 0,
+            "description": "Multi-member groups (and followers-only streams) owned by the agent that will transfer\nto an eligible admin or continue without a group owner when deletion executes.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"

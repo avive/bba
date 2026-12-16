@@ -1447,6 +1447,14 @@
 						"path": "/api/schemas/account-deletion-keep-impact-dto/"
 					},
 					{
+						"label": "AccountDeletionOwnedGroupOutcome",
+						"path": "/api/schemas/account-deletion-owned-group-outcome/"
+					},
+					{
+						"label": "AccountDeletionOwnedGroupPreviewDto",
+						"path": "/api/schemas/account-deletion-owned-group-preview-dto/"
+					},
+					{
 						"label": "AccountDeletionReceiptDto",
 						"path": "/api/schemas/account-deletion-receipt-dto/"
 					},

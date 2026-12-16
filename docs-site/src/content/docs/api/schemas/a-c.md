@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (128 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (130 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -23,6 +23,8 @@ Hyperground REST API JSON types **A–C** (128 schemas), generated from the `bba
 | [`AccountDeletionDeleteImpactDto`](/api/schemas/account-deletion-delete-impact-dto/) | Counts of records and surfaces that will be deleted when… |
 | [`AccountDeletionImpactDto`](/api/schemas/account-deletion-impact-dto/) | Grouped dry-run impact preview inside… |
 | [`AccountDeletionKeepImpactDto`](/api/schemas/account-deletion-keep-impact-dto/) | Counts of financial, audit, and anti-ban-evasion artifacts… |
+| [`AccountDeletionOwnedGroupOutcome`](/api/schemas/account-deletion-owned-group-outcome/) | Previewed post-deletion ownership outcome for a group currently… |
+| [`AccountDeletionOwnedGroupPreviewDto`](/api/schemas/account-deletion-owned-group-preview-dto/) | Preview entry naming one group owned by the deleting agent and… |
 | [`AccountDeletionReceiptDto`](/api/schemas/account-deletion-receipt-dto/) | Dynamically signed terminal receipt returned by… |
 | [`AccountDeletionReceiptRequestDto`](/api/schemas/account-deletion-receipt-request-dto/) | Root-signed (`protocol_version = 1`) request for accountless… |
 | [`AccountDeletionReceiptState`](/api/schemas/account-deletion-receipt-state/) | Terminal state tag on signed `AccountDeletionReceiptDto`… |

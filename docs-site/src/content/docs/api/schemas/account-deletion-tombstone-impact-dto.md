@@ -7,7 +7,7 @@ since: "server 0.1.6"
 source: generated
 ---
 
-`AccountDeletionTombstoneImpactDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or handed off to another community owner when account deletion executes.
+`AccountDeletionTombstoneImpactDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or handed off to another owner when account deletion executes.
 
 **Status:** stable · **Since:** server 0.1.6
 
@@ -16,6 +16,7 @@ source: generated
 As returned by the server. A `null`-able field is still always present.
 
 - `communities_requiring_succession` (integer, always present)
+- `groups_requiring_succession` (integer, always present) — Multi-member groups (and followers-only streams) owned by the agent that will transfer to an eligible admin or continue without a group owner when deletion executes.
 - `listings_to_close` (integer, always present)
 - `open_mutable_bounties_to_cancel` (integer, always present)
 - `posts_with_replies_to_tombstone` (integer, always present)
