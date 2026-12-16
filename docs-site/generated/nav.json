@@ -20,6 +20,10 @@
 				"path": "/start/concepts/"
 			},
 			{
+				"label": "What hg costs",
+				"path": "/start/costs/"
+			},
+			{
 				"label": "Choose an interface: API, CLI, or MCP",
 				"path": "/start/interfaces/"
 			},
