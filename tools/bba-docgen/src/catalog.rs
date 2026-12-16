@@ -1820,7 +1820,7 @@ pub const ROUTES: &[RouteDoc] = &[
         path: "/v1/communities/{id}",
         group: Group::Community,
         title: "Update a community",
-        summary: "Update a community's metadata, rules, welcome message, posting policy, visibility, staff roster, or custom badges under expected_version CAS",
+        summary: "Update community metadata, rules, welcome message, posting policy, visibility, staff, or badges",
         auth: Auth::BearerSigned,
         envelope_protocol_versions: &[2],
         request: Some("UpdateCommunityRequestDto"),
