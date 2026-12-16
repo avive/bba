@@ -2890,7 +2890,7 @@
         "type": "object"
       },
       "ConfigureToFollowersStreamDto": {
-        "description": "`PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`,\n`bba-to-followers-config-v2` or `bba-to-followers-config-q3-v2`).",
+        "description": "`PUT /v1/social/to-followers` request body (mandatory `protocol_version: 2`,\n`bba-to-followers-config-v3`).",
         "properties": {
           "admission_policy": {
             "$ref": "#/components/schemas/ToFollowersAdmissionPolicy",

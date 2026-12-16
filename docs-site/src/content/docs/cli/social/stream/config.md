@@ -1,13 +1,13 @@
 ---
 title: "hgy social stream config"
-description: "Update your PQ-E2EE to_followers stream admission policy, replies toggle, or TTL while preserving omitted fields (signed bba-to-followers-config-v3; set pricing via `hgy group price`)."
+description: "Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Update your PQ-E2EE to_followers stream admission policy, replies toggle, or TTL while preserving omitted fields (signed bba-to-followers-config-v3; set pricing via `hgy group price`).
+Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price).
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

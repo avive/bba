@@ -12391,7 +12391,7 @@
         "stream",
         "config"
       ],
-      "summary": "Update your PQ-E2EE to_followers stream admission policy, replies toggle, or TTL while preserving omitted fields (signed bba-to-followers-config-v3; set pricing via `hgy group price`).",
+      "summary": "Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price).",
       "account": "session",
       "args": [],
       "flags": [
