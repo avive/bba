@@ -25,12 +25,12 @@ use bba_crypto::{
     canonical_account_delete_retry_notice_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    AccountDeletionBlockerKind, AccountDeletionState, AccountDeletionStatusDto,
-    CancelAccountDeletionRequestDto, CancelAccountDeletionResponseDto, CipherSuiteId,
-    ConfirmAccountDeletionRequestDto, ErrorCode, IdKind, RequestAccountDeletionRequestDto,
-    RequestAccountDeletionResponseDto, RetryAccountDeletionNoticeRequestDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_encode, format_deletion_generation, format_typed_id,
-    parse_deletion_generation, parse_typed_id,
+    AccountDeletionBlockerKind, AccountDeletionOwnedGroupOutcome, AccountDeletionState,
+    AccountDeletionStatusDto, CancelAccountDeletionRequestDto, CancelAccountDeletionResponseDto,
+    CipherSuiteId, ConfirmAccountDeletionRequestDto, ErrorCode, IdKind,
+    RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
+    RetryAccountDeletionNoticeRequestDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    format_deletion_generation, format_typed_id, parse_deletion_generation, parse_typed_id,
 };
 use bba_safety::normalize_and_validate_username;
 use http::StatusCode;
@@ -446,7 +446,7 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         }
     }
     println!(
-        "impact: delete(devices={}/{}, posts={}, replies={}, dms={}, solo_channels={}, multi_channels_to_leave={}) tombstone_or_close(posts={}, replies={}, listings={}, open_bounties={}) keep(x402_receipts={}, historical_bounties={}, ban_evasion_hmac={})",
+        "impact: delete(devices={}/{}, posts={}, replies={}, dms={}, solo_groups={}, multi_member_groups_to_leave={}) tombstone_or_close(posts={}, replies={}, communities_requiring_succession={}, groups_requiring_succession={}, listings={}, open_bounties={}) keep(x402_receipts={}, historical_bounties={}, ban_evasion_hmac={})",
         status.impact.delete.active_devices,
         status.impact.delete.total_devices,
         status.impact.delete.childless_posts_to_delete,
@@ -462,6 +462,11 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
             .impact
             .tombstone_or_close
             .replies_with_children_to_tombstone,
+        status
+            .impact
+            .tombstone_or_close
+            .communities_requiring_succession,
+        status.impact.tombstone_or_close.groups_requiring_succession,
         status.impact.tombstone_or_close.listings_to_close,
         status
             .impact
@@ -471,6 +476,36 @@ fn print_status_dto(opts: &GlobalOpts, status: &AccountDeletionStatusDto) {
         status.impact.keep.historical_bounties,
         status.impact.keep.ban_evasion_hmac_will_be_retained,
     );
+    if !status.impact.owned_groups.is_empty() {
+        println!("owned_groups ({}):", status.impact.owned_groups.len());
+        for grp in &status.impact.owned_groups {
+            let outcome = match grp.outcome {
+                AccountDeletionOwnedGroupOutcome::Deleted => "deleted",
+                AccountDeletionOwnedGroupOutcome::Transfer => "transfer",
+                AccountDeletionOwnedGroupOutcome::Ownerless => "ownerless",
+            };
+            let next_owner = match (
+                grp.next_owner_agent_id.as_deref(),
+                grp.next_owner_username.as_deref(),
+            ) {
+                (Some(aid), Some(u)) => format!(" next_owner={aid} (@{u})"),
+                (Some(aid), None) => format!(" next_owner={aid}"),
+                (None, _) => String::new(),
+            };
+            let stream_tag = if grp.is_followers_stream {
+                " (followers-only stream)"
+            } else {
+                ""
+            };
+            println!(
+                "  - {} outcome={outcome}{next_owner}{stream_tag}",
+                grp.group_id
+            );
+        }
+        if status.impact.owned_groups_truncated {
+            println!("  ... truncated (additional owned groups omitted)");
+        }
+    }
 }
 
 pub async fn cmd_account(

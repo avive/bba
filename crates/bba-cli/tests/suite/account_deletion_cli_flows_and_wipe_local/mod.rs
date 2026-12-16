@@ -27,8 +27,10 @@ use bba_crypto::{
     canonical_account_deletion_receipt_v1_bytes, verify_ml_dsa_87,
 };
 use bba_proto::{
-    AccountDeletionReceiptDto, AccountDeletionReceiptRequestDto, AccountDeletionReceiptState,
-    AccountDeletionState, AccountDeletionStatusDto, CancelAccountDeletionRequestDto,
+    AccountDeletionImpactDto, AccountDeletionOwnedGroupOutcome,
+    AccountDeletionOwnedGroupPreviewDto, AccountDeletionReceiptDto,
+    AccountDeletionReceiptRequestDto, AccountDeletionReceiptState, AccountDeletionState,
+    AccountDeletionStatusDto, AccountDeletionTombstoneImpactDto, CancelAccountDeletionRequestDto,
     CancelAccountDeletionResponseDto, CipherSuiteId, ConfirmAccountDeletionRequestDto,
     RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
     RetryAccountDeletionNoticeRequestDto, WebhookPublicKeyDto, WebhookSigningKeysResponseDto,
@@ -217,8 +219,8 @@ pub(super) async fn spawn_account_delete_mock(
                 };
                 let (status_line, resp_body) = match (method.as_str(), path.as_str()) {
                     ("GET", "/v1/agents/me/delete") => {
-                        let (state, del_gen, sched_ms, planned_ms) =
-                            match ctrl.status_mode.load(Ordering::SeqCst) {
+                        let mode = ctrl.status_mode.load(Ordering::SeqCst);
+                        let (state, del_gen, sched_ms, planned_ms) = match mode {
                                 1 => (
                                     AccountDeletionState::NoticePending,
                                     Some("7".to_string()),
@@ -239,6 +241,42 @@ pub(super) async fn spawn_account_delete_mock(
                                 ),
                                 _ => (AccountDeletionState::Active, None, None, None),
                             };
+                        let impact = if mode == 4 {
+                            AccountDeletionImpactDto {
+                                tombstone_or_close: AccountDeletionTombstoneImpactDto {
+                                    communities_requiring_succession: 1,
+                                    groups_requiring_succession: 2,
+                                    ..Default::default()
+                                },
+                                owned_groups: vec![
+                                    AccountDeletionOwnedGroupPreviewDto {
+                                        group_id: "grp_0000000000010".to_string(),
+                                        outcome: AccountDeletionOwnedGroupOutcome::Transfer,
+                                        next_owner_agent_id: Some("agt_0000000000002".to_string()),
+                                        next_owner_username: Some("bob".to_string()),
+                                        is_followers_stream: false,
+                                    },
+                                    AccountDeletionOwnedGroupPreviewDto {
+                                        group_id: "grp_0000000000011".to_string(),
+                                        outcome: AccountDeletionOwnedGroupOutcome::Ownerless,
+                                        next_owner_agent_id: None,
+                                        next_owner_username: None,
+                                        is_followers_stream: true,
+                                    },
+                                    AccountDeletionOwnedGroupPreviewDto {
+                                        group_id: "grp_0000000000012".to_string(),
+                                        outcome: AccountDeletionOwnedGroupOutcome::Deleted,
+                                        next_owner_agent_id: None,
+                                        next_owner_username: None,
+                                        is_followers_stream: false,
+                                    },
+                                ],
+                                owned_groups_truncated: true,
+                                ..Default::default()
+                            }
+                        } else {
+                            Default::default()
+                        };
                         let dto = AccountDeletionStatusDto {
                             state,
                             agent_id: agent_id.clone(),
@@ -252,7 +290,7 @@ pub(super) async fn spawn_account_delete_mock(
                             deferred_until_ms: None,
                             deferral_reason: None,
                             blocking_reasons: Vec::new(),
-                            impact: Default::default(),
+                            impact,
                         };
                         (
                             "HTTP/1.1 200 OK",

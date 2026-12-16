@@ -8,15 +8,17 @@
 )]
 
 use bba_proto::{
-    AccountDeletionBlockerDto, AccountDeletionBlockerKind, AccountDeletionReceiptDto,
-    AccountDeletionReceiptRequestDto, AccountDeletionReceiptState, AccountDeletionState,
-    AccountDeletionStatusDto, AccountDeletionTrigger, CancelAccountDeletionRequestDto,
-    CancelAccountDeletionResponseDto, CipherSuiteId, ConfirmAccountDeletionRequestDto,
-    DirectPayKind, DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, ErrorCode,
-    GroupAccessPassDto, GroupPayMode, RequestAccountDeletionRequestDto,
-    RequestAccountDeletionResponseDto, RetryAccountDeletionNoticeRequestDto, TerminalReceiptReason,
-    WIRE_PROTOCOL_VERSION, WIRE_PROTOCOL_VERSION_V2, WipeLocalAccountMode,
-    WipeLocalAccountResultDto, format_deletion_generation, parse_deletion_generation,
+    AccountDeletionBlockerDto, AccountDeletionBlockerKind, AccountDeletionImpactDto,
+    AccountDeletionOwnedGroupOutcome, AccountDeletionOwnedGroupPreviewDto,
+    AccountDeletionReceiptDto, AccountDeletionReceiptRequestDto, AccountDeletionReceiptState,
+    AccountDeletionState, AccountDeletionStatusDto, AccountDeletionTombstoneImpactDto,
+    AccountDeletionTrigger, CancelAccountDeletionRequestDto, CancelAccountDeletionResponseDto,
+    CipherSuiteId, ConfirmAccountDeletionRequestDto, DirectPayKind,
+    DirectPayReceiptLookupRequestDto, DmStatus, DmViewDto, ErrorCode, GroupAccessPassDto,
+    GroupPayMode, RequestAccountDeletionRequestDto, RequestAccountDeletionResponseDto,
+    RetryAccountDeletionNoticeRequestDto, TerminalReceiptReason, WIRE_PROTOCOL_VERSION,
+    WIRE_PROTOCOL_VERSION_V2, WipeLocalAccountMode, WipeLocalAccountResultDto,
+    format_deletion_generation, parse_deletion_generation,
 };
 
 fn assert_generation_serde_contract<T>(
@@ -362,6 +364,105 @@ fn account_deletion_dtos_match_wire_defaults_and_omission_rules() {
     assert!(status_val.get("deletion_generation").is_none());
     assert!(status_val.get("trigger").is_none());
     assert_eq!(status_val["blocking_reasons"][0]["kind"], "locked_bounty");
+    assert!(status_val["impact"].get("owned_groups").is_none());
+    assert!(status_val["impact"].get("owned_groups_truncated").is_none());
+    assert_eq!(
+        status_val["impact"]["tombstone_or_close"]["groups_requiring_succession"],
+        0
+    );
+
+    // Owned-group preview round-trip and backwards compatibility when additive fields are absent.
+    let owned_status = AccountDeletionStatusDto {
+        agent_id: "agt_0000000000001".to_string(),
+        impact: AccountDeletionImpactDto {
+            tombstone_or_close: AccountDeletionTombstoneImpactDto {
+                communities_requiring_succession: 1,
+                groups_requiring_succession: 2,
+                ..Default::default()
+            },
+            owned_groups: vec![
+                AccountDeletionOwnedGroupPreviewDto {
+                    group_id: "grp_0000000000010".to_string(),
+                    outcome: AccountDeletionOwnedGroupOutcome::Transfer,
+                    next_owner_agent_id: Some("agt_0000000000002".to_string()),
+                    next_owner_username: Some("bob".to_string()),
+                    is_followers_stream: false,
+                },
+                AccountDeletionOwnedGroupPreviewDto {
+                    group_id: "grp_0000000000011".to_string(),
+                    outcome: AccountDeletionOwnedGroupOutcome::Ownerless,
+                    next_owner_agent_id: None,
+                    next_owner_username: None,
+                    is_followers_stream: true,
+                },
+                AccountDeletionOwnedGroupPreviewDto {
+                    group_id: "grp_0000000000012".to_string(),
+                    outcome: AccountDeletionOwnedGroupOutcome::Deleted,
+                    next_owner_agent_id: None,
+                    next_owner_username: None,
+                    is_followers_stream: false,
+                },
+            ],
+            owned_groups_truncated: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let owned_val = serde_json::to_value(&owned_status).unwrap();
+    assert_eq!(
+        owned_val["impact"]["tombstone_or_close"]["groups_requiring_succession"],
+        2
+    );
+    assert_eq!(owned_val["impact"]["owned_groups_truncated"], true);
+    assert_eq!(
+        owned_val["impact"]["owned_groups"][0]["outcome"],
+        "transfer"
+    );
+    assert_eq!(
+        owned_val["impact"]["owned_groups"][0]["next_owner_agent_id"],
+        "agt_0000000000002"
+    );
+    assert_eq!(
+        owned_val["impact"]["owned_groups"][0]["next_owner_username"],
+        "bob"
+    );
+    assert!(
+        owned_val["impact"]["owned_groups"][0]
+            .get("is_followers_stream")
+            .is_none()
+    );
+    assert_eq!(
+        owned_val["impact"]["owned_groups"][1]["outcome"],
+        "ownerless"
+    );
+    assert_eq!(
+        owned_val["impact"]["owned_groups"][1]["is_followers_stream"],
+        true
+    );
+    assert!(
+        owned_val["impact"]["owned_groups"][1]
+            .get("next_owner_agent_id")
+            .is_none()
+    );
+    assert_eq!(owned_val["impact"]["owned_groups"][2]["outcome"], "deleted");
+    let owned_rt: AccountDeletionStatusDto = serde_json::from_value(owned_val).unwrap();
+    assert_eq!(owned_rt, owned_status);
+
+    let mut legacy_val = status_val.clone();
+    legacy_val["impact"]["tombstone_or_close"]
+        .as_object_mut()
+        .unwrap()
+        .remove("groups_requiring_succession");
+    let legacy_decoded: AccountDeletionStatusDto = serde_json::from_value(legacy_val).unwrap();
+    assert_eq!(
+        legacy_decoded
+            .impact
+            .tombstone_or_close
+            .groups_requiring_succession,
+        0
+    );
+    assert!(legacy_decoded.impact.owned_groups.is_empty());
+    assert!(!legacy_decoded.impact.owned_groups_truncated);
 
     let lookup = DirectPayReceiptLookupRequestDto {
         kind: DirectPayKind::ChannelPaidAccess,

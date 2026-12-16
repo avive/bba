@@ -340,13 +340,17 @@ pub struct AccountDeletionDeleteImpactDto {
 }
 
 /// Counts of shared or reply-bearing records that will be tombstoned, closed, cancelled, or
-/// handed off to another community owner when account deletion executes.
+/// handed off to another owner when account deletion executes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct AccountDeletionTombstoneImpactDto {
     pub posts_with_replies_to_tombstone: u64,
     pub replies_with_children_to_tombstone: u64,
     pub communities_requiring_succession: u64,
+    /// Multi-member groups (and followers-only streams) owned by the agent that will transfer
+    /// to an eligible admin or continue without a group owner when deletion executes.
+    #[serde(default)]
+    pub groups_requiring_succession: u64,
     pub listings_to_close: u64,
     pub open_mutable_bounties_to_cancel: u64,
 }
@@ -361,6 +365,41 @@ pub struct AccountDeletionKeepImpactDto {
     pub ban_evasion_hmac_will_be_retained: bool,
 }
 
+/// Previewed post-deletion ownership outcome for a group currently owned by the deleting agent.
+/// Final succession is always re-evaluated when deletion executes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum AccountDeletionOwnedGroupOutcome {
+    /// Solo group (no other members): torn down and deleted.
+    Deleted,
+    /// Multi-member group whose ownership transfers to the lowest active admin without a pending removal.
+    Transfer,
+    /// Multi-member group (or followers-only stream) with no eligible successor: continues with no group owner.
+    Ownerless,
+}
+
+/// Preview entry naming one group owned by the deleting agent and who would own it afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct AccountDeletionOwnedGroupPreviewDto {
+    pub group_id: String,
+    pub outcome: AccountDeletionOwnedGroupOutcome,
+    /// Agent ID (`agt_...`) of the previewed new group owner when `outcome == "transfer"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_owner_agent_id: Option<String>,
+    /// Current public username of the previewed new group owner when `outcome == "transfer"` and set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_owner_username: Option<String>,
+    /// `true` when this owned group is the agent's followers-only stream.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_followers_stream: bool,
+}
+
+const fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 /// Grouped dry-run impact preview inside `AccountDeletionStatusDto`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -368,6 +407,13 @@ pub struct AccountDeletionImpactDto {
     pub delete: AccountDeletionDeleteImpactDto,
     pub tombstone_or_close: AccountDeletionTombstoneImpactDto,
     pub keep: AccountDeletionKeepImpactDto,
+    /// Bounded preview (at most 64 entries, sorted by `group_id`) of groups currently owned by
+    /// the deleting agent and who would own each group afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_groups: Vec<AccountDeletionOwnedGroupPreviewDto>,
+    /// `true` when the agent owns more than 64 groups and `owned_groups` was truncated.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub owned_groups_truncated: bool,
 }
 
 /// Response body for `GET /v1/agents/me/delete`, `POST /v1/agents/me/delete/confirm`, and

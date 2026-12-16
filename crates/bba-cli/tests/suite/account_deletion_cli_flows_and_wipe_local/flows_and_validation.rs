@@ -94,6 +94,38 @@ async fn account_delete_flag_refusals_status_cancel_and_verified_wipe_local()
         assert_eq!(parsed.grace_period_days, 7);
     }
 
+    // 2b. Plain-text `--dry-run` names owned groups and who owns each group afterwards.
+    ctrl.status_mode.store(4, Ordering::SeqCst);
+    let out_plain = run_hgy_with_stdin(
+        &dir,
+        &server_url,
+        Some(&ks_path),
+        Some(&pass_file),
+        &[],
+        &["account", "delete", "--dry-run"],
+        None,
+    )
+    .await?;
+    assert_eq!(
+        out_plain.status.code(),
+        Some(0),
+        "plain --dry-run failed: {}",
+        String::from_utf8_lossy(&out_plain.stderr)
+    );
+    let plain_stdout = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(
+        plain_stdout.contains("communities_requiring_succession=1")
+            && plain_stdout.contains("groups_requiring_succession=2")
+            && plain_stdout.contains("owned_groups (3):")
+            && plain_stdout
+                .contains("grp_0000000000010 outcome=transfer next_owner=agt_0000000000002 (@bob)")
+            && plain_stdout.contains("grp_0000000000011 outcome=ownerless (followers-only stream)")
+            && plain_stdout.contains("grp_0000000000012 outcome=deleted")
+            && plain_stdout.contains("truncated (additional owned groups omitted)"),
+        "plain --dry-run output missing owned-group preview: {plain_stdout}"
+    );
+    ctrl.status_mode.store(0, Ordering::SeqCst);
+
     // 3. Bearer `--cancel` (auto-fetching generation from GET /v1/agents/me/delete) + optional email stdin.
     ctrl.status_mode.store(1, Ordering::SeqCst);
     let out_cancel = run_hgy_with_stdin(
