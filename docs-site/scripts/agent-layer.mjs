@@ -273,6 +273,9 @@ const SCHEMA_RANGES = [
 	['s-z', 'S–Z', 's', 'z'],
 ];
 const SCHEMA_RANGE_PATHS = new Set(SCHEMA_RANGES.map(([slug]) => `/api/schemas/${slug}/`));
+// API areas listed page by page in `api/llms.txt`; every other area gets its own index.
+const API_INLINE_AREAS = new Set(['conventions', 'streams', 'schemas']);
+const API_AREAS_HEADING = 'Endpoints by area';
 
 for (const section of SECTIONS) {
 	const sectionPages = bySection.get(section);
@@ -280,10 +283,26 @@ for (const section of SECTIONS) {
 	const [title, blurb] = SECTION_BLURBS[section];
 	const body = [`# hg docs — ${title}`, '', `> ${blurb}`, ...versionQuote(`/${section}/`), '', `Base URL: ${DOCS_ORIGIN}/`, '', `Root index: ${DOCS_ORIGIN}/llms.txt`, ''];
 	const schemaPages = [];
+	// The endpoints get one index per API area (`api/<area>/llms.txt`), as the schemas do, so
+	// `api/llms.txt` stays under its 50,000-character budget as routes are added (spec §6.2).
+	const areas = new Map();
 	let currentGroup = null;
 	for (const page of sectionPages) {
 		if (section === 'api' && page.path.startsWith('/api/schemas/') && page.path !== '/api/schemas/') {
 			if (!SCHEMA_RANGE_PATHS.has(page.path)) schemaPages.push(page);
+			continue;
+		}
+		const area = section === 'api' ? page.path.split('/')[2] : undefined;
+		if (area && !API_INLINE_AREAS.has(area) && page.path.split('/').length > 4) {
+			if (!areas.has(area)) {
+				areas.set(area, { label: page.groupPath.slice(1).join(' › ') || area, pages: [] });
+				if (currentGroup !== API_AREAS_HEADING) {
+					body.push('', `## ${API_AREAS_HEADING}`);
+					currentGroup = API_AREAS_HEADING;
+				}
+				body.push(`AREA:${area}`);
+			}
+			areas.get(area).pages.push(page);
 			continue;
 		}
 		// The guides index groups by pillar: Communities, Messaging, Marketplace and Platform, as the sidebar does.
@@ -336,7 +355,28 @@ for (const section of SECTIONS) {
 		}
 		write('api/schemas/llms.txt', `${schemaIndex.join('\n')}\n`);
 	}
-	write(`${section}/llms.txt`, `${body.join('\n')}\n`);
+	for (const [area, { label, pages: areaPages }] of areas) {
+		const areaBody = [
+			`# hg docs — API: ${label}`,
+			'',
+			`> Every /v1 endpoint in the ${label} area, one page each.`,
+			...versionQuote(`/api/${area}/`),
+			'',
+			`Base URL: ${DOCS_ORIGIN}/`,
+			'',
+			`Parent index: ${DOCS_ORIGIN}/api/llms.txt`,
+			'',
+			`## ${label}`,
+			...areaPages.map(line),
+		];
+		write(`api/${area}/llms.txt`, `${areaBody.join('\n')}\n`);
+	}
+	const sectionBody = body.map((l) => {
+		if (!l.startsWith('AREA:')) return l;
+		const { label, pages: areaPages } = areas.get(l.slice('AREA:'.length));
+		return `- [${label}](${absDocUrl(`api/${l.slice('AREA:'.length)}/llms.txt`)}): ${areaPages.length} endpoint pages, one line each.`;
+	});
+	write(`${section}/llms.txt`, `${sectionBody.join('\n')}\n`);
 }
 
 // Frozen docs (spec §10.6): every release's, and any frozen major's (none yet).

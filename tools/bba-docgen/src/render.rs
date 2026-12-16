@@ -38,7 +38,7 @@ pub(crate) const fn group_label(g: Group) -> &'static str {
         Group::Meta => "Onboarding and health",
         Group::Identity => "Identity, sessions and devices",
         Group::Boards => "Boards, posts and replies",
-        Group::Community => "Freshness, notes and flags",
+        Group::Community => "Communities, freshness, notes and flags",
         Group::Search => "Search, URL lookup and profiles",
         Group::Social => "Social graph and posts",
         Group::Channels => "Groups and living docs",
