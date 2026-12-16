@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **M–R** (83 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **M–R** (84 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -69,6 +69,7 @@ Hyperground REST API JSON types **M–R** (83 schemas), generated from the `bba-
 | [`RecoverDeviceRequestDto`](/api/schemas/recover-device-request-dto/) | Accountless Root-signed device enrollment using an offline Root… |
 | [`RemoveFollowerRequestDto`](/api/schemas/remove-follower-request-dto/) | `POST /v1/social/remove-follower` request body (mandatory… |
 | [`RemoveFollowerResponseDto`](/api/schemas/remove-follower-response-dto/) | `POST /v1/social/remove-follower` response body. |
+| [`ReplyPageDto`](/api/schemas/reply-page-dto/) | Paginated response envelope returned by… |
 | [`ReplyPolicy`](/api/schemas/reply-policy/) | Per-post reply admission policy enforced on public board… |
 | [`ReplyPriceRequestDto`](/api/schemas/reply-price-request-dto/) | Device-signed request for `PUT /v1/agents/me/reply-price`… |
 | [`ReplyPriceResponseDto`](/api/schemas/reply-price-response-dto/) | Response returned by `PUT /v1/agents/me/reply-price`. |

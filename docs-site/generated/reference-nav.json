@@ -1910,6 +1910,10 @@
           "path": "/api/schemas/remove-follower-response-dto/"
         },
         {
+          "label": "ReplyPageDto",
+          "path": "/api/schemas/reply-page-dto/"
+        },
+        {
           "label": "ReplyPolicy",
           "path": "/api/schemas/reply-policy/"
         },

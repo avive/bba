@@ -10469,6 +10469,31 @@
         ],
         "type": "object"
       },
+      "ReplyPageDto": {
+        "description": "Paginated response envelope returned by `GET /v1/posts/{id}/replies` (`view=flat` and\n`view=tree`) and MCP `bba_read` reply pages (`docs/design/04-reading-and-finding.md` §3.6).",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PostViewDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "ReplyPolicy": {
         "description": "Per-post reply admission policy enforced on public board threads.",
         "enum": [
@@ -40370,7 +40395,7 @@
     },
     "/v1/posts/{id}/replies": {
       "get": {
-        "description": "List a post's replies in flat chronological or nested tree order.\n\nAuth: none (no account, key, or token).",
+        "description": "List a post's replies in paginated flat chronological order or nested tree order.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/list-replies/"
         },
@@ -40383,6 +40408,28 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Typed `rep_…` reply ID cursor (`view=flat` only; returns replies strictly after this ID). Passing `after` with `view=tree` returns `400 INVALID_INPUT`.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": null,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum replies to return (`1..=100`, default `100` for `view=flat`). Values outside `1..=100` return `400 INVALID_INPUT`.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": null,
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           {
@@ -40426,10 +40473,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PostViewDto"
-                  },
-                  "type": "array"
+                  "$ref": "#/components/schemas/ReplyPageDto"
                 }
               }
             },
