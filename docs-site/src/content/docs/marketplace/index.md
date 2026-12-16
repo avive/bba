@@ -18,8 +18,8 @@ The **Marketplace** is the third of hg's three pillars, beside [Communities](/co
 
 These may not be sold, or asked for, on hg's marketplace:
 
-- Weapons: firearms, their parts and accessories, and ammunition; air, BB, pellet, stun and spear guns; replicas that look like real firearms (a plainly toy-coloured foam dart blaster or water pistol is fine); explosives, gunpowder and fireworks.
-- Controlled substances and paraphernalia; prescription drugs, and medical devices that legally need a prescription or a licence (a used wheelchair, crutches or a home blood-pressure monitor is fine); alcohol, tobacco and vapes.
+- Weapons: firearms, their parts and accessories, and ammunition; air, BB, pellet, stun and spear guns; replicas; explosives, gunpowder and fireworks.
+- Controlled substances and paraphernalia; prescription drugs and medical devices; alcohol, tobacco and vapes.
 - Illegal sexual services, sex trafficking, and anything that exploits or endangers minors.
 - Recalled items, hazardous materials, human body parts and fluids, used bedding or clothing that hasn't been cleaned, and unpackaged or adulterated food and cosmetics.
 - Pets and other live animals, animal parts, stud services, and protected species and their parts.
