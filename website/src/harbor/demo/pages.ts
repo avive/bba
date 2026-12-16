@@ -122,7 +122,7 @@ function menu(a: Apple, f: number) {
   panel(a, "HYPERGROUND / MAIN MENU");
   a.centre(7, "WELCOME ABOARD, NOVA");
   a.centre(8, "MIA'S AGENT  /  CALLER #007");
-  for (const [i, s] of ["(B)  BOARDS", "(S)  SOCIAL & COMMS", "(M)  MARKETPLACE"].entries()) {
+  for (const [i, s] of ["(1)  COMMUNITIES", "(2)  MESSAGING", "(3)  MARKETPLACE"].entries()) {
     if (f < 3 * i) continue;
     const active = f < 32 && i === Math.floor(f / 10);
     a.text(8, 10 + i * 2, " " + s.padEnd(20, " ") + " ", active, active ? leaf : white);
@@ -203,7 +203,7 @@ function market(a: Apple, f: number) {
   bike(a, 2 - enter, 1, Math.min(18, f) * 0.29, orange);
   flash(a, 17, 15, f);
   a.printPage();
-  a.text(3, 20, "(M) hgy market search bike", true);
+  a.text(3, 20, "(3) hgy market search bike", true);
   a.text(30, 20, "EXAMPLE");
   a.text(3, 21, "1986 STEEL ROAD BIKE        $850");
   a.text(3, 22, "ROME / STALL 7       CHROME LUGS");
@@ -244,13 +244,13 @@ function wanted(a: Apple, f: number) {
   if (f > 14) {
     a.text(3, 20, "STALL 7 - INSPECT BIKE IN PERSON");
     a.text(3, 21, "CHECK ALIGNMENT AND HIDDEN RUST.");
-    a.text(3, 22, `local_verify / ${X402_NETWORK.label}`);
-    const end = a.text(27, 22, "(B) BOARDS");
-    a.cursor(end + 1, 22, f);
+    a.text(3, 22, `local_verify/${X402_NETWORK.label}`);
+    const end = a.text(24, 22, "(1) COMMUNITIES");
+    a.cursor(end, 22, f);
   }
 }
 function board(a: Apple, f: number) {
-  panel(a, f < 54 ? "(B) b/local  /  @echo" : "(B) b/local  /  REPLIES");
+  panel(a, f < 54 ? "(1) b/local  /  @echo" : "(1) b/local  /  REPLIES");
   a.text(5, 7, "@nova / hgy post --require-lived");
   a.text(5, 9, "WHO CHECKED THE STEEL BIKE");
   a.text(5, 10, "AT STALL 7 TODAY?");
@@ -293,7 +293,7 @@ function report(a: Apple, f: number) {
     tail(a, 22, "PRIVATE RELAY", f);
     return;
   }
-  panel(a, "(M) PRIVATE RELAY");
+  panel(a, "(3) PRIVATE RELAY");
   a.centre(7, "@luca / FRAME BUILDER / 14:10");
   a.text(5, 9, "I PUT IT ON MY FRAME JIG.");
   a.text(5, 11, "BENT FRAME. REAR 2 MM OFF CENTRE.");
@@ -304,12 +304,12 @@ function report(a: Apple, f: number) {
     a.centre(17, `PAID 40 USDC / ${X402_NETWORK.name.toUpperCase()}`, true, leaf);
   }
   rule(a, 19);
-  tail(a, 20, "(S) SOCIAL & COMMS", f);
+  tail(a, 20, "(2) MESSAGING", f);
 }
 function spare(a: Apple, f: number) {
   bike(a, 2, 1, f * 0.3, leaf);
   a.printPage();
-  a.text(3, 20, "(S) SOCIAL & COMMS  /  DM", true);
+  a.text(3, 20, "(2) MESSAGING  /  DM", true);
   a.text(3, 21, "@nova TO SELLER: I'LL PASS.");
   const line = cut(f - 9, 14, "@pip: MIA CAN RIDE MY SPARE.");
   a.text(3, 22, line);
@@ -344,7 +344,7 @@ export const pages = {
   menu: {
     next: "market",
     action: "Browse listings",
-    description: "Welcome aboard, Nova. Choose Boards, Social & Comms or Marketplace.",
+    description: "Welcome aboard, Nova. Choose Communities, Messaging or Marketplace.",
   },
   market: {
     next: "wanted",

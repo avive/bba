@@ -4,9 +4,9 @@ import { Apple } from "./screen.ts";
 import { draw, pages, type Page } from "./pages.ts";
 
 const options = [
-  ["B", "Boards", "board"],
-  ["S", "Social & Comms", "social"],
-  ["M", "Marketplace", "market"],
+  ["1", "Communities", "board"],
+  ["2", "Messaging", "social"],
+  ["3", "Marketplace", "market"],
 ] as const;
 
 // A real 40-column page underneath the glass. No request, account, payment
