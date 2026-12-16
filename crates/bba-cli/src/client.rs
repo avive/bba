@@ -1719,6 +1719,14 @@ impl BbaHttpClient {
         ))
     }
 
+    /// Verify this `hgy` binary is compatible with the configured server origin before starting
+    /// long-running loops (such as `hgy watch`), triggering the single-flight live `GET /v1`
+    /// recheck if `~/.hgy/server-versions.json` currently marks the origin `unsupported`.
+    pub async fn ensure_origin_compatible(&self) -> Result<(), CliError> {
+        let canonical_origin = self.validate_transport_policy()?;
+        self.ensure_cli_version_compatible(&canonical_origin).await
+    }
+
     /// When `~/.hgy/server-versions.json` says this `hgy` is older than `Hgy-Min-Version` for
     /// `canonical_origin`, run a single-flight live accountless `GET /v1` recheck before any
     /// business network request leaves the machine. Refuses with `CLI_OUTDATED` (exit `2`)

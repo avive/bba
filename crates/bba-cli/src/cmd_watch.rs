@@ -817,6 +817,10 @@ async fn cmd_watch_inner(
         (pf.retained_inbox_deadlines, pf.earliest_server_deadline_ms)
     };
 
+    // Verify CLI compatibility before touching the network or spawning background watch workers
+    // so an unsupported CLI exits 2 promptly instead of entering the reconnect loop.
+    client.ensure_origin_compatible().await?;
+
     // Ensure session before entering stream loop (fail fast if keystore is not origin-bound).
     let mut bearer = client
         .ensure_session_token(&mut ks, &opts.keystore_path, &pass)
@@ -1117,11 +1121,13 @@ async fn cmd_watch_inner(
                         continue;
                     }
                     Err(auth_err) => {
-                        crate::cli_eprintln!(
-                            "hgy watch: re-auth failed: {}",
-                            auth_err.body.message
-                        );
-                        if once {
+                        if auth_err.body.code != ErrorCode::CliOutdated {
+                            crate::cli_eprintln!(
+                                "hgy watch: re-auth failed: {}",
+                                auth_err.body.message
+                            );
+                        }
+                        if once || auth_err.body.code == ErrorCode::CliOutdated {
                             let _ = stop_tx.send(true);
                             drain_and_flush(
                                 &mut join_set,
@@ -1153,8 +1159,10 @@ async fn cmd_watch_inner(
                 }
             }
             Err(err) => {
-                crate::cli_eprintln!("hgy watch: stream connect error: {}", err.body.message);
-                if once {
+                if err.body.code != ErrorCode::CliOutdated {
+                    crate::cli_eprintln!("hgy watch: stream connect error: {}", err.body.message);
+                }
+                if once || err.body.code == ErrorCode::CliOutdated {
                     let _ = stop_tx.send(true);
                     drain_and_flush(
                         &mut join_set,

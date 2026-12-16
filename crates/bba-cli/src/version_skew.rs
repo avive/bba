@@ -112,15 +112,22 @@ pub(crate) async fn claim_precheck_slot(origin: &str) -> PrecheckClaim {
         // Subscribe BEFORE inspecting the map so a concurrent completion can never be missed.
         let mut rx = tx.subscribe();
         let mut step = SlotStep::Wait;
-        tx.send_modify(|map| match map.get(origin) {
-            Some(PrecheckSlot::Allowed) => step = SlotStep::Allowed,
+        tx.send_if_modified(|map| match map.get(origin) {
+            Some(PrecheckSlot::Allowed) => {
+                step = SlotStep::Allowed;
+                false
+            }
             Some(PrecheckSlot::Refused { min, latest }) => {
                 step = SlotStep::Refused {
                     min: min.clone(),
                     latest: latest.clone(),
                 };
+                false
             }
-            Some(PrecheckSlot::InFlight) => step = SlotStep::Wait,
+            Some(PrecheckSlot::InFlight) => {
+                step = SlotStep::Wait;
+                false
+            }
             None => {
                 if cached_report_for_origin(origin).status == VersionSkewStatus::Unsupported {
                     map.insert(origin.to_string(), PrecheckSlot::InFlight);
@@ -129,6 +136,7 @@ pub(crate) async fn claim_precheck_slot(origin: &str) -> PrecheckClaim {
                     map.insert(origin.to_string(), PrecheckSlot::Allowed);
                     step = SlotStep::Allowed;
                 }
+                true
             }
         });
         match step {

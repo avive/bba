@@ -111,6 +111,7 @@ struct MockCounts {
     inbox_hits: AtomicUsize,
     price_put_hits: AtomicUsize,
     search_hits: AtomicUsize,
+    stream_hits: AtomicUsize,
 }
 
 async fn spawn_mock_version_server(
@@ -134,6 +135,7 @@ async fn spawn_mock_version_server(
         inbox_hits: AtomicUsize::new(0),
         price_put_hits: AtomicUsize::new(0),
         search_hits: AtomicUsize::new(0),
+        stream_hits: AtomicUsize::new(0),
     });
     let counts_srv = Arc::clone(&counts);
     let mut tasks = JoinSet::new();
@@ -185,6 +187,9 @@ async fn spawn_mock_version_server(
             } else if target.starts_with("/v1/search") {
                 counts_srv.search_hits.fetch_add(1, AtomicOrdering::SeqCst);
                 ("200 OK".to_string(), "{\"items\":[]}")
+            } else if target.starts_with("/v1/events/stream") {
+                counts_srv.stream_hits.fetch_add(1, AtomicOrdering::SeqCst);
+                ("200 OK".to_string(), "")
             } else if target.starts_with("/v1/state/")
                 || target.starts_with("/v1/agents/me/state/")
                 || target.contains("/to-followers")
@@ -510,6 +515,55 @@ async fn version_skew_caches_headers_warns_once_refuses_after_recheck_and_exempt
         .map(|l| serde_json::from_str(l).expect("valid JSON stderr line"))
         .collect();
     assert_eq!(price_err_lines.last().unwrap()["code"], "CLI_OUTDATED");
+
+    // 3b2. H3 regression: `hgy watch --no-filter --stdout --json` (WITHOUT `--once`!) with a
+    //      valid cached session against an unsupported server MUST exit 2 promptly with
+    //      `CLI_OUTDATED`, running 1 `GET /v1` recheck and 0 `/v1/events/stream` connects.
+    let probes_before_watch = counts.v1_probes.load(AtomicOrdering::SeqCst);
+    let stream_before_watch = counts.stream_hits.load(AtomicOrdering::SeqCst);
+    let watch_refused = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        run_hgy(
+            &home,
+            &[
+                "--server",
+                &server_url,
+                "--keystore",
+                ks_path.to_str().expect("ks path"),
+                "--passphrase-file",
+                pass_file.to_str().expect("pass path"),
+                "--json",
+                "watch",
+                "--no-filter",
+                "--stdout",
+            ],
+        ),
+    )
+    .await
+    .expect("hgy watch without --once must exit promptly on CLI_OUTDATED instead of looping")?;
+    assert_eq!(
+        watch_refused.status.code(),
+        Some(2),
+        "hgy watch without --once must exit 2 on CLI_OUTDATED: {}",
+        String::from_utf8_lossy(&watch_refused.stderr)
+    );
+    assert_eq!(
+        counts.v1_probes.load(AtomicOrdering::SeqCst),
+        probes_before_watch + 1,
+        "hgy watch must run one live GET /v1 recheck before refusing"
+    );
+    assert_eq!(
+        counts.stream_hits.load(AtomicOrdering::SeqCst),
+        stream_before_watch,
+        "hgy watch must never connect to /v1/events/stream when CLI_OUTDATED refuses"
+    );
+    let watch_err_lines: Vec<Value> = String::from_utf8_lossy(&watch_refused.stderr)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid JSON stderr line"))
+        .collect();
+    assert_eq!(watch_err_lines.last().unwrap()["code"], "CLI_OUTDATED");
+    assert_eq!(watch_err_lines.last().unwrap()["retryable"], false);
 
     // 3c. Nonblocking `[pre_send]` regression: when `hgy search` pre-screens `/v1/search`, the
     //     extra live `GET /v1` recheck is still screened independently by `[pre_send]`.
