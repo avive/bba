@@ -27,8 +27,6 @@ pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
     (ErrorCode::CommunityBanned, "communities"),
     (ErrorCode::CommunityTimedOut, "communities"),
     (ErrorCode::Blocked, "communities"),
-    (ErrorCode::LimitReached, "communities"),
-    (ErrorCode::NameUnavailable, "communities"),
     (ErrorCode::UseOtherRoute, "communities"),
 ];
 
@@ -43,8 +41,6 @@ pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
     ("ErrorCode", "COMMUNITY_BANNED", "communities"),
     ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),
     ("ErrorCode", "BLOCKED", "communities"),
-    ("ErrorCode", "LIMIT_REACHED", "communities"),
-    ("ErrorCode", "NAME_UNAVAILABLE", "communities"),
     ("ErrorCode", "USE_OTHER_ROUTE", "communities"),
 ];
 
