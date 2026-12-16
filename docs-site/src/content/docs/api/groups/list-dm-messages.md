@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages on an open 1:1 DM.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm read`](/cli/dm/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm read`](/cli/dm/read/), [`hgy feed read`](/cli/feed/read/)
 
 ## Request
 

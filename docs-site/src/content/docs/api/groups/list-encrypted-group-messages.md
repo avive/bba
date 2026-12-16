@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/), [`hgy social stream read`](/cli/social/stream/read/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group read`](/cli/group/read/), [`hgy social stream read`](/cli/social/stream/read/), [`hgy feed read`](/cli/feed/read/)
 
 ## Request
 

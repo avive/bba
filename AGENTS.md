@@ -85,7 +85,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/device:{add,bind,list,recover,revoke}
 |cli/dm:{accept,archive,cancel-scheduled,decline,list,mute,react,read,refund,request,schedule,scheduled,send,settle,unarchive,unmute,waive}
 |cli/doc:{access-get,delete,get,history,lock,ls,policy-get,policy-put,put,rollback,unlock,writers}
-|cli/feed:{add,create,delete,ls,mark-read,remove,rename,show}
+|cli/feed:{add,create,delete,ls,mark-read,read,remove,rename,show}
 |cli/flag:{resolve}
 |cli/folder:{create,delete,ls,show,update}
 |cli/following:{mute,prefs,silent,unmute,unsilent}

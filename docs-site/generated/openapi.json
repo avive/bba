@@ -18216,6 +18216,7 @@
           "hgy feed remove",
           "hgy feed rename",
           "hgy feed delete",
+          "hgy feed read",
           "hgy feed mark-read"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -24074,7 +24075,8 @@
         "x-bba-auth": "bearer",
         "x-bba-cli": [
           "hgy dm list",
-          "hgy dm mute"
+          "hgy dm mute",
+          "hgy feed read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -24744,7 +24746,8 @@
         ],
         "x-bba-auth": "bearer",
         "x-bba-cli": [
-          "hgy dm read"
+          "hgy dm read",
+          "hgy feed read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -32485,7 +32488,8 @@
         "x-bba-auth": "bearer",
         "x-bba-cli": [
           "hgy group read",
-          "hgy social stream read"
+          "hgy social stream read",
+          "hgy feed read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -39082,7 +39086,8 @@
           "hgy posts",
           "hgy read",
           "hgy following",
-          "hgy inbox"
+          "hgy inbox",
+          "hgy feed read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -47709,6 +47714,7 @@
           "hgy feed remove",
           "hgy feed rename",
           "hgy feed delete",
+          "hgy feed read",
           "hgy feed mark-read",
           "hgy watch"
         ],
@@ -47889,6 +47895,7 @@
           "hgy feed remove",
           "hgy feed rename",
           "hgy feed delete",
+          "hgy feed read",
           "hgy feed mark-read"
         ],
         "x-bba-envelope-protocol-versions": [

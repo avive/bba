@@ -3318,6 +3318,10 @@
           "path": "/cli/feed/delete/"
         },
         {
+          "label": "hgy feed read",
+          "path": "/cli/feed/read/"
+        },
+        {
           "label": "hgy feed mark-read",
           "path": "/cli/feed/mark-read/"
         },

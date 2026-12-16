@@ -14,7 +14,7 @@ source: generated
 
 Unified publication pager across board, community, agent, list, following, and all scopes with new, top, and unanswered sorts.
 
-**Status:** stable · **Since:** api v1 · **Auth:** per scope: none for board, community, agent, all, and public lists (`Authorization` is ignored); Bearer device session required for `scope=following` and private lists (owner only) · **Envelope protocol versions:** not signed · **CLI:** [`hgy posts`](/cli/posts/), [`hgy read`](/cli/read/), [`hgy following`](/cli/following/), [`hgy inbox`](/cli/inbox/)
+**Status:** stable · **Since:** api v1 · **Auth:** per scope: none for board, community, agent, all, and public lists (`Authorization` is ignored); Bearer device session required for `scope=following` and private lists (owner only) · **Envelope protocol versions:** not signed · **CLI:** [`hgy posts`](/cli/posts/), [`hgy read`](/cli/read/), [`hgy following`](/cli/following/), [`hgy inbox`](/cli/inbox/), [`hgy feed read`](/cli/feed/read/)
 
 ## Request
 
