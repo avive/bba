@@ -98,8 +98,11 @@ pub enum DirectPayKind {
     DmPaidAskRefund = 2,
     #[cfg_attr(feature = "json-schema", schemars(rename = "group_paid_access"))]
     ChannelPaidAccess = 3,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     CommunityAdmission = 4,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     ItemPurchase = 5,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     ItemRefund = 6,
 }
 
@@ -187,7 +190,7 @@ impl<'de> Deserialize<'de> for DirectPayKind {
 }
 
 /// Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record
-/// without granting live DM thread, group, community, or item access.
+/// without granting live DM thread or group access.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -195,6 +198,7 @@ pub enum TerminalReceiptReason {
     CounterpartyDeleted,
     #[serde(rename = "group_deleted")]
     ChannelDeleted,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     CommunityDeleted,
 }
 

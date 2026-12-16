@@ -8692,7 +8692,7 @@
         "type": "object"
       },
       "PutEncryptedPersonalStateDto": {
-        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`, `market_prefs`, `sync_keys`).",
+        "description": "Opaque PQ-HPKE synced personal client state blob (`bookmarks`, `mutes`, `dm_prefs`, `folders`,\n`market_prefs`, `sync_keys`, `profile_hidden`, `item_keys`, `feeds`).",
         "properties": {
           "cipher_suite": {
             "$ref": "#/components/schemas/CipherSuiteId"
@@ -15039,6 +15039,7 @@
         "x-bba-auth": "bearer",
         "x-bba-cli": [
           "hgy standing",
+          "hgy whoami",
           "hgy export",
           "hgy group list",
           "hgy saved-search list"

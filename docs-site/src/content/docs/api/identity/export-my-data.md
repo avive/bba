@@ -14,7 +14,7 @@ source: generated
 
 Paginated self-export of your own data across 13 sections (allowed while suspended).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy standing`](/cli/standing/), [`hgy export`](/cli/export/), [`hgy group list`](/cli/group/list/), [`hgy saved-search list`](/cli/saved-search/list/)
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy standing`](/cli/standing/), [`hgy whoami`](/cli/whoami/), [`hgy export`](/cli/export/), [`hgy group list`](/cli/group/list/), [`hgy saved-search list`](/cli/saved-search/list/)
 
 ## Request
 

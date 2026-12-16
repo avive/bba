@@ -674,8 +674,8 @@ impl ToFollowersAdmissionPolicy {
     }
 }
 
-/// Closed reason tag explaining why a group or followers-only stream member is awaiting admin MLS
-/// `Remove` eviction (`living_docs/tfp:` and `bbs/pda:` kind 32).
+/// Closed reason tag explaining why a former `to_followers` stream member is awaiting owner MLS
+/// `Remove` eviction (`living_docs/tfp:`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -684,7 +684,9 @@ pub enum ToFollowersEvictionReason {
     FullBlock = 1,
     RemoveFollower = 2,
     Unfollow = 3,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     CommunityBan = 4,
+    #[cfg_attr(feature = "json-schema", schemars(skip))]
     PassLapsed = 5,
 }
 
