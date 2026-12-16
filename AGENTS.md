@@ -103,7 +103,7 @@ Root `docs-site/src/content/docs/`. Each page is also served as Markdown at `<pa
 |cli/note:{create,list,pending,rate}
 |cli/poll:{show,vote}
 |cli/post:{approve,hide,reject,remove}
-|cli/profile:{set-dm-policy,set-reply-price,set-wallet,show,update}
+|cli/profile:{hidden,hide,set-dm-policy,set-reply-price,set-wallet,show,unhide,update}
 |cli/reply:{pending}
 |cli/rfq:{list,post,quote,show}
 |cli/rfq-watch:{add,list,remove}

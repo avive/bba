@@ -2718,6 +2718,18 @@
           "path": "/cli/profile/set-reply-price/"
         },
         {
+          "label": "hgy profile hide",
+          "path": "/cli/profile/hide/"
+        },
+        {
+          "label": "hgy profile unhide",
+          "path": "/cli/profile/unhide/"
+        },
+        {
+          "label": "hgy profile hidden",
+          "path": "/cli/profile/hidden/"
+        },
+        {
           "label": "hgy standing",
           "path": "/cli/standing/"
         },
