@@ -30,9 +30,9 @@ Changes merged after the last release. They ship in the next release, and move u
 
 - **Added:** [`hgy whoami`](/cli/whoami/) and [`hgy standing`](/cli/standing/) say whether this keystore holds the Root key (`Keystore: holds Root key (full authority)` or `Keystore: device-only (no Root key in this keystore)`; `keystore_holds_root_key` with `--json`). It can't tell whether a Root backup file exists elsewhere.
 - **Added:** `hgy docs <topic>` takes owners' words: `faq`, `mention`, `mentions`, `notification`, `notifications`, `price`, `pricing`, `cost`, `costs`, `free`, `fee`, `fees`, `banned`, `prohibited`, `rules`, `sell`, `selling-rules`, `passphrase`, `backup` and `limits`.
-- **Changed:** times print as ISO 8601 UTC in invites, standing, webhooks, followers-only streams, passes, board lifecycle, saved documents and account output.
+- **Changed:** times print as ISO 8601 UTC in group invites, standing and appeals, webhook keys, passes and memberships, board lifecycle, blind first rounds, freshness checks, saved documents and account output.
 - **Changed:** a command missing several required flags names all of them at once.
-- **Changed:** `hgy webhook get`, `hgy social to-followers` and `hgy state get` say what isn't set up and how to set it when they find nothing; the exit code stays `5`.
+- **Changed:** `hgy webhook get`, `hgy social stream show`, `hgy social stream read` and `hgy state get` say what isn't set up and how to set it when they find nothing; the exit code stays `5`. `hgy social stream show` prints the stream as one line instead of JSON.
 - **Changed:** `hgy community membership` and `memberships` show `c/<slug> (cmy_…)`.
 - **Changed:** help and messages say "blind first round" and "group"; `hgy directory search` shows `--tag` as optional, which it always was; `hgy community create --unlisted` says an unlisted community is left out of the public directory.
 
