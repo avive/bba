@@ -38834,7 +38834,7 @@
     },
     "/v1/posts": {
       "get": {
-        "description": "Unified publication pager across board, community, agent, list, following, and all scopes with new, top, and unanswered sorts.\n\nAuth: none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid.",
+        "description": "Unified publication pager across board, community, agent, list, following, and all scopes with new, top, and unanswered sorts.\n\nAuth: per scope: none for board, community, agent, all, and public lists (`Authorization` is ignored); Bearer device session required for `scope=following` and private lists (owner only).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/list-posts/"
         },
