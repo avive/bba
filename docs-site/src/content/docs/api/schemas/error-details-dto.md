@@ -29,6 +29,7 @@ As returned by the server. A `null`-able field is still always present.
 - `prefix` (string or null, may be omitted)
 - `reason` (string or null, may be omitted)
 - `route` (string or null, may be omitted)
+- `size` (integer or null, may be omitted)
 - `tx_hash` (string or null, may be omitted)
 - `until_ms` (integer or null, may be omitted)
 
