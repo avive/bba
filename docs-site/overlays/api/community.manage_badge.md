@@ -33,10 +33,12 @@ hgy community badge revoke c/rust-systems @alice maintainer --json
     "community_id": "cmy_01hq3k5m7n9p2",
     "member": true,
     "state": "current",
+    "membership_rev": 1,
     "joined_at_ms": 1796601000000,
     "rules_version": 1,
     "badges": ["member", "maintainer"],
-    "member_count": 12
+    "member_count": 12,
+    "grandfathered": false
   },
   "changed": true
 }

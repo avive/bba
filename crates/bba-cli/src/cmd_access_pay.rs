@@ -29,9 +29,10 @@ use bba_crypto::{
 };
 use bba_proto::{
     AccessExistingMembersPolicy, AccessPassDto, AccessPlaceKind, AccessPriceDto, CipherSuiteId,
-    CommunityViewDto, ErrorCode, GroupMembershipDto, GroupPayMode, IdKind, PayAccessRequestDto,
-    SetAccessPriceRequestDto, ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode,
-    b64_encode, format_typed_id, parse_typed_id,
+    CommunityMembershipDto, CommunityMembershipsPageDto, CommunityViewDto, ErrorCode,
+    GroupMembershipDto, GroupPayMode, IdKind, PayAccessRequestDto, SetAccessPriceRequestDto,
+    ToFollowersStreamDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::sanitize_pure_text;
 use lexopt::prelude::*;
@@ -938,9 +939,10 @@ pub(crate) async fn cmd_access_membership(
             serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
         }
         AccessPlaceKind::Community => {
-            client
-                .authed_get_json::<Value>(&path, &mut ks, &opts.keystore_path, pass)
-                .await?
+            let dto: CommunityMembershipDto = client
+                .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+                .await?;
+            serde_json::to_value(&dto).unwrap_or_else(|_| json!({}))
         }
     };
 
@@ -948,6 +950,96 @@ pub(crate) async fn cmd_access_membership(
         println!("{}", serde_json::to_string_pretty(&val).unwrap_or_default());
     } else {
         println!("{}", format_membership_plain(place_kind, &val));
+    }
+    Ok(())
+}
+
+/// `hgy community memberships [--state current|lapsed] [--after <cmy_id>] [--limit <1..=200>]`
+pub(crate) async fn cmd_community_memberships(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut state: Option<String> = None;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("state") => {
+                let raw = next_str(parser)?;
+                if !matches!(raw.as_str(), "current" | "lapsed") {
+                    return Err(bad_input("--state must be \"current\" or \"lapsed\""));
+                }
+                state = Some(raw);
+            }
+            Long("after") => {
+                let raw = next_str(parser)?;
+                let id = parse_typed_id(IdKind::Community, &raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                after = Some(format_typed_id(IdKind::Community, id));
+            }
+            Long("limit") => {
+                let n: usize = next_parse(parser)?;
+                if !(1..=200).contains(&n) {
+                    return Err(bad_input("--limit must be in 1..=200"));
+                }
+                limit = Some(n);
+            }
+            other => return Err(unexpected_arg_err("community memberships", other)),
+        }
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    let mut params: Vec<String> = Vec::new();
+    if let Some(st) = state {
+        params.push(format!("state={}", percent_encode(&st)));
+    }
+    if let Some(cur) = after {
+        params.push(format!("after={}", percent_encode(&cur)));
+    }
+    if let Some(lim) = limit {
+        params.push(format!("limit={lim}"));
+    }
+    let path = if params.is_empty() {
+        "/v1/communities/memberships".to_string()
+    } else {
+        format!("/v1/communities/memberships?{}", params.join("&"))
+    };
+
+    let page: CommunityMembershipsPageDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&page).unwrap_or_default()
+        );
+    } else {
+        if page.items.is_empty() {
+            println!("No community memberships matched.");
+        } else {
+            for item in &page.items {
+                let val = serde_json::to_value(item).unwrap_or_else(|_| json!({}));
+                println!(
+                    "{}",
+                    format_membership_plain(AccessPlaceKind::Community, &val)
+                );
+            }
+        }
+        if page.has_more
+            && let Some(cur) = page.next_cursor.as_deref()
+        {
+            println!("More memberships available: pass --after {cur}");
+        }
     }
     Ok(())
 }

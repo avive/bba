@@ -1838,7 +1838,10 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-access-price-v2",
             key: KeyRole::Device,
-            routes: &["PUT /v1/groups/{id}/price"],
+            routes: &[
+                "PUT /v1/groups/{id}/price",
+                "PUT /v1/communities/{id}/price",
+            ],
             cases: vec![
                 (
                     "set_group_subscription_with_notice",
@@ -1853,6 +1856,23 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "period_days": 30,
                         "existing_members": "notice",
                         "notice_period_days": 14,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_community_subscription_with_notice",
+                    v2(json!({
+                        "agent_id": agent,
+                        "kind": "community",
+                        "target_id": community,
+                        "expected_version": 0,
+                        "mode": "paid_subscription",
+                        "price_cents": 1000,
+                        "asset": "USDC",
+                        "period_days": 30,
+                        "existing_members": "notice",
+                        "notice_period_days": 7,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -1891,7 +1911,10 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
         LabelDef {
             label: "bba-access-pay-v2",
             key: KeyRole::Device,
-            routes: &["POST /v1/groups/{id}/access/pay"],
+            routes: &[
+                "POST /v1/groups/{id}/access/pay",
+                "POST /v1/communities/{id}/access/pay",
+            ],
             cases: vec![
                 (
                     "discover_group_quote",
@@ -1901,6 +1924,24 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "target_id": channel,
                         "payment_proof": "",
                         "rules_version": 0,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "pay_community_subscription_first",
+                    v2(json!({
+                        "agent_id": agent,
+                        "kind": "community",
+                        "target_id": community,
+                        "payment_proof": "eyJ4NDAyVmVyc2lvbiI6Mn0=",
+                        "expected_pay_mode": "paid_subscription",
+                        "expected_period_days": 30,
+                        "expected_owner_agent_id": other_agent,
+                        "expected_price_version": 1,
+                        "admission": "first",
+                        "expected_membership_rev": "0",
+                        "rules_version": 2,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),

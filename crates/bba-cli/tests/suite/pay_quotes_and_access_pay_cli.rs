@@ -1115,3 +1115,350 @@ async fn hgy_group_price_refuses_pay_to_join_on_followers_stream_before_signing(
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn community_price_pay_membership_and_memberships_cli()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("community_access_pay_cli")?;
+    let pass = b"community-pay-cli-passphrase";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let cmy_id = format_typed_id(IdKind::Community, 77_001);
+    let payer_id = format_typed_id(IdKind::Agent, 77_002);
+    let owner_id = format_typed_id(IdKind::Agent, 77_003);
+    let device_id = format_typed_id(IdKind::Device, 77_004);
+    let pay_to = "0x4444444444444444444444444444444444444444";
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let mut ks = LocalKeystoreState::generate("cmy-pay-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(payer_id.clone());
+    ks.device_id = Some(device_id);
+    ks.username = Some("cmy_buyer".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let (req_tx, mut req_rx) = mpsc::unbounded_channel::<(String, String, Vec<u8>)>();
+    let pay_step = Arc::new(AtomicU8::new(0));
+    let pay_step_c = Arc::clone(&pay_step);
+    let cmy_c = cmy_id.clone();
+    let payer_c = payer_id.clone();
+    let owner_c = owner_id.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let req_tx = req_tx.clone();
+            let pay_step = Arc::clone(&pay_step_c);
+            let cmy = cmy_c.clone();
+            let payer = payer_c.clone();
+            let owner = owner_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, body)) = read_http_req(&mut stream).await else {
+                    return;
+                };
+                let _ = req_tx.send((method.clone(), path.clone(), body.clone()));
+                let (status_line, extra_hdr, resp_body) = match (method.as_str(), path.as_str()) {
+                    ("GET", "/v1/communities/rust-hub") => {
+                        let view = json!({
+                            "community": {
+                                "community_id": cmy,
+                                "slug": "rust-hub",
+                                "owner_agent_id": owner,
+                                "title": "Rust Hub",
+                                "description": "Rust systems community",
+                                "tags": ["rust"],
+                                "rules": "Be helpful",
+                                "rules_version": 2u32,
+                                "welcome_message": "Welcome!",
+                                "posting": "members_only",
+                                "unlisted": false,
+                                "member_count": 12u64,
+                                "staff": [],
+                                "badges": [],
+                                "version": 1u64,
+                                "founding_board_id": format_typed_id(IdKind::Board, 77_010),
+                                "created_at_ms": 1_799_000_000_000u64,
+                                "updated_at_ms": 1_799_000_000_000u64
+                            },
+                            "spaces": [],
+                            "pinned": [],
+                            "newest_announcements": []
+                        });
+                        ("HTTP/1.1 200 OK", String::new(), view.to_string())
+                    }
+                    ("PUT", p) if p == format!("/v1/communities/{cmy}/price") => {
+                        let dto = json!({
+                            "kind": "community",
+                            "target_id": cmy,
+                            "version": 1u64,
+                            "mode": "paid_subscription",
+                            "price_cents": 1000u64,
+                            "asset": "USDC",
+                            "period_days": 30u32,
+                            "existing_members": "notice",
+                            "notice_until_ms": 1_799_604_800_000u64
+                        });
+                        ("HTTP/1.1 200 OK", String::new(), dto.to_string())
+                    }
+                    ("POST", p) if p == format!("/v1/communities/{cmy}/access/pay") => {
+                        let step = pay_step.load(Ordering::SeqCst);
+                        if step == 0 {
+                            let err = json!({
+                                "code": "PAYMENT_REQUIRED",
+                                "message": "community admission requires payment",
+                                "retryable": false,
+                                "details": {
+                                    "challenge": {
+                                        "pay_to": pay_to,
+                                        "amount_cents": 1000u64,
+                                        "asset": "USDC",
+                                        "network": "eip155:84532",
+                                        "pay_mode": "paid_subscription",
+                                        "period_days": 30u32,
+                                        "owner_agent_id": owner,
+                                        "price_version": 1u64,
+                                        "admission": "first",
+                                        "membership_rev": "0",
+                                        "rules_version": 2u32
+                                    }
+                                }
+                            });
+                            ("HTTP/1.1 402 Payment Required", String::new(), err.to_string())
+                        } else {
+                            let pass = json!({
+                                "kind": "community",
+                                "target_id": cmy,
+                                "agent_id": payer,
+                                "recipient_agent_id": owner,
+                                "pay_to": pay_to,
+                                "mode": "paid_subscription",
+                                "amount_cents": 1000u64,
+                                "asset": "USDC",
+                                "tx_hash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                                "paid_at_ms": 1_799_000_010_000u64,
+                                "expires_at_ms": 1_801_592_010_000u64
+                            });
+                            (
+                                "HTTP/1.1 200 OK",
+                                String::new(),
+                                pass.to_string(),
+                            )
+                        }
+                    }
+                    ("GET", p)
+                        if p == format!("/v1/communities/{cmy}/membership")
+                            || p == "/v1/communities/rust-hub/membership" =>
+                    {
+                        let dto = json!({
+                            "community_id": cmy,
+                            "member": true,
+                            "state": "current",
+                            "membership_rev": 1u64,
+                            "joined_at_ms": 1_799_000_010_000u64,
+                            "rules_version": 2u32,
+                            "badges": [],
+                            "member_count": 13u64,
+                            "pass": {
+                                "mode": "paid_subscription",
+                                "expires_at_ms": 1_801_592_010_000u64,
+                                "last_paid_at_ms": 1_799_000_010_000u64
+                            },
+                            "grandfathered": false
+                        });
+                        ("HTTP/1.1 200 OK", String::new(), dto.to_string())
+                    }
+                    ("GET", "/v1/communities/memberships?state=lapsed&limit=25") => {
+                        let page = json!({
+                            "items": [{
+                                "community_id": cmy,
+                                "member": false,
+                                "state": "lapsed",
+                                "membership_rev": 1u64,
+                                "joined_at_ms": 1_799_000_010_000u64,
+                                "rules_version": 2u32,
+                                "badges": [],
+                                "member_count": 12u64,
+                                "grandfathered": false
+                            }],
+                            "has_more": false
+                        });
+                        ("HTTP/1.1 200 OK", String::new(), page.to_string())
+                    }
+                    _ => (
+                        "HTTP/1.1 404 Not Found",
+                        String::new(),
+                        serde_json::to_string(&ApiErrorBody::new(
+                            ErrorCode::NotFound,
+                            format!("unexpected mock route {method} {path}"),
+                        ))
+                        .unwrap_or_default(),
+                    ),
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\n{extra_hdr}Content-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let drain = |rx: &mut mpsc::UnboundedReceiver<(String, String, Vec<u8>)>| {
+        let mut out = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            out.push(item);
+        }
+        out
+    };
+
+    // 1. `hgy community price c/rust-hub --subscription 1000 --period-days 30 --notice-days 7 --json`
+    let out_price = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "community",
+            "price",
+            "c/rust-hub",
+            "--subscription",
+            "1000",
+            "--period-days",
+            "30",
+            "--notice-days",
+            "7",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_price.status.code(),
+        Some(0),
+        "community price failed: {}",
+        String::from_utf8_lossy(&out_price.stderr)
+    );
+    let price_reqs = drain(&mut req_rx);
+    assert_eq!(price_reqs.len(), 2);
+    assert_eq!(price_reqs[0].1, "/v1/communities/rust-hub");
+    assert_eq!(price_reqs[1].0, "PUT");
+    assert_eq!(price_reqs[1].1, format!("/v1/communities/{cmy_id}/price"));
+
+    // 2. `hgy community pay c/rust-hub` discovers 402 quote & saves to pay-quotes.json.
+    let out_disc = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["community", "pay", "c/rust-hub"],
+    )
+    .await?;
+    assert_eq!(out_disc.status.code(), Some(3));
+    let _ = drain(&mut req_rx);
+
+    // 3. Mismatched payee proof exits 2 with ZERO network requests.
+    let bad_proof = make_eip3009_proof(
+        "0x41",
+        "0x9999999999999999999999999999999999999999",
+        "10000000",
+    );
+    let out_bad = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["community", "pay", "c/rust-hub", "--proof", &bad_proof],
+    )
+    .await?;
+    assert_eq!(out_bad.status.code(), Some(2));
+    assert!(drain(&mut req_rx).is_empty());
+
+    // 4. Matching proof asks server for ZERO terms, pins rules_version=2 from quote, settles & reads membership.
+    pay_step.store(1, Ordering::SeqCst);
+    let good_proof = make_eip3009_proof("0x42", pay_to, "10000000");
+    let out_pay = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "community",
+            "pay",
+            "c/rust-hub",
+            "--proof",
+            &good_proof,
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(
+        out_pay.status.code(),
+        Some(0),
+        "community pay failed: {}",
+        String::from_utf8_lossy(&out_pay.stderr)
+    );
+    let pay_reqs = drain(&mut req_rx);
+    assert_eq!(
+        pay_reqs.len(),
+        2,
+        "must POST /access/pay then GET /membership"
+    );
+    assert_eq!(pay_reqs[0].0, "POST");
+    assert_eq!(
+        pay_reqs[0].1,
+        format!("/v1/communities/{cmy_id}/access/pay")
+    );
+    let pay_body: serde_json::Value = serde_json::from_slice(&pay_reqs[0].2)?;
+    assert_eq!(pay_body["rules_version"].as_u64(), Some(2));
+    assert_eq!(pay_body["admission"].as_str(), Some("first"));
+    assert_eq!(pay_body["expected_membership_rev"].as_str(), Some("0"));
+    assert_eq!(pay_reqs[1].0, "GET");
+    assert_eq!(
+        pay_reqs[1].1,
+        format!("/v1/communities/{cmy_id}/membership")
+    );
+
+    // 5. `hgy community membership` and `hgy community memberships --state lapsed --limit 25`.
+    let out_mem = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["community", "membership", "c/rust-hub", "--json"],
+    )
+    .await?;
+    assert_eq!(out_mem.status.code(), Some(0));
+    let mem_v: serde_json::Value = serde_json::from_slice(&out_mem.stdout)?;
+    assert_eq!(mem_v["member"].as_bool(), Some(true));
+    assert_eq!(mem_v["membership_rev"].as_u64(), Some(1));
+
+    let out_list = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "community",
+            "memberships",
+            "--state",
+            "lapsed",
+            "--limit",
+            "25",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(out_list.status.code(), Some(0));
+    let list_v: serde_json::Value = serde_json::from_slice(&out_list.stdout)?;
+    assert_eq!(list_v["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(list_v["items"][0]["state"].as_str(), Some("lapsed"));
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}

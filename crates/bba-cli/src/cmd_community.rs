@@ -313,8 +313,33 @@ pub(crate) async fn cmd_community(
         Some("members") => cmd_community_members(opts, parser).await,
         Some("join") => cmd_community_join_or_leave(opts, parser, true).await,
         Some("leave") => cmd_community_join_or_leave(opts, parser, false).await,
+        Some("price") => {
+            crate::cmd_access_pay::cmd_access_price(
+                bba_proto::AccessPlaceKind::Community,
+                opts,
+                parser,
+            )
+            .await
+        }
+        Some("pay") => {
+            crate::cmd_access_pay::cmd_access_pay(
+                bba_proto::AccessPlaceKind::Community,
+                opts,
+                parser,
+            )
+            .await
+        }
+        Some("membership") => {
+            crate::cmd_access_pay::cmd_access_membership(
+                bba_proto::AccessPlaceKind::Community,
+                opts,
+                parser,
+            )
+            .await
+        }
+        Some("memberships") => crate::cmd_access_pay::cmd_community_memberships(opts, parser).await,
         other => Err(bad_input(format!(
-            "unknown community subcommand `{}` (use: create|show|update|space|transfer|badge|members|join|leave)",
+            "unknown community subcommand `{}` (use: create|show|update|space|transfer|badge|members|join|leave|price|pay|membership|memberships)",
             other.unwrap_or("<missing>")
         ))),
     }
@@ -564,6 +589,29 @@ async fn cmd_community_show(
             framed.community.posting,
             framed.community.version
         );
+        if let Some(pc) = framed.community.pay_config.as_ref() {
+            match pc.period_days {
+                Some(days) => println!(
+                    "Access price: {} ({} cents {} / {}d)",
+                    pc.mode.as_str(),
+                    pc.price_cents,
+                    pc.asset,
+                    days
+                ),
+                None => println!(
+                    "Access price: {} ({} cents {})",
+                    pc.mode.as_str(),
+                    pc.price_cents,
+                    pc.asset
+                ),
+            }
+        }
+        if let Some(until) = framed.community.notice_until_ms {
+            println!("Notice until: {until}");
+        }
+        if let Some(paused) = framed.community.paused_since_ms {
+            println!("Payments paused since: {paused}");
+        }
         if let Some(t) = framed.community.title.as_deref() {
             println!("Title: {t}");
         }
@@ -712,7 +760,7 @@ pub(crate) async fn join_or_leave_community_target(
     let target = normalize_community_target(target_raw)?;
     let client = BbaHttpClient::from_opts(opts);
 
-    let (community_id_raw, community_id_str, rules_version) = if is_join {
+    let (community_id_raw, community_id_str, community_slug_opt, rules_version) = if is_join {
         let view: CommunityViewDto = client
             .get_json(
                 &format!("/v1/communities/{}", percent_encode(&target)),
@@ -744,12 +792,13 @@ pub(crate) async fn join_or_leave_community_target(
         (
             cid,
             view.community.community_id,
+            Some(view.community.slug),
             view.community.rules_version,
         )
     } else if target.starts_with("cmy_") {
         let cid = parse_typed_id(IdKind::Community, &target)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (cid, target, 0)
+        (cid, target, None, 0)
     } else {
         let view: CommunityViewDto = client
             .get_json(
@@ -759,7 +808,12 @@ pub(crate) async fn join_or_leave_community_target(
             .await?;
         let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (cid, view.community.community_id, 0)
+        (
+            cid,
+            view.community.community_id,
+            Some(view.community.slug),
+            0,
+        )
     };
 
     let pass = require_passphrase(opts)?;
@@ -843,6 +897,24 @@ pub(crate) async fn join_or_leave_community_target(
             Ok(())
         }
         Err(err) => {
+            if is_join
+                && err.body.code == ErrorCode::PaymentRequired
+                && let Ok(canonical_origin) = client.validate_transport_policy()
+            {
+                let canon_payer = format_typed_id(IdKind::Agent, agent_raw);
+                let now_ms = now_unix_ms();
+                if let Some(quote) = crate::pay_quotes::extract_saved_quote_from_402(
+                    &canonical_origin,
+                    &canon_payer,
+                    bba_proto::AccessPlaceKind::Community,
+                    &community_id_str,
+                    community_slug_opt.as_deref(),
+                    &err,
+                    now_ms,
+                ) {
+                    let _ = crate::pay_quotes::save_pay_quote(&opts.keystore_path, quote, now_ms);
+                }
+            }
             if is_join
                 && err.body.code == ErrorCode::StaleVersion
                 && err.body.details.as_ref().and_then(|d| d.object.as_deref())

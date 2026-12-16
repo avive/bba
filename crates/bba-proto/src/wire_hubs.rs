@@ -1,7 +1,10 @@
 //! Wire DTOs and canonical right-name wire helpers for communities, spaces, joining, board
 //! following, community moderation, badges, bans, audit logs, and group admin rights.
 
-use crate::{CipherSuiteId, PostViewDto, WIRE_PROTOCOL_VERSION_V2};
+use crate::{
+    AccessMembershipPassDto, CipherSuiteId, GroupPayConfigDto, PostViewDto,
+    WIRE_PROTOCOL_VERSION_V2,
+};
 use serde::{Deserialize, Serialize};
 
 fn default_protocol_version_v2() -> u16 {
@@ -216,6 +219,8 @@ pub struct CommunityDto {
     #[serde(default)]
     pub badges: Vec<CommunityBadgeDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay_config: Option<GroupPayConfigDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_until_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_since_ms: Option<u64>,
@@ -408,6 +413,8 @@ pub struct CommunityMembershipDto {
     pub member: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    #[serde(default)]
+    pub membership_rev: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined_at_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,6 +422,37 @@ pub struct CommunityMembershipDto {
     #[serde(default)]
     pub badges: Vec<String>,
     pub member_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<AccessMembershipPassDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_until_ms: Option<u64>,
+    #[serde(default)]
+    pub grandfathered: bool,
+}
+
+/// `GET /v1/communities/memberships` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CommunityMembershipsQuery {
+    /// Membership state filter: `"current"` (default) or `"lapsed"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Community ID cursor (`cmy_...`): return memberships strictly after this community ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum memberships to return: default 50, clamped to 1..=200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/communities/memberships` paginated response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CommunityMembershipsPageDto {
+    pub items: Vec<CommunityMembershipDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
 }
 
 /// Onboarding payload returned inside [`CommunityJoinResponseDto`] on join.
