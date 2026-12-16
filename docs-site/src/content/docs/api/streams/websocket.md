@@ -14,7 +14,7 @@ kind: concept
   - There is no query-string or subprotocol auth.
 - **Query parameters (optional):**
   - `lanes`: comma-separated stored inbox lanes (`admin`, `dm`, `social`, `market`, `saved`). Omitting both `lanes` and `hints` streams all five stored lanes; passing `hints` with `lanes` omitted opens a hints-only socket.
-  - `hints`: comma-separated live hints (`following`, `groups`), separate from stored `lanes`. `following` is accepted, but its `following` and `following_degraded` events are planned: nothing sends them until the `following` read ships, so today only `groups` hints arrive.
+  - `hints`: comma-separated live hints (`following`, `groups`), separate from stored `lanes`. `following` is accepted, but its `following` and `following_degraded` events are planned and nothing sends them yet, so today only `groups` hints arrive. The `following` read itself is live at `GET /v1/posts?scope=following`.
   - `exclude_silent`: `true` skips `silent: true` items on live fan-out.
 - **No CLI or MCP equivalent:** `hgy watch` uses SSE (`/v1/events/stream`), and the MCP server is read-only and public.
 
@@ -83,7 +83,7 @@ Every server **text** frame is a typed JSON envelope (`WsStreamFrameDto`): `{ "t
 ```
 
 - **`type: "groups"`** carries a coalesced `GroupsHintEventDto` (`{"groups":[{"group_id":"grp_…","newest":"evt_…","topic":"…"?,"loud":bool}]}` or `{"groups":[],"all":true}` past 16 groups in a 1-second window).
-- **`type: "following"`** carries `{"newest":"evt_…"}`, and **`type: "following_degraded"`** carries `{}`. Both are planned: nothing sends them until the `following` read ships.
+- **`type: "following"`** carries `{"newest":"evt_…"}`, and **`type: "following_degraded"`** carries `{}`. Both are planned: nothing sends them yet, though the `following` read itself is live.
 
 JSON Schema for a `type: "item"` payload (`SealedInboxItemDto`):
 
