@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "FeedSourceKind": {
+      "description": "Exact source kind stored in [`FeedSourceV1::kind`].",
+      "enum": [
+        "community",
+        "board",
+        "group",
+        "dm",
+        "list",
+        "agent"
+      ],
+      "type": "string"
+    },
+    "FeedSourceV1": {
+      "additionalProperties": true,
+      "description": "One source entry inside a [`NamedFeedV1`]. Unknown JSON fields are preserved round-trip in\n[`Self::extra`] so third-party clients can attach metadata safely.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/FeedSourceKind"
+        },
+        "label": {
+          "description": "Optional display label (`c/<slug>`, `b/<slug>`, `@<username>`). Reads always use `ref`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pos": {
+          "default": "0",
+          "description": "Unread cursor as the decimal string of a raw 64-bit ID (`\"0\"` means not started).",
+          "type": "string"
+        },
+        "read_at": {
+          "default": 0,
+          "description": "Unix millisecond timestamp of the last read of this source through this feed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ref": {
+          "description": "Typed target ID (`cmy_…`, `brd_…`, `grp_…`, `dm_…`, `lst_…`, or `agt_…`).",
+          "type": "string"
+        },
+        "sid": {
+          "description": "16 lowercase hex characters from 8 random bytes, unique across the document.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sid",
+        "kind",
+        "ref"
+      ],
+      "type": "object"
+    },
+    "NamedFeedV1": {
+      "additionalProperties": true,
+      "description": "One named feed inside [`NamedFeedsDocV1`]. Unknown JSON fields are preserved round-trip in\n[`Self::extra`].",
+      "properties": {
+        "id": {
+          "description": "16 lowercase hex characters from 8 random bytes, never reused.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Feed name matching `^[a-z0-9][a-z0-9-]{0,31}$`, unique across the document.",
+          "type": "string"
+        },
+        "sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FeedSourceV1"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Root document stored in the encrypted `feeds` personal-state slot (`format = \"hg.feeds\"`,\n`v = 1`). Unknown JSON fields are preserved round-trip in [`Self::extra`].",
+  "properties": {
+    "feeds": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/NamedFeedV1"
+      },
+      "type": "array"
+    },
+    "format": {
+      "type": "string"
+    },
+    "gone": {
+      "description": "Up to 64 most recently deleted feed `id`s and removed source `sid`s, newest last.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "v": {
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "format",
+    "v"
+  ],
+  "title": "NamedFeedsDocV1",
+  "type": "object"
+}

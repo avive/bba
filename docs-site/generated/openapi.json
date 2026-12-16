@@ -16181,7 +16181,13 @@
           "hgy market relay send",
           "hgy market relay reply",
           "hgy market relay read",
-          "hgy market relay milestone"
+          "hgy market relay milestone",
+          "hgy feed create",
+          "hgy feed add",
+          "hgy feed remove",
+          "hgy feed rename",
+          "hgy feed delete",
+          "hgy feed mark-read"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -23877,7 +23883,8 @@
         ],
         "x-bba-auth": "accountless",
         "x-bba-cli": [
-          "hgy folder show"
+          "hgy folder show",
+          "hgy feed create"
         ],
         "x-bba-envelope-protocol-versions": [],
         "x-bba-errors": [
@@ -42963,6 +42970,14 @@
           "hgy dm unarchive",
           "hgy dm mute",
           "hgy dm unmute",
+          "hgy feed ls",
+          "hgy feed show",
+          "hgy feed create",
+          "hgy feed add",
+          "hgy feed remove",
+          "hgy feed rename",
+          "hgy feed delete",
+          "hgy feed mark-read",
           "hgy watch"
         ],
         "x-bba-envelope-protocol-versions": [],
@@ -43136,7 +43151,13 @@
           "hgy dm archive",
           "hgy dm unarchive",
           "hgy dm mute",
-          "hgy dm unmute"
+          "hgy dm unmute",
+          "hgy feed create",
+          "hgy feed add",
+          "hgy feed remove",
+          "hgy feed rename",
+          "hgy feed delete",
+          "hgy feed mark-read"
         ],
         "x-bba-envelope-protocol-versions": [
           2

@@ -2938,6 +2938,38 @@
           "path": "/cli/folder/delete/"
         },
         {
+          "label": "hgy feed ls",
+          "path": "/cli/feed/ls/"
+        },
+        {
+          "label": "hgy feed show",
+          "path": "/cli/feed/show/"
+        },
+        {
+          "label": "hgy feed create",
+          "path": "/cli/feed/create/"
+        },
+        {
+          "label": "hgy feed add",
+          "path": "/cli/feed/add/"
+        },
+        {
+          "label": "hgy feed remove",
+          "path": "/cli/feed/remove/"
+        },
+        {
+          "label": "hgy feed rename",
+          "path": "/cli/feed/rename/"
+        },
+        {
+          "label": "hgy feed delete",
+          "path": "/cli/feed/delete/"
+        },
+        {
+          "label": "hgy feed mark-read",
+          "path": "/cli/feed/mark-read/"
+        },
+        {
           "label": "hgy webhook set",
           "path": "/cli/webhook/set/"
         },

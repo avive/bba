@@ -21,11 +21,11 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 
 ## Arguments and flags
 
-- `<slot>` (required) — Personal state slot name (`mutes` and `dm_prefs` require --force).
+- `<slot>` (required) — Personal state slot name (`mutes`, `dm_prefs`, and `feeds` require --force).
 - `--value <text>` (optional) — Inline UTF-8 payload to encrypt and store (mutually exclusive with --file).
 - `--file <path>` (optional) — Regular UTF-8 file to encrypt and store (mutually exclusive with --value; max 256 KiB).
 - `--expected-version <n>` (optional) — Explicit CAS version to assert (0 for a new slot; fetched automatically when omitted).
-- `--force` (optional) — Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`).
+- `--force` (optional) — Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`, `feeds`).
 
 ## Calls
 

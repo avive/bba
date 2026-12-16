@@ -3866,7 +3866,7 @@
           "name": "<slot>",
           "required": true,
           "example": "bookmarks",
-          "description": "Personal state slot name (`mutes` and `dm_prefs` require --force)."
+          "description": "Personal state slot name (`mutes`, `dm_prefs`, and `feeds` require --force)."
         }
       ],
       "flags": [
@@ -3908,7 +3908,7 @@
           "default": null,
           "env": null,
           "example": null,
-          "description": "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`)."
+          "description": "Allow raw overwrite of CLI-managed slots (`mutes`, `dm_prefs`, `feeds`)."
         }
       ],
       "api": [
@@ -11815,6 +11815,229 @@
       ],
       "status": "stable",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "feed",
+        "ls"
+      ],
+      "summary": "List your encrypted named feeds from the `feeds` personal-state slot.",
+      "account": "session",
+      "args": [],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "show"
+      ],
+      "summary": "Show one encrypted named feed and its sources and read positions.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "create"
+      ],
+      "summary": "Create a client-side encrypted named feed in your `feeds` personal-state slot.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`)."
+        },
+        {
+          "name": "<source>",
+          "required": false,
+          "example": "b/rust-help",
+          "description": "Optional initial sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--from-folder",
+          "value": "<fld_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "fld_01hq3k5m7n9p4",
+          "description": "Copy boards (resolved to `brd_` IDs), lists, and agents from a shareable folder (tags are skipped)."
+        }
+      ],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}",
+        "GET /v1/folders/{fld_id}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "add"
+      ],
+      "summary": "Add one or more resolved sources to an encrypted named feed.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`)."
+        },
+        {
+          "name": "<source>",
+          "required": true,
+          "example": "b/rust-help",
+          "description": "One or more sources (`c/<slug>`, `cmy_...`, `b/<slug>`, `brd_...`, `grp_...`, `dm_...`, `lst_...`, `agt_...`, or `@username`; repeatable)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "remove"
+      ],
+      "summary": "Remove one or more sources from an encrypted named feed.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier (`^[a-z0-9][a-z0-9-]{0,31}$`)."
+        },
+        {
+          "name": "<source>",
+          "required": true,
+          "example": "b/rust-help",
+          "description": "One or more source refs, stored labels (`b/<slug>`, `c/<slug>`, `@username`), or source IDs (`sid`) to remove (repeatable)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "rename"
+      ],
+      "summary": "Rename an encrypted named feed without changing its feed ID or read positions.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Current feed name."
+        },
+        {
+          "name": "<new-name>",
+          "required": true,
+          "example": "systems",
+          "description": "New feed name (`^[a-z0-9][a-z0-9-]{0,31}$`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "delete"
+      ],
+      "summary": "Delete an encrypted named feed and record its feed ID tombstone for cross-device CAS merge.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier to delete."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "feed",
+        "mark-read"
+      ],
+      "summary": "Advance read positions for named sources (or all sources) in an encrypted named feed without fetching group or DM messages.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<name>",
+          "required": true,
+          "example": "rust",
+          "description": "Named feed identifier."
+        },
+        {
+          "name": "<source>",
+          "required": false,
+          "example": "b/rust-help",
+          "description": "Optional specific sources to mark read (defaults to all sources in the feed; repeatable)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/state/{slot}",
+        "GET /v1/agents/{id}/keys",
+        "PUT /v1/state/{slot}"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
     },
     {
       "path": [

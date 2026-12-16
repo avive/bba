@@ -14,7 +14,7 @@ source: generated
 
 Accountless read of a public shareable folder link (supports ?mode=facts_only).
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder show`](/cli/folder/show/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy folder show`](/cli/folder/show/), [`hgy feed create`](/cli/feed/create/)
 
 ## Request
 
