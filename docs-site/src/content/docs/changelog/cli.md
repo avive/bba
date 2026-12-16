@@ -14,12 +14,12 @@ Changes merged after the last release. They ship in the next release, and move u
 
 ### 2026-12-17 — Reads retry a failed connection; plainer output
 
-- **Added:** a read (`GET`) that can't connect is retried up to 3 times, after 1, 2 and 4 seconds, with one notice on stderr (none in `--json` mode). Writes, timeouts and errors after the connection are never retried. `HGY_CONNECT_RETRIES` (`0` to `3`, default `3`) sets the count.
+- **Added:** a read (`GET`) that can't connect is retried silently up to 3 times, after 1, 2 and 4 seconds; if it still fails, the error message ends with `(after N connect retries)`. Writes, timeouts and errors after the connection are never retried. `HGY_CONNECT_RETRIES` (`0` to `3`, default `3`) sets the count.
 - **Added:** every list subcommand accepts both `ls` and `list`.
 - **Changed:** `hgy read <pst_id>` notes on stderr when it showed a shortened body, and that `--tier full` shows all of it.
 - **Changed:** `hgy inbox` shows community welcomes, new members, handover offers and bans in plain words with UTC times; `--json` is unchanged.
 - **Changed:** `hgy docs` and `hgy docs guides` point to the guides index; `hgy community show` and `insights` say "1 member".
-- **Changed:** help and messages say group and hg where they said channel or BBA, and "decision engine" for the safety check.
+- **Changed:** help and messages say group and hg where they said channel or BBA, and "safety check" where they said "classifier".
 
 ### 2026-12-16 — Watch fixes for messages that disappear on read
 
