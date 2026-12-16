@@ -2426,7 +2426,7 @@ async fn feed_read_h5_catchup_unexpired_timed_dm_prints_once_without_skipping_no
 async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_validation()
 -> TestResult {
     use bba_cli::mls_state::CachedMlsMessage;
-    use bba_proto::encode_mls_app_payload_v2;
+    use bba_proto::{encode_mls_app_payload_v2, parse_typed_id};
 
     let dir = temp_dir("kept-drain-and-limit")?;
     let pass = "feed-read-kept-drain-pass-2026";
@@ -2440,6 +2440,10 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let grp_a = format_typed_id(IdKind::Channel, 4301);
     let grp_b = format_typed_id(IdKind::Channel, 4302);
     let grp_c = format_typed_id(IdKind::Channel, 4303);
+    let grp_pipe = format_typed_id(IdKind::Channel, 4304);
+    let grp_both = format_typed_id(IdKind::Channel, 4305);
+    let grp_m1 = format_typed_id(IdKind::Channel, 4306);
+    let grp_m2 = format_typed_id(IdKind::Channel, 4307);
     let budget_groups: Vec<String> = (0u64..16)
         .map(|i| format_typed_id(IdKind::Channel, 4400 + i))
         .collect();
@@ -2478,7 +2482,15 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         }
     };
 
-    let mut all_groups = vec![grp_a.clone(), grp_b.clone(), grp_c.clone()];
+    let mut all_groups = vec![
+        grp_a.clone(),
+        grp_b.clone(),
+        grp_c.clone(),
+        grp_pipe.clone(),
+        grp_both.clone(),
+        grp_m1.clone(),
+        grp_m2.clone(),
+    ];
     all_groups.extend(budget_groups.iter().cloned());
 
     let mut alice_groups = BTreeMap::new();
@@ -2505,6 +2517,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                         evt_raw: u64,
                         body: &str,
                         exp_ms: u64,
+                        exp_in_ms: Option<u64>,
                         dar: Option<u64>|
      -> Result<EncryptedGroupMessageViewDto, Box<dyn std::error::Error>> {
         let ct = alice_mls.encrypt_mls_app_payload_v2(
@@ -2526,7 +2539,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             silent: false,
             created_at_ms: now_ms(),
             expires_at_ms: exp_ms,
-            expires_in_ms: None,
+            expires_in_ms: exp_in_ms,
             delete_after_read_ms: dar,
             signing_domain: None,
             scheduled_id: None,
@@ -2538,18 +2551,117 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     };
 
     let now = now_ms();
-    let mut server_queues: BTreeMap<String, VecDeque<EncryptedGroupMessageViewDto>> =
-        BTreeMap::new();
-    server_queues.insert(
+    let mut server_messages: BTreeMap<String, Vec<EncryptedGroupMessageViewDto>> = BTreeMap::new();
+    server_messages.insert(
         grp_c.clone(),
-        [make_enc_msg(
+        vec![make_enc_msg(
             alice_groups.get_mut(&grp_c).expect("grp_c"),
             302,
             "SERVER-AFTER-302",
             now + 3_600_000,
             None,
-        )?]
-        .into(),
+            None,
+        )?],
+    );
+    server_messages.insert(
+        grp_pipe.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_pipe).expect("grp_pipe"),
+                501,
+                "PIPE-BURN-501",
+                now + 3_600_000,
+                None,
+                Some(0),
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_pipe).expect("grp_pipe"),
+                502,
+                "PIPE-NORM-502",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+        ],
+    );
+    server_messages.insert(
+        grp_both.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_both).expect("grp_both"),
+                601,
+                "BOTH-NORM-601",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_both).expect("grp_both"),
+                602,
+                "BOTH-TIMED-602",
+                now + 3_600_000,
+                Some(3_600_000),
+                None,
+            )?,
+        ],
+    );
+    server_messages.insert(
+        grp_m1.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m1).expect("grp_m1"),
+                801,
+                "M1-UNREAD-801",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m1).expect("grp_m1"),
+                802,
+                "M1-UNREAD-802",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+        ],
+    );
+    server_messages.insert(
+        grp_m2.clone(),
+        vec![
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m2).expect("grp_m2"),
+                701,
+                "M2-HOOK-701",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m2).expect("grp_m2"),
+                702,
+                "M2-CACHED-702",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m2).expect("grp_m2"),
+                703,
+                "M2-CACHED-703",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+            make_enc_msg(
+                alice_groups.get_mut(&grp_m2).expect("grp_m2"),
+                704,
+                "M2-NEW-704",
+                now + 3_600_000,
+                None,
+                None,
+            )?,
+        ],
     );
     for (idx, g) in budget_groups.iter().enumerate() {
         let base_evt = 10_000u64 + (idx as u64) * 10 + 1;
@@ -2561,6 +2673,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             &format!("BUDGET-P{idx}-{base_evt}"),
             now + 3_600_000,
             None,
+            None,
         )?;
         let m2 = make_enc_msg(
             ag,
@@ -2568,8 +2681,9 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             &format!("BUDGET-P{idx}-{second_evt}"),
             now + 3_600_000,
             None,
+            None,
         )?;
-        server_queues.insert(g.clone(), [m1, m2].into());
+        server_messages.insert(g.clone(), vec![m1, m2]);
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -2634,6 +2748,18 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         loaded
             .state
             .record_unfiltered_read_watermark(&grp_c, 1, 301);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_pipe, 1, 500);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_both, 1, 600);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_m1, 1, 800);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_m2, 1, 700);
         for g in &budget_groups {
             loaded.state.record_unfiltered_read_watermark(g, 1, 10_000);
         }
@@ -2710,6 +2836,21 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             &make_burn_dto(301),
             encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
                 body: "KEPT-START-301".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+
+        // grp_m1: out-of-band topic-read kept burn-on-read 920 ABOVE unfiltered frontier 800
+        loaded.state.store_decrypted_kept_message(
+            &grp_m1,
+            &make_burn_dto(920),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "M1-TOPIC-KEPT-920".into(),
                 reply_to: None,
                 quote: None,
             })?,
@@ -2798,6 +2939,54 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             .collect(),
         extra: BTreeMap::new(),
     });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000005".to_string(),
+        name: "f-pipe".to_string(),
+        sources: vec![make_source(
+            "d000000000000005",
+            FeedSourceKind::Group,
+            &grp_pipe,
+            "500",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000006".to_string(),
+        name: "f-both".to_string(),
+        sources: vec![make_source(
+            "d000000000000006",
+            FeedSourceKind::Group,
+            &grp_both,
+            "600",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000007".to_string(),
+        name: "f-m1".to_string(),
+        sources: vec![make_source(
+            "d000000000000007",
+            FeedSourceKind::Group,
+            &grp_m1,
+            "800",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000008".to_string(),
+        name: "f-m2".to_string(),
+        sources: vec![make_source(
+            "d000000000000008",
+            FeedSourceKind::Group,
+            &grp_m2,
+            "700",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
 
     let initial_feeds_slot = seal_slot(
         &bob_ks,
@@ -2841,10 +3030,16 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let total_http_reqs = Arc::new(AtomicUsize::new(0));
     let total_msg_gets = Arc::new(AtomicUsize::new(0));
     let g0_msg_gets = Arc::new(AtomicUsize::new(0));
+    let feed_puts = Arc::new(AtomicUsize::new(0));
+    let m2_release_704 = Arc::new(AtomicUsize::new(0));
     let srv_http_reqs = Arc::clone(&total_http_reqs);
     let srv_msg_gets = Arc::clone(&total_msg_gets);
     let srv_g0_gets = Arc::clone(&g0_msg_gets);
+    let srv_feed_puts = Arc::clone(&feed_puts);
+    let srv_m2_release_704 = Arc::clone(&m2_release_704);
     let srv_g0_id = budget_groups[0].clone();
+    let srv_m2_id = grp_m2.clone();
+    let srv_budget_set: std::collections::HashSet<String> = budget_groups.iter().cloned().collect();
     let srv_bob_aid = bob_aid_str.clone();
     let srv_alice_aid = alice_aid_str.clone();
 
@@ -2852,6 +3047,26 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         let mut feeds_slot = initial_feeds_slot;
+        let parse_lim = |t: &str| {
+            t.split('?')
+                .nth(1)
+                .and_then(|q| {
+                    q.split('&')
+                        .find_map(|kv| kv.strip_prefix("limit="))
+                        .and_then(|v| v.parse::<usize>().ok())
+                })
+                .unwrap_or(50)
+        };
+        let parse_since = |t: &str| -> u64 {
+            t.split('?')
+                .nth(1)
+                .and_then(|q| {
+                    q.split('&')
+                        .find_map(|kv| kv.strip_prefix("since="))
+                        .and_then(|v| parse_typed_id(IdKind::Event, v).ok())
+                })
+                .unwrap_or(0)
+        };
         loop {
             let mut stream = tokio::select! {
                 _ = &mut stop_rx => break,
@@ -2870,6 +3085,7 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                     serde_json::to_vec(&feeds_slot).unwrap_or_default(),
                 )
             } else if method == "PUT" && target == "/v1/state/feeds" {
+                srv_feed_puts.fetch_add(1, Ordering::Relaxed);
                 let req: PutEncryptedPersonalStateDto =
                     serde_json::from_slice(&body).expect("put feeds");
                 let ver = req.expected_version.unwrap_or(0) + 1;
@@ -2924,13 +3140,35 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
                 if grp_id == srv_g0_id {
                     srv_g0_gets.fetch_add(1, Ordering::Relaxed);
                 }
-                // Serve at most 1 message per `/messages` page so each of the 16 budget groups
-                // exercises both pages (`MAX_PAGES_PER_SOURCE = 2`, 32 pages total).
+                let since_raw = parse_since(&target);
+                let mut lim = parse_lim(&target);
+                if srv_budget_set.contains(grp_id) {
+                    // Cap budget groups to 1 message/page so each exercises both pages (32 total).
+                    lim = lim.min(1);
+                }
                 let mut batch = Vec::new();
-                if let Some(q) = server_queues.get_mut(grp_id)
-                    && let Some(msg) = q.pop_front()
-                {
-                    batch.push(msg);
+                let mut burned_ids: Vec<String> = Vec::new();
+                if let Some(msgs) = server_messages.get_mut(grp_id) {
+                    let release_704 = srv_m2_release_704.load(Ordering::Relaxed) > 0;
+                    for msg in msgs.iter() {
+                        if batch.len() >= lim {
+                            break;
+                        }
+                        let evt_raw = parse_typed_id(IdKind::Event, &msg.msg_id).unwrap_or(0);
+                        if evt_raw <= since_raw {
+                            continue;
+                        }
+                        if grp_id == srv_m2_id && evt_raw == 704 && !release_704 {
+                            continue;
+                        }
+                        if msg.delete_after_read_ms == Some(0) {
+                            burned_ids.push(msg.msg_id.clone());
+                        }
+                        batch.push(msg.clone());
+                    }
+                    if !burned_ids.is_empty() {
+                        msgs.retain(|m| !burned_ids.contains(&m.msg_id));
+                    }
                 }
                 ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
             } else {
@@ -2981,6 +3219,20 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
             .len())
     };
 
+    let count_body = |val: &Value, needle: &str| -> usize {
+        val["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|it| {
+                it["message"]["body"]
+                    .as_str()
+                    .is_some_and(|b| b.contains(needle))
+            })
+            .count()
+    };
+    let items_len = |val: &Value| -> usize { val["items"].as_array().map_or(0, Vec::len) };
+
     // 1. Interactive read commands must refuse `--limit 0` (and `--limit 201`) locally with
     //    `INVALID_INPUT` (exit 2) and ZERO HTTP requests across all three commands.
     for bad_args in [
@@ -3021,17 +3273,15 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         "f-a read 1 failed: {}",
         String::from_utf8_lossy(&out_a1.stderr)
     );
-    let a1_txt = String::from_utf8_lossy(&out_a1.stdout);
     let a1_val: Value = serde_json::from_slice(&out_a1.stdout)?;
     assert_eq!(
         total_msg_gets.load(Ordering::Relaxed),
         0,
         "f-a drain must make zero /messages requests"
     );
-    assert!(
-        a1_txt.contains("KEPT-BURN-102") && !a1_txt.contains("CACHED-NORM-101"),
-        "kept burn-on-read 102 must print first ahead of cached 101:\n{a1_txt}"
-    );
+    assert_eq!(items_len(&a1_val), 1);
+    assert_eq!(count_body(&a1_val, "KEPT-BURN-102"), 1);
+    assert_eq!(count_body(&a1_val, "CACHED-NORM-101"), 0);
     assert_eq!(a1_val["sources"][0]["status"], json!("behind"));
     assert_eq!(a1_val["sources"][0]["pos_after"], json!("100"));
     assert_eq!(
@@ -3044,12 +3294,10 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         .output()
         .await?;
     assert!(out_a2.status.success());
-    let a2_txt = String::from_utf8_lossy(&out_a2.stdout);
     let a2_val: Value = serde_json::from_slice(&out_a2.stdout)?;
-    assert!(
-        a2_txt.contains("CACHED-NORM-101") && !a2_txt.contains("KEPT-BURN-102"),
-        "f-a read 2 must print cached 101 without repeating 102:\n{a2_txt}"
-    );
+    assert_eq!(items_len(&a2_val), 1);
+    assert_eq!(count_body(&a2_val, "CACHED-NORM-101"), 1);
+    assert_eq!(count_body(&a2_val, "KEPT-BURN-102"), 0);
     assert_eq!(a2_val["sources"][0]["pos_after"], json!("101"));
 
     // 2b. `pos > 0` (`behind`): kept burn-on-read 201 BEFORE cached normal 202: kept 201 prints
@@ -3065,17 +3313,15 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         "f-b read 1 failed: {}",
         String::from_utf8_lossy(&out_b1.stderr)
     );
-    let b1_txt = String::from_utf8_lossy(&out_b1.stdout);
     let b1_val: Value = serde_json::from_slice(&out_b1.stdout)?;
     assert_eq!(
         total_msg_gets.load(Ordering::Relaxed),
         0,
         "f-b drain must make zero /messages requests"
     );
-    assert!(
-        b1_txt.contains("KEPT-BURN-201") && !b1_txt.contains("CACHED-NORM-202"),
-        "kept burn-on-read 201 must print first:\n{b1_txt}"
-    );
+    assert_eq!(items_len(&b1_val), 1);
+    assert_eq!(count_body(&b1_val, "KEPT-BURN-201"), 1);
+    assert_eq!(count_body(&b1_val, "CACHED-NORM-202"), 0);
     assert_eq!(b1_val["sources"][0]["status"], json!("behind"));
     assert_eq!(b1_val["sources"][0]["pos_after"], json!("201"));
     assert_eq!(
@@ -3088,12 +3334,10 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         .output()
         .await?;
     assert!(out_b2.status.success());
-    let b2_txt = String::from_utf8_lossy(&out_b2.stdout);
     let b2_val: Value = serde_json::from_slice(&out_b2.stdout)?;
-    assert!(
-        b2_txt.contains("CACHED-NORM-202") && !b2_txt.contains("KEPT-BURN-201"),
-        "f-b read 2 must print cached 202:\n{b2_txt}"
-    );
+    assert_eq!(items_len(&b2_val), 1);
+    assert_eq!(count_body(&b2_val, "CACHED-NORM-202"), 1);
+    assert_eq!(count_body(&b2_val, "KEPT-BURN-201"), 0);
     assert_eq!(b2_val["sources"][0]["pos_after"], json!("202"));
 
     // 3. `pos == 0` (`catching_up`): ready kept burn-on-read 301 fills `R = 1`, makes zero
@@ -3108,17 +3352,15 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         "f-c read 1 failed: {}",
         String::from_utf8_lossy(&out_c1.stderr)
     );
-    let c1_txt = String::from_utf8_lossy(&out_c1.stdout);
     let c1_val: Value = serde_json::from_slice(&out_c1.stdout)?;
     assert_eq!(
         total_msg_gets.load(Ordering::Relaxed),
         0,
         "f-c catching_up drain must make zero /messages requests"
     );
-    assert!(
-        c1_txt.contains("KEPT-START-301") && !c1_txt.contains("SERVER-AFTER-302"),
-        "f-c read 1 must print kept 301 locally without fetching 302:\n{c1_txt}"
-    );
+    assert_eq!(items_len(&c1_val), 1);
+    assert_eq!(count_body(&c1_val, "KEPT-START-301"), 1);
+    assert_eq!(count_body(&c1_val, "SERVER-AFTER-302"), 0);
     assert_eq!(c1_val["sources"][0]["status"], json!("catching_up"));
     assert_eq!(c1_val["sources"][0]["pos_after"], json!("0"));
     assert_eq!(
@@ -3131,25 +3373,23 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         .output()
         .await?;
     assert!(out_c2.status.success());
-    let c2_txt = String::from_utf8_lossy(&out_c2.stdout);
     let c2_val: Value = serde_json::from_slice(&out_c2.stdout)?;
     assert!(
         total_msg_gets.load(Ordering::Relaxed) >= 1,
         "f-c read 2 must now poll /messages"
     );
-    assert!(
-        c2_txt.contains("SERVER-AFTER-302") && !c2_txt.contains("KEPT-START-301"),
-        "f-c read 2 must print server 302 without repeating 301:\n{c2_txt}"
-    );
+    assert_eq!(items_len(&c2_val), 1);
+    assert_eq!(count_body(&c2_val, "SERVER-AFTER-302"), 1);
+    assert_eq!(count_body(&c2_val, "KEPT-START-301"), 0);
     assert_eq!(c2_val["sources"][0]["status"], json!("read"));
     assert_eq!(c2_val["sources"][0]["pos_after"], json!("302"));
 
-    // 4. `pages_used` and `pages_fetched_this_source` remain unchanged across a local drain:
-    //    with `--limit 4` (`R = 2`), `budget_groups[0]` drains and prints its kept burn-on-read
-    //    timer (`BUDGET-KEPT-20001`, leaving `share_left = 1` so every `/messages` reservation
-    //    is 1 msg / 384 KiB), then all 16 private groups (`p0..p15`) consume the full
-    //    `MAX_PRIVATE_SOURCE_PAGES = 32` `/messages` pages (`p0` gets 2, `p15` page 2 prints
-    //    `BUDGET-P15-20500`) with zero `budget_exhausted` deferrals.
+    // 4. `pages_used` and `pages_fetched_this_source` remain unchanged across a local drain WITH
+    //    a `since`-honoring mock: `budget_groups[0]` drains and prints its kept burn-on-read timer
+    //    (`BUDGET-KEPT-20001`, above `initial_frontier = 10000`) WITHOUT raising `cur_frontier`,
+    //    so Step C still fetches `since=10000` (10001) and `since=10001` (10002), while all 16
+    //    private groups consume all `MAX_PRIVATE_SOURCE_PAGES = 32` `/messages` pages (`p15` page
+    //    2 prints `BUDGET-P15-20500`) with zero `budget_exhausted` deferrals.
     assert_eq!(kept_count_on_disk(&budget_groups[0])?, 1);
     total_msg_gets.store(0, Ordering::Relaxed);
     g0_msg_gets.store(0, Ordering::Relaxed);
@@ -3161,18 +3401,20 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         "f-budget read failed: {}",
         String::from_utf8_lossy(&out_budget.stderr)
     );
-    let budget_txt = String::from_utf8_lossy(&out_budget.stdout);
     let budget_val: Value = serde_json::from_slice(&out_budget.stdout)?;
-    assert!(
-        budget_txt.contains("BUDGET-KEPT-20001") && budget_txt.contains("BUDGET-P15-20500"),
-        "f-budget must print kept timer plus 32nd server page on p15:\n{budget_txt}"
+    assert_eq!(items_len(&budget_val), 2);
+    assert_eq!(count_body(&budget_val, "BUDGET-KEPT-20001"), 1);
+    assert_eq!(count_body(&budget_val, "BUDGET-P15-20500"), 1);
+    assert_eq!(
+        budget_val["sources"][0]["pos_after"],
+        json!("20000"),
+        "held kept timer above frontier must not advance pos past frontier: {budget_val}"
     );
-    assert_eq!(budget_val["sources"][0]["pos_after"], json!("20001"));
     assert_eq!(budget_val["sources"][15]["pos_after"], json!("20500"));
     assert_eq!(
         g0_msg_gets.load(Ordering::Relaxed),
         2,
-        "local drain on p0 must not debit pages_fetched_this_source"
+        "local drain on p0 must not debit pages_fetched_this_source or skip server pages via cur_frontier"
     );
     assert_eq!(
         total_msg_gets.load(Ordering::Relaxed),
@@ -3194,6 +3436,241 @@ async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_val
         0,
         "Step 4 must clear budget_groups[0] kept set after flush"
     );
+
+    // 5. Real `pos > 0` fetch -> broken stdout pipe -> retry drain: server burns `PIPE-BURN-501`
+    //    on fetch, broken pipe preserves it in kept set alongside cached `PIPE-NORM-502` with zero
+    //    position writes, then retry at `R = 1` prints `PIPE-BURN-501` once with zero `/messages`
+    //    requests and clears it, followed by `PIPE-NORM-502` once on Read 2.
+    let puts_before_pipe = feed_puts.load(Ordering::Relaxed);
+    let mut pipe_child = run_bob(&["feed", "read", "f-pipe", "--limit", "4", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    drop(pipe_child.stdout.take());
+    let pipe_status = pipe_child.wait().await?;
+    assert!(!pipe_status.success(), "f-pipe broken pipe must fail");
+    assert_eq!(
+        feed_puts.load(Ordering::Relaxed),
+        puts_before_pipe,
+        "f-pipe broken pipe must write zero feed positions"
+    );
+    assert_eq!(kept_count_on_disk(&grp_pipe)?, 1);
+
+    total_msg_gets.store(0, Ordering::Relaxed);
+    let out_p1 = run_bob(&["feed", "read", "f-pipe", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_p1.status.success(),
+        "f-pipe retry 1 failed: {}",
+        String::from_utf8_lossy(&out_p1.stderr)
+    );
+    let p1_val: Value = serde_json::from_slice(&out_p1.stdout)?;
+    assert_eq!(
+        total_msg_gets.load(Ordering::Relaxed),
+        0,
+        "f-pipe retry 1 drain must make zero /messages requests"
+    );
+    assert_eq!(items_len(&p1_val), 1);
+    assert_eq!(count_body(&p1_val, "PIPE-BURN-501"), 1);
+    assert_eq!(count_body(&p1_val, "PIPE-NORM-502"), 0);
+    assert_eq!(p1_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(p1_val["sources"][0]["pos_after"], json!("501"));
+    assert_eq!(kept_count_on_disk(&grp_pipe)?, 0);
+
+    let out_p2 = run_bob(&["feed", "read", "f-pipe", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(out_p2.status.success());
+    let p2_val: Value = serde_json::from_slice(&out_p2.stdout)?;
+    assert_eq!(items_len(&p2_val), 1);
+    assert_eq!(count_body(&p2_val, "PIPE-NORM-502"), 1);
+    assert_eq!(count_body(&p2_val, "PIPE-BURN-501"), 0);
+    assert_eq!(p2_val["sources"][0]["pos_after"], json!("502"));
+
+    // 6. Real fetch -> broken pipe with a timed message (`expires_in_ms`) that lives in BOTH the
+    //    kept set AND `cached_messages` after an earlier normal message (`601` normal, `602`
+    //    timed): retry 1 prints `602` once (0 `/messages`, `pos_after = "600"` below `601`), and
+    //    retry 2 prints `601` once while suppressing the cached copy of `602` (`pos_after = "602"`).
+    let puts_before_both = feed_puts.load(Ordering::Relaxed);
+    let mut both_child = run_bob(&["feed", "read", "f-both", "--limit", "4", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    drop(both_child.stdout.take());
+    let both_status = both_child.wait().await?;
+    assert!(!both_status.success(), "f-both broken pipe must fail");
+    assert_eq!(feed_puts.load(Ordering::Relaxed), puts_before_both);
+    assert_eq!(kept_count_on_disk(&grp_both)?, 1);
+
+    total_msg_gets.store(0, Ordering::Relaxed);
+    let out_both1 = run_bob(&["feed", "read", "f-both", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_both1.status.success(),
+        "f-both retry 1 failed: {}",
+        String::from_utf8_lossy(&out_both1.stderr)
+    );
+    let both1_val: Value = serde_json::from_slice(&out_both1.stdout)?;
+    assert_eq!(total_msg_gets.load(Ordering::Relaxed), 0);
+    assert_eq!(items_len(&both1_val), 1);
+    assert_eq!(count_body(&both1_val, "BOTH-TIMED-602"), 1);
+    assert_eq!(count_body(&both1_val, "BOTH-NORM-601"), 0);
+    assert_eq!(both1_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(both1_val["sources"][0]["pos_after"], json!("600"));
+    assert_eq!(kept_count_on_disk(&grp_both)?, 0);
+
+    let out_both2 = run_bob(&["feed", "read", "f-both", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(out_both2.status.success());
+    let both2_val: Value = serde_json::from_slice(&out_both2.stdout)?;
+    assert_eq!(items_len(&both2_val), 1);
+    assert_eq!(count_body(&both2_val, "BOTH-NORM-601"), 1);
+    assert_eq!(
+        count_body(&both2_val, "BOTH-TIMED-602"),
+        0,
+        "cached copy of already-drained expires_in_ms timer must not print twice: {both2_val}"
+    );
+    assert_eq!(both2_val["sources"][0]["pos_after"], json!("602"));
+
+    // 7. MEDIUM 1: out-of-band topic-read kept burn-on-read `920` above `initial_frontier = 800`:
+    //    draining `920` must NOT raise `cur_frontier` or `pos_after` to `920`, so page 1 fetches
+    //    from `since=evt_800` and delivers unread `801`, then read 2 delivers `802`.
+    assert_eq!(kept_count_on_disk(&grp_m1)?, 1);
+    let out_m1_1 = run_bob(&["feed", "read", "f-m1", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_m1_1.status.success(),
+        "f-m1 read 1 failed: {}",
+        String::from_utf8_lossy(&out_m1_1.stderr)
+    );
+    let m1_1_val: Value = serde_json::from_slice(&out_m1_1.stdout)?;
+    assert_eq!(items_len(&m1_1_val), 2);
+    assert_eq!(count_body(&m1_1_val, "M1-TOPIC-KEPT-920"), 1);
+    assert_eq!(count_body(&m1_1_val, "M1-UNREAD-801"), 1);
+    assert_eq!(count_body(&m1_1_val, "M1-UNREAD-802"), 0);
+    assert_eq!(m1_1_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(
+        m1_1_val["sources"][0]["pos_after"],
+        json!("801"),
+        "pos_after must stay at 801 and never jump to topic-kept 920: {m1_1_val}"
+    );
+    assert_eq!(kept_count_on_disk(&grp_m1)?, 0);
+
+    let out_m1_2 = run_bob(&["feed", "read", "f-m1", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(out_m1_2.status.success());
+    let m1_2_val: Value = serde_json::from_slice(&out_m1_2.stdout)?;
+    assert_eq!(items_len(&m1_2_val), 1);
+    assert_eq!(count_body(&m1_2_val, "M1-UNREAD-802"), 1);
+    assert_eq!(count_body(&m1_2_val, "M1-TOPIC-KEPT-920"), 0);
+    assert_eq!(m1_2_val["sources"][0]["pos_after"], json!("802"));
+
+    // 8. MEDIUM 2: `[post_decrypt]` hook fails on `701` while `702` and `703` are cached; when
+    //    the next read retries `701` successfully and fetches `704`, cached `702` and `703` are
+    //    reloaded as the set-aside bound rises and NEVER skipped by `pos` jumping to `704`.
+    let fail_marker = dir.join("fail-701.flag");
+    write_mode(&fail_marker, b"1", 0o600)?;
+    let pd_script = dir.join("pd-hook-m2.sh");
+    write_mode(
+        &pd_script,
+        format!(
+            "#!/bin/sh\nbody=$(cat)\nif [ -f \"{}\" ] && printf '%s' \"$body\" | grep -q 'M2-HOOK-701'; then\n  printf 'not-json'\n  exit 0\nfi\nprintf '{{\"quarantine\":false}}'\n",
+            fail_marker.display()
+        )
+        .as_bytes(),
+        0o700,
+    )?;
+    let hooks_m2 = dir.join("hooks-m2.toml");
+    write_mode(
+        &hooks_m2,
+        format!("[post_decrypt]\ncommand = [\"{}\"]\n", pd_script.display()).as_bytes(),
+        0o600,
+    )?;
+    let hooks_m2_str = hooks_m2.to_str().unwrap_or_default();
+
+    let out_m2_1 = run_bob(&[
+        "--hooks-config",
+        hooks_m2_str,
+        "feed",
+        "read",
+        "f-m2",
+        "--limit",
+        "8",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_m2_1.status.success(),
+        "f-m2 read 1 failed: {}",
+        String::from_utf8_lossy(&out_m2_1.stderr)
+    );
+    let m2_1_val: Value = serde_json::from_slice(&out_m2_1.stdout)?;
+    assert_eq!(items_len(&m2_1_val), 0);
+    assert_eq!(m2_1_val["sources"][0]["pos_after"], json!("700"));
+
+    let _ = fs::remove_file(&fail_marker);
+    m2_release_704.store(1, Ordering::Relaxed);
+
+    let out_m2_2 = run_bob(&[
+        "--hooks-config",
+        hooks_m2_str,
+        "feed",
+        "read",
+        "f-m2",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_m2_2.status.success(),
+        "f-m2 read 2 failed: {}",
+        String::from_utf8_lossy(&out_m2_2.stderr)
+    );
+    let m2_2_val: Value = serde_json::from_slice(&out_m2_2.stdout)?;
+    assert_eq!(items_len(&m2_2_val), 2);
+    assert_eq!(count_body(&m2_2_val, "M2-HOOK-701"), 1);
+    assert_eq!(count_body(&m2_2_val, "M2-CACHED-702"), 1);
+    assert_eq!(count_body(&m2_2_val, "M2-CACHED-703"), 0);
+    assert_eq!(count_body(&m2_2_val, "M2-NEW-704"), 0);
+    assert_eq!(m2_2_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(
+        m2_2_val["sources"][0]["pos_after"],
+        json!("702"),
+        "pos_after must stop at 702 below unprinted cached 703 instead of jumping to 704: {m2_2_val}"
+    );
+
+    let out_m2_3 = run_bob(&[
+        "--hooks-config",
+        hooks_m2_str,
+        "feed",
+        "read",
+        "f-m2",
+        "--limit",
+        "4",
+        "--json",
+    ])
+    .output()
+    .await?;
+    assert!(
+        out_m2_3.status.success(),
+        "f-m2 read 3 failed: {}",
+        String::from_utf8_lossy(&out_m2_3.stderr)
+    );
+    let m2_3_val: Value = serde_json::from_slice(&out_m2_3.stdout)?;
+    assert_eq!(items_len(&m2_3_val), 2);
+    assert_eq!(count_body(&m2_3_val, "M2-CACHED-703"), 1);
+    assert_eq!(count_body(&m2_3_val, "M2-NEW-704"), 1);
+    assert_eq!(count_body(&m2_3_val, "M2-HOOK-701"), 0);
+    assert_eq!(count_body(&m2_3_val, "M2-CACHED-702"), 0);
+    assert_eq!(m2_3_val["sources"][0]["pos_after"], json!("704"));
 
     let _ = stop_tx.send(());
     let _ = tasks.join_next().await;

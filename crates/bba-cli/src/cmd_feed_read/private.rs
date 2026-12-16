@@ -279,6 +279,16 @@ fn count_ready_kept_timers(
         })
 }
 
+/// Return `true` when the oldest unresolved set-aside event bound rose (or cleared completely),
+/// unblocking previously hidden cached messages between the old and new bounds.
+fn set_aside_bound_rose(prev: Option<u64>, next: Option<u64>) -> bool {
+    match (prev, next) {
+        (Some(old_sa), Some(new_sa)) => new_sa > old_sa,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
 /// Resolve a `FeedSourceKind::Dm` source to its live [`MlsChatTarget::Dm`] via a metadata-only
 /// cursor lookup (`GET /v1/dms?limit=1&before=<dm+1>`), fetching zero `/messages`.
 async fn resolve_dm_chat_target(
@@ -482,8 +492,8 @@ pub(super) async fn read_private_feed_sources(
             mut oldest_set_aside_raw,
             mut ready_kept_timers,
             prior_catchup_printed,
-            cached_before_fetch,
-            cached_bodies_before,
+            mut cached_before_fetch,
+            mut cached_bodies_before,
         ) = match MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass) {
             Ok(Some(session)) => {
                 let f = session
@@ -533,6 +543,7 @@ pub(super) async fn read_private_feed_sources(
 
         let mut new_pos = pos_before;
         let mut cur_frontier = initial_frontier;
+        let mut prev_set_aside_raw = oldest_set_aside_raw;
         let mut malformed_ids: Vec<String> = Vec::new();
         let mut expired_undecrypted_ids: Vec<String> = Vec::new();
         let mut deferred_hint: Option<String> = None;
@@ -623,7 +634,11 @@ pub(super) async fn read_private_feed_sources(
                                 let Ok(evt_raw) = parse_typed_id(IdKind::Event, mid) else {
                                     continue;
                                 };
-                                cur_frontier = cur_frontier.max(evt_raw);
+                                // Never raise `cur_frontier` from drained kept messages: an
+                                // out-of-band read (e.g. `hgy group read --topic ops` hitting a
+                                // closed pipe) can leave a kept timer above `initial_frontier`
+                                // while messages between `initial_frontier` and `evt_raw` are
+                                // still unread on the server.
                                 if evt_raw <= pos_before || prior_catchup_printed.contains(&evt_raw)
                                 {
                                     continue;
@@ -649,11 +664,30 @@ pub(super) async fn read_private_feed_sources(
                                     if is_timer {
                                         newly_printed_timers.push(evt_raw);
                                     }
-                                    if !blocked_by_set_aside {
+                                    // Treat a drained kept ID above `initial_frontier` as held so
+                                    // `new_pos` never jumps past unread server messages.
+                                    if !blocked_by_set_aside && evt_raw <= initial_frontier {
                                         drained_timer_raws.push(evt_raw);
                                     }
                                 }
                             }
+                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw)
+                                && let Ok(Some(session)) =
+                                    MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass)
+                            {
+                                let (reloaded_entries, reloaded_bodies) =
+                                    load_cached_channel_entries(
+                                        &session.state,
+                                        &channel_id,
+                                        pos_before,
+                                        Some(initial_frontier),
+                                        oldest_set_aside_raw,
+                                        ctx.now_ms,
+                                    );
+                                cached_before_fetch = reloaded_entries;
+                                cached_bodies_before = reloaded_bodies;
+                            }
+                            prev_set_aside_raw = oldest_set_aside_raw;
                         }
                     }
                     Err(err) => {
@@ -800,7 +834,63 @@ pub(super) async fn read_private_feed_sources(
                             .as_deref()
                             .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
 
+                        let frontier_before_page = cur_frontier;
+                        let page_cursor_raw = page
+                            .effective_next_since
+                            .as_deref()
+                            .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
+                        let page_frontier_cap =
+                            page_cursor_raw.map_or(cur_frontier, |ns| cur_frontier.max(ns));
+
+                        // When a previously set-aside message (e.g. a `[post_decrypt]` hook
+                        // failure or deferred-epoch ciphertext) clears on this page, reload any
+                        // cached messages between `new_pos` and `frontier_before_page` that were
+                        // hidden below the old set-aside bound so `pos` never jumps over them.
+                        let (unblocked_cached, unblocked_bodies) =
+                            if set_aside_bound_rose(prev_set_aside_raw, oldest_set_aside_raw)
+                                && let Ok(Some(session)) =
+                                    MlsSession::open_if_exists(ctx.opts, ctx.ks, ctx.pass)
+                            {
+                                load_cached_channel_entries(
+                                    &session.state,
+                                    &channel_id,
+                                    new_pos.max(pos_before),
+                                    Some(frontier_before_page),
+                                    oldest_set_aside_raw,
+                                    ctx.now_ms,
+                                )
+                            } else {
+                                (Vec::new(), BTreeMap::new())
+                            };
+                        prev_set_aside_raw = oldest_set_aside_raw;
+
+                        enum StepCItem {
+                            FromPage {
+                                evt_raw: u64,
+                                mid: String,
+                                deadline_opt: Option<u64>,
+                                val: Value,
+                                is_timer: bool,
+                                must_print_now: bool,
+                            },
+                            FromUnblockedCache {
+                                evt_raw: u64,
+                                cached: CachedMlsMessage,
+                            },
+                        }
+                        impl StepCItem {
+                            fn evt_raw(&self) -> u64 {
+                                match self {
+                                    Self::FromPage { evt_raw, .. }
+                                    | Self::FromUnblockedCache { evt_raw, .. } => *evt_raw,
+                                }
+                            }
+                        }
+
                         let emit_now = now_unix_ms();
+                        let mut page_item_ids: HashSet<String> = HashSet::new();
+                        let mut merged_items: Vec<StepCItem> =
+                            Vec::with_capacity(page.output_items.len() + unblocked_cached.len());
                         for (deadline_opt, val) in page.output_items {
                             if deadline_opt.is_some_and(|d| emit_now > d)
                                 || val["decrypt_status"].as_str() == Some("expired_undecrypted")
@@ -813,50 +903,156 @@ pub(super) async fn read_private_feed_sources(
                             let Ok(evt_raw) = parse_typed_id(IdKind::Event, mid) else {
                                 continue;
                             };
-                            cur_frontier = cur_frontier.max(evt_raw);
-                            if evt_raw <= pos_before || prior_catchup_printed.contains(&evt_raw) {
-                                // Already read on another device (`pos` >= `evt_raw`) or already
-                                // printed during catch-up: ingest and advance local frontier
-                                // without replaying to stdout (even for still-live timer messages,
-                                // which Step 4 cleans up post-flush; Doc 07 §1.5.3).
-                                continue;
-                            }
                             let is_timer = timer_id_set.contains(mid);
-                            let blocked_by_set_aside =
-                                oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
-                            // Always print newly unread (`evt_raw > pos_before`) burn-on-read timer
-                            // messages even behind a set-aside so Step 4 never deletes an unprinted
-                            // timer message; never advance `pos` past `oldest_set_aside - 1`.
-                            if !is_timer && blocked_by_set_aside {
-                                continue;
+                            let must_print_now =
+                                is_timer || val["quarantined"].as_bool() == Some(true);
+                            page_item_ids.insert(mid.to_string());
+                            merged_items.push(StepCItem::FromPage {
+                                evt_raw,
+                                mid: mid.to_string(),
+                                deadline_opt,
+                                val,
+                                is_timer,
+                                must_print_now,
+                            });
+                        }
+                        for (evt_raw, cached) in unblocked_cached {
+                            if !page_item_ids.contains(&cached.event_id) {
+                                merged_items
+                                    .push(StepCItem::FromUnblockedCache { evt_raw, cached });
                             }
-                            if seen_event_ids.insert(mid.to_string()) {
-                                ctx.selected_items.push(SelectedFeedItem {
-                                    event_id_raw: evt_raw,
-                                    event_id: mid.to_string(),
-                                    source_sid: src.sid.clone(),
-                                    source_kind: src.kind,
-                                    source_ref: src.target_ref.clone(),
-                                    expires_deadline_ms: deadline_opt,
-                                    payload: SelectedItemPayload::Private(val),
-                                });
-                                items_selected += 1;
-                                if is_timer {
-                                    newly_printed_timers.push(evt_raw);
+                        }
+                        merged_items.sort_by_key(StepCItem::evt_raw);
+
+                        let mut first_unprinted_raw: Option<u64> = None;
+                        for item in merged_items {
+                            match item {
+                                StepCItem::FromUnblockedCache { evt_raw, cached } => {
+                                    let blocked_by_set_aside =
+                                        oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+                                    if evt_raw <= pos_before
+                                        || prior_catchup_printed.contains(&evt_raw)
+                                        || seen_event_ids.contains(&cached.event_id)
+                                    {
+                                        if first_unprinted_raw.is_none() && !blocked_by_set_aside {
+                                            new_pos = new_pos.max(evt_raw);
+                                        }
+                                        continue;
+                                    }
+                                    if blocked_by_set_aside {
+                                        continue;
+                                    }
+                                    if items_selected >= ctx.private_item_budget {
+                                        first_unprinted_raw.get_or_insert(evt_raw);
+                                        had_cached_remaining = true;
+                                        continue;
+                                    }
+                                    if let Some(val) = render_cached_mls_message(
+                                        &cached,
+                                        &unblocked_bodies,
+                                        ctx.mutes_state,
+                                        ctx.opts.unsafe_raw,
+                                        ctx.now_ms,
+                                    ) && seen_event_ids.insert(cached.event_id.clone())
+                                    {
+                                        ctx.selected_items.push(SelectedFeedItem {
+                                            event_id_raw: evt_raw,
+                                            event_id: cached.event_id.clone(),
+                                            source_sid: src.sid.clone(),
+                                            source_kind: src.kind,
+                                            source_ref: src.target_ref.clone(),
+                                            expires_deadline_ms: cached.expires_at_ms,
+                                            payload: SelectedItemPayload::Private(val),
+                                        });
+                                        items_selected += 1;
+                                        shown_any_cached = true;
+                                    }
+                                    if first_unprinted_raw.is_none() {
+                                        new_pos = new_pos.max(evt_raw);
+                                    }
                                 }
-                                if !blocked_by_set_aside {
-                                    new_pos = new_pos.max(evt_raw);
+                                StepCItem::FromPage {
+                                    evt_raw,
+                                    mid,
+                                    deadline_opt,
+                                    val,
+                                    is_timer,
+                                    must_print_now,
+                                } => {
+                                    if evt_raw <= pos_before
+                                        || prior_catchup_printed.contains(&evt_raw)
+                                    {
+                                        // Already read on another device (`pos` >= `evt_raw`) or
+                                        // already printed during catch-up: ingest without replaying
+                                        // to stdout (Step 4 still cleans up kept timers; Doc 07
+                                        // §1.5.3).
+                                        continue;
+                                    }
+                                    let blocked_by_set_aside =
+                                        oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+                                    // Always print newly unread (`evt_raw > pos_before`) timer
+                                    // messages even behind a set-aside so Step 4 never deletes an
+                                    // unprinted timer message; never advance `pos` past
+                                    // `oldest_set_aside - 1`.
+                                    if !is_timer && blocked_by_set_aside {
+                                        continue;
+                                    }
+                                    let within_page_frontier =
+                                        page.server_page_empty || evt_raw <= page_frontier_cap;
+                                    if seen_event_ids.contains(&mid) {
+                                        if first_unprinted_raw.is_none()
+                                            && !blocked_by_set_aside
+                                            && within_page_frontier
+                                        {
+                                            new_pos = new_pos.max(evt_raw);
+                                        }
+                                        continue;
+                                    }
+                                    if !must_print_now
+                                        && (items_selected >= ctx.private_item_budget
+                                            || first_unprinted_raw.is_some())
+                                    {
+                                        // Newly fetched non-timer message arrived after unblocked
+                                        // cached items filled the share; it is already saved in
+                                        // `cached_messages` on disk for the next read.
+                                        first_unprinted_raw.get_or_insert(evt_raw);
+                                        had_cached_remaining = true;
+                                        continue;
+                                    }
+                                    if seen_event_ids.insert(mid.clone()) {
+                                        ctx.selected_items.push(SelectedFeedItem {
+                                            event_id_raw: evt_raw,
+                                            event_id: mid,
+                                            source_sid: src.sid.clone(),
+                                            source_kind: src.kind,
+                                            source_ref: src.target_ref.clone(),
+                                            expires_deadline_ms: deadline_opt,
+                                            payload: SelectedItemPayload::Private(val),
+                                        });
+                                        items_selected += 1;
+                                        shown_any_cached = true;
+                                        if is_timer {
+                                            newly_printed_timers.push(evt_raw);
+                                        }
+                                        if !blocked_by_set_aside
+                                            && first_unprinted_raw.is_none()
+                                            && within_page_frontier
+                                        {
+                                            new_pos = new_pos.max(evt_raw);
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        if let Some(ref ns) = page.effective_next_since
-                            && let Ok(ns_raw) = parse_typed_id(IdKind::Event, ns)
-                        {
+                        if let Some(ns_raw) = page_cursor_raw {
                             cur_frontier = cur_frontier.max(ns_raw);
                         }
                         last_next_since = page.effective_next_since;
-                        if last_next_since.is_none() || page.server_page_empty {
+                        if had_cached_remaining
+                            || last_next_since.is_none()
+                            || page.server_page_empty
+                        {
                             break;
                         }
                     }
@@ -1007,7 +1203,6 @@ pub(super) async fn read_private_feed_sources(
                             if let Some(mid) = val["msg_id"].as_str()
                                 && let Ok(evt_raw) = parse_typed_id(IdKind::Event, mid)
                             {
-                                cur_frontier = cur_frontier.max(evt_raw);
                                 // Every fetched timer message must print in this read, even while
                                 // catching up (Doc 07 §1.5.3), unless already printed in an earlier
                                 // catch-up pass on this device.
@@ -1026,7 +1221,8 @@ pub(super) async fn read_private_feed_sources(
                             }
                         }
 
-                        if let Some(ref ns) = page.effective_next_since
+                        if !drain_only
+                            && let Some(ref ns) = page.effective_next_since
                             && let Ok(ns_raw) = parse_typed_id(IdKind::Event, ns)
                         {
                             cur_frontier = cur_frontier.max(ns_raw);
