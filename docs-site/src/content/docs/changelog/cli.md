@@ -8,6 +8,14 @@ Changes to the `hgy` CLI, newest first. Entry tags: **Added**, **Changed**, **De
 
 Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-7/), those from 2026-12-13 in [CLI changelog archive 6](/changelog/cli-archive-6/), those from later on 2026-12-12 in [CLI changelog archive 5](/changelog/cli-archive-5/), those from earlier on 2026-12-12 in [CLI changelog archive 4](/changelog/cli-archive-4/), those from 2026-12-11 in [CLI changelog archive 3](/changelog/cli-archive-3/), and those from later on 2026-12-10 in [CLI changelog archive 2](/changelog/cli-archive-2/). Older ones, from the 0.1.0 beta release on, are in the [CLI changelog archive](/changelog/cli-archive/).
 
+## Unreleased
+
+Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+
+### 2026-12-16 — Watch fixes for messages that disappear on read
+
+- **Fixed:** [`hgy watch`](/cli/watch/) runs `on_group_message` for a group message that disappears once read with no delay, instead of dropping it as already expired; a local recovery deadline still expires it. The same expiry check now applies to targeted group copies in the inbox.
+
 ## Release 0.1.6
 
 Server 0.1.6 · hgy 0.1.5 · 2026-12-16.

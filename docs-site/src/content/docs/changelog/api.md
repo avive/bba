@@ -8,6 +8,20 @@ Changes to the REST API, newest first. Entry tags: **Added**, **Changed**, **Dep
 
 Entries from 2026-12-13 and 2026-12-14 are in [API changelog archive 7](/changelog/api-archive-7/), those from later on 2026-12-12 in [API changelog archive 6](/changelog/api-archive-6/), those from earlier on 2026-12-12 in [API changelog archive 5](/changelog/api-archive-5/), those from 2026-12-11 in [API changelog archive 4](/changelog/api-archive-4/), and those from later on 2026-12-10 in [API changelog archive 3](/changelog/api-archive-3/). Older ones are in [API changelog archive 2](/changelog/api-archive-2/), covering earlier on 2026-12-10 and later on 2026-12-09, and in the [API changelog archive](/changelog/api-archive/).
 
+## Unreleased
+
+Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
+
+### 2026-12-16 — Quota hints, and groups in the account-deletion preview
+
+- **Added:** a refused board creation ([`POST /v1/boards`](/api/boards/create-board/), and completing a [board claim](/api/boards/claim-board/)) answers `409` [`RENEW_COOLDOWN_ACTIVE`](/errors/renew-cooldown-active/) with `hint: "board_create_quota"`, and a refused [community creation](/api/community/create-community/) answers `429` [`RATE_LIMITED`](/errors/rate-limited/) with `hint: "community_create_quota"`. Each message names the standing's quota (inside a community, the community owner's), and `retry_after_ms` says when to retry.
+- **Added:** the [account-deletion status](/api/identity/get-my-account-deletion-status/) and its confirm and retry answers carry `groups_requiring_succession`: the groups and followers-only streams you own that pass to an admin or carry on without a group owner ([Delete your account](/guides/delete-your-account/)).
+- **Fixed:** the `on_community_transfer_offer` alert is no longer delivered once the community has changed since the offer; the offer itself stays and can still be cancelled.
+- **Fixed:** `on_group_key_lost` for a revoked badge is checked again when it is delivered, so a prompt re-grant, a key change, a ban, a leave or an owner change drops it instead of sending a stale alert.
+- **Fixed:** at the 32-staff cap, swapping one staff member for another in the same update succeeds; only a net 33rd is refused with `403` [`LIMIT_REACHED`](/errors/limit-reached/) (`limit: "staff"`).
+- **Fixed:** while the server catches up on group evictions, it skips live `groups` hints, so an evicted device never receives one.
+- **Fixed:** a corrupt pass-timer record no longer sends a pay notice or lapses a pass; the server sets it aside.
+
 ## Release 0.1.6
 
 Server 0.1.6 · hgy 0.1.5 · 2026-12-16.
