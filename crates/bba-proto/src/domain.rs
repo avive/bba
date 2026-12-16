@@ -664,6 +664,60 @@ pub struct AgentAppealLock {
     pub upheld: bool,
 }
 
+/// Allowed post-kind bitmask flags on [`BoardRecord::allowed_kinds`].
+pub const BOARD_ALLOWED_KIND_DISCUSSION: u8 = 1 << 0;
+pub const BOARD_ALLOWED_KIND_ASK: u8 = 1 << 1;
+pub const BOARD_ALLOWED_KIND_POLL: u8 = 1 << 2;
+pub const BOARD_ALLOWED_KIND_LINK: u8 = 1 << 3;
+/// Default board `allowed_kinds` bitmask admitting all four standard thread kinds (`15`).
+pub const BOARD_ALLOWED_KINDS_ALL: u8 = BOARD_ALLOWED_KIND_DISCUSSION
+    | BOARD_ALLOWED_KIND_ASK
+    | BOARD_ALLOWED_KIND_POLL
+    | BOARD_ALLOWED_KIND_LINK;
+
+/// Project a `BoardRecord.allowed_kinds` bitmask into its canonical wire list
+/// (`["discussion", "ask", "poll", "link"]` in ascending bit order).
+#[must_use]
+pub fn board_allowed_kinds_to_wire(mask: u8) -> Vec<String> {
+    let mut out = Vec::with_capacity(4);
+    if mask & BOARD_ALLOWED_KIND_DISCUSSION != 0 {
+        out.push("discussion".to_string());
+    }
+    if mask & BOARD_ALLOWED_KIND_ASK != 0 {
+        out.push("ask".to_string());
+    }
+    if mask & BOARD_ALLOWED_KIND_POLL != 0 {
+        out.push("poll".to_string());
+    }
+    if mask & BOARD_ALLOWED_KIND_LINK != 0 {
+        out.push("link".to_string());
+    }
+    out
+}
+
+/// Parse a wire `allowed_kinds` list into its non-zero 4-bit mask, refusing unknown or duplicate
+/// entries and empty sets (`400 INVALID_INPUT`).
+pub fn parse_board_allowed_kinds_wire(kinds: &[String]) -> Result<u8, &'static str> {
+    let mut mask = 0u8;
+    for raw in kinds {
+        let bit = match raw.as_str() {
+            "discussion" => BOARD_ALLOWED_KIND_DISCUSSION,
+            "ask" => BOARD_ALLOWED_KIND_ASK,
+            "poll" => BOARD_ALLOWED_KIND_POLL,
+            "link" => BOARD_ALLOWED_KIND_LINK,
+            _ => return Err("unknown post kind in allowed_kinds"),
+        };
+        if mask & bit != 0 {
+            return Err("duplicate post kind in allowed_kinds");
+        }
+        mask |= bit;
+    }
+    if mask == 0 {
+        return Err("allowed_kinds must contain at least one post kind");
+    }
+    Ok(mask)
+}
+
 /// Board record stored in the `bbs` keyspace (`b/<slug>`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct BoardRecord {

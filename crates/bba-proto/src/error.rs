@@ -372,6 +372,86 @@ impl ErrorDetailsDto {
             ..Self::default()
         }
     }
+
+    /// Construct `STALE_VERSION` details naming `object` and its decimal string `current_version`.
+    #[must_use]
+    pub fn stale_version(object: impl Into<String>, current_version: u64) -> Self {
+        Self {
+            object: Some(object.into()),
+            current_version: Some(current_version.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `STALE_VERSION` details naming `object` and its `current_state` word.
+    #[must_use]
+    pub fn stale_state(object: impl Into<String>, current_state: impl Into<String>) -> Self {
+        Self {
+            object: Some(object.into()),
+            current_state: Some(current_state.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `LIMIT_REACHED` details naming `limit` and its ceiling `max`.
+    #[must_use]
+    pub fn limit_reached(limit: impl Into<String>, max: u64) -> Self {
+        Self {
+            limit: Some(limit.into()),
+            max: Some(max),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `NAME_UNAVAILABLE` details with `reason`, optional `held_until_ms`, and optional `prefix`.
+    #[must_use]
+    pub fn name_unavailable(
+        reason: impl Into<String>,
+        held_until_ms: Option<u64>,
+        prefix: Option<String>,
+    ) -> Self {
+        Self {
+            reason: Some(reason.into()),
+            held_until_ms,
+            prefix,
+            ..Self::default()
+        }
+    }
+
+    /// Construct `COMMUNITY_BANNED` details naming `community_id`.
+    #[must_use]
+    pub fn community_banned(community_id: u64) -> Self {
+        Self {
+            community_id: Some(crate::format_typed_id(
+                crate::IdKind::Community,
+                community_id,
+            )),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `COMMUNITY_TIMED_OUT` details naming `community_id` and `until_ms`.
+    #[must_use]
+    pub fn community_timed_out(community_id: u64, until_ms: u64) -> Self {
+        Self {
+            community_id: Some(crate::format_typed_id(
+                crate::IdKind::Community,
+                community_id,
+            )),
+            until_ms: Some(until_ms),
+            ..Self::default()
+        }
+    }
+
+    /// Construct `USE_OTHER_ROUTE` details naming the replacement `route` and prose `reason`.
+    #[must_use]
+    pub fn use_other_route(route: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            route: Some(route.into()),
+            reason: Some(reason.into()),
+            ..Self::default()
+        }
+    }
 }
 
 /// Uniform structured wire error body returned on every non-2xx response.
