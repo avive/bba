@@ -99,9 +99,7 @@ pub enum DirectPayKind {
     #[cfg_attr(feature = "json-schema", schemars(rename = "group_paid_access"))]
     ChannelPaidAccess = 3,
     CommunityAdmission = 4,
-    #[cfg_attr(feature = "json-schema", schemars(skip))]
     ItemPurchase = 5,
-    #[cfg_attr(feature = "json-schema", schemars(skip))]
     ItemRefund = 6,
 }
 
@@ -648,6 +646,8 @@ pub struct DirectPayReceiptLookupRequestDto {
     pub group_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub community_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_agent_id: Option<String>,
     pub payment_proof: String,

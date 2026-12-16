@@ -1226,6 +1226,86 @@
     },
     {
       "cases": [
+        "create_markdown_item"
+      ],
+      "file": "bba-item-create-v2.json",
+      "key": "device",
+      "label": "bba-item-create-v2",
+      "routes": [
+        "POST /v1/items"
+      ]
+    },
+    {
+      "cases": [
+        "update_price_and_window",
+        "withdraw_item"
+      ],
+      "file": "bba-item-update-v2.json",
+      "key": "device",
+      "label": "bba-item-update-v2",
+      "routes": [
+        "PATCH /v1/items/{id}"
+      ]
+    },
+    {
+      "cases": [
+        "discovery_without_proof",
+        "submit_with_proof"
+      ],
+      "file": "bba-item-buy-v2.json",
+      "key": "device",
+      "label": "bba-item-buy-v2",
+      "routes": [
+        "POST /v1/items/{id}/buy"
+      ]
+    },
+    {
+      "cases": [
+        "deliver_one_buyer_one_device"
+      ],
+      "file": "bba-item-deliver-v2.json",
+      "key": "device",
+      "label": "bba-item-deliver-v2",
+      "routes": [
+        "POST /v1/items/{id}/deliveries"
+      ]
+    },
+    {
+      "cases": [
+        "confirm_receipt"
+      ],
+      "file": "bba-item-received-v2.json",
+      "key": "device",
+      "label": "bba-item-received-v2",
+      "routes": [
+        "POST /v1/items/{id}/received"
+      ]
+    },
+    {
+      "cases": [
+        "request_redelivery"
+      ],
+      "file": "bba-item-redeliver-v2.json",
+      "key": "device",
+      "label": "bba-item-redeliver-v2",
+      "routes": [
+        "POST /v1/items/{id}/redeliver"
+      ]
+    },
+    {
+      "cases": [
+        "refund_quote_without_proof",
+        "refund_with_proof"
+      ],
+      "file": "bba-item-refund-v2.json",
+      "key": "device",
+      "label": "bba-item-refund-v2",
+      "routes": [
+        "POST /v1/items/{id}/refund"
+      ]
+    },
+    {
+      "cases": [
         "follow_board",
         "unfollow_board"
       ],

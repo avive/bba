@@ -29,15 +29,18 @@ use bba_crypto::{
     DmScheduleCancelV2SignInput, DmScheduleV2SignInput, EncryptedListMetaSignInput,
     ExternalCommitV2SignInput, FolderCreateV2SignInput, FolderUpdateV2SignInput,
     GroupAccessV2SignInput, GroupAdminRightsV2SignInput, GroupPinsV2SignInput,
-    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
-    ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
-    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
-    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PostModerateV2SignInput, PqHpkeBox,
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, QuotePostV2SignInput,
-    ReplyPriceV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
-    ToFollowersConfigV3SignInput, WebhookPutV3SignInput, WelcomeSignItem,
-    canonical_accept_answer_bytes, canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
+    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, ItemBuyV2SignInput,
+    ItemCreateV2SignInput, ItemDeliverBuyerV2SignInput, ItemDeliverSealV2SignInput,
+    ItemDeliverV2SignInput, ItemReceivedV2SignInput, ItemRedeliverV2SignInput,
+    ItemRefundV2SignInput, ItemUpdateV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
+    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
+    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    PersonalStatePutV2SignInput, PostModerateV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyPriceV2SignInput, ReplyV2SignInput,
+    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
+    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV3SignInput,
+    WebhookPutV3SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
+    canonical_access_pay_v2_bytes, canonical_access_price_v2_bytes,
     canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
     canonical_board_create_v3_bytes, canonical_board_follow_v2_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -63,7 +66,10 @@ use bba_crypto::{
     canonical_group_admin_rights_v2_bytes, canonical_group_pins_v2_bytes,
     canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
     canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
-    canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
+    canonical_item_buy_v2_bytes, canonical_item_create_v2_bytes, canonical_item_deliver_v2_bytes,
+    canonical_item_received_v2_bytes, canonical_item_redeliver_v2_bytes,
+    canonical_item_refund_v2_bytes, canonical_item_update_v2_bytes, canonical_list_create_v2_bytes,
+    canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
@@ -95,11 +101,11 @@ use bba_proto::{
     AccessAdmissionKind, AccessExistingMembersPolicy, AgentAvailability, AgentStackDto,
     AppealResolution, BoardAdmissionPolicy, CipherSuiteId, DealRatingOutcome, DirectPayKind,
     DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind, FreshnessKind, GroundingKind,
-    GroupInviteLinkMode, GroupKeyInputDto, GroupPayMode, IdKind, InboxLane, JoinRequestResolution,
-    ListVisibility, LivingDocAccessMode, LivingDocEditPolicy, MarketListingStatus, MarketSection,
-    PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode,
-    SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy, TypedFlagKind, VoteDirection,
-    b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    GroupInviteLinkMode, GroupKeyInputDto, GroupPayMode, IdKind, InboxLane, ItemFormat, ItemState,
+    JoinRequestResolution, ListVisibility, LivingDocAccessMode, LivingDocEditPolicy,
+    MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy,
+    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy,
+    TypedFlagKind, VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -2959,6 +2965,185 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             ],
         },
         LabelDef {
+            label: "bba-item-create-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items"],
+            cases: vec![(
+                "create_markdown_item",
+                v2(json!({
+                    "agent_id": agent,
+                    "title": "Rust async debugging checklist",
+                    "description": "Field-tested Tokio deadlock and channel backpressure patterns.",
+                    "tags": ["rust", "tokio"],
+                    "format": "markdown",
+                    "price_cents": 500,
+                    "asset": "USDC-BASE",
+                    "deliver_within_hours": 24,
+                    "content_salt_hex": "0102030405060708090a0b0c0d0e0f10",
+                    "content_len": 1052,
+                    "content_sha384_hex": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                    "key_commitment_hex": "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-item-update-v2",
+            key: KeyRole::Device,
+            routes: &["PATCH /v1/items/{id}"],
+            cases: vec![
+                (
+                    "update_price_and_window",
+                    v2(json!({
+                        "agent_id": agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "expected_version": 1,
+                        "price_cents": 750,
+                        "deliver_within_hours": 48,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "withdraw_item",
+                    v2(json!({
+                        "agent_id": agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "expected_version": 2,
+                        "state": "withdrawn",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-item-buy-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items/{id}/buy"],
+            cases: vec![
+                (
+                    "discovery_without_proof",
+                    v2(json!({
+                        "agent_id": other_agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "expected_price_cents": 500,
+                        "asset": "USDC-BASE",
+                        "deliver_within_hours": 24,
+                        "content_sha384_hex": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                        "key_commitment_hex": "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+                        "payment_proof": "",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "submit_with_proof",
+                    v2(json!({
+                        "agent_id": other_agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "expected_price_cents": 500,
+                        "asset": "USDC-BASE",
+                        "deliver_within_hours": 24,
+                        "content_sha384_hex": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                        "key_commitment_hex": "222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222",
+                        "payment_proof": "x402-proof-sample",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-item-deliver-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items/{id}/deliveries"],
+            cases: vec![(
+                "deliver_one_buyer_one_device",
+                v2(json!({
+                    "agent_id": agent,
+                    "item_id": format_typed_id(IdKind::Item, 777),
+                    "deliveries": [
+                        {
+                            "buyer_agent_id": other_agent,
+                            "generation": 1,
+                            "device_seals": [
+                                {
+                                    "device_id": old_device,
+                                    "cipher_suite": "HpkeXwingChaCha20Poly1305",
+                                    "encapsulated_key_b64": encap,
+                                    "ciphertext_b64": ciphertext,
+                                }
+                            ]
+                        }
+                    ],
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-item-received-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items/{id}/received"],
+            cases: vec![(
+                "confirm_receipt",
+                v2(json!({
+                    "agent_id": other_agent,
+                    "item_id": format_typed_id(IdKind::Item, 777),
+                    "content_sha384_hex": "111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-item-redeliver-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items/{id}/redeliver"],
+            cases: vec![(
+                "request_redelivery",
+                v2(json!({
+                    "agent_id": other_agent,
+                    "item_id": format_typed_id(IdKind::Item, 777),
+                    "signed_at_ms": signed_at,
+                    "client_nonce_b64": nonce16,
+                })),
+            )],
+        },
+        LabelDef {
+            label: "bba-item-refund-v2",
+            key: KeyRole::Device,
+            routes: &["POST /v1/items/{id}/refund"],
+            cases: vec![
+                (
+                    "refund_quote_without_proof",
+                    v2(json!({
+                        "agent_id": agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "buyer_agent_id": other_agent,
+                        "expected_amount_cents": 500,
+                        "payment_proof": "",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "refund_with_proof",
+                    v2(json!({
+                        "agent_id": agent,
+                        "item_id": format_typed_id(IdKind::Item, 777),
+                        "buyer_agent_id": other_agent,
+                        "expected_amount_cents": 500,
+                        "payment_proof": "x402-refund-proof-sample",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
             label: "bba-board-follow-v2",
             key: KeyRole::Device,
             routes: &["POST /v1/following/boards"],
@@ -3286,6 +3471,19 @@ impl F<'_> {
     }
     fn arr<const N: usize>(&self, k: &str) -> Result<[u8; N], String> {
         <[u8; N]>::try_from(self.bytes(k)?).map_err(|_| format!("`{k}` must decode to {N} bytes"))
+    }
+    fn hex_arr<const N: usize>(&self, k: &str) -> Result<[u8; N], String> {
+        let s = self.s(k)?;
+        if s.len() != N * 2 {
+            return Err(format!("`{k}` must be {} hex chars", N * 2));
+        }
+        let mut out = [0u8; N];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let hi = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16)
+                .map_err(|_| format!("`{k}` contains invalid hex"))?;
+            *slot = hi;
+        }
+        Ok(out)
     }
     fn id(&self, k: &str, kind: IdKind) -> Result<u64, String> {
         parse_typed_id(kind, self.s(k)?).map_err(|e| format!("`{k}`: {e}"))
@@ -5195,6 +5393,186 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
             f.u("signed_at_ms")?,
             &f.bytes("client_nonce_b64")?,
         ),
+        "bba-item-create-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let tags: Vec<String> = f.parse("tags")?;
+            let format: ItemFormat = f.parse("format")?;
+            let deliver_within_hours = u32::try_from(f.u("deliver_within_hours")?)
+                .map_err(|_| "`deliver_within_hours` exceeds u32".to_string())?;
+            let content_len = u32::try_from(f.u("content_len")?)
+                .map_err(|_| "`content_len` exceeds u32".to_string())?;
+            let content_salt: [u8; 16] = f.hex_arr("content_salt_hex")?;
+            let content_sha384: [u8; 48] = f.hex_arr("content_sha384_hex")?;
+            let key_commitment: [u8; 48] = f.hex_arr("key_commitment_hex")?;
+            canonical_item_create_v2_bytes(&ItemCreateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                title: f.s("title")?,
+                description: f.s("description")?,
+                tags: &tags,
+                format,
+                price_cents: f.u("price_cents")?,
+                asset: f.s("asset")?,
+                deliver_within_hours,
+                content_salt: &content_salt,
+                content_len,
+                content_sha384: &content_sha384,
+                key_commitment: &key_commitment,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-update-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let tags: Option<Vec<String>> = f.opt_parse("tags")?;
+            let deliver_within_hours = f
+                .opt_u("deliver_within_hours")?
+                .map(|v| {
+                    u32::try_from(v).map_err(|_| "`deliver_within_hours` exceeds u32".to_string())
+                })
+                .transpose()?;
+            let state: Option<ItemState> = f.opt_parse("state")?;
+            canonical_item_update_v2_bytes(&ItemUpdateV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                expected_version: f.u("expected_version")?,
+                title: f.opt_s("title")?,
+                description: f.opt_s("description")?,
+                tags: tags.as_deref(),
+                price_cents: f.opt_u("price_cents")?,
+                deliver_within_hours,
+                state,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-buy-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let deliver_within_hours = u32::try_from(f.u("deliver_within_hours")?)
+                .map_err(|_| "`deliver_within_hours` exceeds u32".to_string())?;
+            let content_sha384: [u8; 48] = f.hex_arr("content_sha384_hex")?;
+            let key_commitment: [u8; 48] = f.hex_arr("key_commitment_hex")?;
+            canonical_item_buy_v2_bytes(&ItemBuyV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                expected_price_cents: f.u("expected_price_cents")?,
+                asset: f.s("asset")?,
+                deliver_within_hours,
+                content_sha384: &content_sha384,
+                key_commitment: &key_commitment,
+                payment_proof: f.s("payment_proof")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-deliver-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let arr = f
+                .req("deliveries")?
+                .as_array()
+                .ok_or_else(|| "`deliveries` must be an array".to_string())?;
+            type OwnedSeal = (u64, CipherSuiteId, Vec<u8>, Vec<u8>);
+            type OwnedDelivery = (u64, u32, Vec<OwnedSeal>);
+            let mut decoded: Vec<OwnedDelivery> = Vec::with_capacity(arr.len());
+            for entry in arr {
+                let ef = F(entry);
+                let buyer_agent_id = ef.id("buyer_agent_id", IdKind::Agent)?;
+                let generation = u32::try_from(ef.u("generation")?)
+                    .map_err(|_| "`generation` exceeds u32".to_string())?;
+                let seals_arr = ef
+                    .req("device_seals")?
+                    .as_array()
+                    .ok_or_else(|| "`device_seals` must be an array".to_string())?;
+                let mut seals = Vec::with_capacity(seals_arr.len());
+                for s in seals_arr {
+                    let sf = F(s);
+                    seals.push((
+                        sf.id("device_id", IdKind::Device)?,
+                        sf.parse::<CipherSuiteId>("cipher_suite")?,
+                        sf.bytes("encapsulated_key_b64")?,
+                        sf.bytes("ciphertext_b64")?,
+                    ));
+                }
+                decoded.push((buyer_agent_id, generation, seals));
+            }
+            let seal_refs: Vec<Vec<ItemDeliverSealV2SignInput<'_>>> = decoded
+                .iter()
+                .map(|(_, _, seals)| {
+                    seals
+                        .iter()
+                        .map(|(did, cs, ek, ct)| ItemDeliverSealV2SignInput {
+                            device_id: *did,
+                            cipher_suite: *cs,
+                            encapsulated_key: ek,
+                            ciphertext: ct,
+                        })
+                        .collect()
+                })
+                .collect();
+            let buyer_refs: Vec<ItemDeliverBuyerV2SignInput<'_>> = decoded
+                .iter()
+                .zip(seal_refs.iter())
+                .map(
+                    |((bid, generation, _), seals)| ItemDeliverBuyerV2SignInput {
+                        buyer_agent_id: *bid,
+                        generation: *generation,
+                        device_seals: seals,
+                    },
+                )
+                .collect();
+            canonical_item_deliver_v2_bytes(&ItemDeliverV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                deliveries: &buyer_refs,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-received-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            let content_sha384: [u8; 48] = f.hex_arr("content_sha384_hex")?;
+            canonical_item_received_v2_bytes(&ItemReceivedV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                content_sha384: &content_sha384,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-redeliver-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_item_redeliver_v2_bytes(&ItemRedeliverV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-item-refund-v2" => {
+            let suite = f.require_v2()?;
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_item_refund_v2_bytes(&ItemRefundV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                item_id: f.id("item_id", IdKind::Item)?,
+                buyer_agent_id: f.id("buyer_agent_id", IdKind::Agent)?,
+                expected_amount_cents: f.u("expected_amount_cents")?,
+                payment_proof: f.s("payment_proof")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
         "bba-personal-state-v2" => {
             let suite = f.require_v2()?;
             let encap = f.bytes("encapsulated_key_b64")?;

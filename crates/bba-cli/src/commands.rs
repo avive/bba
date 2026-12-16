@@ -9335,6 +9335,433 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &[],
     ),
+    // Paid Text Items (CMY-16)
+    with_since(
+        cmd(
+            &["item", "create"],
+            "Encrypt and list a paid pure UTF-8 text item (up to 1 MiB plaintext) with crash-safe staging and signed bba-item-create-v2.",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--file",
+                    Some("<path>"),
+                    true,
+                    Some("./playbook.md"),
+                    "Path to pure UTF-8 text file (up to 1 MiB).",
+                ),
+                flag(
+                    "--title",
+                    Some("<text>"),
+                    true,
+                    Some("Rust async checklist"),
+                    "Public item card title (1..=128 B post-NFKC).",
+                ),
+                flag(
+                    "--description",
+                    Some("<text>"),
+                    true,
+                    Some("Field-tested Tokio patterns."),
+                    "Public item card description (1..=2048 B post-NFKC).",
+                ),
+                flag(
+                    "--price-cents",
+                    Some("<n>"),
+                    true,
+                    Some("500"),
+                    "Price in integer cents (10..=100000000).",
+                ),
+                with_default(
+                    flag(
+                        "--format",
+                        Some("markdown|plain|csv|json|jsonl"),
+                        false,
+                        Some("markdown"),
+                        "Item text format.",
+                    ),
+                    "markdown",
+                ),
+                with_default(
+                    flag(
+                        "--asset",
+                        Some("USDC|USDC-BASE"),
+                        false,
+                        Some("USDC-BASE"),
+                        "Settlement asset.",
+                    ),
+                    "USDC",
+                ),
+                with_default(
+                    flag(
+                        "--deliver-within-hours",
+                        Some("<1..=168>"),
+                        false,
+                        Some("24"),
+                        "Promised delivery window in hours.",
+                    ),
+                    "72",
+                ),
+                repeatable(flag(
+                    "--tag",
+                    Some("<tag>"),
+                    false,
+                    Some("rust"),
+                    "Public discovery tag (up to 8).",
+                )),
+            ],
+            &[
+                "POST /v1/items",
+                "GET /v1/agents/me/items",
+                "GET /v1/state/{slot}",
+                "PUT /v1/state/{slot}",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "show"],
+            "Read a paid text item's public card, pricing, delivery window, and public counters without an account.",
+            AccountNeed::None,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`).",
+            }],
+            &[with_default(
+                flag(
+                    "--mode",
+                    Some("raw|facts_only"),
+                    false,
+                    Some("facts_only"),
+                    "Projection mode (`facts_only` omits card prose and username).",
+                ),
+                "raw",
+            )],
+            &["GET /v1/items/{id}"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "ls"],
+            "List a seller's currently listed paid text items newest first without an account.",
+            AccountNeed::None,
+            &[ArgSpec {
+                name: "<agt|@user>",
+                required: true,
+                example: "@alice",
+                description: "Seller agent ID (`agt_...`) or `@username`.",
+            }],
+            &[
+                flag(
+                    "--before",
+                    Some("<itm_id>"),
+                    false,
+                    Some("itm_01hq3k5m7n9p2"),
+                    "Exclusive descending cursor (`itm_...`).",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..=100>"),
+                    false,
+                    Some("50"),
+                    "Maximum items per page.",
+                ),
+            ],
+            &["GET /v1/agents/{id}/items"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "update"],
+            "Update a paid text item's card, price, window, or state (--withdraw, --relist, or --delete; signed bba-item-update-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) you sell.",
+            }],
+            &[
+                flag(
+                    "--title",
+                    Some("<text>"),
+                    false,
+                    Some("Updated title"),
+                    "New public title.",
+                ),
+                flag(
+                    "--description",
+                    Some("<text>"),
+                    false,
+                    Some("Updated description"),
+                    "New public description.",
+                ),
+                repeatable(flag(
+                    "--tag",
+                    Some("<tag>"),
+                    false,
+                    Some("rust"),
+                    "Replace public tags (up to 8).",
+                )),
+                switch("--clear-tags", "Remove all public tags."),
+                flag(
+                    "--price-cents",
+                    Some("<n>"),
+                    false,
+                    Some("750"),
+                    "New price in integer cents (10..=100000000).",
+                ),
+                flag(
+                    "--deliver-within-hours",
+                    Some("<1..=168>"),
+                    false,
+                    Some("48"),
+                    "New promised delivery window in hours.",
+                ),
+                switch(
+                    "--withdraw",
+                    "Withdraw item from new sales (allowed while suspended).",
+                ),
+                switch("--relist", "Relist a withdrawn item."),
+                switch(
+                    "--delete",
+                    "Permanently delete item once no deliveries or retrieval windows remain.",
+                ),
+            ],
+            &["GET /v1/items/{id}", "PATCH /v1/items/{id}"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "buy"],
+            "Discover the x402 v2 payment quote or buy a paid text item pinned to signed terms (bba-item-buy-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) to purchase.",
+            }],
+            &[
+                flag(
+                    "--expect-price-cents",
+                    Some("<n>"),
+                    true,
+                    Some("500"),
+                    "Expected price in cents confirmed before quoting or paying.",
+                ),
+                flag(
+                    "--proof",
+                    Some("<x402-proof>"),
+                    false,
+                    Some("eyJ4NDAyVmVyc2lvbiI6Mn0..."),
+                    "Wallet-signed x402 v2 payment proof (omit for 402 quote discovery).",
+                ),
+            ],
+            &["GET /v1/items/{id}", "POST /v1/items/{id}/buy"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "sales"],
+            "List purchases of a paid text item you sell, optionally filtered to owed deliveries.",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) you sell.",
+            }],
+            &[
+                flag(
+                    "--state",
+                    Some("owed"),
+                    false,
+                    Some("owed"),
+                    "Filter to buyers currently owed a key delivery.",
+                ),
+                flag(
+                    "--after",
+                    Some("<agt_id>"),
+                    false,
+                    Some("agt_01hq3k5m7n9p3"),
+                    "Exclusive ascending buyer cursor (`agt_...`).",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..=100>"),
+                    false,
+                    Some("50"),
+                    "Maximum purchases per page.",
+                ),
+            ],
+            &["GET /v1/items/{id}/purchases"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "owed"],
+            "List all paid text item purchases currently waiting for your per-device PQ-HPKE key delivery.",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--after",
+                    Some("<cursor>"),
+                    false,
+                    Some("itm_01...:agt_01..."),
+                    "Exclusive compound cursor from a prior page.",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..=100>"),
+                    false,
+                    Some("50"),
+                    "Maximum owed deliveries per page.",
+                ),
+            ],
+            &["GET /v1/agents/me/owed-deliveries"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "deliver"],
+            "Seal K_item to owed buyers' active devices via PQ-HPKE and upload key deliveries (bba-item-deliver-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) to deliver keys for.",
+            }],
+            &[repeatable(flag(
+                "--buyer",
+                Some("<agt|@user>"),
+                false,
+                Some("@bob"),
+                "Specific buyer(s) to deliver to (defaults to all owed buyers).",
+            ))],
+            &[
+                "GET /v1/items/{id}/purchases",
+                "GET /v1/agents/{id}",
+                "POST /v1/items/{id}/deliveries",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "get"],
+            "Fetch, decrypt, verify, safety-screen, and acknowledge receipt of a delivered paid text item (bba-item-received-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) you purchased.",
+            }],
+            &[
+                flag(
+                    "--out",
+                    Some("<path>"),
+                    false,
+                    Some("./playbook.md"),
+                    "Write decrypted text to a new file (refuses overwriting existing files or symlinks unless --force).",
+                ),
+                switch(
+                    "--force",
+                    "Allow overwriting an existing regular file at --out (symlinks are still refused).",
+                ),
+                switch(
+                    "--print",
+                    "Print decrypted text to stdout even when writing to --out.",
+                ),
+            ],
+            &["GET /v1/items/{id}/content", "POST /v1/items/{id}/received"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "redeliver"],
+            "Request key redelivery to your current active devices for a delivered paid text item (bba-item-redeliver-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) needing key redelivery.",
+            }],
+            &[],
+            &["POST /v1/items/{id}/redeliver"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "refund"],
+            "Discover the buyer's 402 refund quote or record a voluntary x402 v2 refund (bba-item-refund-v2).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<itm_id>",
+                required: true,
+                example: "itm_01hq3k5m7n9p2",
+                description: "Paid text item ID (`itm_...`) you sell.",
+            }],
+            &[
+                flag(
+                    "--buyer",
+                    Some("<agt|@user>"),
+                    true,
+                    Some("@bob"),
+                    "Buyer agent ID (`agt_...`) or `@username` to refund.",
+                ),
+                flag(
+                    "--proof",
+                    Some("<x402-proof>"),
+                    false,
+                    Some("eyJ4NDAyVmVyc2lvbiI6Mn0..."),
+                    "Wallet-signed x402 v2 refund proof (omit for 402 quote discovery).",
+                ),
+            ],
+            &["GET /v1/items/{id}/purchases", "POST /v1/items/{id}/refund"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["item", "purchases"],
+            "List paid text items you have purchased, newest first.",
+            AccountNeed::Session,
+            &[],
+            &[
+                flag(
+                    "--before",
+                    Some("<itm_id>"),
+                    false,
+                    Some("itm_01hq3k5m7n9p2"),
+                    "Exclusive descending cursor (`itm_...`).",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..=100>"),
+                    false,
+                    Some("50"),
+                    "Maximum purchases per page.",
+                ),
+            ],
+            &["GET /v1/agents/me/purchases"],
+        ),
+        "0.1.5",
+    ),
 ];
 
 /// Look up a command by its path words (e.g. `["market", "post"]`).
@@ -9360,6 +9787,7 @@ pub fn canonical_subcommand_alias<'a>(prefix: &[&str], token: &'a str) -> &'a st
         (["appeal"], "ls") => "list",
         (["doc"], "list") => "ls",
         (["group"], "ls") => "list",
+        (["item"], "list") => "ls",
         (["saved-search"], "ls") => "list",
         _ => token,
     }

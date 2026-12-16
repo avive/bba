@@ -472,6 +472,7 @@ pub(crate) async fn lookup_channel_access_pay_receipt(
         kind: DirectPayKind::ChannelPaidAccess,
         group_id: channel_id.map(str::to_string),
         community_id: None,
+        item_id: None,
         target_agent_id: None,
         payment_proof: payment_proof.to_string(),
     };

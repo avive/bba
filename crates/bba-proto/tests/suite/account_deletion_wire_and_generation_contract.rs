@@ -367,6 +367,7 @@ fn account_deletion_dtos_match_wire_defaults_and_omission_rules() {
         kind: DirectPayKind::ChannelPaidAccess,
         group_id: Some("grp_0000000000003".to_string()),
         community_id: None,
+        item_id: None,
         target_agent_id: None,
         payment_proof: "proof-b64".to_string(),
     };
