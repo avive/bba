@@ -3396,6 +3396,9 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .map(str::trim)
         .filter(|s| !s.is_empty() && parse_typed_id(IdKind::Event, s).is_err())
         .map(str::to_string);
+    let mut staged_burned_page = crate::mls_chat::StagedBurnedInboxPage::default();
+    let empty_recovered_reasons: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
 
     'lanes: for (lane_idx, active_lane) in target_lanes.iter().enumerate() {
         // Never fetch an item we will not show: once the shrinking `--limit` budget hits 0, skip
@@ -3539,12 +3542,30 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                     }
                 }
             }
+            let page_start_idx = items.len();
             for item in page_items {
                 lane_fetched_count = lane_fetched_count.saturating_add(1);
                 lane_last_event_id = Some(item.event_id.clone());
                 if seen_fetched_ids.insert(item.event_id.clone()) {
                     items.push(item);
                 }
+            }
+            // Step 1 (doc 05 §4.3): Stage EVERY freshly fetched burned-on-read MLS item from this
+            // `GET /v1/inbox` response into `mls-state.enc` immediately — strictly BEFORE awaiting
+            // page 2 of the same lane or any subsequent lane (`social`, `market`, ...) — so a
+            // stalled or killed follow-up network request can never lose an already-burned server
+            // delivery.
+            if opts.json_output && items.len() > page_start_idx {
+                let page_staged = crate::mls_chat::stage_burned_inbox_page(
+                    opts,
+                    &ks,
+                    pass,
+                    &items[page_start_idx..],
+                    &empty_recovered_reasons,
+                    eval_now_ms.max(hooks_runtime::now_unix_ms()),
+                    server_clock.map(|a| a.now_ms()),
+                );
+                staged_burned_page.merge(page_staged);
             }
             if !has_more {
                 lane_more_remaining = false;
@@ -3902,22 +3923,35 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         }
     }
 
-    // Step 1 (page-level): Stage EVERY newly fetched burned-on-read MLS item into `mls-state.enc`
-    // BEFORE running any per-item decryption or `[post_decrypt]` hook so an interruption during an
-    // earlier item's hook never loses later burned items from the same `GET /v1/inbox` page.
-    let staged_burned_page = if opts.json_output {
-        crate::mls_chat::stage_burned_inbox_page(
-            opts,
-            &ks,
-            pass,
-            &items,
-            &recovered_reasons,
-            eval_now_ms,
-            server_clock.map(|a| a.now_ms()),
-        )
-    } else {
-        crate::mls_chat::StagedBurnedInboxPage::default()
-    };
+    // Step 1 (recovered items): Live `GET /v1/inbox` responses were already staged immediately
+    // upon receipt before any subsequent page or lane await. Stage any remaining burned-on-read
+    // MLS items merged locally from `inbox-filtered-recovery.enc` (`--include-filtered` /
+    // `--no-filter`) BEFORE per-item decryption or `[post_decrypt]` hooks run.
+    if opts.json_output && !recovered_reasons.is_empty() {
+        let recovered_to_stage: Vec<SealedInboxItemDto> = items
+            .iter()
+            .filter(|item| {
+                recovered_reasons.contains_key(&item.event_id)
+                    && !staged_burned_page.staged_ids.contains_key(&item.event_id)
+                    && !staged_burned_page
+                        .per_item_errors
+                        .contains_key(&item.event_id)
+            })
+            .cloned()
+            .collect();
+        if !recovered_to_stage.is_empty() {
+            let rec_staged = crate::mls_chat::stage_burned_inbox_page(
+                opts,
+                &ks,
+                pass,
+                &recovered_to_stage,
+                &recovered_reasons,
+                eval_now_ms.max(hooks_runtime::now_unix_ms()),
+                server_clock.map(|a| a.now_ms()),
+            );
+            staged_burned_page.merge(rec_staged);
+        }
+    }
 
     let mut decrypt_ctx = InboxDecryptContext::new(agent_id);
     let mut hook_eligible_items: Vec<(Option<u64>, crate::inbox_decrypt::DecryptedInboxItem)> =
@@ -4295,10 +4329,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                         .enrich_mls_inbox_json(item, view, &client, ks, &opts.keystore_path, pass)
                         .await;
                     if dec.is_opaque && is_mls_item(item) && item.burned_on_read == Some(true) {
-                        let pre_staged_err = staged_burned_page
-                            .per_item_errors
-                            .get(&item.event_id)
-                            .or(staged_burned_page.session_error.as_ref());
+                        let pre_staged_err = staged_burned_page.per_item_errors.get(&item.event_id);
                         let res = crate::mls_chat::ingest_burned_inbox_mls_item(
                             opts,
                             ks,

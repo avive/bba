@@ -3533,7 +3533,7 @@ pub(crate) fn load_kept_burned_inbox_items(
 }
 
 /// Outcome of Step 1 page-level staging of all newly fetched burned-on-read MLS inbox items
-/// BEFORE any per-item decryption or `[post_decrypt]` hook executes.
+/// BEFORE any subsequent network await, per-item decryption, or `[post_decrypt]` hook executes.
 #[derive(Default)]
 pub(crate) struct StagedBurnedInboxPage {
     /// Newly staged `event_id -> channel_id` entries written to `pending_undecrypted_messages`
@@ -3545,6 +3545,20 @@ pub(crate) struct StagedBurnedInboxPage {
     pub per_item_errors: BTreeMap<String, CliError>,
     /// Local MLS open/write error to surface strictly AFTER emitting intact envelopes to stdout.
     pub session_error: Option<CliError>,
+}
+
+impl StagedBurnedInboxPage {
+    /// Accumulate staging outcomes across multiple `GET /v1/inbox` pages and lanes so an error on
+    /// a later page never poisons items that already staged cleanly on an earlier page.
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.staged_ids.extend(other.staged_ids);
+        for (event_id, err) in other.per_item_errors {
+            self.per_item_errors.entry(event_id).or_insert(err);
+        }
+        if self.session_error.is_none() {
+            self.session_error = other.session_error;
+        }
+    }
 }
 
 /// Stage EVERY freshly fetched burned-on-read (`burned_on_read == Some(true)`) `mls_group` inbox
@@ -3592,6 +3606,10 @@ pub(crate) fn stage_burned_inbox_page(
         Ok(Some(s)) => s,
         Ok(None) => return out,
         Err(err) => {
+            for item in &candidates {
+                out.per_item_errors
+                    .insert(item.event_id.clone(), err.clone());
+            }
             out.session_error = Some(err);
             return out;
         }

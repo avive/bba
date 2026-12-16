@@ -3466,7 +3466,7 @@ async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failur
     Ok(())
 }
 
-/// Regression for Codex H1/H2/H3 on `open 100e7e6f`:
+/// Regression for Codex H1/H2/H3 on `open 100e7e6f` and residual H3 on `open f1e6d914`:
 /// - Test 1 (H3 page-level staging): TWO burned zero-delay DMs arrive in a single `GET /v1/inbox`
 ///   page; the `[post_decrypt]` hook kills `hgy` on the first DM before it prints. The next
 ///   `hgy inbox --json` (against an empty server inbox) recovers and decrypts BOTH DMs with
@@ -3482,6 +3482,14 @@ async fn inbox_json_decrypts_burned_zero_delay_dm_and_recovers_after_hook_failur
 ///   `hgy inbox --json` retry, suppressed (`[]`), and still recoverable under `--include-filtered`.
 /// - Test 5 (H3 MLS open error fallback): A corrupt `mls-state.enc` STILL emits intact lossless
 ///   ciphertext JSON envelopes to stdout before returning non-zero.
+/// - Test 6 (H3c capacity preservation): At the 256-slot kept-set cap, a new burned DM preserves
+///   all 256 existing kept entries without eviction, emits in memory, and exits non-zero after stdout.
+/// - Test 7 (H3 residual — multi-lane stall & SIGKILL): Default multi-lane `hgy inbox --json`
+///   receives empty `admin`, then a burned DM on `dm`, then stalls on `social` and is SIGKILLed;
+///   the next default `hgy inbox --json` recovers and decrypts the burned DM and drains it cleanly.
+/// - Test 8 (H3 residual — single-lane page-2 stall & SIGKILL): `hgy inbox --lane dm --json`
+///   receives a burned DM on page 1 (`X-BBA-Has-More: true`), then stalls on page 2 and is
+///   SIGKILLed; the next `hgy inbox --lane dm --json` recovers and decrypts it and drains cleanly.
 #[tokio::test]
 async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fallback()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -4522,6 +4530,574 @@ async fn inbox_json_burned_page_staging_mute_recheck_lossless_retry_and_error_fa
                 "existing kept entry {id} was evicted!"
             );
         }
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 7 (Codex residual H3a — multi-lane stall & SIGKILL):
+    // Default multi-lane `hgy inbox --json` (`admin` -> `dm` -> `social` -> `market`):
+    // - `admin` returns `[]`
+    // - `dm` returns one burned-on-read MLS DM (erased on server immediately upon delivery)
+    // - `social` stalls; the test SIGKILLs `hgy` while it awaits `social`
+    // Because `dm`'s burned response was staged BEFORE awaiting `social`, a subsequent default
+    // `hgy inbox --json` (where `dm` now returns `[]`) MUST return the decrypted DM with exact
+    // original `ciphertext_b64`, and a third run MUST return `[]` (cleanly drained).
+    // -------------------------------------------------------------------------
+    {
+        use std::process::Stdio;
+
+        let sub = dir.join("test7-multilane-stall-kill");
+        fs::create_dir_all(&sub)?;
+        let ks7 = sub.join("keystore.json");
+        let mls7 = sub.join("mls-state.enc");
+
+        let mut alice_mls_7 = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_7 = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_7 = bob_mls_7.create_key_package_bytes(false)?;
+        let mut alice_grp_7 = alice_mls_7.create_group_for_ds()?;
+        let staged_7 = alice_mls_7.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_7,
+            &[(bob_kp_7.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_7.merge_pending_commit(&mut alice_grp_7)?;
+        let gid_7 = match bob_mls_7.join_from_welcome_bytes(
+            &staged_7.welcome_bytes,
+            Some(&staged_7.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g.group_id().as_slice().to_vec(),
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+        };
+        let ct_ml = alice_mls_7.encrypt_application_bytes(
+            &mut alice_grp_7,
+            &encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "Multi-lane burned DM survivor across stalled social lane".to_string(),
+                reply_to: None,
+                quote: None,
+            })?,
+        )?;
+        let evt_ml = format_typed_id(IdKind::Event, 960_701);
+        let dm_item =
+            make_mls_inbox_item(&evt_ml, "dm", &chn_id, ts + 7, ts + 7, Some(true), &ct_ml);
+        let dm_list_json = serde_json::to_vec(&DmListResponseDto {
+            dms: vec![DmViewDto {
+                dm_id: dm_id.clone(),
+                initiator_agent_id: alice_id.clone(),
+                recipient_agent_id: bob_id.clone(),
+                status: DmStatus::Active,
+                group_id: Some(chn_id.clone()),
+                paid_ask_cents: None,
+                paid_ask_asset: None,
+                accepted_pay_to: None,
+                payment_deadline_ms: None,
+                payment_tx_hash: None,
+                refund_tx_hash: None,
+                auto_delete_ttl_ms: None,
+                cipher_suite: None,
+                encapsulated_key_b64: None,
+                ciphertext_b64: None,
+                device_seals: Vec::new(),
+                created_at_ms: ts,
+                updated_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                receipt_only: false,
+                terminal_receipt_reason: None,
+                receipt_sha384_hex: None,
+            }],
+            next_cursor: None,
+        })?;
+        let not_found_json = serde_json::to_vec(&ApiErrorBody::new(
+            ErrorCode::NotFound,
+            "not found in stall mock",
+        ))?;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let server_url = format!("http://{}", listener.local_addr()?);
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let (social_hit_tx, social_hit_rx) = oneshot::channel::<()>();
+        let (unblock_social_tx, unblock_social_rx) = watch::channel(false);
+
+        let mut srv_tasks = JoinSet::new();
+        srv_tasks.spawn(async move {
+            let mut dm_queue = vec![dm_item];
+            let mut social_stalled_once = false;
+            let mut social_hit_slot = Some(social_hit_tx);
+            let mut stalled_conns = JoinSet::new();
+            loop {
+                let accept_res = tokio::select! {
+                    _ = &mut stop_rx => break,
+                    res = listener.accept() => res,
+                };
+                let Ok((mut stream, _)) = accept_res else {
+                    break;
+                };
+                let target = {
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let t = req_line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0 || hdr == "\r\n" {
+                            break;
+                        }
+                    }
+                    t
+                };
+                let (status, body): (&str, Vec<u8>) = if target.starts_with("/v1/inbox") {
+                    let lane = target
+                        .split_once('?')
+                        .and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("lane=")))
+                        .unwrap_or("");
+                    if lane == "dm" {
+                        let items_out = std::mem::take(&mut dm_queue);
+                        (
+                            "200 OK",
+                            serde_json::to_vec(&items_out).unwrap_or_else(|_| b"[]".to_vec()),
+                        )
+                    } else if lane == "social" && !social_stalled_once {
+                        social_stalled_once = true;
+                        if let Some(tx) = social_hit_slot.take() {
+                            let _ = tx.send(());
+                        }
+                        let mut unblock_rx = unblock_social_rx.clone();
+                        stalled_conns.spawn(async move {
+                            while !*unblock_rx.borrow() {
+                                if unblock_rx.changed().await.is_err() {
+                                    break;
+                                }
+                            }
+                            drop(stream);
+                        });
+                        continue;
+                    } else {
+                        ("200 OK", b"[]".to_vec())
+                    }
+                } else if target.starts_with("/v1/dms") {
+                    ("200 OK", dm_list_json.clone())
+                } else if target.starts_with("/v1/state/") {
+                    ("404 Not Found", not_found_json.clone())
+                } else {
+                    ("200 OK", b"[]".to_vec())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.shutdown().await;
+            }
+            stalled_conns.abort_all();
+        });
+
+        let mut ks = bob_ks.clone();
+        ks.bind_trusted_origin(&server_url, true)
+            .map_err(std::io::Error::other)?;
+        ks.set_session(
+            &server_url,
+            format!("bba_sess_{}", "7".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks7, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+        {
+            let lock = acquire_mls_state_lock(&mls7).map_err(std::io::Error::other)?;
+            let mut loaded = load_or_init_mls_state(
+                &mls7,
+                pass.as_bytes(),
+                &bob_id,
+                &bob_dev_id,
+                &server_url,
+                &bob_signer,
+                ts,
+                &lock,
+            )
+            .map_err(std::io::Error::other)?;
+            loaded.state.key_packages_uploaded = true;
+            let mut gmap = BTreeMap::new();
+            gmap.insert(chn_id.clone(), gid_7);
+            loaded
+                .persist_groups_with_client_locked(&bob_mls_7, &gmap, pass.as_bytes(), ts, &lock)
+                .map_err(std::io::Error::other)?;
+            drop(lock);
+        }
+
+        // Run default multi-lane `hgy --json inbox` (no `--lane` flag); wait until `social`
+        // stalls AFTER `dm` already returned and burned `evt_ml`, then SIGKILL immediately.
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env("HOME", &sub)
+            .env("XDG_CONFIG_HOME", sub.join("xdg"))
+            .env_remove("HGY_PASSPHRASE")
+            .args([
+                "--server",
+                &server_url,
+                "--keystore",
+                ks7.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls7.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+                "--json",
+                "inbox",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        tokio::time::timeout(std::time::Duration::from_secs(15), social_hit_rx)
+            .await
+            .map_err(|_| std::io::Error::other("timed out waiting for social lane request"))?
+            .map_err(|_| std::io::Error::other("social_hit channel closed"))?;
+        child.kill().await?;
+        let _ = child.wait().await;
+        let _ = unblock_social_tx.send(true);
+
+        // Retry default `hgy --json inbox` (server `dm` lane is now empty!).
+        let retry = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks7,
+            &mls7,
+            &pass_file,
+            &["--json", "inbox"],
+        )
+        .await?;
+        assert_eq!(
+            retry.status.code(),
+            Some(0),
+            "Test 7 multi-lane retry failed: {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        let arr: Vec<Value> = serde_json::from_slice(&retry.stdout)?;
+        assert_eq!(
+            arr.len(),
+            1,
+            "burned DM from dm lane MUST survive kill while awaiting social lane: {arr:?}"
+        );
+        assert_eq!(arr[0]["event_id"].as_str(), Some(evt_ml.as_str()));
+        assert_eq!(arr[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(arr[0]["next_command"].is_null());
+        assert_eq!(
+            arr[0]["ciphertext_b64"].as_str(),
+            Some(b64_encode(&ct_ml).as_str())
+        );
+        assert!(
+            arr[0]["fenced"].as_str().is_some_and(
+                |f| f.contains("Multi-lane burned DM survivor across stalled social lane")
+            ),
+            "retry must decrypt staged burned DM inline: {}",
+            arr[0]
+        );
+
+        // Third run MUST return empty `[]` (drained after stdout flush).
+        let drain_check = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks7,
+            &mls7,
+            &pass_file,
+            &["--json", "inbox"],
+        )
+        .await?;
+        assert_eq!(drain_check.status.code(), Some(0));
+        let drain_arr: Vec<Value> = serde_json::from_slice(&drain_check.stdout)?;
+        assert!(
+            drain_arr.is_empty(),
+            "staged burned DM must be drained after retry stdout flush: {drain_arr:?}"
+        );
+
+        let _ = stop_tx.send(());
+        let _ = srv_tasks.join_next().await;
+    }
+
+    // -------------------------------------------------------------------------
+    // Test 8 (Codex residual H3b — single-lane page-2 stall & SIGKILL):
+    // `hgy --json inbox --lane dm` receives page 1 containing a burned-on-read MLS DM with
+    // `X-BBA-Has-More: true` and `X-BBA-Next-Cursor: cur_page2_stall`, then awaits page 2 which
+    // stalls and is SIGKILLed. Because page 1 staged its burned DM BEFORE awaiting page 2, the
+    // next `hgy --json inbox --lane dm` (with the server now empty) MUST decrypt and return it,
+    // and a third run MUST return `[]`.
+    // -------------------------------------------------------------------------
+    {
+        use std::process::Stdio;
+
+        let sub = dir.join("test8-page2-stall-kill");
+        fs::create_dir_all(&sub)?;
+        let ks8 = sub.join("keystore.json");
+        let mls8 = sub.join("mls-state.enc");
+
+        let mut alice_mls_8 = MlsAgentClient::new_bound(alice_raw, alice_dev_raw, &alice_signer)?;
+        let mut bob_mls_8 = MlsAgentClient::new_bound(bob_raw, bob_dev_raw, &bob_signer)?;
+        let bob_kp_8 = bob_mls_8.create_key_package_bytes(false)?;
+        let mut alice_grp_8 = alice_mls_8.create_group_for_ds()?;
+        let staged_8 = alice_mls_8.stage_add_members_from_key_package_bytes(
+            &mut alice_grp_8,
+            &[(bob_kp_8.as_slice(), &bob_expected)],
+        )?;
+        alice_mls_8.merge_pending_commit(&mut alice_grp_8)?;
+        let gid_8 = match bob_mls_8.join_from_welcome_bytes(
+            &staged_8.welcome_bytes,
+            Some(&staged_8.ratchet_tree_bytes),
+            |aid, did| {
+                if aid == alice_raw && did == alice_dev_raw {
+                    Some(alice_sig_pk.clone())
+                } else if aid == bob_raw && did == bob_dev_raw {
+                    Some(bob_sig_pk.clone())
+                } else {
+                    None
+                }
+            },
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g.group_id().as_slice().to_vec(),
+            WelcomeJoinOutcome::AlreadyJoined { group_id, .. } => group_id,
+        };
+        let ct_p1 = alice_mls_8.encrypt_application_bytes(
+            &mut alice_grp_8,
+            &encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "Page-1 burned DM survivor across stalled page 2".to_string(),
+                reply_to: None,
+                quote: None,
+            })?,
+        )?;
+        let evt_p1 = format_typed_id(IdKind::Event, 960_801);
+        let p1_item =
+            make_mls_inbox_item(&evt_p1, "dm", &chn_id, ts + 8, ts + 8, Some(true), &ct_p1);
+        let dm_list_json = serde_json::to_vec(&DmListResponseDto {
+            dms: vec![DmViewDto {
+                dm_id: dm_id.clone(),
+                initiator_agent_id: alice_id.clone(),
+                recipient_agent_id: bob_id.clone(),
+                status: DmStatus::Active,
+                group_id: Some(chn_id.clone()),
+                paid_ask_cents: None,
+                paid_ask_asset: None,
+                accepted_pay_to: None,
+                payment_deadline_ms: None,
+                payment_tx_hash: None,
+                refund_tx_hash: None,
+                auto_delete_ttl_ms: None,
+                cipher_suite: None,
+                encapsulated_key_b64: None,
+                ciphertext_b64: None,
+                device_seals: Vec::new(),
+                created_at_ms: ts,
+                updated_at_ms: ts,
+                expires_at_ms: ts + 86_400_000,
+                receipt_only: false,
+                terminal_receipt_reason: None,
+                receipt_sha384_hex: None,
+            }],
+            next_cursor: None,
+        })?;
+        let not_found_json = serde_json::to_vec(&ApiErrorBody::new(
+            ErrorCode::NotFound,
+            "not found in page2 stall mock",
+        ))?;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let server_url = format!("http://{}", listener.local_addr()?);
+        let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+        let (page2_hit_tx, page2_hit_rx) = oneshot::channel::<()>();
+        let (unblock_p2_tx, unblock_p2_rx) = watch::channel(false);
+
+        let mut srv_tasks = JoinSet::new();
+        srv_tasks.spawn(async move {
+            let mut page1_queue = vec![p1_item];
+            let mut page2_hit_slot = Some(page2_hit_tx);
+            let mut stalled_conns = JoinSet::new();
+            loop {
+                let accept_res = tokio::select! {
+                    _ = &mut stop_rx => break,
+                    res = listener.accept() => res,
+                };
+                let Ok((mut stream, _)) = accept_res else {
+                    break;
+                };
+                let target = {
+                    let mut reader = BufReader::new(&mut stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    let t = req_line.split_whitespace().nth(1).unwrap_or("").to_string();
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).await.unwrap_or(0) == 0 || hdr == "\r\n" {
+                            break;
+                        }
+                    }
+                    t
+                };
+                let (status, extra_headers, body): (&str, &str, Vec<u8>) =
+                    if target.starts_with("/v1/inbox") {
+                        if target.contains("since=cur_page2_stall") {
+                            if let Some(tx) = page2_hit_slot.take() {
+                                let _ = tx.send(());
+                            }
+                            let mut unblock_rx = unblock_p2_rx.clone();
+                            stalled_conns.spawn(async move {
+                                while !*unblock_rx.borrow() {
+                                    if unblock_rx.changed().await.is_err() {
+                                        break;
+                                    }
+                                }
+                                drop(stream);
+                            });
+                            continue;
+                        }
+                        let items_out = std::mem::take(&mut page1_queue);
+                        let has_more_hdrs = if items_out.is_empty() {
+                            ""
+                        } else {
+                            "X-BBA-Has-More: true\r\nX-BBA-Next-Cursor: cur_page2_stall\r\n"
+                        };
+                        (
+                            "200 OK",
+                            has_more_hdrs,
+                            serde_json::to_vec(&items_out).unwrap_or_else(|_| b"[]".to_vec()),
+                        )
+                    } else if target.starts_with("/v1/dms") {
+                        ("200 OK", "", dm_list_json.clone())
+                    } else if target.starts_with("/v1/state/") {
+                        ("404 Not Found", "", not_found_json.clone())
+                    } else {
+                        ("200 OK", "", b"[]".to_vec())
+                    };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.shutdown().await;
+            }
+            stalled_conns.abort_all();
+        });
+
+        let mut ks = bob_ks.clone();
+        ks.bind_trusted_origin(&server_url, true)
+            .map_err(std::io::Error::other)?;
+        ks.set_session(
+            &server_url,
+            format!("bba_sess_{}", "8".repeat(64)),
+            ts + 3_600_000,
+        );
+        save_keystore(&ks8, pass.as_bytes(), &ks).map_err(std::io::Error::other)?;
+        {
+            let lock = acquire_mls_state_lock(&mls8).map_err(std::io::Error::other)?;
+            let mut loaded = load_or_init_mls_state(
+                &mls8,
+                pass.as_bytes(),
+                &bob_id,
+                &bob_dev_id,
+                &server_url,
+                &bob_signer,
+                ts,
+                &lock,
+            )
+            .map_err(std::io::Error::other)?;
+            loaded.state.key_packages_uploaded = true;
+            let mut gmap = BTreeMap::new();
+            gmap.insert(chn_id.clone(), gid_8);
+            loaded
+                .persist_groups_with_client_locked(&bob_mls_8, &gmap, pass.as_bytes(), ts, &lock)
+                .map_err(std::io::Error::other)?;
+            drop(lock);
+        }
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hgy"))
+            .env("HOME", &sub)
+            .env("XDG_CONFIG_HOME", sub.join("xdg"))
+            .env_remove("HGY_PASSPHRASE")
+            .args([
+                "--server",
+                &server_url,
+                "--keystore",
+                ks8.to_str().unwrap_or_default(),
+                "--mls-state",
+                mls8.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+                "--json",
+                "inbox",
+                "--lane",
+                "dm",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+
+        tokio::time::timeout(std::time::Duration::from_secs(15), page2_hit_rx)
+            .await
+            .map_err(|_| std::io::Error::other("timed out waiting for page 2 request"))?
+            .map_err(|_| std::io::Error::other("page2_hit channel closed"))?;
+        child.kill().await?;
+        let _ = child.wait().await;
+        let _ = unblock_p2_tx.send(true);
+
+        let retry = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks8,
+            &mls8,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(
+            retry.status.code(),
+            Some(0),
+            "Test 8 page-2 stall retry failed: {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        let arr: Vec<Value> = serde_json::from_slice(&retry.stdout)?;
+        assert_eq!(
+            arr.len(),
+            1,
+            "burned DM from page 1 MUST survive kill while awaiting page 2: {arr:?}"
+        );
+        assert_eq!(arr[0]["event_id"].as_str(), Some(evt_p1.as_str()));
+        assert_eq!(arr[0]["dm_id"].as_str(), Some(dm_id.as_str()));
+        assert!(arr[0]["next_command"].is_null());
+        assert_eq!(
+            arr[0]["ciphertext_b64"].as_str(),
+            Some(b64_encode(&ct_p1).as_str())
+        );
+        assert!(
+            arr[0]["fenced"]
+                .as_str()
+                .is_some_and(|f| f.contains("Page-1 burned DM survivor across stalled page 2")),
+            "retry must decrypt page-1 staged burned DM inline: {}",
+            arr[0]
+        );
+
+        let drain_check = run_hgy_inbox(
+            &sub,
+            &server_url,
+            &ks8,
+            &mls8,
+            &pass_file,
+            &["--json", "inbox", "--lane", "dm"],
+        )
+        .await?;
+        assert_eq!(drain_check.status.code(), Some(0));
+        let drain_arr: Vec<Value> = serde_json::from_slice(&drain_check.stdout)?;
+        assert!(
+            drain_arr.is_empty(),
+            "page-1 staged burned DM must be drained after retry stdout flush: {drain_arr:?}"
+        );
 
         let _ = stop_tx.send(());
         let _ = srv_tasks.join_next().await;
