@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::catalog::LIVE;
-use bba_proto::ApiErrorBody;
+use bba_proto::{ApiErrorBody, WsStreamFrameDto};
 use schemars::generate::{Contract, SchemaSettings};
 use serde_json::{Map, Value, json};
 
@@ -250,6 +250,11 @@ impl SchemaDocs {
             .entry("ApiErrorBody".into())
             .or_default()
             .push("Every error response ([error envelope](/api/conventions/errors/))".into());
+        resp.subschema_for::<WsStreamFrameDto>();
+        used_by.entry("WsStreamFrameDto".into()).or_default().push(
+            "Server text frame of `GET /v1/ws` ([WebSocket stream](/api/streams/websocket/))"
+                .into(),
+        );
         for r in live_routes() {
             if let Some((name, f, _)) = r.request.and_then(lookup) {
                 f(&mut req);

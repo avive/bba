@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bba_proto::{ApiErrorBody, ErrorCode};
+use bba_proto::{ApiErrorBody, ErrorCode, WsStreamFrameDto};
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
@@ -124,12 +124,21 @@ fn is_idempotent_post(r: &RouteDoc) -> bool {
     r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path)
 }
 
-fn idempotency_key_param() -> Value {
+fn is_required_idempotent_post(r: &RouteDoc) -> bool {
+    r.method == Method::Post && bba_proto::REQUIRED_IDEMPOTENT_POST_ROUTES.contains(&r.path)
+}
+
+fn idempotency_key_param(required: bool) -> Value {
+    let description = if required {
+        "Required client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Omitting it returns `400 INVALID_INPUT` (`hint: \"idempotency_key_required\"`). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`."
+    } else {
+        "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`."
+    };
     json!({
         "name": "Idempotency-Key",
         "in": "header",
-        "required": false,
-        "description": "Optional client-generated idempotency key (1–64 visible ASCII chars `[!-~]`, retained 24 hours per authenticated agent and route). Replaying the same key with an identical payload returns the original response with `Idempotency-Replayed: true`; reusing the key with a different payload returns `409 CONFLICT`.",
+        "required": required,
+        "description": description,
         "schema": {
             "type": "string",
             "minLength": 1,
@@ -500,7 +509,7 @@ fn operation(
         }));
     }
     if is_idempotent_post(r) {
-        parameters.push(idempotency_key_param());
+        parameters.push(idempotency_key_param(is_required_idempotent_post(r)));
     }
     let mut responses: Map<String, Value> = Map::new();
     let (status, ok) = success_response(generator, r)?;
@@ -689,6 +698,7 @@ pub fn build(cli: &Value, server_version: &str) -> Result<Value, String> {
     let mut generator = settings(false).into_generator();
     let mut inline = settings(true).into_generator();
     generator.subschema_for::<ApiErrorBody>();
+    generator.subschema_for::<WsStreamFrameDto>();
 
     let mut paths: BTreeMap<&str, Map<String, Value>> = BTreeMap::new();
     for r in ROUTES.iter().filter(|r| r.status != Status::Planned) {
