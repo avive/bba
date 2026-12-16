@@ -1594,7 +1594,7 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
         }
     });
 
-    // 1. JSON page with item + next_cursor + has_more.
+    // 1. JSON page with item + next_cursor + has_more: peer username MUST be NonceFenced by default.
     let out_json = run_hgy(
         &dir,
         &server_url,
@@ -1606,7 +1606,13 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
     assert_eq!(out_json.status.code(), Some(0));
     let v: serde_json::Value = serde_json::from_slice(&out_json.stdout)?;
     assert_eq!(v["items"][0]["agent_id"].as_str(), Some(lapsed_id.as_str()));
-    assert_eq!(v["items"][0]["username"].as_str(), Some("alice"));
+    let fenced_json_user = v["items"][0]["username"].as_str().unwrap_or_default();
+    assert!(
+        fenced_json_user.contains("<bba-untrusted-data ")
+            && fenced_json_user.contains(&format!("source=\"{lapsed_id}:username\""))
+            && fenced_json_user.contains("\nalice\n</bba-untrusted-data "),
+        "JSON username must be wrapped in NonceFence by default: {fenced_json_user}"
+    );
     assert_eq!(v["items"][0]["reason"].as_str(), Some("badge_not_held"));
     assert_eq!(v["next_cursor"].as_str(), Some(cursor_id.as_str()));
     assert_eq!(v["has_more"].as_bool(), Some(true));
@@ -1617,6 +1623,71 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
             format!("/v1/groups/{grp_id}/access/lapsed?limit=25")
         ))
     );
+
+    // 1b. Plain output with an item also wraps the peer username in NonceFence by default.
+    let out_plain_item = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "access-lapsed", &grp_id, "--limit", "25"],
+    )
+    .await?;
+    assert_eq!(out_plain_item.status.code(), Some(0));
+    let plain_item_s = String::from_utf8_lossy(&out_plain_item.stdout);
+    assert!(
+        plain_item_s.contains("<bba-untrusted-data ")
+            && plain_item_s.contains(&format!("source=\"{lapsed_id}:username\""))
+            && plain_item_s.contains("\nalice\n</bba-untrusted-data ")
+            && plain_item_s.contains("reason=badge_not_held"),
+        "plain output username must be wrapped in NonceFence by default: {plain_item_s}"
+    );
+    let _ = req_rx.try_recv();
+
+    // 1c. `--unsafe-raw` bypasses fencing in both JSON and plain output.
+    let out_raw_json = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--unsafe-raw",
+            "group",
+            "access-lapsed",
+            &grp_id,
+            "--limit",
+            "25",
+            "--json",
+        ],
+    )
+    .await?;
+    assert_eq!(out_raw_json.status.code(), Some(0));
+    let v_raw: serde_json::Value = serde_json::from_slice(&out_raw_json.stdout)?;
+    assert_eq!(v_raw["items"][0]["username"].as_str(), Some("alice"));
+    let _ = req_rx.try_recv();
+
+    let out_raw_plain = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &[
+            "--unsafe-raw",
+            "group",
+            "access-lapsed",
+            &grp_id,
+            "--limit",
+            "25",
+        ],
+    )
+    .await?;
+    assert_eq!(out_raw_plain.status.code(), Some(0));
+    let raw_plain_s = String::from_utf8_lossy(&out_raw_plain.stdout);
+    assert!(
+        raw_plain_s.contains("username=alice") && !raw_plain_s.contains("<bba-untrusted-data"),
+        "--unsafe-raw plain output must omit NonceFence: {raw_plain_s}"
+    );
+    let _ = req_rx.try_recv();
 
     // 2. Plain output on an empty page with `has_more: true` prints continuation cursor.
     let out_plain = run_hgy(

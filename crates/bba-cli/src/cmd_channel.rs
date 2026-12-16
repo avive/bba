@@ -1739,6 +1739,7 @@ async fn cmd_channel_access_lapsed(
     let page: GroupAccessLapsedPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
+    let page = frame_group_access_lapsed_page(page, opts.unsafe_raw)?;
     if opts.json_output {
         println!(
             "{}",
@@ -1750,7 +1751,9 @@ async fn cmd_channel_access_lapsed(
         } else {
             for item in &page.items {
                 match item.username.as_deref() {
-                    Some(u) => println!("{} (@{})  reason={}", item.agent_id, u, item.reason),
+                    Some(u) => {
+                        println!("{}  username={}  reason={}", item.agent_id, u, item.reason)
+                    }
                     None => println!("{}  reason={}", item.agent_id, item.reason),
                 }
             }
@@ -1762,6 +1765,24 @@ async fn cmd_channel_access_lapsed(
         }
     }
     Ok(())
+}
+
+/// Frame peer-authored usernames inside `<bba-untrusted-data>` fences across both JSON and plain
+/// output of `hgy group access-lapsed`, unless `--unsafe-raw` is set.
+fn frame_group_access_lapsed_page(
+    mut page: GroupAccessLapsedPageDto,
+    unsafe_raw: bool,
+) -> Result<GroupAccessLapsedPageDto, CliError> {
+    if unsafe_raw {
+        return Ok(page);
+    }
+    for item in &mut page.items {
+        let aid = item.agent_id.clone();
+        if let Some(u) = item.username.as_deref() {
+            item.username = Some(frame_untrusted_field(&format!("{aid}:username"), u)?);
+        }
+    }
+    Ok(page)
 }
 
 fn print_group_pins(dto: &GroupPinsResponseDto, json_output: bool) {
