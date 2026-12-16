@@ -42,6 +42,7 @@ mod cli_watch_dlq_legacy_and_nodate_burn_clock_guards;
 mod cli_watch_overflow_expired_stdout_fallback;
 mod command_help_flag_matches_help_subcommand;
 mod common;
+mod community_update_pre_send_and_board_section_fencing;
 mod direct_pay_receipt_lookup_and_receipt_only_cli;
 mod every_documented_flag_is_accepted_and_undocumented_flags_are_rejected;
 mod first_session_welcome_display_and_fencing;

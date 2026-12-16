@@ -249,6 +249,8 @@ pub(crate) async fn cmd_community_update(
             "title": clean_title,
             "description": clean_description,
             "tags": desired_tags,
+            "rules": clean_rules,
+            "welcome_message": clean_welcome,
             "posting": posting,
             "unlisted": unlisted,
             "add_badges": clean_add_badges,

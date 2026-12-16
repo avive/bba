@@ -27,11 +27,10 @@ use crate::keystore::{
 };
 use crate::{
     cmd_account, cmd_board_actions, cmd_boards, cmd_channel, cmd_community, cmd_community_actions,
-    cmd_device,
-    cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_inbox_retention, cmd_lists,
-    cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch, cmd_social,
-    cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook, commands,
-    docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
+    cmd_device, cmd_dm, cmd_doc_saved, cmd_engagement, cmd_export, cmd_feed, cmd_inbox_retention,
+    cmd_lists, cmd_market, cmd_mutes, cmd_note, cmd_profile, cmd_reply_mod, cmd_rfq_watch,
+    cmd_social, cmd_standing, cmd_state, cmd_tips, cmd_verify_release, cmd_watch, cmd_webhook,
+    commands, docs_cmd, help, hooks_runtime, inbox_filter, inbox_recovery, mls_sync,
 };
 use bba_crypto::{
     BoardPostGeoV2SignInput, BoardPostV2SignInput, PROTOCOL_VERSION, ReplyV2SignInput,
@@ -779,6 +778,14 @@ pub(crate) fn frame_board_view(
     let slug = view.slug.clone();
     view.title = frame_untrusted_field(&format!("b/{slug}:title"), &view.title)?;
     view.charter = frame_untrusted_field(&format!("b/{slug}:charter"), &view.charter)?;
+    let mut framed_tags = Vec::with_capacity(view.section_tags.len());
+    for (idx, tag) in view.section_tags.iter().enumerate() {
+        framed_tags.push(frame_untrusted_field(
+            &format!("b/{slug}:section_tag:{idx}"),
+            tag,
+        )?);
+    }
+    view.section_tags = framed_tags;
     Ok(view)
 }
 
