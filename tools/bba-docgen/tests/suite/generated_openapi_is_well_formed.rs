@@ -967,6 +967,32 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
         }
     }
 
+    // `/api/schemas/` index is split into 4 alphabetical range pages so every Markdown twin stays
+    // well below the 50,000-character docs-site build cap.
+    let schemas_index = find_page("api/schemas/index.md")?;
+    let mut range_total_rows = 0usize;
+    for slug in ["a-c", "d-l", "m-r", "s-z"] {
+        let link = format!("/api/schemas/{slug}/");
+        if !schemas_index.contains(&link) {
+            problems.push(format!("api/schemas/index.md: missing range link `{link}`"));
+        }
+        let rel = format!("api/schemas/{slug}.md");
+        let range_md = find_page(&rel)?;
+        if range_md.len() > 25_000 {
+            problems.push(format!(
+                "{rel}: source is {} chars (> 25,000 split budget)",
+                range_md.len()
+            ));
+        }
+        range_total_rows += range_md.lines().filter(|l| l.starts_with("| [`")).count();
+    }
+    if range_total_rows != pages.len() {
+        problems.push(format!(
+            "split schema range pages list {range_total_rows} schemas, expected {}",
+            pages.len()
+        ));
+    }
+
     assert!(
         problems.is_empty(),
         "OpenAPI problems:\n  {}",

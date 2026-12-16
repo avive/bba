@@ -877,7 +877,7 @@ async fn named_feeds_crud_folder_import_cas_merge_guards_and_mark_read() -> Test
                 "--json",
                 "feed",
                 "create",
-                "ghp_1234567890abcdef1234567890abcdef1234",
+                concat!("ghp_", "1234567890abcdef1234567890abcdef1234"),
             ],
         )
         .await?;

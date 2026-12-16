@@ -436,15 +436,28 @@ impl SchemaDocs {
             .collect()
     }
 
-    /// The schema pages, the `/api/schemas/` index page, and the sidebar items.
+    /// The schema pages, the `/api/schemas/` overview + alphabetical range index pages
+    /// (`a-c`, `d-l`, `m-r`, `s-z`), and the sidebar items.
     pub fn render_pages(&self) -> (Vec<Page>, Vec<Value>) {
+        // Keep in lockstep with `SCHEMA_RANGES` in `open/docs-site/scripts/agent-layer.mjs`.
+        const SCHEMA_RANGES: [(&str, &str, char, char); 4] = [
+            ("a-c", "A–C", 'a', 'c'),
+            ("d-l", "D–L", 'd', 'l'),
+            ("m-r", "M–R", 'm', 'r'),
+            ("s-z", "S–Z", 's', 'z'),
+        ];
+
         let names = self.names();
         let mut pages = Vec::new();
         let mut nav = vec![json!({"label": "All schemas", "path": "/api/schemas/"})];
-        let mut index = format!(
-            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the Hyperground API sends or accepts, with its fields, types and the endpoints that use it.\"\nkind: index\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the Hyperground REST API, generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Schema | Description |\n|---|---|\n",
-            LIVE.as_str()
-        );
+        for (slug, label, _, _) in SCHEMA_RANGES {
+            nav.push(json!({
+                "label": format!("Schemas {label}"),
+                "path": format!("/api/schemas/{slug}/"),
+            }));
+        }
+
+        let mut bucket_rows: [Vec<String>; 4] = Default::default();
         for name in &names {
             let page = self.render_page(name);
             let mut desc = self
@@ -461,11 +474,49 @@ impl SchemaDocs {
                 }
                 desc.push_str(&format!("*(planned · {target})*"));
             }
-            index.push_str(&format!("| {} | {desc} |\n", schema_link(name)));
+            let first = name
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_lowercase())
+                .unwrap_or('z');
+            let bucket_idx = SCHEMA_RANGES
+                .iter()
+                .position(|&(_, _, start, end)| first >= start && first <= end)
+                .unwrap_or(SCHEMA_RANGES.len() - 1);
+            bucket_rows[bucket_idx].push(format!("| {} | {desc} |\n", schema_link(name)));
             nav.push(
                 json!({"label": name, "path": format!("/api/schemas/{}/", schema_slug(name))}),
             );
             pages.push(page);
+        }
+
+        let range_links = SCHEMA_RANGES
+            .iter()
+            .map(|(slug, label, _, _)| format!("[{label}](/api/schemas/{slug}/)"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+
+        let mut index = format!(
+            "---\ntitle: \"Schemas\"\ndescription: \"Every JSON type the Hyperground API sends or accepts, grouped alphabetically with fields, types and endpoint links.\"\nkind: index\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\nEvery JSON type in the Hyperground REST API ({} schemas), generated from the `bba-proto` crate. The same definitions are in [`openapi.json`](/openapi.json) under `components.schemas`.\n\n| Range | Schemas |\n|---|---|\n",
+            LIVE.as_str(),
+            names.len()
+        );
+        for (idx, (slug, label, _, _)) in SCHEMA_RANGES.iter().enumerate() {
+            let count = bucket_rows[idx].len();
+            index.push_str(&format!(
+                "| [Schemas {label}](/api/schemas/{slug}/) | {count} wire types |\n"
+            ));
+            let mut range_page = format!(
+                "---\ntitle: \"Schemas {label}\"\ndescription: \"Hyperground API JSON types {label}, with their fields, types and the endpoints that use them.\"\nkind: index\nstatus: {}\nsince: \"api v1\"\nsource: generated\n---\n\nHyperground REST API JSON types **{label}** ({count} schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to {range_links}.\n\n| Schema | Description |\n|---|---|\n",
+                LIVE.as_str()
+            );
+            for row in &bucket_rows[idx] {
+                range_page.push_str(row);
+            }
+            pages.push(Page {
+                rel_path: format!("api/schemas/{slug}.md"),
+                content: range_page,
+            });
         }
         pages.push(Page {
             rel_path: "api/schemas/index.md".into(),

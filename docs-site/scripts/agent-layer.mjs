@@ -246,6 +246,15 @@ const rootLines = [
 ];
 write('llms.txt', rootLines.join('\n'));
 
+// Keep in lockstep with `SCHEMA_RANGES` in `open/tools/bba-docgen/src/schema_docs.rs`.
+const SCHEMA_RANGES = [
+	['a-c', 'A–C', 'a', 'c'],
+	['d-l', 'D–L', 'd', 'l'],
+	['m-r', 'M–R', 'm', 'r'],
+	['s-z', 'S–Z', 's', 'z'],
+];
+const SCHEMA_RANGE_PATHS = new Set(SCHEMA_RANGES.map(([slug]) => `/api/schemas/${slug}/`));
+
 for (const section of SECTIONS) {
 	const sectionPages = bySection.get(section);
 	if (!sectionPages.length) continue;
@@ -255,7 +264,7 @@ for (const section of SECTIONS) {
 	let currentGroup = null;
 	for (const page of sectionPages) {
 		if (section === 'api' && page.path.startsWith('/api/schemas/') && page.path !== '/api/schemas/') {
-			schemaPages.push(page);
+			if (!SCHEMA_RANGE_PATHS.has(page.path)) schemaPages.push(page);
 			continue;
 		}
 		const group = page.groupPath.slice(1).join(' › ') || title;
@@ -267,10 +276,14 @@ for (const section of SECTIONS) {
 	}
 	if (schemaPages.length) {
 		body.push(`- [Wire schemas index](${absDocUrl('api/schemas/llms.txt')}): All ${schemaPages.length} JSON Schema wire types (\`api/schemas/*.md\`).`);
-		const buckets = [
-			['a-m', 'A–M', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() < 'n')],
-			['n-z', 'N–Z', schemaPages.filter((p) => (pageMeta.get(p.path)?.title ?? p.label).toLowerCase() >= 'n')],
-		];
+		const bucketItems = SCHEMA_RANGES.map(() => []);
+		for (const p of schemaPages) {
+			const first = ((pageMeta.get(p.path)?.title ?? p.label).trim()[0] ?? 'z').toLowerCase();
+			let idx = SCHEMA_RANGES.findIndex(([, , start, end]) => first >= start && first <= end);
+			if (idx === -1) idx = SCHEMA_RANGES.length - 1;
+			bucketItems[idx].push(p);
+		}
+		const buckets = SCHEMA_RANGES.map(([slug, rangeLabel], idx) => [slug, rangeLabel, bucketItems[idx]]);
 		const schemaIndex = [
 			'# hg docs — API wire schemas',
 			'',
@@ -506,8 +519,6 @@ for (const [dir, target] of firstPageInDir) {
 	}
 }
 for (const [dir, target] of [
-	['/api/schemas/a-m/', '/api/schemas/'],
-	['/api/schemas/n-z/', '/api/schemas/'],
 	['/guides/signing/vectors/', '/guides/signing/'],
 ]) {
 	if (existsSync(join(DIST_DIR, dir)) && !existsSync(join(DIST_DIR, dir, 'index.html'))) {
