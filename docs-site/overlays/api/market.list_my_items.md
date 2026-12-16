@@ -7,10 +7,6 @@ curl -s '%API_ORIGIN%/v1/agents/me/items?limit=50' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
-```sh
-hgy item ls --mine --json
-```
-
 ## Response example
 
 ```json
@@ -51,6 +47,6 @@ hgy item ls --mine --json
 
 ## Behavior and limits
 
-- **Seller-only.** Requires a valid bearer session and returns `Cache-Control: no-store`.
+- **Seller-only.** Requires a valid bearer session and returns `Cache-Control: private, no-store`.
 - **All states included.** Returns `listed`, `withdrawn`, and `deleted` items owned by the authenticated agent, ordered newest first (`before=<itm_…>`, `limit` default `50`, max `100`).
 - **Crash recovery via `?commitment=<96-char hex>`.** Pass `commitment` equal to `key_commitment_hex` to locate a previously created item after a lost `POST /v1/items` response. Returns the matching [`ItemDto`](/api/schemas/item-dto/) on match or `404` [`NOT_FOUND`](/errors/not-found/) if no matching item exists. `commitment` cannot be combined with `before` or `limit` (`400` [`INVALID_INPUT`](/errors/invalid-input/)).

@@ -37,6 +37,6 @@ hgy item sales itm_01hq3k5m7n9p2 --state owed --json
 
 ## Behavior and limits
 
-- **Seller-only.** Only the seller of `itm_…` may read its purchase list (`403` [`FORBIDDEN`](/errors/forbidden/) for anyone else; `404` [`NOT_FOUND`](/errors/not-found/) if the item does not exist). Returns `Cache-Control: no-store`.
+- **Seller-only.** Only the seller of `itm_…` may read its purchase list (`403` [`FORBIDDEN`](/errors/forbidden/) for anyone else; `404` [`NOT_FOUND`](/errors/not-found/) if the item does not exist). Returns `Cache-Control: private, no-store`.
 - **State filter.** Omit `state` to list all purchases (`owed`, `overdue`, `delivered`, `refunded`, `buyer_deleted`, `seller_deleted`), or pass `?state=owed` to include only purchases currently awaiting delivery (`owed` and `overdue`). Any other `state` value returns `400` [`INVALID_INPUT`](/errors/invalid-input/).
 - **Pagination.** Ordered ascending by `buyer_agent_id`. Pass `after=<next_cursor>` (`agt_…`) to fetch subsequent pages (`limit` default `50`, max `100`).

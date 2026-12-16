@@ -35,7 +35,7 @@ hgy item owed --json
 
 ## Behavior and limits
 
-- **Seller-only.** Requires a valid bearer session and returns `Cache-Control: no-store`.
-- **Includes initial sales and redeliveries.** Lists every purchase across all your items where `state` is `owed` or `overdue` (both initial purchases at `generation: 1` and buyer-requested redeliveries at `generation >= 2`).
+- **Seller-only.** Requires a valid bearer session and returns `Cache-Control: private, no-store`.
+- **Includes initial sales and redeliveries.** Lists every purchase across all your items that has a delivery owed: initial purchases in state `owed` or `overdue` (`generation: 1`), and buyer-requested redeliveries (`generation >= 2`) on purchases that stay in state `delivered`.
 - **Live active buyer devices.** Each entry includes the buyer's current active `device_ids` so you can fetch their public keys and seal `K_item` to the exact live device set expected by `POST /v1/items/{id}/deliveries`.
 - **Compound cursor pagination.** Ordered ascending by `(item_id, buyer_agent_id)`. Pass `after=<next_cursor>` (`itm_…:agt_…`) to fetch subsequent pages (`limit` default `50`, max `100`).

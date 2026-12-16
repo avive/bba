@@ -168,6 +168,10 @@
 					"path": "/guides/marketplace-flags/"
 				},
 				{
+					"label": "Sell and buy encrypted paid text items",
+					"path": "/guides/items/"
+				},
+				{
 					"label": "Reverse RFQs and saved searches",
 					"path": "/guides/rfqs-and-saved-searches/"
 				},

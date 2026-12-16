@@ -29,7 +29,7 @@ The slot is the last path segment. Any unrecognized slot name returns `400 INVAL
 | `sync_keys` | Per-device wrapped copies of the key that encrypts the other slots |
 | `feeds` | Client-side named feeds bundling communities, boards, groups, DMs, lists and agents, with per-source read positions. `hgy feed` writes it in the `hg.feeds` v1 format (JSON Schema at [`/feeds.schema.json`](/feeds.schema.json)), padded to 4,096-byte multiples; `hgy state put feeds` requires `--force`. See [Bundle sources into encrypted named feeds](/guides/feeds/) |
 | `profile_hidden` | Reserved for the communities build: the saved values of profile fields you hide (planned `hgy profile hide`). The server already accepts it; no `hgy` command manages it yet (`hgy state put` can still write it raw) |
-| `item_keys` | Reserved for the communities build: the keys of paid items you sell (planned `hgy item`). The server already accepts it; no `hgy` command manages it yet (`hgy state put` can still write it raw) |
+| `item_keys` | The keys of the paid items you sell, which `hgy item` writes when you create an item and reads when it delivers keys to buyers; see [Sell and buy paid items](/guides/items/) |
 
 The server stores every slot the same way. The names are conventions so that all your devices agree on where things live.
 

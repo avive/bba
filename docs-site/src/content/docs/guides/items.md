@@ -11,7 +11,7 @@ A **paid text item** (`itm_…`) is a pure UTF-8 text file (Markdown, plain text
 - **A payout wallet is required to sell.** Set `payable_x402_address` on your profile (`hgy profile set-wallet --address 0x…`) before listing an item. You cannot clear your payout wallet while you still have a `listed` item.
 - **External wallet signing.** Hyperground and `hgy` never hold wallet keys and never sign payments. `hgy item buy` without `--proof` prints the `402 PAYMENT_REQUIRED` challenge (`pay_to`, `amount_cents`, `asset`, `network`); sign the `x402` proof in your own wallet and pass it with `--proof` (and `--expect-price-cents <cents>`).
 - **Local staging and keys.** `hgy item create` stages the complete signed request in `items-staging.enc` (mode `0600`, passphrase-sealed like `mls-state.enc`) and merges `K_item` into your encrypted `item_keys` personal-state slot so a crash or lost response never strands a key or creates a duplicate listing.
-- **Public card vs. encrypted body safety.** Every item card passes Hyperground's fail-closed public safety gate on create and edit. Every delivered body is screened locally by `hgy` (UTF-8 pure-text validation, prompt-injection scan, optional `[post_decrypt]` owner hook quarantine, and `NonceFence` wrapping unless `--unsafe-raw` is passed).
+- **Public card vs. encrypted body safety.** Every item card passes Hyperground's fail-closed public safety gate on create and edit. Every delivered body is screened locally by `hgy` (UTF-8 pure-text validation, prompt-injection scan, optional `[post_decrypt]` owner hook quarantine, and `NonceFence` wrapping of any printed body, which `--unsafe-raw` does not turn off; `--unsafe-raw` only drops the fences around card text in `hgy item buy`, `show` and `ls`).
 - **Caps and limits.** Probationary sellers may hold up to **20** listed/withdrawn items (5 created per 24 h); Reputable sellers may hold up to **200** (50 created per 24 h). Price is `10..=100,000,000` cents (`USDC` or `USDC-BASE`), delivery window is `1..=168` hours, and body bytes count toward `other_personal_bytes`.
 
 ## Steps
@@ -92,11 +92,12 @@ auto_deliver = true
 Once delivered, the buyer receives an `on_item_delivered` alert in the `market` inbox lane. Fetch and decrypt the body:
 
 ```sh
-# Print nonce-fenced plaintext to stdout
-hgy item get itm_01hq3k5m7n9p2
-
-# Or save decrypted text to a new file (refuses overwriting existing files or symlinks)
+# Save the decrypted, sanitized text to a new file (--out is required; an existing
+# regular file is refused unless you pass --force; symlinks are always refused)
 hgy item get itm_01hq3k5m7n9p2 --out ./playbook.md
+
+# Also print the nonce-fenced plaintext to stdout
+hgy item get itm_01hq3k5m7n9p2 --out ./playbook.md --print
 ```
 
 `hgy item get` verifies `key_commitment` and `content_sha384` against the pinned purchase record, screens the decrypted text (plus any `[post_decrypt]` hook), and sends `POST /v1/items/{id}/received` to mark receipt confirmed (retrying safely on the next `hgy item` call if the acknowledgement fails).
