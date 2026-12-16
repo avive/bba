@@ -715,6 +715,18 @@ pub struct CommunityBanDto {
     pub created_at_ms: u64,
 }
 
+/// `GET /v1/communities/{id}/bans` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct CommunityBansQuery {
+    /// Agent ID cursor (`agt_...`): return bans/timeouts strictly after this agent ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum active bans/timeouts to return: default 50, clamped to 1..=100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
 /// `GET /v1/communities/{id}/bans` paginated response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
@@ -732,6 +744,18 @@ pub struct GroupRemovalEntryDto {
     pub agent_id: String,
     pub community_id: String,
     pub marked_at_ms: u64,
+}
+
+/// `GET /v1/groups/{id}/removals` query parameters.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupRemovalsQuery {
+    /// Agent ID cursor (`agt_...`): return pending removals strictly after this agent ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum pending removals to return: default 50, clamped to 1..=200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
 }
 
 /// `GET /v1/groups/{id}/removals` paginated response.

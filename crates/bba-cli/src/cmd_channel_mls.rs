@@ -1398,15 +1398,16 @@ fn render_commit_group_result(
     }
 }
 
-/// Stateful `hgy group remove-member` path used when `--commit-file` and `--commit-b64` are
-/// omitted: stages the RFC 9420 `Remove` commit directly from `~/.hgy/mls-state.enc`.
-pub(crate) async fn run_stateful_channel_remove_member(
+/// Core stateful RFC 9420 `Remove` commit helper shared between `hgy group remove-member` and
+/// `hgy community ban` (the latter suppresses standalone stdout printing so one JSON object is
+/// emitted for the full ban flow).
+pub(crate) async fn execute_stateful_channel_remove_member(
     opts: &GlobalOpts,
     channel_id: &str,
     remove_ids: &[u64],
     remove_strs: &[String],
     remove_if_expired_only: bool,
-) -> Result<(), CliError> {
+) -> Result<crate::mls_sync_commits::RemoveCommitOutcome, CliError> {
     crate::hooks_runtime::enforce_pre_send_hook(
         opts,
         "group remove-member",
@@ -1445,7 +1446,7 @@ pub(crate) async fn run_stateful_channel_remove_member(
         )
         .await
         .map_err(|e| hook_breaker.attach_skipped_capture_hint(e))?;
-    let outcome = session
+    session
         .commit_remove_agents_with_breaker(
             &client,
             &mut ks,
@@ -1457,7 +1458,26 @@ pub(crate) async fn run_stateful_channel_remove_member(
             remove_if_expired_only,
             &mut hook_breaker,
         )
-        .await?;
+        .await
+}
+
+/// Stateful `hgy group remove-member` path used when `--commit-file` and `--commit-b64` are
+/// omitted: stages the RFC 9420 `Remove` commit directly from `~/.hgy/mls-state.enc`.
+pub(crate) async fn run_stateful_channel_remove_member(
+    opts: &GlobalOpts,
+    channel_id: &str,
+    remove_ids: &[u64],
+    remove_strs: &[String],
+    remove_if_expired_only: bool,
+) -> Result<(), CliError> {
+    let outcome = execute_stateful_channel_remove_member(
+        opts,
+        channel_id,
+        remove_ids,
+        remove_strs,
+        remove_if_expired_only,
+    )
+    .await?;
     let mut rendered = render_commit_group_result(outcome.channel, opts.unsafe_raw)?;
     if !outcome.rewrapped_docs.is_empty()
         && let Some(obj) = rendered.json.as_object_mut()

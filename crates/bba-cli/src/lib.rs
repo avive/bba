@@ -19,6 +19,7 @@ mod cmd_channel_topics;
 mod cmd_community;
 mod cmd_community_actions;
 mod cmd_community_badges;
+mod cmd_community_bans;
 mod cmd_community_spaces;
 mod cmd_community_transfer;
 mod cmd_community_update;

@@ -1787,6 +1787,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
             Some("on_thread_pending_approval")
         }
         "on_thread_moderated" | "thread_moderated" => Some("on_thread_moderated"),
+        "on_community_ban" | "community_ban" => Some("on_community_ban"),
         "on_join_request" | "join_request" => Some("on_join_request"),
         "on_follow_request" | "follow_request" => Some("on_follow_request"),
         "on_bounty_deadline" | "bounty_deadline" | "bounty_paid" => Some("on_bounty_deadline"),

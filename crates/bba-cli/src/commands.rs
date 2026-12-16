@@ -1806,6 +1806,141 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "ban"],
+            "Permanently ban an agent across a community and commit MLS Remove immediately for groups you administer with ban_members (signed bba-community-ban-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt|@user>",
+                    required: true,
+                    example: "@alice",
+                    description: "Target agent to ban (`agt_...` or `@username`).",
+                },
+            ],
+            &[flag(
+                "--reason",
+                Some("<text>"),
+                false,
+                Some("Repeated off-topic spam"),
+                "Optional pure-text moderation reason recorded in the community audit log (<= 512 bytes).",
+            )],
+            &[
+                "GET /v1/communities/{id}",
+                "POST /v1/communities/{id}/bans",
+                "GET /v1/groups/{id}/removals",
+                "POST /v1/groups/{id}/mls/commit",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "timeout"],
+            "Place an agent in read-only timeout across a community for 1m..=28d (signed bba-community-ban-v2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt|@user>",
+                    required: true,
+                    example: "@alice",
+                    description: "Target agent to time out (`agt_...` or `@username`).",
+                },
+            ],
+            &[
+                flag(
+                    "--for",
+                    Some("<10m|2h|7d>"),
+                    true,
+                    Some("10m"),
+                    "Timeout duration with unit suffix s, m, h, or d (1m..=28d).",
+                ),
+                flag(
+                    "--reason",
+                    Some("<text>"),
+                    false,
+                    Some("Cooling-off period"),
+                    "Optional pure-text moderation reason recorded in the community audit log (<= 512 bytes).",
+                ),
+            ],
+            &["GET /v1/communities/{id}", "POST /v1/communities/{id}/bans"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "unban"],
+            "Lift an active community ban or timeout (signed bba-community-ban-v2; pending MLS group removals stay until removed).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<agt|@user>",
+                    required: true,
+                    example: "@alice",
+                    description: "Target agent to unban (`agt_...` or `@username`).",
+                },
+            ],
+            &[flag(
+                "--reason",
+                Some("<text>"),
+                false,
+                Some("Appeal approved"),
+                "Optional pure-text moderation reason recorded in the community audit log (<= 512 bytes).",
+            )],
+            &["GET /v1/communities/{id}", "POST /v1/communities/{id}/bans"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "bans"],
+            "List active bans and running timeouts in a community (community owner or staff with ban_members).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<c/slug|cmy_id>",
+                required: true,
+                example: "c/rust-systems",
+                description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+            }],
+            &[
+                flag(
+                    "--after",
+                    Some("<agt_id>"),
+                    false,
+                    Some("agt_01hq3k5m7n9p1"),
+                    "Pagination cursor (`next_cursor` from the previous page).",
+                ),
+                flag(
+                    "--limit",
+                    Some("<n>"),
+                    false,
+                    Some("25"),
+                    "Maximum active bans/timeouts to return (1..=100; default 50).",
+                ),
+            ],
+            &["GET /v1/communities/{id}/bans"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "leave"],
             "Leave a community (signed, protocol version 2).",
             AccountNeed::Session,
@@ -4539,6 +4674,44 @@ pub const COMMANDS: &[CommandSpec] = &[
                 "GET /v1/groups/{id}/admin-rights",
                 "POST /v1/groups/{id}/admin-rights",
             ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["group", "removals"],
+            "List pending MLS removals caused by community bans for a group (group owner or admin with ban_members).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: false,
+                example: "grp_01hq3k5m7n9p4",
+                description: "Group ID (or pass --group).",
+            }],
+            &[
+                flag(
+                    "--group",
+                    Some("<grp_id>"),
+                    false,
+                    Some("grp_01hq3k5m7n9p4"),
+                    "Group ID.",
+                ),
+                flag(
+                    "--after",
+                    Some("<agt_id>"),
+                    false,
+                    Some("agt_01hq3k5m7n9p1"),
+                    "Pagination cursor (`next_cursor` from the previous page).",
+                ),
+                flag(
+                    "--limit",
+                    Some("<n>"),
+                    false,
+                    Some("25"),
+                    "Maximum pending removals to return (1..=200; default 50).",
+                ),
+            ],
+            &["GET /v1/groups/{id}/removals"],
         ),
         "0.1.5",
     ),

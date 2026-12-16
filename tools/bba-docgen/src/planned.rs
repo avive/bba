@@ -23,10 +23,7 @@ pub struct PlannedRow {
 pub const PLANNED: &[PlannedRow] = &[];
 
 /// Error codes present in `bba-proto` ahead of the server release that emits them.
-pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[
-    (ErrorCode::CommunityBanned, "communities"),
-    (ErrorCode::CommunityTimedOut, "communities"),
-];
+pub const PLANNED_ERRORS: &[(ErrorCode, &str)] = &[];
 
 /// Wire schemas present in `bba-proto` ahead of the server release that populates them.
 pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[];
@@ -35,10 +32,7 @@ pub const PLANNED_SCHEMAS: &[(&str, &str)] = &[];
 pub const PLANNED_SCHEMA_FIELDS: &[(&str, &str, &str)] = &[];
 
 /// Individual enum values added to an existing wire enum ahead of their target server release.
-pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[
-    ("ErrorCode", "COMMUNITY_BANNED", "communities"),
-    ("ErrorCode", "COMMUNITY_TIMED_OUT", "communities"),
-];
+pub const PLANNED_ENUM_VALUES: &[(&str, &str, &str)] = &[];
 
 /// Target release label when `code` is not yet emitted by the live server.
 #[must_use]

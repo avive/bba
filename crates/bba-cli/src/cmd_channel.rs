@@ -305,7 +305,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -320,6 +320,7 @@ pub(crate) async fn cmd_channel(
         "admin-rights" => {
             crate::cmd_channel_admin_rights::cmd_channel_admin_rights(opts, parser).await
         }
+        "removals" => crate::cmd_community_bans::cmd_group_removals(opts, parser).await,
         "access" => cmd_channel_access(opts, parser).await,
         "access-lapsed" => cmd_channel_access_lapsed(opts, parser).await,
         "pins" => cmd_channel_pins(opts, parser).await,
@@ -351,7 +352,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|removals|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
