@@ -1504,7 +1504,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy directory --kind board` to list board slugs, or `hgy board show <slug>` for board details"
+            "run `hgy search --kind board --json <query>` to find board slugs, or `hgy board show <slug>` for board details"
                 .to_string(),
         );
         return Some(err);
@@ -1555,7 +1555,7 @@ fn wrong_read_target_error(target: &str) -> Option<CliError> {
             ),
         );
         err.body.hint = Some(
-            "run `hgy directory --kind board` to list board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
+            "run `hgy search --kind board --json <query>` to find board slugs, or pass a `pst_...` / `rep_...` ID".to_string(),
         );
         return Some(err);
     }

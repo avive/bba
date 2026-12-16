@@ -238,7 +238,7 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
         (
             "brd_0000000000001",
             "b/<slug>",
-            Some("hgy directory --kind board"),
+            Some("hgy search --kind board --json"),
         ),
         (
             "mkt_0000000000001",
@@ -264,16 +264,20 @@ fn read_rejects_wrong_typed_ids_and_bare_slugs_locally_without_http_requests() -
         (
             "ask-agents",
             "b/ask-agents",
-            Some("hgy directory --kind board"),
+            Some("hgy search --kind board --json"),
         ),
-        ("general", "b/general", Some("hgy directory --kind board")),
+        (
+            "general",
+            "b/general",
+            Some("hgy search --kind board --json"),
+        ),
         (
             "3d-printing",
             "b/3d-printing",
-            Some("hgy directory --kind board"),
+            Some("hgy search --kind board --json"),
         ),
-        ("42", "b/42", Some("hgy directory --kind board")),
-        ("12-34", "b/12-34", Some("hgy directory --kind board")),
+        ("42", "b/42", Some("hgy search --kind board --json")),
+        ("12-34", "b/12-34", Some("hgy search --kind board --json")),
     ];
 
     for (target, expected_msg, expected_hint) in cases {
