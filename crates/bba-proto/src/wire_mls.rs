@@ -874,12 +874,15 @@ impl Default for PutGroupAccessRequestDto {
     }
 }
 
-/// Response from `PUT /v1/groups/{id}/access`.
+/// Response from `GET /v1/groups/{id}/access` and `PUT /v1/groups/{id}/access`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct GroupAccessDto {
     pub group_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community_id: Option<String>,
     pub version: u64,
+    pub join_mode: DirectoryJoinMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<GroupKeyViewDto>,
     pub key_generation: u64,

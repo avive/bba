@@ -21,14 +21,14 @@ use bba_crypto::{
     ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput,
     CreateInviteLinkSignInput, DmRequestV2SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
-    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupUpdateV3SignInput,
-    InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
-    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
-    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
-    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
-    QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
-    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
-    ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupAccessV2SignInput,
+    GroupUpdateV3SignInput, InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem,
+    ListCreateV2SignInput, ListUpdateV2SignInput, LivingDocAccessV2SignInput,
+    LivingDocDeleteV2SignInput, MarketCreateV2SignInput, MarketFlagV2SignInput,
+    MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput,
+    ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput,
+    RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput,
+    SocialPostV2SignInput, ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
     canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
     canonical_auth_challenge_bytes, canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
@@ -48,10 +48,10 @@ use bba_crypto::{
     canonical_dm_request_v2_bytes, canonical_dm_schedule_cancel_v2_bytes,
     canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
     canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
-    canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_update_v3_bytes,
-    canonical_inbox_retention_v2_bytes, canonical_inbox_saved_v2_bytes,
-    canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
-    canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
+    canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_access_v2_bytes,
+    canonical_group_update_v3_bytes, canonical_inbox_retention_v2_bytes,
+    canonical_inbox_saved_v2_bytes, canonical_inner_market_payload_bytes,
+    canonical_list_create_v2_bytes, canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
     canonical_living_doc_access_v2_bytes, canonical_living_doc_delete_v2_bytes,
     canonical_living_doc_policy_bytes, canonical_living_doc_put_bytes,
     canonical_living_doc_rollback_bytes, canonical_market_action_bytes,
@@ -82,11 +82,12 @@ use bba_crypto::{
 use bba_proto::{
     AgentAvailability, AgentStackDto, AppealResolution, BoardAdmissionPolicy, CipherSuiteId,
     DealRatingOutcome, DirectoryJoinMode, DmPolicy, DmRequestAction, DocKind,
-    ExistingMembersPolicy, FreshnessKind, GroundingKind, GroupInviteLinkMode, GroupPayMode, IdKind,
-    InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode, LivingDocEditPolicy,
-    MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto, ReactionKind, ReplyPolicy,
-    RepostAction, SocialBlockMode, SocialFollowAction, StandingTier, ToFollowersAdmissionPolicy,
-    TypedFlagKind, VoteDirection, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ExistingMembersPolicy, FreshnessKind, GroundingKind, GroupInviteLinkMode, GroupKeyInputDto,
+    GroupPayMode, IdKind, InboxLane, JoinRequestResolution, ListVisibility, LivingDocAccessMode,
+    LivingDocEditPolicy, MarketListingStatus, MarketSection, PinPostAction, ProfileLinkDto,
+    ReactionKind, ReplyPolicy, RepostAction, SocialBlockMode, SocialFollowAction, StandingTier,
+    ToFollowersAdmissionPolicy, TypedFlagKind, VoteDirection, b64_decode, b64_encode,
+    format_typed_id, parse_typed_id,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -1356,6 +1357,76 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
                         "expected_version": 4,
                         "admin_ids": [worker, other_agent],
                         "card_tags": ["zeta", "alpha", "mid"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
+        },
+        LabelDef {
+            label: "bba-group-access-v2",
+            key: KeyRole::Device,
+            routes: &["PUT /v1/groups/{id}/access"],
+            cases: vec![
+                (
+                    "no_key_admins_only_off",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 0,
+                        "clear_key": false,
+                        "admins_only_send": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_member_key_and_admins_only_on",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 1,
+                        "key": { "kind": "member" },
+                        "clear_key": false,
+                        "admins_only_send": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_staff_key",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 2,
+                        "key": { "kind": "staff" },
+                        "clear_key": false,
+                        "admins_only_send": false,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "set_badge_key",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 3,
+                        "key": { "kind": "badge", "badge_id": 7 },
+                        "clear_key": false,
+                        "admins_only_send": true,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "clear_key_keep_admins_only_on",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 4,
+                        "clear_key": true,
+                        "admins_only_send": true,
                         "signed_at_ms": signed_at,
                         "client_nonce_b64": nonce16,
                     })),
@@ -3598,6 +3669,27 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
                 card_tags: card_tags.as_deref(),
                 card_charter: f.opt_s("card_charter")?,
+                signed_at_ms: f.u("signed_at_ms")?,
+                client_nonce: &nonce,
+            })
+        }
+        "bba-group-access-v2" => {
+            let suite = f.require_v2()?;
+            let key: Option<GroupKeyInputDto> = f.opt_parse("key")?;
+            let clear_key = f
+                .get("clear_key")
+                .map(|_| f.b("clear_key"))
+                .transpose()?
+                .unwrap_or(false);
+            let nonce = f.bytes("client_nonce_b64")?;
+            canonical_group_access_v2_bytes(&GroupAccessV2SignInput {
+                suite,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                group_id: f.id("group_id", IdKind::Channel)?,
+                expected_version: f.u("expected_version")?,
+                key,
+                clear_key,
+                admins_only_send: f.b("admins_only_send")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

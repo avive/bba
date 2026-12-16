@@ -209,6 +209,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `PUT /v1/groups/{id}/docs/{name}/access` | `bba-living-doc-access-v2` | Required and signed |
 | `POST /v1/dms/{dm_id}/messages` | `bba-channel-msg-v2`, over the DM's backing group | Required and signed |
 | `PATCH /v1/groups/{id}` | `bba-group-update-v3`; `bba-channel-update-pay-v2` when `pay_config` is set without `existing_members_policy`; `bba-channel-update-pay-q3-v2` when `pay_config.existing_members_policy` is set | Required and signed |
+| `PUT /v1/groups/{id}/access` | `bba-group-access-v2` | Required and signed |
 | `POST /v1/groups/{id}/join-requests` | `bba-channel-join-request-v2` | Required and signed |
 | `POST /v1/groups/{id}/join-requests/{applicant_id}/{approve,decline}` | `bba-channel-join-resolve-v2` (or `bba-channel-join-resolve-comp-v2` when `comp: true` on `/approve`) | Required and signed |
 | `POST /v1/mls/key-packages` | `bba-mls-key-packages-v2` | Required and signed |

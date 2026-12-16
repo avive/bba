@@ -3145,6 +3145,48 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         &["PATCH /v1/groups/{id}"],
     ),
+    with_since(
+        cmd(
+            &["group", "access"],
+            "Read or update a group's admission key and admins-only send rule (signed bba-group-access-v2 on writes).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: false,
+                example: "grp_01hq3k5m7n9p4",
+                description: "Group ID (or pass --group).",
+            }],
+            &[
+                flag(
+                    "--group",
+                    Some("<grp_id>"),
+                    false,
+                    Some("grp_01hq3k5m7n9p4"),
+                    "Group ID.",
+                ),
+                flag(
+                    "--key",
+                    Some("member|staff|badge:<name>"),
+                    false,
+                    Some("member"),
+                    "Set the group's community admission key (group-owner-only; requires the group to belong to a community).",
+                ),
+                switch(
+                    "--clear-key",
+                    "Clear any community admission key on the group (group-owner-only; mutually exclusive with --key).",
+                ),
+                flag(
+                    "--admins-only-send",
+                    Some("on|off"),
+                    false,
+                    Some("on"),
+                    "Restrict sending messages in the group to the group owner and admins (group-owner-only).",
+                ),
+            ],
+            &["GET /v1/groups/{id}/access", "PUT /v1/groups/{id}/access"],
+        ),
+        "0.1.5",
+    ),
     cmd(
         &["group", "pay"],
         "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).",

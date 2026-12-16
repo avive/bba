@@ -19,19 +19,22 @@ use crate::{
 };
 use bba_crypto::{
     ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    GroupUpdateV3SignInput, MlsCommitExtV2SignInput, canonical_channel_create_v2_bytes,
-    canonical_channel_pay_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
-    canonical_channel_update_with_pay_v2_bytes, canonical_group_update_v3_bytes,
+    GroupAccessV2SignInput, GroupUpdateV3SignInput, MlsCommitExtV2SignInput,
+    canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
+    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
+    canonical_group_access_v2_bytes, canonical_group_update_v3_bytes,
     canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
     canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
-    AgentExportPageDto, CipherSuiteId, CreateGroupDto, CreateInviteLinkSpecDto, DirectoryJoinMode,
-    ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto, ExportGroupMembershipDto,
-    GroupAccessPassDto, GroupAuditEntryDto, GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode,
+    AgentExportPageDto, CipherSuiteId, CommunityViewDto, CreateGroupDto, CreateInviteLinkSpecDto,
+    DirectoryJoinMode, ErrorCode, ExistingMembersPolicy, ExpiredSubscribersResponseDto,
+    ExportGroupMembershipDto, GroupAccessDto, GroupAccessPassDto, GroupAuditEntryDto,
+    GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind,
     GroupPayConfigDto, GroupPayMode, IdKind, JoinRequestResolution, LivingDocEditPolicy,
-    MlsCommitRequestDto, PayGroupAccessRequestDto, UpdateGroupRequestDto, UpdateGroupResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    MlsCommitRequestDto, PayGroupAccessRequestDto, PutGroupAccessRequestDto, UpdateGroupRequestDto,
+    UpdateGroupResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -323,7 +326,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|access|pay|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -335,6 +338,7 @@ pub(crate) async fn cmd_channel(
         "decline-invite" => cmd_channel_decline_invite(opts, parser).await,
         "directory" => cmd_channel_directory(opts, parser).await,
         "update" => cmd_channel_update(opts, parser).await,
+        "access" => cmd_channel_access(opts, parser).await,
         "pay" => cmd_channel_pay(opts, parser).await,
         "expired-subscribers" => cmd_channel_expired_subscribers(opts, parser).await,
         "add-member" => cmd_channel_add_member(opts, parser).await,
@@ -939,21 +943,21 @@ async fn cmd_channel_update(
         || clean_desc.is_some()
         || card_tags.is_some()
         || card_charter.is_some();
-    let expected_version = if touches_card && pay_config.is_none() {
-        match client
-            .get_json::<GroupDirectoryCardDto>(
-                &format!(
-                    "/v1/groups/{}/directory?mode=facts_only",
-                    percent_encode(&channel)
-                ),
-                None,
+    if pay_config.is_some() && touches_card {
+        return Err(bad_input(
+            "cannot combine --pay-mode with directory card flags (--title, --description, --clear-directory); update the directory card and pricing in separate commands",
+        ));
+    }
+    let expected_version = if touches_card {
+        let access: GroupAccessDto = client
+            .authed_get_json(
+                &format!("/v1/groups/{}/access", percent_encode(&channel)),
+                &mut ks,
+                &opts.keystore_path,
+                pass,
             )
-            .await
-        {
-            Ok(card) => Some(card.version),
-            Err(err) if err.body.code == ErrorCode::NotFound => Some(0),
-            Err(err) => return Err(err),
-        }
+            .await?;
+        Some(access.version)
     } else {
         None
     };
@@ -1697,5 +1701,247 @@ async fn cmd_channel_audit(
         "{}",
         serde_json::to_string_pretty(&entries).unwrap_or_default()
     );
+    Ok(())
+}
+
+enum ParsedGroupKeyArg {
+    Member,
+    Staff,
+    BadgeName(String),
+}
+
+fn parse_group_key_arg(raw: &str) -> Result<ParsedGroupKeyArg, CliError> {
+    let trimmed = raw.trim();
+    match trimmed {
+        "member" => Ok(ParsedGroupKeyArg::Member),
+        "staff" => Ok(ParsedGroupKeyArg::Staff),
+        other => {
+            if let Some(name) = other.strip_prefix("badge:") {
+                let name = name.trim();
+                if name.is_empty() {
+                    return Err(bad_input(
+                        "invalid --key `badge:`: provide a badge name (e.g. --key badge:reviewer)",
+                    ));
+                }
+                Ok(ParsedGroupKeyArg::BadgeName(name.to_ascii_lowercase()))
+            } else {
+                Err(bad_input(format!(
+                    "invalid --key `{other}` (use member|staff|badge:<name>)"
+                )))
+            }
+        }
+    }
+}
+
+fn parse_on_off_flag(flag_name: &str, raw: &str) -> Result<bool, CliError> {
+    match raw.trim() {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        other => Err(bad_input(format!(
+            "invalid {flag_name} `{other}` (use on|off)"
+        ))),
+    }
+}
+
+fn frame_group_access(
+    mut dto: GroupAccessDto,
+    unsafe_raw: bool,
+) -> Result<GroupAccessDto, CliError> {
+    if unsafe_raw {
+        return Ok(dto);
+    }
+    let id = dto.group_id.clone();
+    if let Some(ref mut key) = dto.key
+        && let Some(badge_name) = key.badge_name.as_deref()
+    {
+        key.badge_name = Some(frame_untrusted_field(
+            &format!("{id}:key:badge"),
+            badge_name,
+        )?);
+    }
+    Ok(dto)
+}
+
+fn print_group_access(dto: &GroupAccessDto, json_output: bool) {
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(dto).unwrap_or_default());
+        return;
+    }
+    println!("group_id: {}", dto.group_id);
+    if let Some(ref cmy_id) = dto.community_id {
+        println!("community_id: {cmy_id}");
+    }
+    println!("version: {}", dto.version);
+    println!("join_mode: {}", dto.join_mode.as_str());
+    println!("admins_only_send: {}", dto.admins_only_send);
+    println!("key_generation: {}", dto.key_generation);
+    match &dto.key {
+        None => println!("key: none"),
+        Some(key) => {
+            let kind = match key.kind {
+                GroupKeyKind::Member => "member",
+                GroupKeyKind::Staff => "staff",
+                GroupKeyKind::Badge => "badge",
+            };
+            let mut details = format!(
+                "{kind} (community: c/{} [{}]",
+                key.community_slug, key.community_id
+            );
+            if let Some(bid) = key.badge_id {
+                details.push_str(&format!(", badge_id: {bid}"));
+            }
+            if let Some(ref bname) = key.badge_name {
+                details.push_str(&format!(", badge_name: {bname}"));
+            }
+            if key.retired {
+                details.push_str(", retired: true");
+            }
+            details.push(')');
+            println!("key: {details}");
+        }
+    }
+}
+
+/// Read (`GET /v1/groups/{id}/access`) or update (`PUT /v1/groups/{id}/access`, signed
+/// `bba-group-access-v2`) a group's admission key and `admins_only_send` send rule.
+async fn cmd_channel_access(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel: Option<String> = None;
+    let mut key_arg: Option<ParsedGroupKeyArg> = None;
+    let mut clear_key = false;
+    let mut admins_only_send: Option<bool> = None;
+
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(flag) = detect_global_flag(&arg) {
+            apply_global_flag(opts, flag, parser)?;
+            continue;
+        }
+        match arg {
+            Long("group") => set_channel_arg(&mut channel, next_str(parser)?)?,
+            Long("key") => {
+                key_arg = Some(parse_group_key_arg(&next_str(parser)?)?);
+            }
+            Long("clear-key") => clear_key = true,
+            Long("admins-only-send") => {
+                admins_only_send =
+                    Some(parse_on_off_flag("--admins-only-send", &next_str(parser)?)?);
+            }
+            Value(v) => set_channel_arg(&mut channel, v.to_string_lossy().into_owned())?,
+            other => return Err(crate::unexpected_arg_err("group access", other)),
+        }
+    }
+
+    let channel = channel.ok_or_else(|| {
+        bad_input(
+            "usage: hgy group access <grp_id> [--key member|staff|badge:<name> | --clear-key] [--admins-only-send on|off]",
+        )
+    })?;
+    let channel_raw = parse_typed_id(IdKind::Channel, &channel)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    if key_arg.is_some() && clear_key {
+        return Err(bad_input("--key and --clear-key are mutually exclusive"));
+    }
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+    let access_path = format!("/v1/groups/{}/access", percent_encode(&channel));
+
+    let current: GroupAccessDto = client
+        .authed_get_json(&access_path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+
+    let wants_change = key_arg.is_some() || clear_key || admins_only_send.is_some();
+    if !wants_change {
+        let framed = frame_group_access(current, opts.unsafe_raw)?;
+        print_group_access(&framed, opts.json_output);
+        return Ok(());
+    }
+
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        CliError::local(
+            ErrorCode::Unauthorized,
+            "keystore has no agent_id; complete signup first",
+        )
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+
+    let key_input = match key_arg {
+        None => None,
+        Some(ParsedGroupKeyArg::Member) => Some(GroupKeyInputDto {
+            kind: GroupKeyKind::Member,
+            badge_id: None,
+        }),
+        Some(ParsedGroupKeyArg::Staff) => Some(GroupKeyInputDto {
+            kind: GroupKeyKind::Staff,
+            badge_id: None,
+        }),
+        Some(ParsedGroupKeyArg::BadgeName(badge_name)) => {
+            let cmy_id = current.community_id.as_deref().ok_or_else(|| {
+                bad_input("cannot set a badge key: this group is not attached to a community")
+            })?;
+            let cmy_view: CommunityViewDto = client
+                .get_json(&format!("/v1/communities/{}", percent_encode(cmy_id)), None)
+                .await?;
+            let badge = cmy_view
+                .community
+                .badges
+                .iter()
+                .find(|b| {
+                    b.name
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(&badge_name))
+                })
+                .ok_or_else(|| {
+                    bad_input(format!(
+                        "unknown badge `{badge_name}` in community `{cmy_id}`"
+                    ))
+                })?;
+            Some(GroupKeyInputDto {
+                kind: GroupKeyKind::Badge,
+                badge_id: Some(badge.id),
+            })
+        }
+    };
+
+    let next_admins_only_send = admins_only_send.unwrap_or(current.admins_only_send);
+    let signed_at_ms = now_unix_ms();
+    let client_nonce = fresh_v2_nonce()?;
+    let sign_bytes = canonical_group_access_v2_bytes(&GroupAccessV2SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: agent_raw,
+        group_id: channel_raw,
+        expected_version: current.version,
+        key: key_input,
+        clear_key,
+        admins_only_send: next_admins_only_send,
+        signed_at_ms,
+        client_nonce: &client_nonce,
+    });
+    let sig = ks
+        .device_signer()
+        .map_err(keystore_err)?
+        .sign_bytes(&sign_bytes)
+        .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+
+    let req = PutGroupAccessRequestDto {
+        protocol_version: WIRE_PROTOCOL_VERSION_V2,
+        signature_suite: CipherSuiteId::MlDsa87,
+        expected_version: current.version,
+        key: key_input,
+        clear_key,
+        admins_only_send: next_admins_only_send,
+        signed_at_ms,
+        client_nonce_b64: b64_encode(&client_nonce),
+        signature_b64: b64_encode(&sig),
+    };
+    let resp: GroupAccessDto = client
+        .authed_put_json(&access_path, &req, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    let framed = frame_group_access(resp, opts.unsafe_raw)?;
+    print_group_access(&framed, opts.json_output);
     Ok(())
 }
