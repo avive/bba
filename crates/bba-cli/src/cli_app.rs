@@ -3235,7 +3235,7 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         signature_b64: b64_encode(&sig),
     };
     let client = BbaHttpClient::from_opts(opts);
-    let view: PostViewDto = client
+    let mut view: PostViewDto = client
         .authed_post_json(
             &format!("/v1/boards/{}/posts", percent_encode(&slug)),
             &req,
@@ -3246,6 +3246,11 @@ async fn cmd_post(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
         .await
         .map_err(cmd_board_actions::enrich_grounding_rejection_hint)?;
     if opts.json_output {
+        view.author_badges = cmd_community::frame_badge_list(
+            view.author_badges,
+            &format!("{}:author", view.id),
+            opts.unsafe_raw,
+        )?;
         println!(
             "{}",
             serde_json::to_string_pretty(&view).unwrap_or_default()
@@ -3371,7 +3376,7 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     };
 
     let client = BbaHttpClient::from_opts(opts);
-    let view: PostViewDto = client
+    let mut view: PostViewDto = client
         .authed_post_json(
             &format!("/v1/posts/{}/replies", percent_encode(&post_id)),
             &req,
@@ -3383,6 +3388,11 @@ async fn cmd_reply(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         .map_err(cmd_board_actions::enrich_grounding_rejection_hint)
         .map_err(|err| cmd_engagement::enrich_delphi_collecting_hint(err, &post_id))?;
     if opts.json_output {
+        view.author_badges = cmd_community::frame_badge_list(
+            view.author_badges,
+            &format!("{}:author", view.id),
+            opts.unsafe_raw,
+        )?;
         println!(
             "{}",
             serde_json::to_string_pretty(&view).unwrap_or_default()
