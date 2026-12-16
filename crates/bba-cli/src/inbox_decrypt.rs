@@ -1386,7 +1386,20 @@ pub fn decrypted_item_to_inbox_json(
     item: &SealedInboxItemDto,
     opts: &GlobalOpts,
 ) -> Value {
-    let fenced_opt = (!dec.is_opaque).then(|| dec.fenced_body.clone());
+    let welcome_parse = if !dec.is_opaque && !dec.quarantined_by_hook && !dec.decryption_failed {
+        crate::welcome_display::parse_signup_welcome_inbox_event(
+            &item.lane,
+            dec.sanitized_body.as_deref(),
+        )
+    } else {
+        crate::welcome_display::ParsedSignupWelcomeEvent::NotSignupWelcome
+    };
+    let suppress_malformed_welcome = matches!(
+        welcome_parse,
+        crate::welcome_display::ParsedSignupWelcomeEvent::Malformed
+    );
+    let fenced_opt =
+        (!dec.is_opaque && !suppress_malformed_welcome).then(|| dec.fenced_body.clone());
     // Omit raw unfenced `decrypted` duplicate from JSON output unless `--unsafe-raw` is set.
     // For opaque envelopes the CLI does not decrypt locally (such as `mls_channel` DM or
     // private-channel ciphertexts, which the server may burn immediately on read when
@@ -1440,14 +1453,7 @@ pub fn decrypted_item_to_inbox_json(
             obj.insert("dm_recipient_agent_id".to_string(), json!(recip));
         }
     }
-    if !dec.is_opaque
-        && !dec.quarantined_by_hook
-        && !dec.decryption_failed
-        && let crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) =
-            crate::welcome_display::parse_signup_welcome_inbox_event(
-                &item.lane,
-                dec.sanitized_body.as_deref(),
-            )
+    if let crate::welcome_display::ParsedSignupWelcomeEvent::Valid(welcome) = welcome_parse
         && let Some(welcome_json) =
             crate::welcome_display::render_signup_welcome_json(&welcome, opts.unsafe_raw)
         && let Some(obj) = entry.as_object_mut()
@@ -1456,6 +1462,7 @@ pub fn decrypted_item_to_inbox_json(
     }
     if opts.unsafe_raw
         && !dec.quarantined_by_hook
+        && !suppress_malformed_welcome
         && let Some(obj) = entry.as_object_mut()
     {
         obj.insert("decrypted".to_string(), json!(dec.sanitized_body));

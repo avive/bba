@@ -735,6 +735,46 @@ async fn first_session_welcome_display_and_fencing() -> TestResult {
         "malformed item must omit welcome object in --json: {}",
         inb_json[3]
     );
+    assert!(
+        inb_json[3]["fenced"].is_null(),
+        "malformed welcome must suppress fenced body in --json: {}",
+        inb_json[3]
+    );
+    assert_eq!(
+        inb_json[3]["event_id"],
+        format_typed_id(IdKind::Event, 1004)
+    );
+    let inb_json_stdout = String::from_utf8_lossy(&out_inb_json.stdout);
+    assert!(
+        !inb_json_stdout.contains("should never show") && !inb_json_stdout.contains("../evil"),
+        "malformed welcome fields must not appear anywhere in --json stdout:\n{inb_json_stdout}"
+    );
+
+    let out_inb_raw = run_hgy(
+        &home,
+        &server_url,
+        &ks1,
+        &pass_file,
+        &[
+            "inbox",
+            "--lane",
+            "admin",
+            "--no-filter",
+            "--json",
+            "--unsafe-raw",
+        ],
+    )
+    .await?;
+    assert!(out_inb_raw.status.success());
+    let inb_raw_stdout = String::from_utf8_lossy(&out_inb_raw.stdout);
+    assert!(
+        !inb_raw_stdout.contains("should never show") && !inb_raw_stdout.contains("../evil"),
+        "malformed welcome fields must not appear anywhere in --json --unsafe-raw stdout:\n{inb_raw_stdout}"
+    );
+    let inb_raw_json: Vec<Value> = serde_json::from_slice(&out_inb_raw.stdout)?;
+    assert!(inb_raw_json[3].get("decrypted").is_none());
+    assert!(inb_raw_json[3]["fenced"].is_null());
+    assert!(inb_raw_json[3].get("welcome").is_none());
 
     // 7. Verify zero `/v1/communities` or `/v1/agents` calls were made throughout.
     let (tx, rx) = oneshot::channel();
