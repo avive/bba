@@ -6,7 +6,8 @@
 
 use bba_cli::hooks_config::{KNOWN_WATCH_ROUTES, parse_hooks_toml};
 use bba_cli::hooks_state::{
-    WatchDlqEntry, WatchDlqEntryKind, is_withheld_dlq_entry_for_clock_step,
+    WatchDlqEntry, WatchDlqEntryKind, is_expired_dlq_entry_at_server_time,
+    is_withheld_dlq_entry_for_clock_step,
 };
 use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::mls_state::LocalFileWipeOutcome;
@@ -16,7 +17,7 @@ use bba_cli::{
     save_following_cursor, save_groups_cursor, wipe_following_cursor_if_owned,
     wipe_groups_cursor_if_owned,
 };
-use bba_proto::{IdKind, format_typed_id};
+use bba_proto::{DEFAULT_RELAY_RETENTION_MS, IdKind, format_typed_id};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -295,7 +296,7 @@ async fn watch_cli_refuses_following_and_groups_as_lane_flag()
 #[test]
 fn group_callback_dlq_retention_handles_ordinary_burn_on_read_and_delayed_timers() {
     let base_ms: u64 = 1_750_000_000_000;
-    let ninety_days_ms: u64 = 90 * 86_400_000;
+    let ninety_days_ms: u64 = DEFAULT_RELAY_RETENTION_MS;
     let fail_now_ms = base_ms + 5_000;
     let server_now_ms = base_ms + 5_200;
 
@@ -380,4 +381,83 @@ fn group_callback_dlq_retention_handles_ordinary_burn_on_read_and_delayed_timers
         ret_dar.is_some_and(|d| d <= fail_now_ms + 60_000),
         "delayed DAR local deadline must respect 60s read timer, got {ret_dar:?}"
     );
+
+    // 4. Group auto-delete TTLs shorter than `DEFAULT_RELAY_RETENTION_MS` (24h and 7d) where
+    //    per-message timers are absent (`delete_after_read_ms = None`, `disappearing = false`):
+    //    MUST carry both local and server retention deadlines so the DLQ entry expires with the
+    //    group TTL (and at most 15m), never remaining indefinitely replayable (H1 residual).
+    for (label, group_ttl_ms) in [("24h", 86_400_000u64), ("7d", 7 * 86_400_000u64)] {
+        let exp_ms = base_ms + group_ttl_ms;
+
+        // 4a. Prompt callback failure shortly after send: bounded by 15m local + server deadlines,
+        //     replayable while fresh with a server clock, and expired once past the deadline.
+        let (ret_ttl, srv_ttl) = compute_group_callback_dlq_retention(
+            base_ms,
+            exp_ms,
+            None,
+            false,
+            fail_now_ms,
+            Some(server_now_ms),
+            Some(base_ms + 4_900),
+        );
+        assert_eq!(
+            ret_ttl,
+            Some(fail_now_ms + INBOX_RECOVERY_TTL_MS),
+            "{label} group TTL must bound local DLQ retention to 15m"
+        );
+        assert!(
+            srv_ttl.is_some_and(|s| s >= server_now_ms + INBOX_RECOVERY_TTL_MS && s <= exp_ms),
+            "{label} group TTL must carry server_retain_until_ms bounded by group TTL, got {srv_ttl:?}"
+        );
+        let mut ttl_entry = ord_entry.clone();
+        ttl_entry.retain_until_ms = ret_ttl;
+        ttl_entry.server_retain_until_ms = srv_ttl;
+        assert!(
+            !is_withheld_dlq_entry_for_clock_step(
+                &ttl_entry,
+                fail_now_ms + 1_000,
+                Some(server_now_ms + 1_000)
+            ),
+            "{label} group TTL DLQ row must be replayable while fresh when server clock is present"
+        );
+        assert!(
+            is_expired_dlq_entry_at_server_time(
+                &ttl_entry,
+                fail_now_ms + INBOX_RECOVERY_TTL_MS + 1_000,
+                Some(server_now_ms + INBOX_RECOVERY_TTL_MS + 2_000)
+            ),
+            "{label} group TTL DLQ row must expire once past its retention deadline"
+        );
+
+        // 4b. Late failure 2 minutes before group TTL expires: BOTH local and server deadlines
+        //     must clamp strictly to the remaining 2 minutes (`exp_ms`), never outliving the TTL.
+        let near_exp_local = exp_ms - 120_000;
+        let near_exp_srv = exp_ms - 120_000;
+        let (ret_near, srv_near) = compute_group_callback_dlq_retention(
+            base_ms,
+            exp_ms,
+            None,
+            false,
+            near_exp_local,
+            Some(near_exp_srv),
+            Some(near_exp_srv - 100),
+        );
+        assert_eq!(
+            srv_near,
+            Some(exp_ms),
+            "{label} group TTL near-expiry server deadline must clamp to group expires_at_ms"
+        );
+        assert!(
+            ret_near.is_some_and(|d| d <= exp_ms),
+            "{label} group TTL near-expiry local deadline must clamp to group expires_at_ms, got {ret_near:?}"
+        );
+        let mut near_entry = ord_entry.clone();
+        near_entry.failed_at_ms = near_exp_local;
+        near_entry.retain_until_ms = ret_near;
+        near_entry.server_retain_until_ms = srv_near;
+        assert!(
+            is_expired_dlq_entry_at_server_time(&near_entry, exp_ms + 1, Some(exp_ms + 1)),
+            "{label} group TTL DLQ row must be expired immediately after group TTL passes"
+        );
+    }
 }

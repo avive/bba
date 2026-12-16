@@ -106,8 +106,11 @@ const fn watch_groups_rate_pause() -> Duration {
 
 /// Compute `(retain_until_ms, server_retain_until_ms)` for a failed `on_group_message` callback
 /// using the shared `hooks_state` callback retention rules (H1):
-/// - Ordinary untimed messages (90-day default relay TTL, no `delete_after_read_ms` / `expires_in_ms`)
-///   return `(None, None)` so `hgy watch --replay-dlq` delivers them immediately.
+/// - Ordinary untimed messages (90-day `DEFAULT_RELAY_RETENTION_MS`, no per-message or group
+///   auto-delete timer) return `(None, None)` so `hgy watch --replay-dlq` delivers them immediately.
+/// - Group auto-delete TTLs shorter than `DEFAULT_RELAY_RETENTION_MS` (for example 24 hours or
+///   7 days via `--auto-delete-ttl-ms`, where per-message timers are absent) are treated as
+///   disappearing so the DLQ entry expires with the group TTL (and at most 15 minutes).
 /// - Burn-on-read messages (`delete_after_read_ms == Some(0)`) enforce the 15-minute local and
 ///   server cutoff (`burned_on_read = Some(true)`).
 /// - Delayed delete-after-read (`delete_after_read_ms == Some(dar > 0)`) and short-TTL
@@ -122,7 +125,11 @@ pub fn compute_group_callback_dlq_retention(
     server_now_at_fetch_ms: Option<u64>,
 ) -> (Option<u64>, Option<u64>) {
     let burned_on_read = Some(delete_after_read_ms == Some(0));
-    let is_disappearing = Some(disappearing || delete_after_read_ms.is_some());
+    let has_group_short_retention = created_at_ms > 0
+        && expires_at_ms > 0
+        && expires_at_ms.saturating_sub(created_at_ms) < bba_proto::DEFAULT_RELAY_RETENTION_MS;
+    let is_disappearing =
+        Some(disappearing || delete_after_read_ms.is_some() || has_group_short_retention);
     let effective_expires_at_ms = match delete_after_read_ms {
         Some(dar) if dar > 0 => match server_now_at_fetch_ms.or(server_now_ms) {
             Some(srv_fetch) => {

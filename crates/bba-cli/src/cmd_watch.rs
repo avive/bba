@@ -2273,6 +2273,7 @@ async fn cmd_watch_inner(
             tokio::select! {
                 biased;
                 () = &mut shutdown_fut => {
+                    crate::cli_eprintln!("hgy watch: stopping, draining in-flight callbacks");
                     drain_and_flush(
                         &mut join_set,
                         &mut hb_set,
@@ -2338,6 +2339,9 @@ async fn cmd_watch_inner(
             exclude_silent,
         );
     } else {
+        if signaled_shutdown {
+            crate::cli_eprintln!("hgy watch: stopping, draining in-flight callbacks");
+        }
         drop(following_tx.take());
         drain_and_flush(
             &mut join_set,

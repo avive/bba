@@ -140,8 +140,10 @@ async fn readable_cli_refuses_bad_arguments_before_network() {
 
     let dir = temp_dir("cli-args");
     let floor = FloorPaths {
-        system_floor: dir.join("no-sys-hooks.toml"),
-        user_floor: dir.join("no-user-hooks.toml"),
+        system_floor: None,
+        require_system_root_owned: false,
+        passwd_home: Some(Ok(dir.clone())),
+        env_home: Some(Some(dir.clone())),
     };
     let ks = dir.join("no-ks.enc");
 
