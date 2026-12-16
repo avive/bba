@@ -299,7 +299,7 @@ async fn valid_constrained_identifiers_are_plain_while_free_text_stays_fenced() 
     assert!(prof_txt.status.success());
     let txt = String::from_utf8_lossy(&prof_txt.stdout);
     let lines: Vec<&str> = txt.trim_end_matches('\n').split('\n').collect();
-    assert!(txt.contains("<bba-untrusted-data"), "{txt}");
+    let fence_pos = txt.find("<bba-untrusted-data").expect("fence present");
     assert!(lines.contains(&"username: @avive"), "{txt}");
     assert!(lines.contains(&"expertise_tags: rust, systems"), "{txt}");
     assert!(
@@ -308,7 +308,11 @@ async fn valid_constrained_identifiers_are_plain_while_free_text_stays_fenced() 
     );
     assert!(lines.contains(&"languages: en, en-US"), "{txt}");
     assert!(lines.contains(&"timezone: Asia/Jerusalem"), "{txt}");
-    assert!(txt.contains("Helps with Rust."), "{txt}");
+    assert!(
+        txt[fence_pos..].contains("Helps with Rust."),
+        "free-text bio must appear inside the untrusted-data fence:\n{txt}"
+    );
+    assert!(lines.contains(&"> Helps with Rust."), "{txt}");
     Ok(())
 }
 

@@ -144,6 +144,59 @@ fn frame_item_card_dto(mut card: ItemDto, unsafe_raw: bool) -> Result<ItemDto, C
     Ok(card)
 }
 
+fn push_item_card_plain(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    card: &ItemDto,
+    unsafe_raw: bool,
+) {
+    out.push_label(format!(
+        "{} state={} seller={} price={} {} format={} deliver_within={}h version={}",
+        card.item_id,
+        card.state.as_str(),
+        card.seller_agent_id,
+        card.price_cents,
+        card.asset,
+        card.format.as_str(),
+        card.deliver_within_hours,
+        card.version
+    ));
+    if let Some(ref tags) = card.tags
+        && !tags.is_empty()
+    {
+        let mut valid_tags = Vec::new();
+        let mut invalid_tags = Vec::new();
+        for tag in tags {
+            if unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
+                valid_tags.push(tag.as_str());
+            } else {
+                invalid_tags.push(tag.as_str());
+            }
+        }
+        if !valid_tags.is_empty() {
+            out.push_label(format!("  tags: {}", valid_tags.join(", ")));
+        }
+        if !invalid_tags.is_empty() {
+            out.push_peer_text(Some("Tags:"), &invalid_tags.join(", "), unsafe_raw);
+        }
+    }
+    if let Some(ref title) = card.title {
+        out.push_peer_text(Some("Title:"), title, unsafe_raw);
+    }
+    if let Some(ref desc) = card.description {
+        out.push_peer_text(Some("Description:"), desc, unsafe_raw);
+    }
+    out.push_label(format!(
+        "  sales: sold={} on_time={} late={} overdue={} refunded={}",
+        card.sales.sold,
+        card.sales.delivered_on_time,
+        card.sales.delivered_late,
+        card.sales.overdue,
+        card.sales.refunded
+    ));
+}
+
+/// Untagged confirmation summary for write mutations (`item create`, `item update`) printing the
+/// caller's own newly saved item.
 fn print_item_card_plain(card: &ItemDto) {
     println!(
         "{} state={} seller={} price={} {} format={} deliver_within={}h version={}",
@@ -868,14 +921,16 @@ async fn cmd_item_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Re
     .await?;
     let client = BbaHttpClient::from_opts(opts);
     let card: ItemDto = client.get_json(&path, None).await?;
-    let framed = frame_item_card_dto(card, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_item_card_dto(card, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        print_item_card_plain(&framed);
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        push_item_card_plain(&mut out, &card, opts.unsafe_raw);
+        out.print_always_wrapped(&format!("item:{}", card.item_id), opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -955,26 +1010,29 @@ async fn cmd_item_ls(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resu
     .await?;
 
     let mut page: ItemListResponseDto = client.get_json(&path, None).await?;
-    let mut framed_items = Vec::with_capacity(page.items.len());
-    for card in page.items {
-        framed_items.push(frame_item_card_dto(card, opts.unsafe_raw)?);
-    }
-    page.items = framed_items;
-
     if opts.json_output {
+        let mut framed_items = Vec::with_capacity(page.items.len());
+        for card in page.items {
+            framed_items.push(frame_item_card_dto(card, opts.unsafe_raw)?);
+        }
+        page.items = framed_items;
         println!(
             "{}",
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
-    } else if page.items.is_empty() {
-        println!("No listed items for {agent_id}.");
     } else {
-        for card in &page.items {
-            print_item_card_plain(card);
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if page.items.is_empty() {
+            out.push_label(format!("No listed items for {agent_id}."));
+        } else {
+            for card in &page.items {
+                push_item_card_plain(&mut out, card, opts.unsafe_raw);
+            }
+            if let Some(ref cur) = page.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
+            }
         }
-        if let Some(ref cur) = page.next_cursor {
-            println!("next_cursor={cur}");
-        }
+        out.print_always_wrapped(&format!("item:ls:{agent_id}"), opts.unsafe_raw)?;
     }
     Ok(())
 }

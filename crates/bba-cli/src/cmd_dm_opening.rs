@@ -183,12 +183,14 @@ pub(crate) fn dm_opening_to_json(opening: &RenderedDmOpening) -> Value {
     Value::Object(obj)
 }
 
-/// Format a [`RenderedDmOpening`] (or its JSON representation) for plain-text `hgy dm read`.
-pub(crate) fn write_dm_opening_text(
-    out: &mut impl std::io::Write,
+/// Push a [`RenderedDmOpening`] (or its JSON representation) into a whole-stdout
+/// [`crate::text_fence::TextOutputBuilder`] for plain-text `hgy dm read`.
+pub(crate) fn push_dm_opening_text(
+    out: &mut crate::text_fence::TextOutputBuilder,
     opening: &Value,
     status_note: Option<&str>,
-) -> std::io::Result<()> {
+    unsafe_raw: bool,
+) {
     let dm_id = opening["dm_id"].as_str().unwrap_or("?");
     let sender = opening["sender_agent_id"].as_str().unwrap_or("?");
     let body = opening["body"].as_str().unwrap_or("");
@@ -204,10 +206,10 @@ pub(crate) fn write_dm_opening_text(
         Some(st) => format!("opening request, status={st}"),
         None => "opening request".to_string(),
     };
-    writeln!(
-        out,
-        "{dm_id} ({label}) from={sender}{filtered_tag}\n{body}\n"
-    )
+    out.push_label(format!("{dm_id} ({label}) from={sender}{filtered_tag}"));
+    if !body.is_empty() {
+        out.push_converting_inner_fences(body, unsafe_raw);
+    }
 }
 
 fn dm_status_label(status: DmStatus) -> &'static str {
@@ -419,10 +421,17 @@ pub(crate) async fn render_pending_dm_read(
                 serde_json::to_string_pretty(&out).unwrap_or_default()
             )
             .is_ok()
-        } else if let Some(ref op) = opening {
-            write_dm_opening_text(&mut out_stream, op, Some(status_str)).is_ok()
         } else {
-            writeln!(out_stream, "(no messages; status={status_str})").is_ok()
+            let mut text_out = crate::text_fence::TextOutputBuilder::new();
+            if let Some(ref op) = opening {
+                push_dm_opening_text(&mut text_out, op, Some(status_str), opts.unsafe_raw);
+            } else {
+                text_out.push_label(format!("(no messages; status={status_str})"));
+            }
+            match text_out.finish_always_wrapped(&format!("dm:{}", dm.dm_id), opts.unsafe_raw) {
+                Ok(rendered) => writeln!(out_stream, "{rendered}").is_ok(),
+                Err(_) => false,
+            }
         };
         write_ok && out_stream.flush().is_ok()
     };

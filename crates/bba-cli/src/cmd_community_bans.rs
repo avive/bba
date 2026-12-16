@@ -12,8 +12,8 @@ use crate::cmd_social::{resolve_target_agent_id, screen_outbound_arg};
 use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    keystore_err, next_parse, next_str, parse_arg_err, require_passphrase, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_parse,
+    next_str, parse_arg_err, require_passphrase, unexpected_arg_err,
 };
 use bba_crypto::{CommunityBanV2SignInput, canonical_community_ban_v2_bytes};
 use bba_proto::{
@@ -458,48 +458,61 @@ pub(crate) async fn cmd_community_bans(
     let mut page: CommunityBansPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    if !opts.unsafe_raw {
-        for item in &mut page.items {
-            if let Some(u) = item.username.take() {
-                item.username = Some(crate::untrusted_fields::frame_or_plain_username(
-                    &format!("ban:{}:username", item.target_agent_id),
-                    &u,
-                    false,
-                )?);
+    if opts.json_output {
+        if !opts.unsafe_raw {
+            for item in &mut page.items {
+                if let Some(u) = item.username.take() {
+                    item.username = Some(crate::untrusted_fields::frame_or_plain_username(
+                        &format!("ban:{}:username", item.target_agent_id),
+                        &u,
+                        false,
+                    )?);
+                }
             }
         }
-    }
-
-    if opts.json_output {
         println!(
             "{}",
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         if page.items.is_empty() {
-            println!("No active bans or timeouts.");
+            out.push_label("No active bans or timeouts.");
         }
         for item in &page.items {
+            let mut invalid_username: Option<&str> = None;
             let who = match item.username.as_deref() {
-                Some(u) => format!("{} ({u})", item.target_agent_id),
+                Some(u)
+                    if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) =>
+                {
+                    format!("{} ({u})", item.target_agent_id)
+                }
+                Some(u) => {
+                    invalid_username = Some(u);
+                    item.target_agent_id.clone()
+                }
                 None => item.target_agent_id.clone(),
             };
             match item.until_ms {
-                Some(until) => println!(
+                Some(until) => out.push_label(format!(
                     "{who} state={} until_ms={until} by={} at={}",
                     item.state, item.by_agent_id, item.created_at_ms
-                ),
-                None => println!(
+                )),
+                None => out.push_label(format!(
                     "{who} state={} by={} at={}",
                     item.state, item.by_agent_id, item.created_at_ms
-                ),
+                )),
+            }
+            if let Some(bad_u) = invalid_username {
+                out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
             }
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            println!("next_cursor: {cur}");
+            out.push_label(format!("next_cursor: {cur}"));
         }
+        out.print_always_wrapped("community:bans", opts.unsafe_raw)?;
     }
     Ok(())
 }

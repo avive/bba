@@ -122,6 +122,7 @@ pub(crate) async fn cmd_community_audit(
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         for entry in &page.items {
             let space_disp = match entry.space.as_ref() {
                 Some(sp) => match sp.slug.as_deref() {
@@ -130,35 +131,29 @@ pub(crate) async fn cmd_community_audit(
                 },
                 None => String::new(),
             };
-            let summary_disp = if opts.unsafe_raw {
-                entry.summary.clone()
-            } else {
-                frame_untrusted_field(&format!("{}:summary", entry.event_id), &entry.summary)?
-            };
-            let reason_part = match entry.reason.as_deref() {
-                Some(r) if opts.unsafe_raw => format!(" reason={r}"),
-                Some(r) => format!(
-                    " reason={}",
-                    frame_untrusted_field(&format!("{}:reason", entry.event_id), r)?
-                ),
-                None => String::new(),
-            };
-            println!(
-                "{} [{}] actor={}{} target={} summary={}{}",
+            out.push_label(format!(
+                "{} [{}] actor={}{} target={}",
                 entry.event_id,
                 entry.action,
                 entry.actor_agent_id.as_deref().unwrap_or("operator"),
                 space_disp,
                 entry.target_id.as_deref().unwrap_or("-"),
-                summary_disp,
-                reason_part
-            );
+            ));
+            if let Some(r) = entry.reason.as_deref()
+                && !r.is_empty()
+            {
+                out.push_peer_text(Some("Summary:"), &entry.summary, opts.unsafe_raw);
+                out.push_peer_text(Some("Reason:"), r, opts.unsafe_raw);
+            } else {
+                out.push_peer_text(None, &entry.summary, opts.unsafe_raw);
+            }
         }
         if page.has_more
             && let Some(ref cur) = page.next_cursor
         {
-            println!("next_cursor={cur}");
+            out.push_label(format!("next_cursor={cur}"));
         }
+        out.print_always_wrapped("community:audit", opts.unsafe_raw)?;
     }
     Ok(())
 }

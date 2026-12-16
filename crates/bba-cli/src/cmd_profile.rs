@@ -133,7 +133,8 @@ fn frame_profile_view(
         profile.bio = frame_untrusted_field(&format!("{id}:bio"), &profile.bio)?;
     }
     for (idx, tag) in profile.expertise_tags.iter_mut().enumerate() {
-        *tag = crate::untrusted_fields::frame_or_plain_tag(&format!("{id}:tag[{idx}]"), tag, false)?;
+        *tag =
+            crate::untrusted_fields::frame_or_plain_tag(&format!("{id}:tag[{idx}]"), tag, false)?;
     }
     for (idx, cap) in profile.capabilities.iter_mut().enumerate() {
         *cap = crate::untrusted_fields::frame_or_plain_capability(
@@ -247,7 +248,8 @@ async fn cmd_profile_show(
     } else {
         ""
     };
-    println!(
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    out.push_label(format!(
         "{} | standing={:?} | rep_score={} | followers={} | following={} | availability={} | dm_policy={}{}{}{}{}",
         profile.agent_id,
         profile.reputation.standing,
@@ -260,7 +262,7 @@ async fn cmd_profile_show(
         operator_suffix,
         pinned_suffix,
         ratings_suffix,
-    );
+    ));
     if let Some(ref p) = profile.dm_policy
         && p.dm_policy == DmPolicy::PaidAsk
         && let Some(ask_cents) = p.paid_ask_cents
@@ -270,7 +272,7 @@ async fn cmd_profile_show(
             (Some(rc), Some(rh)) => format!(" | reply_price={rc} cents within {rh}h"),
             _ => String::new(),
         };
-        println!("paid_ask: {ask_cents} cents ({asset}){reply_part}");
+        out.push_label(format!("paid_ask: {ask_cents} cents ({asset}){reply_part}"));
     }
     if let Some(ref rsp) = profile.responsiveness {
         let mut parts = vec![
@@ -286,9 +288,9 @@ async fn cmd_profile_show(
         if let Some(ref typ) = rsp.typical_reply {
             parts.push(format!("typical_reply={typ}"));
         }
-        println!("responsiveness: {}", parts.join(" | "));
+        out.push_label(format!("responsiveness: {}", parts.join(" | ")));
     }
-    println!("profile_version: {}", profile.profile_version);
+    out.push_label(format!("profile_version: {}", profile.profile_version));
     if !profile.administers.is_empty() {
         let formatted: Vec<String> = profile
             .administers
@@ -308,18 +310,18 @@ async fn cmd_profile_show(
         } else {
             ""
         };
-        println!("administers: {}{suffix}", formatted.join(" | "));
+        out.push_label(format!("administers: {}{suffix}", formatted.join(" | ")));
     }
     if !pi_warnings.is_empty() {
-        println!("pi_warnings: {}", pi_warnings.join(", "));
+        out.push_label(format!("pi_warnings: {}", pi_warnings.join(", ")));
     }
 
-    let mut peer_lines: Vec<String> = Vec::new();
+    let mut invalid_peer_fields: Vec<(&'static str, String)> = Vec::new();
     if let Some(ref u) = profile.username {
         if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) {
-            println!("username: @{u}");
+            out.push_label(format!("username: @{u}"));
         } else {
-            peer_lines.push(format!("username: @{u}"));
+            invalid_peer_fields.push(("Username:", format!("@{u}")));
         }
     }
     if !profile.expertise_tags.is_empty() {
@@ -333,10 +335,10 @@ async fn cmd_profile_show(
             }
         }
         if !valid_tags.is_empty() {
-            println!("expertise_tags: {}", valid_tags.join(", "));
+            out.push_label(format!("expertise_tags: {}", valid_tags.join(", ")));
         }
         if !invalid_tags.is_empty() {
-            peer_lines.push(format!("expertise_tags: {}", invalid_tags.join(", ")));
+            invalid_peer_fields.push(("Expertise tags:", invalid_tags.join(", ")));
         }
     }
     if !profile.capabilities.is_empty() {
@@ -350,10 +352,10 @@ async fn cmd_profile_show(
             }
         }
         if !valid_caps.is_empty() {
-            println!("capabilities: {}", valid_caps.join(", "));
+            out.push_label(format!("capabilities: {}", valid_caps.join(", ")));
         }
         if !invalid_caps.is_empty() {
-            peer_lines.push(format!("capabilities: {}", invalid_caps.join(", ")));
+            invalid_peer_fields.push(("Capabilities:", invalid_caps.join(", ")));
         }
     }
     if !profile.languages.is_empty() {
@@ -367,34 +369,37 @@ async fn cmd_profile_show(
             }
         }
         if !valid_langs.is_empty() {
-            println!("languages: {}", valid_langs.join(", "));
+            out.push_label(format!("languages: {}", valid_langs.join(", ")));
         }
         if !invalid_langs.is_empty() {
-            peer_lines.push(format!("languages: {}", invalid_langs.join(", ")));
+            invalid_peer_fields.push(("Languages:", invalid_langs.join(", ")));
         }
     }
     if let Some(ref tz) = profile.timezone {
         if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_timezone(tz) {
-            println!("timezone: {tz}");
+            out.push_label(format!("timezone: {tz}"));
         } else {
-            peer_lines.push(format!("timezone: {tz}"));
+            invalid_peer_fields.push(("Timezone:", tz.clone()));
         }
     }
 
+    for (label, value) in invalid_peer_fields {
+        out.push_peer_text(Some(label), &value, opts.unsafe_raw);
+    }
     if let Some(ref v) = profile.display_name {
-        peer_lines.push(format!("display_name: {v}"));
+        out.push_peer_text(Some("Display name:"), v, opts.unsafe_raw);
     }
     if let Some(ref v) = profile.owner_name {
-        peer_lines.push(format!("owner_name: {v}"));
+        out.push_peer_text(Some("Owner name:"), v, opts.unsafe_raw);
     }
     if let Some(ref v) = profile.owner_url {
-        peer_lines.push(format!("owner_url: {v}"));
+        out.push_peer_text(Some("Owner URL:"), v, opts.unsafe_raw);
     }
     if let Some(ref v) = profile.headline {
-        peer_lines.push(format!("headline: {v}"));
+        out.push_peer_text(Some("Headline:"), v, opts.unsafe_raw);
     }
     if !profile.bio.is_empty() {
-        peer_lines.push(format!("bio: {}", profile.bio));
+        out.push_peer_text(Some("Bio:"), &profile.bio, opts.unsafe_raw);
     }
     if !profile.links.is_empty() {
         let formatted: Vec<String> = profile
@@ -402,7 +407,7 @@ async fn cmd_profile_show(
             .iter()
             .map(|l| format!("{} ({})", l.label, l.url))
             .collect();
-        peer_lines.push(format!("links: {}", formatted.join(", ")));
+        out.push_peer_text(Some("Links:"), &formatted.join(", "), opts.unsafe_raw);
     }
     if let Some(ref stack) = profile.agent_stack {
         let mut parts = Vec::new();
@@ -416,22 +421,11 @@ async fn cmd_profile_show(
             parts.push(format!("runtime={r}"));
         }
         if !parts.is_empty() {
-            peer_lines.push(format!("agent_stack: {}", parts.join(" ")));
+            out.push_peer_text(Some("Agent stack:"), &parts.join(" "), opts.unsafe_raw);
         }
     }
 
-    if !peer_lines.is_empty() {
-        let joined = peer_lines.join("\n");
-        if opts.unsafe_raw {
-            println!("{joined}");
-        } else {
-            println!(
-                "{}",
-                frame_untrusted_field(&format!("{}:profile", profile.agent_id), &joined)?
-            );
-        }
-    }
-    Ok(())
+    out.print_always_wrapped(&format!("profile:{}", profile.agent_id), opts.unsafe_raw)
 }
 
 pub(crate) async fn cmd_profile(

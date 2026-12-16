@@ -308,16 +308,17 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         )
         .await?;
 
-    if !opts.unsafe_raw {
-        for (idx, doc) in docs.iter_mut().enumerate() {
-            if !is_safe_doc_name(&doc.doc_name) {
-                doc.doc_name =
-                    frame_untrusted_field(&format!("{channel_id}:doc[{idx}]:name"), &doc.doc_name)?;
+    if opts.json_output {
+        if !opts.unsafe_raw {
+            for (idx, doc) in docs.iter_mut().enumerate() {
+                if !is_safe_doc_name(&doc.doc_name) {
+                    doc.doc_name = frame_untrusted_field(
+                        &format!("{channel_id}:doc[{idx}]:name"),
+                        &doc.doc_name,
+                    )?;
+                }
             }
         }
-    }
-
-    if opts.json_output {
         println!(
             "{}",
             serde_json::to_string_pretty(&docs).unwrap_or_default()
@@ -325,9 +326,10 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         return Ok(());
     }
 
+    let mut out = crate::text_fence::TextOutputBuilder::new();
     if docs.is_empty() {
-        println!("(no living docs in {channel_id})");
-        return Ok(());
+        out.push_label(format!("(no living docs in {channel_id})"));
+        return out.print_always_wrapped(&format!("doc:ls:{channel_id}"), opts.unsafe_raw);
     }
 
     for doc in &docs {
@@ -347,10 +349,17 @@ async fn cmd_doc_list(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
             "updated={}",
             crate::http_date::format_iso8601_utc_ms(doc.updated_at_ms)
         ));
-        println!("{}  {}", doc.doc_name, parts.join("  "));
+        if opts.unsafe_raw || is_safe_doc_name(&doc.doc_name) {
+            out.push_label(format!("{}  {}", doc.doc_name, parts.join("  ")));
+        } else {
+            out.push_label(format!("[unsafe doc name]  {}", parts.join("  ")));
+            out.push_peer_text(Some("Doc name:"), &doc.doc_name, opts.unsafe_raw);
+        }
     }
-    println!("Read a doc: hgy doc get --group {channel_id} --name=<doc>");
-    Ok(())
+    out.push_label(format!(
+        "Read a doc: hgy doc get --group {channel_id} --name=<doc>"
+    ));
+    out.print_always_wrapped(&format!("doc:ls:{channel_id}"), opts.unsafe_raw)
 }
 
 pub(crate) async fn cmd_doc(
@@ -993,6 +1002,8 @@ pub(crate) async fn cmd_doc(
                     println!("{text}");
                 }
             } else {
+                let mut out = crate::text_fence::TextOutputBuilder::new();
+                let had_policy = policy_decoded.is_some();
                 match policy_decoded {
                     Some(RenderedPolicy::Verified {
                         policy_version: pv,
@@ -1005,20 +1016,25 @@ pub(crate) async fn cmd_doc(
                         } else {
                             ""
                         };
-                        println!("--- edit_instructions policy v{pv}{rev_note} ---\n{pol_fenced}");
+                        out.push_label(format!("--- edit_instructions policy v{pv}{rev_note} ---"));
+                        out.push_converting_inner_fences(&pol_fenced, false);
                     }
                     Some(RenderedPolicy::HistoricalEpochUnreadable {
                         policy_version: pv,
                         mls_epoch: pol_ep,
                         ..
                     }) => {
-                        println!(
+                        out.push_label(format!(
                             "--- edit_instructions policy v{pv} [sealed under historical MLS epoch {pol_ep}; admin re-wrap via `hgy doc policy-put` required] ---"
-                        );
+                        ));
                     }
                     None => {}
                 }
-                println!("{fenced}");
+                if had_policy {
+                    out.push_label("Document:");
+                }
+                out.push_converting_inner_fences(&fenced, false);
+                out.print_always_wrapped(&doc_src, false)?;
             }
             Ok(())
         }
@@ -1336,13 +1352,15 @@ pub(crate) async fn cmd_doc(
                     println!("{text}");
                 }
             } else {
+                let mut out = crate::text_fence::TextOutputBuilder::new();
                 if signer_device_revoked {
-                    println!(
+                    out.push_label(format!(
                         "--- edit_instructions policy v{} [revoked signer: verified via historical revoked admin device key] ---",
                         pol.policy_version
-                    );
+                    ));
                 }
-                println!("{fenced}");
+                out.push_converting_inner_fences(&fenced, false);
+                out.print_always_wrapped(&pol_src, false)?;
             }
             Ok(())
         }

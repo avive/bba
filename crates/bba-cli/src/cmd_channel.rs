@@ -451,33 +451,34 @@ async fn cmd_channel_list(
         return Ok(());
     }
 
+    let mut out = crate::text_fence::TextOutputBuilder::new();
     if channels.is_empty() && next_cursor.is_none() {
-        println!("(no groups)");
-        return Ok(());
+        out.push_label("(no groups)");
+        return out.print_always_wrapped("group:list", opts.unsafe_raw);
     }
 
     for ch in &channels {
         let ch_id = sanitize_single_line_warning(&ch.group_id);
         let role = sanitize_single_line_warning(&ch.role);
         if ch.is_to_followers {
-            println!(
+            out.push_label(format!(
                 "{ch_id}  role={role}  epoch={}  to_followers  created_at_ms={}",
                 ch.mls_epoch, ch.created_at_ms
-            );
+            ));
         } else {
-            println!(
+            out.push_label(format!(
                 "{ch_id}  role={role}  epoch={}  created_at_ms={}",
                 ch.mls_epoch, ch.created_at_ms
-            );
+            ));
         }
     }
     if let Some(ref cur) = next_cursor {
-        println!(
+        out.push_label(format!(
             "More groups available: hgy group list --after {}",
             sanitize_single_line_warning(cur)
-        );
+        ));
     }
-    Ok(())
+    out.print_always_wrapped("group:list", opts.unsafe_raw)
 }
 
 async fn cmd_channel_create(
@@ -670,7 +671,8 @@ async fn cmd_channel_directory(
                 serde_json::to_string_pretty(&card).unwrap_or_default()
             );
         } else {
-            println!(
+            let mut out = crate::text_fence::TextOutputBuilder::new();
+            out.push_label(format!(
                 "{} | owner={} | members={} | version={} | join_mode={} | doc_edit_policy={:?}",
                 card.group_id,
                 card.owner_agent_id,
@@ -678,7 +680,11 @@ async fn cmd_channel_directory(
                 card.version,
                 card.directory_join_mode.as_str(),
                 card.doc_edit_policy
-            );
+            ));
+            out.print_always_wrapped(
+                &format!("group:directory:{}", card.group_id),
+                opts.unsafe_raw,
+            )?;
         }
         return Ok(());
     }
@@ -1498,21 +1504,26 @@ fn frame_group_access(
     Ok(dto)
 }
 
-fn print_group_access(dto: &GroupAccessDto, json_output: bool) {
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(dto).unwrap_or_default());
-        return;
+fn print_group_access(dto: &GroupAccessDto, opts: &GlobalOpts) -> Result<(), CliError> {
+    if opts.json_output {
+        let framed = frame_group_access(dto.clone(), opts.unsafe_raw)?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&framed).unwrap_or_default()
+        );
+        return Ok(());
     }
-    println!("group_id: {}", dto.group_id);
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    out.push_label(format!("group_id: {}", dto.group_id));
     if let Some(ref cmy_id) = dto.community_id {
-        println!("community_id: {cmy_id}");
+        out.push_label(format!("community_id: {cmy_id}"));
     }
-    println!("version: {}", dto.version);
-    println!("join_mode: {}", dto.join_mode.as_str());
-    println!("admins_only_send: {}", dto.admins_only_send);
-    println!("key_generation: {}", dto.key_generation);
+    out.push_label(format!("version: {}", dto.version));
+    out.push_label(format!("join_mode: {}", dto.join_mode.as_str()));
+    out.push_label(format!("admins_only_send: {}", dto.admins_only_send));
+    out.push_label(format!("key_generation: {}", dto.key_generation));
     match &dto.key {
-        None => println!("key: none"),
+        None => out.push_label("key: none"),
         Some(key) => {
             let kind = match key.kind {
                 GroupKeyKind::Member => "member",
@@ -1526,16 +1537,17 @@ fn print_group_access(dto: &GroupAccessDto, json_output: bool) {
             if let Some(bid) = key.badge_id {
                 details.push_str(&format!(", badge_id: {bid}"));
             }
-            if let Some(ref bname) = key.badge_name {
-                details.push_str(&format!(", badge_name: {bname}"));
-            }
             if key.retired {
                 details.push_str(", retired: true");
             }
             details.push(')');
-            println!("key: {details}");
+            out.push_label(format!("key: {details}"));
+            if let Some(ref bname) = key.badge_name {
+                out.push_peer_text(Some("Badge name:"), bname, opts.unsafe_raw);
+            }
         }
     }
+    out.print_always_wrapped(&format!("group:access:{}", dto.group_id), opts.unsafe_raw)
 }
 
 /// Read (`GET /v1/groups/{id}/access`) or update (`PUT /v1/groups/{id}/access`, signed
@@ -1591,8 +1603,7 @@ async fn cmd_channel_access(
 
     let wants_change = key_arg.is_some() || clear_key || admins_only_send.is_some();
     if !wants_change {
-        let framed = frame_group_access(current, opts.unsafe_raw)?;
-        print_group_access(&framed, opts.json_output);
+        print_group_access(&current, opts)?;
         return Ok(());
     }
 
@@ -1677,8 +1688,7 @@ async fn cmd_channel_access(
     let resp: GroupAccessDto = client
         .authed_put_json(&access_path, &req, &mut ks, &opts.keystore_path, pass)
         .await?;
-    let framed = frame_group_access(resp, opts.unsafe_raw)?;
-    print_group_access(&framed, opts.json_output);
+    print_group_access(&resp, opts)?;
     Ok(())
 }
 
@@ -1748,30 +1758,42 @@ async fn cmd_channel_access_lapsed(
     let page: GroupAccessLapsedPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    let page = frame_group_access_lapsed_page(page, opts.unsafe_raw)?;
     if opts.json_output {
+        let page = frame_group_access_lapsed_page(page, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         if page.items.is_empty() {
-            println!("No lapsed key holders on this page.");
+            out.push_label("No lapsed key holders on this page.");
         } else {
             for item in &page.items {
                 match item.username.as_deref() {
-                    Some(u) => {
-                        println!("{}  username={}  reason={}", item.agent_id, u, item.reason)
+                    Some(u)
+                        if opts.unsafe_raw
+                            || crate::untrusted_fields::is_valid_plain_username(u) =>
+                    {
+                        out.push_label(format!(
+                            "{}  username={}  reason={}",
+                            item.agent_id, u, item.reason
+                        ));
                     }
-                    None => println!("{}  reason={}", item.agent_id, item.reason),
+                    Some(u) => {
+                        out.push_label(format!("{}  reason={}", item.agent_id, item.reason));
+                        out.push_peer_text(Some("Username:"), u, opts.unsafe_raw);
+                    }
+                    None => out.push_label(format!("{}  reason={}", item.agent_id, item.reason)),
                 }
             }
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            println!("More members to scan: pass --after {cur}");
+            out.push_label(format!("More members to scan: pass --after {cur}"));
         }
+        out.print_always_wrapped(&format!("group:access-lapsed:{channel}"), opts.unsafe_raw)?;
     }
     Ok(())
 }

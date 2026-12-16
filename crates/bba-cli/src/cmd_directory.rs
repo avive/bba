@@ -13,8 +13,8 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_accountless_read_pre_send;
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field,
-    next_parse, next_str, parse_arg_err, parse_read_mode, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, next_parse, next_str,
+    parse_arg_err, parse_read_mode, unexpected_arg_err,
 };
 use bba_proto::{
     DirectoryEntryDto, DirectoryPageDto, DirectorySearchResponseDto, ErrorCode, IdKind,
@@ -74,11 +74,11 @@ fn verify_facts_only_directory_entries(items: &[DirectoryEntryDto]) -> Result<()
     Ok(())
 }
 
-fn render_directory_entry_plain(
+fn render_directory_entry_parts(
     entry: &DirectoryEntryDto,
     facts_only: bool,
     unsafe_raw: bool,
-) -> Result<String, CliError> {
+) -> Result<(String, Option<String>), CliError> {
     let label = match (entry.kind.as_str(), entry.slug.as_deref()) {
         ("community", Some(slug)) => format!("c/{slug} [{}]", entry.id),
         ("board", Some(slug)) => {
@@ -115,7 +115,7 @@ fn render_directory_entry_plain(
     }
 
     if facts_only {
-        return Ok(meta);
+        return Ok((meta, None));
     }
 
     let mut untrusted = String::new();
@@ -176,14 +176,21 @@ fn render_directory_entry_plain(
         untrusted.push_str(charter);
     }
 
-    if untrusted.is_empty() {
-        Ok(meta)
-    } else if unsafe_raw {
-        Ok(format!("{meta} | {untrusted}"))
-    } else {
-        let fenced = frame_untrusted_field(&entry.id, &untrusted)?;
-        Ok(format!("{meta} | {fenced}"))
+    Ok((meta, (!untrusted.is_empty()).then_some(untrusted)))
+}
+
+fn push_directory_entry_plain(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    entry: &DirectoryEntryDto,
+    facts_only: bool,
+    unsafe_raw: bool,
+) -> Result<(), CliError> {
+    let (meta, peer_opt) = render_directory_entry_parts(entry, facts_only, unsafe_raw)?;
+    out.push_label(meta);
+    if let Some(peer) = peer_opt {
+        out.push_peer_text(None, &peer, unsafe_raw);
     }
+    Ok(())
 }
 
 /// Dispatch `hgy directory` (browse `GET /v1/directory`) or `hgy directory search`
@@ -354,21 +361,20 @@ pub(crate) async fn cmd_directory(
             .unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         if page.items.is_empty() {
-            println!("No directory entries found.");
+            out.push_label("No directory entries found.");
         } else {
             for entry in &page.items {
-                println!(
-                    "{}",
-                    render_directory_entry_plain(entry, facts_only, opts.unsafe_raw)?
-                );
+                push_directory_entry_plain(&mut out, entry, facts_only, opts.unsafe_raw)?;
             }
         }
         if let Some(ref cur) = page.next_cursor {
-            println!("next_cursor={cur} has_more={}", page.has_more);
+            out.push_label(format!("next_cursor={cur} has_more={}", page.has_more));
         } else {
-            println!("has_more={}", page.has_more);
+            out.push_label(format!("has_more={}", page.has_more));
         }
+        out.print_always_wrapped("directory", opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -496,15 +502,16 @@ async fn cmd_directory_search(
             serde_json::to_string_pretty(&DirectorySearchResponseDto { items: framed })
                 .unwrap_or_default()
         );
-    } else if resp.items.is_empty() {
-        println!("No matching directory entries.");
     } else {
-        for entry in &resp.items {
-            println!(
-                "{}",
-                render_directory_entry_plain(entry, facts_only, opts.unsafe_raw)?
-            );
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("No matching directory entries.");
+        } else {
+            for entry in &resp.items {
+                push_directory_entry_plain(&mut out, entry, facts_only, opts.unsafe_raw)?;
+            }
         }
+        out.print_always_wrapped("directory:search", opts.unsafe_raw)?;
     }
     Ok(())
 }

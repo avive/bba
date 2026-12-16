@@ -480,9 +480,21 @@ async fn cli_doc_ls_validation_and_fencing() -> TestResult {
         )),
         "{plain}"
     );
+    assert_eq!(
+        plain.matches("<bba-untrusted-data ").count(),
+        1,
+        "doc ls text output must carry strictly one outer untrusted-data pair:\n{plain}"
+    );
+    assert_eq!(
+        plain.matches("</bba-untrusted-data ").count(),
+        1,
+        "doc ls text output must carry strictly one closing untrusted-data tag:\n{plain}"
+    );
     assert!(
-        !plain.contains("<bba-untrusted-data"),
-        "valid doc names must stay directly usable:\n{plain}"
+        plain
+            .lines()
+            .any(|l| l.starts_with("README.md  head=v2@e1")),
+        "valid doc names must stay unquoted directly usable lines inside the single outer fence:\n{plain}"
     );
 
     // 3. Alias `hgy doc list --group <chn_id> --json` returns clean JSON array.

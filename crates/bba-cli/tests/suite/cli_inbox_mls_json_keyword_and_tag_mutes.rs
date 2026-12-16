@@ -1880,12 +1880,17 @@ async fn inbox_json_applies_keyword_tag_and_account_mutes_to_mls_envelopes()
         )
         .await?;
         assert_eq!(out_inb_txt.status.code(), Some(0));
+        let out_inb_txt_str = String::from_utf8_lossy(&out_inb_txt.stdout);
+        let inb_inner: String = out_inb_txt_str
+            .lines()
+            .filter(|l| {
+                !l.starts_with("<bba-untrusted-data ") && !l.starts_with("</bba-untrusted-data ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(
-            String::from_utf8_lossy(&out_inb_txt.stdout)
-                .trim()
-                .is_empty(),
-            "plain-text inbox must also suppress post-ratchet tombstoned messages:\n{}",
-            String::from_utf8_lossy(&out_inb_txt.stdout)
+            inb_inner.trim().is_empty(),
+            "plain-text inbox must also suppress post-ratchet tombstoned messages:\n{out_inb_txt_str}"
         );
         let _ = stop_6.send(());
         let _ = tasks_6.join_next().await;

@@ -29,8 +29,7 @@ use crate::cmd_feed_resolve::{
 };
 use crate::cmd_following::{agent_is_muted, post_matches_keyword_or_tag_mute};
 use crate::cmd_posts::{
-    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item,
-    parse_read_tier, render_post_page_item_plain,
+    PostsCursorArg, PostsQueryParams, build_posts_query_path, frame_post_page_item, parse_read_tier,
 };
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
@@ -943,14 +942,15 @@ fn render_and_flush_feed_output(
         return Ok((flushed, emitted_ids));
     }
 
-    let mut lines: Vec<String> = Vec::with_capacity(selected_items.len() + reports.len() + 2);
+    let mut out = crate::text_fence::TextOutputBuilder::new();
     if selected_items.is_empty() {
-        lines.push(format!("(no new items in feed `{feed_name}`)"));
+        out.push_label(format!("(no new items in feed `{feed_name}`)"));
     } else {
         for item in &selected_items {
             match &item.payload {
                 SelectedItemPayload::Public(page_item) => {
-                    let rendered = render_post_page_item_plain(
+                    crate::cmd_posts::push_post_page_item_plain(
+                        &mut out,
                         page_item,
                         opts.unsafe_raw,
                         false,
@@ -960,15 +960,15 @@ fn render_and_flush_feed_output(
                             item.source_ref
                         )),
                     )?;
-                    lines.push(rendered);
                 }
                 SelectedItemPayload::Private(val) => {
-                    lines.push(format_private_item_plain(item, val));
+                    let rendered = format_private_item_plain(item, val);
+                    out.push_converting_inner_fences(&rendered, opts.unsafe_raw);
                 }
             }
         }
     }
-    lines.push(format!("--- sources ({}) ---", reports.len()));
+    out.push_label(format!("--- sources ({}) ---", reports.len()));
     for rep in reports {
         let mut details = vec![format!(
             "{} {} {} status={}",
@@ -996,15 +996,10 @@ fn render_and_flush_feed_output(
             ));
         }
         details.push(format!("pos={}->{}", rep.pos_before, rep.pos_after));
-        lines.push(details.join(" "));
+        out.push_label(details.join(" "));
     }
+    let rendered = out.finish_always_wrapped(&format!("feed:{feed_id}"), opts.unsafe_raw)?;
     let mut out_stream = std::io::stdout().lock();
-    let mut ok = true;
-    for line in &lines {
-        if writeln!(out_stream, "{line}").is_err() {
-            ok = false;
-            break;
-        }
-    }
-    Ok((ok && out_stream.flush().is_ok(), emitted_ids))
+    let ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
+    Ok((ok, emitted_ids))
 }

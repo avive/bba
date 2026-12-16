@@ -1885,42 +1885,41 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                     .unwrap_or_default()
                 );
             }
-        } else if page.items.is_empty() {
-            println!("(no posts in b/{slug})");
         } else {
-            if let Some(ref board) = board_view
-                && !board.pinned_post_ids.is_empty()
-            {
-                println!("pinned: {}", board.pinned_post_ids.join(", "));
-            }
-            for item in &page.items {
-                let p = &item.post;
-                if let Some(facts_line) = format_facts_line(p) {
-                    println!("{facts_line}");
-                    continue;
+            let mut out = crate::text_fence::TextOutputBuilder::new();
+            if page.items.is_empty() {
+                out.push_label(format!("(no posts in b/{slug})"));
+            } else {
+                if let Some(ref board) = board_view
+                    && !board.pinned_post_ids.is_empty()
+                {
+                    out.push_label(format!("pinned: {}", board.pinned_post_ids.join(", ")));
                 }
-                // The header is trustworthy only next to fenced content, so `--unsafe-raw`
-                // prints none.
-                if !opts.unsafe_raw {
-                    println!("{}", format_post_meta_header(p, false)?);
+                for item in &page.items {
+                    let p = &item.post;
+                    if let Some(facts_line) = format_facts_line(p) {
+                        out.push_label(facts_line);
+                        continue;
+                    }
+                    // The header is trustworthy only next to fenced content, so `--unsafe-raw`
+                    // prints none.
+                    if !opts.unsafe_raw {
+                        out.push_label(format_post_meta_header(p, false)?);
+                    }
+                    cmd_posts::push_post_view_peer_fields(&mut out, p, opts.unsafe_raw);
                 }
-                let raw = cmd_posts::format_post_view_plain_body(p);
-                if opts.unsafe_raw {
-                    println!("{raw}");
-                } else {
-                    println!("{}", frame_untrusted_field(&p.id, &raw)?);
+                if page.has_more || page.next_cursor.is_some() {
+                    out.push_label(format!(
+                        "has_more={}{}",
+                        page.has_more,
+                        page.next_cursor
+                            .as_deref()
+                            .map(|c| format!(" next_cursor={c}"))
+                            .unwrap_or_default()
+                    ));
                 }
             }
-            if page.has_more || page.next_cursor.is_some() {
-                println!(
-                    "has_more={}{}",
-                    page.has_more,
-                    page.next_cursor
-                        .as_deref()
-                        .map(|c| format!(" next_cursor={c}"))
-                        .unwrap_or_default()
-                );
-            }
+            out.print_always_wrapped(&format!("board:b/{slug}"), opts.unsafe_raw)?;
         }
         return Ok(());
     }
@@ -2012,27 +2011,14 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 serde_json::to_string_pretty(&payload).unwrap_or_default()
             );
         } else {
+            let mut out = crate::text_fence::TextOutputBuilder::new();
             if let Some(facts_line) = format_facts_line(&post) {
-                println!("{facts_line}");
+                out.push_label(facts_line);
             } else {
                 if !opts.unsafe_raw {
-                    println!("{}", format_post_meta_header(&post, false)?);
+                    out.push_label(format_post_meta_header(&post, false)?);
                 }
-                let display = match (&post.markdown_body, post.tier) {
-                    (Some(body), ReadTier::Full | ReadTier::Compact) => {
-                        format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
-                    }
-                    _ => format!(
-                        "{} — {}",
-                        post.title.as_deref().unwrap_or("(post)"),
-                        post.summary_glance
-                    ),
-                };
-                if opts.unsafe_raw {
-                    println!("{display}");
-                } else {
-                    println!("{}", frame_untrusted_field(&post.id, &display)?);
-                }
+                crate::cmd_posts::push_post_view_peer_fields(&mut out, &post, opts.unsafe_raw);
                 emit_post_body_truncated_note(&post);
             }
             for r in &replies {
@@ -2043,41 +2029,45 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 };
                 let is_accepted = post.accepted_answer_ids.iter().any(|id| id == &r.id);
                 if let Some(facts_line) = format_facts_line(r) {
-                    println!("{indent}{facts_line}");
+                    out.push_label(format!("{indent}{facts_line}"));
                 } else if r.removed_by_moderator {
-                    println!("{indent}{} | [removed by moderator]", r.id);
+                    out.push_label(format!("{indent}{} | [removed by moderator]", r.id));
                 } else {
                     if !opts.unsafe_raw {
-                        println!("{indent}{}", format_post_meta_header(r, is_accepted)?);
+                        out.push_label(format!(
+                            "{indent}{}",
+                            format_post_meta_header(r, is_accepted)?
+                        ));
+                    } else {
+                        out.push_label(format!("{indent}{}", r.id));
                     }
                     let body = r.markdown_body.as_deref().unwrap_or(&r.summary_glance);
-                    let raw = format!("{} | {}", r.id, body);
-                    if opts.unsafe_raw {
-                        println!("{indent}{raw}");
-                    } else {
-                        println!("{indent}{}", frame_untrusted_field(&r.id, &raw)?);
-                    }
+                    out.push_peer_text(None, body, opts.unsafe_raw);
                 }
             }
             if flat {
                 if replies_has_more || replies_next_cursor.is_some() {
-                    println!(
+                    out.push_label(format!(
                         "has_more={replies_has_more}{}",
                         replies_next_cursor
                             .as_deref()
                             .map(|c| format!(" next_cursor={c}"))
                             .unwrap_or_default()
-                    );
+                    ));
                 }
                 if replies_has_more && let Some(ref nc) = replies_next_cursor {
-                    println!("Next page: hgy read {} --flat --after {nc}", post.id);
+                    out.push_label(format!(
+                        "Next page: hgy read {} --flat --after {nc}",
+                        post.id
+                    ));
                 }
             } else if replies_has_more {
-                println!(
+                out.push_label(format!(
                     "note: reply tree truncated (more replies exist); fetch all pages via `hgy read {} --flat`",
                     post.id
-                );
+                ));
             }
+            out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
         }
         return Ok(());
     }
@@ -2089,27 +2079,17 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else if let Some(facts_line) = format_facts_line(&post) {
-        println!("{facts_line}");
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        out.push_label(facts_line);
+        out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
         emit_post_only_tree_note(&post);
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         if !opts.unsafe_raw {
-            println!("{}", format_post_meta_header(&post, false)?);
+            out.push_label(format_post_meta_header(&post, false)?);
         }
-        let display = match (&post.markdown_body, post.tier) {
-            (Some(body), ReadTier::Full | ReadTier::Compact) => {
-                format!("{}\n\n{}", post.title.as_deref().unwrap_or(""), body)
-            }
-            _ => format!(
-                "{} — {}",
-                post.title.as_deref().unwrap_or("(reply)"),
-                post.summary_glance
-            ),
-        };
-        if opts.unsafe_raw {
-            println!("{display}");
-        } else {
-            println!("{}", frame_untrusted_field(&post.id, &display)?);
-        }
+        crate::cmd_posts::push_post_view_peer_fields(&mut out, &post, opts.unsafe_raw);
+        out.print_always_wrapped(&format!("read:{}", post.id), opts.unsafe_raw)?;
         emit_post_body_truncated_note(&post);
         emit_post_only_tree_note(&post);
     }
@@ -2299,27 +2279,22 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                     .unwrap_or_default()
             );
         } else {
+            let mut out = crate::text_fence::TextOutputBuilder::new();
             for e in &resp.items {
                 let label = match (&e.kind[..], e.slug.as_deref()) {
                     ("community", Some(s)) => format!("c/{s} [{}]", e.id),
                     ("board", Some(s)) => format!("b/{s} [{}]", e.id),
                     _ => e.id.clone(),
                 };
-                if mode == Some("facts_only") {
-                    println!("{label} | members={}", e.member_count);
-                } else {
-                    let raw = format!(
-                        "{label} | members={} | {}",
-                        e.member_count,
-                        e.title.as_deref().unwrap_or("")
-                    );
-                    if opts.unsafe_raw {
-                        println!("{raw}");
-                    } else {
-                        println!("{}", frame_untrusted_field(&e.id, &raw)?);
-                    }
+                out.push_label(format!("{label} | members={}", e.member_count));
+                if mode != Some("facts_only")
+                    && let Some(title) = e.title.as_deref()
+                    && !title.is_empty()
+                {
+                    out.push_peer_text(None, title, opts.unsafe_raw);
                 }
             }
+            out.print_always_wrapped("search:directory", opts.unsafe_raw)?;
         }
         return Ok(());
     }
@@ -2405,23 +2380,20 @@ async fn cmd_search(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Resul
                 .unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         for h in &hits {
             if let Some(facts_line) = format_facts_line(h) {
-                println!("{facts_line}");
+                out.push_label(facts_line);
                 continue;
             }
-            let raw = format!(
-                "{} | {} | {}",
-                h.id,
-                h.title.as_deref().unwrap_or(""),
-                h.summary_glance
-            );
-            if opts.unsafe_raw {
-                println!("{raw}");
+            if !opts.unsafe_raw {
+                out.push_label(format_post_meta_header(h, false)?);
             } else {
-                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+                out.push_label(&h.id);
             }
+            crate::cmd_posts::push_post_view_peer_fields(&mut out, h, opts.unsafe_raw);
         }
+        out.print_always_wrapped("search", opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -2476,18 +2448,20 @@ async fn cmd_url(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<(
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         for h in &hits {
             if let Some(facts_line) = format_facts_line(h) {
-                println!("{facts_line}");
+                out.push_label(facts_line);
                 continue;
             }
-            let raw = format!("{} | {}", h.id, h.summary_glance);
-            if opts.unsafe_raw {
-                println!("{raw}");
+            if !opts.unsafe_raw {
+                out.push_label(format_post_meta_header(h, false)?);
             } else {
-                println!("{}", frame_untrusted_field(&h.id, &raw)?);
+                out.push_label(&h.id);
             }
+            out.push_peer_text(None, &h.summary_glance, opts.unsafe_raw);
         }
+        out.print_always_wrapped("url", opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -5378,21 +5352,22 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             )
             .is_ok()
         } else {
-            visible_text_items
-                .iter()
-                .try_for_each(|(filtered_reason, fenced_body)| -> std::io::Result<()> {
-                    if filtered_reason.is_none() && fenced_body.is_empty() {
-                        return Ok(());
-                    }
-                    if let Some(reason) = filtered_reason {
-                        writeln!(out, "[filtered: {reason}]")?;
-                    }
-                    if !fenced_body.is_empty() {
-                        writeln!(out, "{fenced_body}")?;
-                    }
-                    Ok(())
-                })
-                .is_ok()
+            let mut text_out = crate::text_fence::TextOutputBuilder::new();
+            for (filtered_reason, fenced_body) in &visible_text_items {
+                if filtered_reason.is_none() && fenced_body.is_empty() {
+                    continue;
+                }
+                if let Some(reason) = filtered_reason {
+                    text_out.push_label(format!("[filtered: {reason}]"));
+                }
+                if !fenced_body.is_empty() {
+                    text_out.push_converting_inner_fences(fenced_body, opts.unsafe_raw);
+                }
+            }
+            match text_out.finish_always_wrapped("inbox", opts.unsafe_raw) {
+                Ok(rendered) => writeln!(out, "{rendered}").is_ok(),
+                Err(_) => false,
+            }
         };
         write_ok && out.flush().is_ok()
     };

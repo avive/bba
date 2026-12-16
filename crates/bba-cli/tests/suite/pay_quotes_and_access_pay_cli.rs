@@ -1622,7 +1622,7 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
         ))
     );
 
-    // 1b. Plain output with an item emits valid canonical username plain under Doc 10 §2.
+    // 1b. Plain output with an item emits single outer pair with valid canonical username plain (unquoted) inside.
     let out_plain_item = run_hgy(
         &dir,
         &server_url,
@@ -1633,11 +1633,18 @@ async fn hgy_group_access_lapsed_cli_pagination_and_validation()
     .await?;
     assert_eq!(out_plain_item.status.code(), Some(0));
     let plain_item_s = String::from_utf8_lossy(&out_plain_item.stdout);
+    assert_eq!(
+        plain_item_s.matches("<bba-untrusted-data ").count(),
+        1,
+        "plain output must wrap stdout in strictly one outer pair: {plain_item_s}"
+    );
     assert!(
-        plain_item_s.contains("username=alice")
-            && !plain_item_s.contains("<bba-untrusted-data ")
-            && plain_item_s.contains("reason=badge_not_held"),
-        "plain output valid canonical username must emit plain: {plain_item_s}"
+        plain_item_s.lines().any(|l| {
+            !l.starts_with("> ")
+                && l.contains("username=alice")
+                && l.contains("reason=badge_not_held")
+        }),
+        "plain output valid canonical username must emit plain (unquoted) inside the outer pair: {plain_item_s}"
     );
     let _ = req_rx.try_recv();
 

@@ -8,9 +8,9 @@ use crate::hooks_runtime::enforce_accountless_read_pre_send;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, format_facts_line,
-    format_post_meta_header, frame_post_view, frame_untrusted_field, is_valid_board_slug,
-    keystore_err, next_parse, next_str, optional_passphrase, parse_arg_err, parse_read_mode,
-    unexpected_arg_err, validate_facts_only_view,
+    format_post_meta_header, frame_post_view, is_valid_board_slug, keystore_err, next_parse,
+    next_str, optional_passphrase, parse_arg_err, parse_read_mode, unexpected_arg_err,
+    validate_facts_only_view,
 };
 use bba_proto::{
     ErrorCode, IdKind, PostPageDto, PostPageItemDto, ReadTier, format_typed_id, parse_typed_id,
@@ -255,59 +255,70 @@ pub(crate) fn format_public_ref_prefix(item: &PostPageItemDto, show_via: bool) -
     parts.join(" ")
 }
 
-/// Format the tier-aware plain body text for one [`bba_proto::PostViewDto`] (`Full` and `Compact`
-/// emit `markdown_body` when present; `Glance` emits `summary_glance`). Reused by `hgy posts`,
-/// `hgy following`, `hgy read b/<slug>`, and `hgy feed read`.
-pub(crate) fn format_post_view_plain_body(post: &bba_proto::PostViewDto) -> String {
-    match (&post.markdown_body, post.tier) {
-        (Some(body), ReadTier::Full | ReadTier::Compact) => {
-            if let Some(ref title) = post.title {
-                format!("{} | {}\n{}", post.id, title, body)
-            } else {
-                format!("{} | {}", post.id, body)
-            }
-        }
-        _ => format!(
-            "{} | {} | {}",
-            post.id,
-            post.title.as_deref().unwrap_or("(untitled)"),
-            post.summary_glance
-        ),
-    }
-}
-
-/// Format one [`PostPageItemDto`] as plain text with `NonceFence`-protected author fields
-/// (or a zero-prose `facts_only` line when `item.post.facts.is_some()`).
-pub(crate) fn render_post_page_item_plain(
+/// Push one [`PostPageItemDto`] into a whole-stdout [`crate::text_fence::TextOutputBuilder`]
+/// using trusted platform metadata lines and `> `-quoted peer fields (with separate plain field
+/// lines for multi-piece items so quoted blocks never touch, per Doc 10 §3.1).
+pub(crate) fn push_post_page_item_plain(
+    out: &mut crate::text_fence::TextOutputBuilder,
     item: &PostPageItemDto,
     unsafe_raw: bool,
     show_via: bool,
     extra_marks: Option<&str>,
-) -> Result<String, CliError> {
-    let mut lines: Vec<String> = Vec::with_capacity(3);
+) -> Result<(), CliError> {
     let prefix = format_public_ref_prefix(item, show_via);
     if let Some(marks) = extra_marks {
-        lines.push(format!("[{prefix} {marks}]"));
+        out.push_label(format!("[{prefix} {marks}]"));
     } else {
-        lines.push(format!("[{prefix}]"));
+        out.push_label(format!("[{prefix}]"));
     }
 
     if let Some(facts_line) = format_facts_line(&item.post) {
-        lines.push(facts_line);
-        return Ok(lines.join("\n"));
+        out.push_label(facts_line);
+        return Ok(());
     }
 
     if !unsafe_raw {
-        lines.push(format_post_meta_header(&item.post, false)?);
+        out.push_label(format_post_meta_header(&item.post, false)?);
     }
 
-    let raw_body = format_post_view_plain_body(&item.post);
-    if unsafe_raw {
-        lines.push(raw_body);
-    } else {
-        lines.push(frame_untrusted_field(&item.post.id, &raw_body)?);
+    push_post_view_peer_fields(out, &item.post, unsafe_raw);
+    Ok(())
+}
+
+/// Push peer-authored title/summary/body of one [`bba_proto::PostViewDto`] into `out`, giving
+/// multi-piece items their own plain `hgy` field line (`Title:`, `Body:`, `Summary:`) so distinct
+/// quoted blocks never touch (Doc 10 §3.1 reviewer conditions (a) & (b)).
+pub(crate) fn push_post_view_peer_fields(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    post: &bba_proto::PostViewDto,
+    unsafe_raw: bool,
+) {
+    match (&post.markdown_body, post.tier) {
+        (Some(body), ReadTier::Full | ReadTier::Compact) => {
+            if let Some(title) = post.title.as_deref().filter(|t| !t.is_empty()) {
+                out.push_peer_text(Some("Title:"), title, unsafe_raw);
+                out.push_peer_text(Some("Body:"), body, unsafe_raw);
+            } else {
+                out.push_peer_text(None, body, unsafe_raw);
+            }
+        }
+        _ => {
+            let title_opt = post.title.as_deref().filter(|t| !t.is_empty());
+            let has_summary = !post.summary_glance.is_empty();
+            match (title_opt, has_summary) {
+                (Some(title), true) => {
+                    out.push_peer_text(Some("Title:"), title, unsafe_raw);
+                    out.push_peer_text(Some("Summary:"), &post.summary_glance, unsafe_raw);
+                }
+                (Some(title), false) => {
+                    out.push_peer_text(Some("Title:"), title, unsafe_raw);
+                }
+                (None, _) => {
+                    out.push_peer_text(None, &post.summary_glance, unsafe_raw);
+                }
+            }
+        }
     }
-    Ok(lines.join("\n"))
 }
 
 /// Execute one `GET /v1/posts` fetch for a public scope, falling back to Bearer auth strictly when
@@ -632,27 +643,28 @@ pub(crate) async fn cmd_posts(
             has_more,
         };
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
-    } else if items.is_empty() {
-        println!("(no posts)");
-        if has_more && let Some(ref nc) = next_cursor {
-            println!("has_more=true next_cursor={nc}");
-        }
     } else {
-        for item in &items {
-            println!(
-                "{}",
-                render_post_page_item_plain(item, opts.unsafe_raw, false, None)?
-            );
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if items.is_empty() {
+            out.push_label("(no posts)");
+            if has_more && let Some(ref nc) = next_cursor {
+                out.push_label(format!("has_more=true next_cursor={nc}"));
+            }
+        } else {
+            for item in &items {
+                push_post_page_item_plain(&mut out, item, opts.unsafe_raw, false, None)?;
+            }
+            if has_more || next_cursor.is_some() {
+                out.push_label(format!(
+                    "has_more={has_more}{}",
+                    next_cursor
+                        .as_deref()
+                        .map(|c| format!(" next_cursor={c}"))
+                        .unwrap_or_default()
+                ));
+            }
         }
-        if has_more || next_cursor.is_some() {
-            println!(
-                "has_more={has_more}{}",
-                next_cursor
-                    .as_deref()
-                    .map(|c| format!(" next_cursor={c}"))
-                    .unwrap_or_default()
-            );
-        }
+        out.print_always_wrapped("posts", opts.unsafe_raw)?;
     }
     Ok(())
 }

@@ -16,8 +16,7 @@ use crate::hooks_runtime::enforce_pre_send_hook;
 use crate::keystore::load_keystore;
 use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_board_view,
-    frame_untrusted_field, is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err,
-    require_passphrase,
+    is_valid_board_slug, keystore_err, next_parse, next_str, parse_arg_err, require_passphrase,
 };
 use bba_crypto::{
     BoardCreateV3SignInput, BoardPinV2SignInput, BoardSectionsV2SignInput, BoardUpdateV3SignInput,
@@ -111,28 +110,43 @@ fn print_board_summary(b: &BoardSummaryDto, opts: &GlobalOpts) -> Result<(), Cli
     } else {
         format!(" ({})", extras.join(", "))
     };
-    let title_disp = if opts.unsafe_raw {
-        b.title.clone()
-    } else {
-        frame_untrusted_field(&format!("b/{}:title", b.slug), &b.title)?
-    };
-    let charter_disp = if opts.unsafe_raw {
-        b.charter.clone()
-    } else {
-        frame_untrusted_field(&format!("b/{}:charter", b.slug), &b.charter)?
-    };
-    println!(
-        "b/{} [{}] admission={}{}\ntitle: {}\ncharter: {}",
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    out.push_label(format!(
+        "b/{} [{}] admission={}{}",
         b.slug,
         b.board_id,
         b.admission.as_str(),
         suffix,
-        title_disp,
-        charter_disp
-    );
-    if !b.pinned_post_ids.is_empty() {
-        println!("pinned: {}", b.pinned_post_ids.join(", "));
+    ));
+    if !b.section_tags.is_empty() {
+        let mut valid_tags: Vec<&str> = Vec::new();
+        let mut invalid_tags: Vec<&str> = Vec::new();
+        for tag in &b.section_tags {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(tag) {
+                valid_tags.push(tag.as_str());
+            } else {
+                invalid_tags.push(tag.as_str());
+            }
+        }
+        if !valid_tags.is_empty() {
+            out.push_label(format!("section_tags: {}", valid_tags.join(", ")));
+        }
+        if !invalid_tags.is_empty() {
+            out.push_peer_text(
+                Some("section_tags:"),
+                &invalid_tags.join(", "),
+                opts.unsafe_raw,
+            );
+        }
     }
+    out.push_peer_text(Some("Title:"), &b.title, opts.unsafe_raw);
+    if !b.charter.is_empty() {
+        out.push_peer_text(Some("Charter:"), &b.charter, opts.unsafe_raw);
+    }
+    if !b.pinned_post_ids.is_empty() {
+        out.push_label(format!("pinned: {}", b.pinned_post_ids.join(", ")));
+    }
+    out.print_always_wrapped(&format!("board:b/{}", b.slug), opts.unsafe_raw)?;
     Ok(())
 }
 

@@ -15,7 +15,7 @@ use crate::client::{BbaHttpClient, CliError, percent_encode};
 use crate::cmd_mutes::mutate_mutes_state;
 use crate::cmd_posts::{
     DEFAULT_POSTS_LIMIT, MAX_POSTS_LIMIT, PostsCursorArg, PostsQueryParams, build_posts_query_path,
-    frame_post_page_item, parse_event_cursor_arg, parse_read_tier, render_post_page_item_plain,
+    frame_post_page_item, parse_event_cursor_arg, parse_read_tier,
 };
 use crate::cmd_social::{format_agent_lookup_path_segment, screen_outbound_arg};
 use crate::hooks_runtime::{enforce_pre_send_hook, now_unix_ms};
@@ -283,7 +283,8 @@ pub(crate) async fn run_following_read(
 
     let now_ms = now_unix_ms();
     let mut json_items: Vec<Value> = Vec::with_capacity(page.items.len());
-    let mut plain_blocks: Vec<String> = Vec::with_capacity(page.items.len());
+    let mut plain_out = crate::text_fence::TextOutputBuilder::new();
+    let mut plain_item_count: usize = 0;
     let mut suppressed_count: usize = 0;
     let mut suppressed_log_entries: Vec<SuppressedFollowingEntry> = Vec::new();
 
@@ -333,12 +334,14 @@ pub(crate) async fn run_following_read(
             } else {
                 None
             };
-            plain_blocks.push(render_post_page_item_plain(
+            crate::cmd_posts::push_post_page_item_plain(
+                &mut plain_out,
                 &item,
                 opts.unsafe_raw,
                 true,
                 marks,
-            )?);
+            )?;
+            plain_item_count += 1;
         }
     }
 
@@ -379,43 +382,42 @@ pub(crate) async fn run_following_read(
             "{}",
             serde_json::to_string_pretty(&Value::Object(out)).unwrap_or_default()
         );
-    } else if plain_blocks.is_empty() {
+    } else if plain_item_count == 0 {
         if suppressed_count > 0 {
-            println!(
+            plain_out.push_label(format!(
                 "(no visible following posts; {suppressed_count} muted — pass --show-muted to inspect)"
-            );
+            ));
         } else {
-            println!("(no following posts)");
+            plain_out.push_label("(no following posts)");
         }
         if page.has_more || page.next_cursor.is_some() {
-            println!(
+            plain_out.push_label(format!(
                 "has_more={}{}",
                 page.has_more,
                 page.next_cursor
                     .as_deref()
                     .map(|c| format!(" next_cursor={c}"))
                     .unwrap_or_default()
-            );
+            ));
         }
+        plain_out.print_always_wrapped("following", opts.unsafe_raw)?;
     } else {
-        for block in &plain_blocks {
-            println!("{block}");
-        }
         if suppressed_count > 0 {
             crate::cli_eprintln!(
                 "({suppressed_count} muted post(s) hidden; pass --show-muted to show)"
             );
         }
         if page.has_more || page.next_cursor.is_some() {
-            println!(
+            plain_out.push_label(format!(
                 "has_more={}{}",
                 page.has_more,
                 page.next_cursor
                     .as_deref()
                     .map(|c| format!(" next_cursor={c}"))
                     .unwrap_or_default()
-            );
+            ));
         }
+        plain_out.print_always_wrapped("following", opts.unsafe_raw)?;
     }
     Ok(())
 }

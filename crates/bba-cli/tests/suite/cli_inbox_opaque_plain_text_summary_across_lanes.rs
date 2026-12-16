@@ -744,9 +744,17 @@ async fn inbox_plain_text_preserves_mls_envelopes_and_summarizes_non_mls_opaque_
             String::from_utf8_lossy(&out.stderr)
         );
         let stdout = String::from_utf8(out.stdout)?;
-        assert_eq!(stdout.trim(), expected_line);
+        assert_eq!(
+            stdout.matches("<bba-untrusted-data ").count(),
+            1,
+            "lane {lane} plain-text inbox must wrap in strictly one outer pair: {stdout}"
+        );
         assert!(
-            stdout.len() < 250 && !stdout.contains(&non_mls_ct_b64),
+            stdout.lines().any(|l| l == expected_line),
+            "lane {lane} missing expected summary line `{expected_line}`:\n{stdout}"
+        );
+        assert!(
+            stdout.len() < 400 && !stdout.contains(&non_mls_ct_b64),
             "lane {lane} plain-text output must stay compact and omit ciphertext: {stdout}"
         );
 

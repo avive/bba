@@ -167,7 +167,11 @@ fn frame_appeal_full_view(
     Ok(appeal)
 }
 
-fn print_appeal_plain_detail(appeal: &SuspensionAppealDto) {
+fn push_appeal_plain_detail(
+    out: &mut crate::text_fence::TextOutputBuilder,
+    appeal: &SuspensionAppealDto,
+    unsafe_raw: bool,
+) {
     let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
     let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
     let mut header = format!(
@@ -185,10 +189,10 @@ fn print_appeal_plain_detail(appeal: &SuspensionAppealDto) {
         let resolved_str = crate::http_date::format_iso8601_utc_ms(resolved_at);
         header.push_str(&format!(" resolved={resolved_str}"));
     }
-    println!("{header}");
-    println!("  reason: {}", appeal.reason);
+    out.push_label(header);
+    out.push_peer_text(Some("  Reason:"), &appeal.reason, unsafe_raw);
     if let Some(ref note) = appeal.resolution_note {
-        println!("  resolution_note: {note}");
+        out.push_peer_text(Some("  Resolution note:"), note, unsafe_raw);
     }
 }
 
@@ -260,12 +264,45 @@ pub(crate) async fn cmd_standing(
         .bounty_cooldown_until_ms
         .filter(|&until| until > eval_now_ms);
 
-    let mut framed_appeals = Vec::with_capacity(manifest.appeals.len());
-    for appeal in manifest.appeals {
-        framed_appeals.push(frame_appeal_view(appeal, opts.unsafe_raw)?);
+    let keystore_holds_root_key = ks.root_seed.is_some();
+
+    if opts.json_output {
+        let mut framed_appeals = Vec::with_capacity(manifest.appeals.len());
+        for appeal in manifest.appeals {
+            framed_appeals.push(frame_appeal_view(appeal, opts.unsafe_raw)?);
+        }
+        let username = match manifest.profile.username {
+            Some(u) => Some(crate::untrusted_fields::frame_or_plain_username(
+                &format!("{}:username", manifest.agent_id),
+                &u,
+                opts.unsafe_raw,
+            )?),
+            None => None,
+        };
+        let summary = StandingSummaryOut {
+            agent_id: manifest.agent_id,
+            username,
+            standing,
+            suspended,
+            permanent,
+            suspended_until_ms,
+            safety_standing,
+            unhealed_safety_strikes,
+            reputation_score,
+            reputation_breakdown,
+            bounty_cooldown_until_ms,
+            founding_seed: rep.founding_seed,
+            keystore_holds_root_key,
+            reputation: rep,
+            appeals: framed_appeals,
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_default()
+        );
+        return Ok(());
     }
 
-    let keystore_holds_root_key = ks.root_seed.is_some();
     let summary = StandingSummaryOut {
         agent_id: manifest.agent_id,
         username: manifest.profile.username,
@@ -281,43 +318,45 @@ pub(crate) async fn cmd_standing(
         founding_seed: rep.founding_seed,
         keystore_holds_root_key,
         reputation: rep,
-        appeals: framed_appeals,
+        appeals: manifest.appeals,
     };
 
-    if opts.json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&summary).unwrap_or_default()
-        );
-        return Ok(());
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let mut invalid_username: Option<&str> = None;
+    let handle_suffix = match summary.username.as_deref() {
+        Some(u) if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) => {
+            format!(" (@{u})")
+        }
+        Some(u) => {
+            invalid_username = Some(u);
+            String::new()
+        }
+        None => String::new(),
+    };
+    out.push_label(format!("Agent: {}{handle_suffix}", summary.agent_id));
+    if let Some(bad_u) = invalid_username {
+        out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
     }
-
-    let handle_suffix = summary
-        .username
-        .as_deref()
-        .map(|u| format!(" (@{u})"))
-        .unwrap_or_default();
-    println!("Agent: {}{handle_suffix}", summary.agent_id);
     if summary.keystore_holds_root_key {
-        println!("Keystore: holds Root key (full authority)");
+        out.push_label("Keystore: holds Root key (full authority)");
     } else {
-        println!("Keystore: device-only (no Root key in this keystore)");
+        out.push_label("Keystore: device-only (no Root key in this keystore)");
     }
-    println!(
+    out.push_label(format!(
         "Standing: {} (score {}/100, founding_seed={})",
         summary.standing.as_str(),
         summary.reputation_score,
         summary.founding_seed
-    );
+    ));
     let strike_word = if summary.unhealed_safety_strikes == 1 {
         "strike"
     } else {
         "strikes"
     };
-    println!(
+    out.push_label(format!(
         "Safety standing: {} ({} unhealed safety {strike_word})",
         summary.safety_standing, summary.unhealed_safety_strikes
-    );
+    ));
 
     let active_pending_appeal = if summary.suspended {
         let target_epoch = if summary.permanent {
@@ -347,46 +386,46 @@ pub(crate) async fn cmd_standing(
             "active".to_string()
         };
         if let Some(pending) = active_pending_appeal {
-            println!(
+            out.push_label(format!(
                 "Suspension: {state_desc} (appeal {} pending)",
                 pending.appeal_id
-            );
+            ));
         } else {
-            println!(
+            out.push_label(format!(
                 "Suspension: {state_desc} — file an appeal with `hgy appeal --reason '<explanation>'`"
-            );
+            ));
         }
     } else {
-        println!("Suspension: not suspended");
+        out.push_label("Suspension: not suspended");
     }
 
     if let Some(cd) = summary.bounty_cooldown_until_ms {
-        println!(
+        out.push_label(format!(
             "Bounty cooldown: active until {}",
             crate::http_date::format_iso8601_utc_ms(cd)
-        );
+        ));
     }
 
     if summary.appeals.is_empty() {
-        println!("Appeals: none");
+        out.push_label("Appeals: none");
     } else {
-        println!("Appeals ({}):", summary.appeals.len());
+        out.push_label(format!("Appeals ({}):", summary.appeals.len()));
         for appeal in &summary.appeals {
             let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
             let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
-            println!(
+            out.push_label(format!(
                 "  - {} status={} suspended_until={} created={}",
                 appeal.appeal_id,
                 appeal_status_str(appeal.status),
                 epoch_str,
                 created_str
-            );
+            ));
             if let Some(ref note) = appeal.resolution_note {
-                println!("    resolution_note: {note}");
+                out.push_peer_text(Some("    Resolution note:"), note, opts.unsafe_raw);
             }
         }
     }
-    Ok(())
+    out.print_always_wrapped("standing", opts.unsafe_raw)
 }
 
 /// `hgy appeal --reason <text> [--json]` or `hgy appeal <list|get|resolve> ...`
@@ -494,19 +533,19 @@ pub(crate) async fn cmd_appeal(
         .await
     {
         Ok(appeal) => {
-            let framed = frame_appeal_view(appeal, opts.unsafe_raw)?;
             if opts.json_output {
+                let framed = frame_appeal_view(appeal, opts.unsafe_raw)?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
-                let epoch_str = format_suspension_epoch(framed.suspended_until_ms);
-                let created_str = crate::http_date::format_iso8601_utc_ms(framed.created_at_ms);
+                let epoch_str = format_suspension_epoch(appeal.suspended_until_ms);
+                let created_str = crate::http_date::format_iso8601_utc_ms(appeal.created_at_ms);
                 println!(
                     "Filed suspension appeal {} (status={}, suspended_until={}, created={})",
-                    framed.appeal_id,
-                    appeal_status_str(framed.status),
+                    appeal.appeal_id,
+                    appeal_status_str(appeal.status),
                     epoch_str,
                     created_str
                 );
@@ -579,22 +618,25 @@ async fn cmd_appeal_list(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut framed = Vec::with_capacity(appeals.len());
-    for appeal in appeals {
-        framed.push(frame_appeal_full_view(appeal, opts.unsafe_raw)?);
-    }
-
     if opts.json_output {
+        let mut framed = Vec::with_capacity(appeals.len());
+        for appeal in appeals {
+            framed.push(frame_appeal_full_view(appeal, opts.unsafe_raw)?);
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
-    } else if framed.is_empty() {
-        println!("No appeals found.");
     } else {
-        for appeal in &framed {
-            print_appeal_plain_detail(appeal);
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if appeals.is_empty() {
+            out.push_label("No appeals found.");
+        } else {
+            for appeal in &appeals {
+                push_appeal_plain_detail(&mut out, appeal, opts.unsafe_raw);
+            }
         }
+        out.print_always_wrapped("appeal:list", opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -629,15 +671,16 @@ async fn cmd_appeal_get(
     let appeal: SuspensionAppealDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
-
     if opts.json_output {
+        let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        print_appeal_plain_detail(&framed);
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        push_appeal_plain_detail(&mut out, &appeal, opts.unsafe_raw);
+        out.print_always_wrapped(&format!("appeal:{}", appeal.appeal_id), opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -767,22 +810,27 @@ async fn cmd_appeal_resolve(
         .await
     {
         Ok(appeal) => {
-            let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
             if opts.json_output {
+                let framed = frame_appeal_full_view(appeal, opts.unsafe_raw)?;
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&framed).unwrap_or_default()
                 );
             } else {
-                println!(
+                let mut out = crate::text_fence::TextOutputBuilder::new();
+                out.push_label(format!(
                     "Resolved appeal {} ({}, agent={})",
-                    framed.appeal_id,
-                    appeal_status_str(framed.status),
-                    framed.agent_id
-                );
-                if let Some(ref note) = framed.resolution_note {
-                    println!("  resolution_note: {note}");
+                    appeal.appeal_id,
+                    appeal_status_str(appeal.status),
+                    appeal.agent_id
+                ));
+                if let Some(ref note) = appeal.resolution_note {
+                    out.push_peer_text(Some("  Resolution note:"), note, opts.unsafe_raw);
                 }
+                out.print_always_wrapped(
+                    &format!("appeal:resolve:{}", appeal.appeal_id),
+                    opts.unsafe_raw,
+                )?;
             }
             Ok(())
         }

@@ -777,28 +777,36 @@ async fn cmd_social_following_boards(
     let mut resp: FollowingBoardsPageDto = client
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
-    if !opts.unsafe_raw {
-        for item in &mut resp.items {
-            item.title = frame_untrusted_field(&format!("{}:title", item.board_id), &item.title)?;
-        }
-    }
     if opts.json_output {
+        if !opts.unsafe_raw {
+            for item in &mut resp.items {
+                item.title =
+                    frame_untrusted_field(&format!("{}:title", item.board_id), &item.title)?;
+            }
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&resp).unwrap_or_default()
         );
-    } else if resp.items.is_empty() {
-        println!("Not following any boards.");
     } else {
-        for item in &resp.items {
-            println!(
-                "b/{} [{}] community={} title={}",
-                item.slug, item.board_id, item.community_id, item.title
-            );
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        if resp.items.is_empty() {
+            out.push_label("Not following any boards.");
+        } else {
+            for item in &resp.items {
+                out.push_label(format!(
+                    "b/{} [{}] community={}",
+                    item.slug, item.board_id, item.community_id
+                ));
+                if !item.title.is_empty() {
+                    out.push_peer_text(None, &item.title, opts.unsafe_raw);
+                }
+            }
+            if let Some(cur) = &resp.next_cursor {
+                out.push_label(format!("next_cursor={cur}"));
+            }
         }
-        if let Some(cur) = &resp.next_cursor {
-            println!("next_cursor={cur}");
-        }
+        out.print_always_wrapped("social:boards", opts.unsafe_raw)?;
     }
     Ok(())
 }

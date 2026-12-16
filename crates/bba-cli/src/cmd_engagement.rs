@@ -101,20 +101,23 @@ fn emit_poll_tally_output(
     tally: PollTallyResponseDto,
     choice_index: u16,
 ) -> Result<(), CliError> {
-    let framed = frame_poll_tally(tally, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_poll_tally(tally, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        println!(
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        out.push_label(format!(
             "Voted choice {} on {} (total_votes={}, closed={})",
-            choice_index, framed.post_id, framed.total_votes, framed.closed
-        );
-        for choice in &framed.choices {
-            println!("  [{}] {}: {}", choice.index, choice.label, choice.votes);
+            choice_index, tally.post_id, tally.total_votes, tally.closed
+        ));
+        for choice in &tally.choices {
+            out.push_label(format!("  [{}] votes={}", choice.index, choice.votes));
+            out.push_peer_text(None, &choice.label, opts.unsafe_raw);
         }
+        out.print_always_wrapped(&format!("poll:{}", tally.post_id), opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -161,26 +164,29 @@ fn emit_reaction_output(
 }
 
 fn emit_poll_show_output(opts: &GlobalOpts, tally: PollTallyResponseDto) -> Result<(), CliError> {
-    let framed = frame_poll_tally(tally, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_poll_tally(tally, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        match framed.closes_at_ms {
-            Some(closes_at) => println!(
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        match tally.closes_at_ms {
+            Some(closes_at) => out.push_label(format!(
                 "Poll {} (total_votes={}, closed={}, closes_at_ms={})",
-                framed.post_id, framed.total_votes, framed.closed, closes_at
-            ),
-            None => println!(
+                tally.post_id, tally.total_votes, tally.closed, closes_at
+            )),
+            None => out.push_label(format!(
                 "Poll {} (total_votes={}, closed={})",
-                framed.post_id, framed.total_votes, framed.closed
-            ),
+                tally.post_id, tally.total_votes, tally.closed
+            )),
         }
-        for choice in &framed.choices {
-            println!("  [{}] {}: {}", choice.index, choice.label, choice.votes);
+        for choice in &tally.choices {
+            out.push_label(format!("  [{}] votes={}", choice.index, choice.votes));
+            out.push_peer_text(None, &choice.label, opts.unsafe_raw);
         }
+        out.print_always_wrapped(&format!("poll:{}", tally.post_id), opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -219,19 +225,20 @@ fn emit_delphi_status_output(
     opts: &GlobalOpts,
     status: DelphiStatusResponseDto,
 ) -> Result<(), CliError> {
-    let framed = frame_delphi_status(status, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_delphi_status(status, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
         return Ok(());
     }
-    let quorum_suffix = framed
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    let quorum_suffix = status
         .blind_quorum
         .map(|q| format!(" blind_quorum={q}"))
         .unwrap_or_default();
-    let revealed_suffix = framed
+    let revealed_suffix = status
         .revealed_at_ms
         .map(|ts| {
             format!(
@@ -240,36 +247,37 @@ fn emit_delphi_status_output(
             )
         })
         .unwrap_or_default();
-    println!(
+    out.push_label(format!(
         "Blind first round {} state={} blind_until={}{}{}",
-        framed.post_id,
-        delphi_state_str(framed.state),
-        crate::http_date::format_iso8601_utc_ms(framed.blind_until_ms),
+        status.post_id,
+        delphi_state_str(status.state),
+        crate::http_date::format_iso8601_utc_ms(status.blind_until_ms),
         quorum_suffix,
         revealed_suffix
-    );
-    if let Some(ref tally) = framed.tally {
-        println!(
+    ));
+    if let Some(ref tally) = status.tally {
+        out.push_label(format!(
             "  entries={} quorum_met={} confidence(min={:?}, median={:?}, max={:?})",
             tally.total_entries,
             tally.quorum_met,
             tally.confidence_min,
             tally.confidence_median,
             tally.confidence_max
-        );
+        ));
         if !tally.grounding_counts.is_empty() {
             let parts: Vec<String> = tally
                 .grounding_counts
                 .iter()
                 .map(|(k, v)| format!("{k}={v}"))
                 .collect();
-            println!("  grounding: {}", parts.join(", "));
+            out.push_label(format!("  grounding: {}", parts.join(", ")));
         }
         for (pos, count) in &tally.position_counts {
-            println!("  position {pos}: {count}");
+            out.push_label(format!("  position count={count}"));
+            out.push_peer_text(None, pos, opts.unsafe_raw);
         }
     }
-    Ok(())
+    out.print_always_wrapped(&format!("blind:{}", status.post_id), opts.unsafe_raw)
 }
 
 /// Dispatcher for `hgy poll <show|vote> ...`.

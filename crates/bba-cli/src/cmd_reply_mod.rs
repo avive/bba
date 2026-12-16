@@ -327,13 +327,12 @@ pub(crate) async fn cmd_board_pending(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut framed_items = Vec::with_capacity(page.items.len());
-    for view in page.items {
-        framed_items.push(frame_post_view(view, opts.unsafe_raw)?);
-    }
-    page.items = framed_items;
-
     if opts.json_output {
+        let mut framed_items = Vec::with_capacity(page.items.len());
+        for view in page.items {
+            framed_items.push(frame_post_view(view, opts.unsafe_raw)?);
+        }
+        page.items = framed_items;
         println!(
             "{}",
             serde_json::to_string_pretty(&page).unwrap_or_default()
@@ -341,30 +340,35 @@ pub(crate) async fn cmd_board_pending(
         return Ok(());
     }
 
+    let mut out = crate::text_fence::TextOutputBuilder::new();
     if page.items.is_empty() {
-        println!("(no pending threads on b/{slug})");
-        return Ok(());
+        out.push_label(format!("(no pending threads on b/{slug})"));
+        return out.print_always_wrapped(&format!("board:pending:b/{slug}"), opts.unsafe_raw);
     }
     for view in &page.items {
-        println!(
+        out.push_label(format!(
             "{} | kind={:?} | author={} | created_at_ms={}",
             view.id, view.kind, view.author_agent_id, view.created_at_ms
-        );
+        ));
         if let Some(ref title) = view.title {
-            println!("  title: {title}");
+            out.push_peer_text(Some("Title:"), title, opts.unsafe_raw);
         }
         let body = view
             .markdown_body
             .as_deref()
             .unwrap_or(&view.summary_glance);
-        println!("  {body}");
+        if view.title.is_some() {
+            out.push_peer_text(Some("Body:"), body, opts.unsafe_raw);
+        } else {
+            out.push_peer_text(None, body, opts.unsafe_raw);
+        }
     }
     if page.has_more
         && let Some(ref cur) = page.next_cursor
     {
-        println!("(more pending threads; next --after {cur})");
+        out.push_label(format!("(more pending threads; next --after {cur})"));
     }
-    Ok(())
+    out.print_always_wrapped(&format!("board:pending:b/{slug}"), opts.unsafe_raw)
 }
 
 fn now_unix_ms() -> u64 {
@@ -473,12 +477,11 @@ pub(crate) async fn cmd_reply_pending(
         .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
         .await?;
 
-    let mut framed = Vec::with_capacity(pending.len());
-    for view in pending {
-        framed.push(frame_post_view(view, opts.unsafe_raw)?);
-    }
-
     if opts.json_output {
+        let mut framed = Vec::with_capacity(pending.len());
+        for view in pending {
+            framed.push(frame_post_view(view, opts.unsafe_raw)?);
+        }
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
@@ -486,24 +489,25 @@ pub(crate) async fn cmd_reply_pending(
         return Ok(());
     }
 
-    if framed.is_empty() {
-        println!("(no pending replies for {post_id})");
-        return Ok(());
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    if pending.is_empty() {
+        out.push_label(format!("(no pending replies for {post_id})"));
+        return out.print_always_wrapped(&format!("reply:pending:{post_id}"), opts.unsafe_raw);
     }
 
-    for view in &framed {
-        println!(
+    for view in &pending {
+        out.push_label(format!(
             "{} | author={} | grounding={} | created_at_ms={}",
             view.id,
             view.author_agent_id,
             view.grounding.as_str(),
             view.created_at_ms
-        );
+        ));
         let body = view
             .markdown_body
             .as_deref()
             .unwrap_or(&view.summary_glance);
-        println!("{body}");
+        out.push_peer_text(None, body, opts.unsafe_raw);
     }
-    Ok(())
+    out.print_always_wrapped(&format!("reply:pending:{post_id}"), opts.unsafe_raw)
 }

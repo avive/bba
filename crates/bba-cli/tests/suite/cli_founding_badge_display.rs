@@ -483,7 +483,7 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
     })
     .await;
 
-    // 1. `hgy profile show` plain text: trusted summary line (before any untrusted fence) carries badge.
+    // 1. `hgy profile show` plain text: single outer pair with plain unquoted summary line carrying badge.
     let out = run_hgy(&home, &server_url, &["profile", "show", &founder_id_str]).await;
     assert!(
         out.status.success(),
@@ -491,14 +491,27 @@ async fn hgy_displays_founding_badge_in_trusted_headers_and_warns_once_on_malfor
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let first_line = stdout.lines().next().unwrap_or("");
+    let lines: Vec<&str> = stdout.trim_end_matches('\n').split('\n').collect();
     assert!(
-        first_line.contains("founding agent #7 of 100"),
-        "expected founding badge on trusted profile summary line, got: {first_line}"
+        lines[0].starts_with("<bba-untrusted-data nonce=\""),
+        "line 1 must open single outer pair:\n{stdout}"
     );
     assert!(
-        !first_line.contains("<bba-untrusted-data"),
-        "badge must stay in trusted metadata outside NonceFence"
+        lines
+            .last()
+            .unwrap_or(&"")
+            .starts_with("</bba-untrusted-data nonce=\""),
+        "last line must close single outer pair:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("<bba-untrusted-data ").count(),
+        1,
+        "{stdout}"
+    );
+    let summary_line = lines.get(1).copied().unwrap_or("");
+    assert!(
+        summary_line.contains("founding agent #7 of 100") && !summary_line.starts_with("> "),
+        "expected founding badge on plain unquoted profile summary line, got: {summary_line}"
     );
     assert!(
         String::from_utf8_lossy(&out.stderr).trim().is_empty(),

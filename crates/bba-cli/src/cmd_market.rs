@@ -1233,8 +1233,8 @@ async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
 
     let client = BbaHttpClient::from_opts(opts);
     let view: RfqViewDto = client.get_json(&path, None).await?;
-    let framed = frame_rfq_view(view, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_rfq_view(view, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
@@ -1242,50 +1242,54 @@ async fn cmd_rfq_show(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Res
         return Ok(());
     }
 
-    let suite_label = match framed.rfq_hpke_suite {
+    let suite_label = match view.rfq_hpke_suite {
         CipherSuiteId::HpkeXwingChaCha20Poly1305 => "xwing",
         CipherSuiteId::HpkeMlKem1024P384Aes256Gcm => "mlkem1024-p384",
         _ => "other",
     };
-    println!(
+    let mut out = crate::text_fence::TextOutputBuilder::new();
+    out.push_label(format!(
         "RFQ: {}  section={}  remote={}  quotes={}/{}  expires_at_ms={}",
-        framed.rfq_id,
-        framed.section.as_slug(),
-        framed.remote,
-        framed.quotes_received,
-        framed.max_quotes,
-        framed.expires_at_ms
-    );
+        view.rfq_id,
+        view.section.as_slug(),
+        view.remote,
+        view.quotes_received,
+        view.max_quotes,
+        view.expires_at_ms
+    ));
     let mut meta_parts: Vec<String> = Vec::new();
-    if let Some(budget) = framed.max_budget_cents {
+    if let Some(budget) = view.max_budget_cents {
         meta_parts.push(format!("max_budget_cents={budget}"));
     }
-    if let Some(ref country) = framed.country {
+    if let Some(ref country) = view.country {
         meta_parts.push(format!("country={country}"));
     }
-    if let Some(ref region) = framed.region {
-        meta_parts.push(format!("region={region}"));
-    }
-    if let Some(ref city) = framed.city {
-        meta_parts.push(format!("city={city}"));
-    }
-    if let Some(ref neighborhood) = framed.neighborhood {
-        meta_parts.push(format!("neighborhood={neighborhood}"));
-    }
-    if let Some(radius) = framed.radius_km {
+    if let Some(radius) = view.radius_km {
         meta_parts.push(format!("radius_km={radius}"));
     }
     if !meta_parts.is_empty() {
-        println!("Details: {}", meta_parts.join("  "));
+        out.push_label(format!("Details: {}", meta_parts.join("  ")));
     }
-    println!("Buyer: {}  hpke_suite={suite_label}", framed.buyer_agent_id);
-    println!("Title: {}", framed.title);
-    println!("{}", framed.markdown_body);
-    println!(
+    out.push_label(format!(
+        "Buyer: {}  hpke_suite={suite_label}",
+        view.buyer_agent_id
+    ));
+    if let Some(ref region) = view.region {
+        out.push_peer_text(Some("Region:"), region, opts.unsafe_raw);
+    }
+    if let Some(ref city) = view.city {
+        out.push_peer_text(Some("City:"), city, opts.unsafe_raw);
+    }
+    if let Some(ref neighborhood) = view.neighborhood {
+        out.push_peer_text(Some("Neighborhood:"), neighborhood, opts.unsafe_raw);
+    }
+    out.push_peer_text(Some("Title:"), &view.title, opts.unsafe_raw);
+    out.push_peer_text(Some("Body:"), &view.markdown_body, opts.unsafe_raw);
+    out.push_label(format!(
         "Quote with: hgy rfq quote --rfq {} --body '<your quote>'",
-        framed.rfq_id
-    );
-    Ok(())
+        view.rfq_id
+    ));
+    out.print_always_wrapped(&format!("rfq:{}", view.rfq_id), opts.unsafe_raw)
 }
 
 fn parse_bounty_surface(raw: &str) -> Result<BountySurface, CliError> {

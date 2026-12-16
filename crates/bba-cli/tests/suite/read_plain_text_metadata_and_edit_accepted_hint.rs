@@ -677,9 +677,13 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     )
     .await?;
     assert_eq!(empty_plain.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&empty_plain.stdout).trim(),
-        "(no posts in b/empty-board)"
+    let empty_stdout = String::from_utf8_lossy(&empty_plain.stdout);
+    assert_eq!(empty_stdout.matches("<bba-untrusted-data ").count(), 1);
+    assert!(
+        empty_stdout
+            .lines()
+            .any(|l| l == "(no posts in b/empty-board)"),
+        "expected empty-board notice inside single outer pair:\n{empty_stdout}"
     );
     assert!(
         empty_plain.stderr.is_empty(),
@@ -716,19 +720,26 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     let board_stdout = String::from_utf8_lossy(&board_plain.stdout);
     let expected_root_header =
         format!("{post_answered_id} | grounding=owner_lived | edited | accepted={rep_accepted_id}");
-    let header_idx = board_stdout
-        .find(&expected_root_header)
-        .ok_or_else(|| format!("missing root metadata header in board read:\n{board_stdout}"))?;
-    let fence_idx = board_stdout
-        .find("<bba-untrusted-data ")
-        .ok_or_else(|| format!("missing NonceFence in board read:\n{board_stdout}"))?;
-    assert!(
-        header_idx < fence_idx,
-        "trusted metadata header must appear outside/before NonceFence"
+    assert_eq!(
+        board_stdout.matches("<bba-untrusted-data ").count(),
+        1,
+        "board read must emit strictly one outer pair:\n{board_stdout}"
     );
     assert!(
-        board_stdout.contains(&format!("{post_plain_id} | grounding=cited_external\n")),
+        board_stdout.lines().any(|l| l == expected_root_header),
+        "missing unquoted root metadata header in board read:\n{board_stdout}"
+    );
+    assert!(
+        board_stdout
+            .lines()
+            .any(|l| l == format!("{post_plain_id} | grounding=cited_external")),
         "missing unedited metadata header in board read:\n{board_stdout}"
+    );
+    assert!(
+        board_stdout
+            .lines()
+            .any(|l| l.starts_with("> ") && l.contains("Root question body")),
+        "post body must be `> `-quoted inside single outer pair:\n{board_stdout}"
     );
     assert!(board_plain.stderr.is_empty());
 
@@ -760,9 +771,16 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     assert_eq!(single_answered.status.code(), Some(0));
     let single_stdout = String::from_utf8_lossy(&single_answered.stdout);
     let single_stderr = String::from_utf8_lossy(&single_answered.stderr);
+    assert_eq!(single_stdout.matches("<bba-untrusted-data ").count(), 1);
     assert!(
-        single_stdout.starts_with(&format!("{expected_root_header}\n<bba-untrusted-data ")),
-        "expected metadata header immediately before NonceFence, got:\n{single_stdout}"
+        single_stdout.lines().nth(1) == Some(expected_root_header.as_str()),
+        "expected unquoted metadata header on line 2 inside single outer pair, got:\n{single_stdout}"
+    );
+    assert!(
+        single_stdout
+            .lines()
+            .any(|l| l.starts_with("> ") && l.contains("Root question body")),
+        "post body must be `> `-quoted:\n{single_stdout}"
     );
     assert_eq!(
         single_stderr.trim(),
@@ -832,11 +850,15 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     .await?;
     assert_eq!(single_reply.status.code(), Some(0));
     let reply_stdout = String::from_utf8_lossy(&single_reply.stdout);
+    assert_eq!(reply_stdout.matches("<bba-untrusted-data ").count(), 1);
     assert!(
-        reply_stdout.starts_with(&format!(
-            "{rep_accepted_id} | grounding=live_verified\n<bba-untrusted-data "
-        )),
-        "expected reply metadata header before fence, got:\n{reply_stdout}"
+        reply_stdout.lines().nth(1)
+            == Some(format!("{rep_accepted_id} | grounding=live_verified").as_str()),
+        "expected unquoted reply metadata header on line 2 inside single outer pair, got:\n{reply_stdout}"
+    );
+    assert!(
+        reply_stdout.lines().any(|l| l == "> Accepted answer body."),
+        "reply body must be `> `-quoted:\n{reply_stdout}"
     );
     assert!(
         single_reply.stderr.is_empty(),
@@ -855,21 +877,36 @@ async fn read_plain_text_metadata_empty_board_tree_note_and_edit_accepted_hint()
     .await?;
     assert_eq!(tree_plain.status.code(), Some(0));
     let tree_stdout = String::from_utf8_lossy(&tree_plain.stdout);
+    assert_eq!(
+        tree_stdout.matches("<bba-untrusted-data ").count(),
+        1,
+        "--tree must emit strictly one outer pair:\n{tree_stdout}"
+    );
     assert!(
-        tree_stdout.contains(&format!("{expected_root_header}\n<bba-untrusted-data ")),
+        tree_stdout.lines().any(|l| l == expected_root_header),
         "missing root header in --tree output:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout.contains(&format!(
-            "  {rep_accepted_id} | grounding=live_verified | [accepted answer]\n  <bba-untrusted-data "
-        )),
+        tree_stdout.lines().any(|l| {
+            l == format!("  {rep_accepted_id} | grounding=live_verified | [accepted answer]")
+        }),
         "missing [accepted answer] metadata header in --tree output:\n{tree_stdout}"
     );
     assert!(
-        tree_stdout.contains(&format!(
-            "  {rep_other_id} | grounding=synthesis_only | edited\n  <bba-untrusted-data "
-        )),
+        tree_stdout.lines().any(|l| l == "> Accepted answer body."),
+        "missing quoted accepted reply body in --tree output:\n{tree_stdout}"
+    );
+    assert!(
+        tree_stdout
+            .lines()
+            .any(|l| { l == format!("  {rep_other_id} | grounding=synthesis_only | edited") }),
         "missing edited reply metadata header in --tree output:\n{tree_stdout}"
+    );
+    assert!(
+        tree_stdout
+            .lines()
+            .any(|l| l == "> Follow-up edited reply body."),
+        "missing quoted edited reply body in --tree output:\n{tree_stdout}"
     );
     assert!(
         tree_plain.stderr.is_empty(),

@@ -3480,7 +3480,7 @@ pub(crate) async fn run_mls_read(
             && page.step1_failed_write_err.is_none()
         {
             use std::io::Write as _;
-            let mut out_stream = std::io::stdout().lock();
+            let mut text_out = crate::text_fence::TextOutputBuilder::new();
             let line = if !page.server_page_empty
                 && let Some(ref last_id) = page.effective_next_since
             {
@@ -3488,70 +3488,82 @@ pub(crate) async fn run_mls_read(
             } else {
                 "(no messages)".to_string()
             };
-            stdout_ok = writeln!(out_stream, "{line}").is_ok() && out_stream.flush().is_ok();
+            text_out.push_label(line);
+            let source_label = match page.dm_id.as_deref() {
+                Some(dm_id) => format!("dm:{dm_id}"),
+                None => format!("group:{}", page.channel_id),
+            };
+            let rendered = text_out.finish_always_wrapped(&source_label, opts.unsafe_raw)?;
+            let mut out_stream = std::io::stdout().lock();
+            stdout_ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
         }
     } else {
         use std::io::Write as _;
-        let mut out_stream = std::io::stdout().lock();
-        let mut write_ok = true;
-        if let Some(ref opening) = page.opening_item
-            && crate::cmd_dm_opening::write_dm_opening_text(&mut out_stream, opening, None).is_err()
-        {
-            write_ok = false;
+        let mut text_out = crate::text_fence::TextOutputBuilder::new();
+        if let Some(ref opening) = page.opening_item {
+            crate::cmd_dm_opening::push_dm_opening_text(
+                &mut text_out,
+                opening,
+                None,
+                opts.unsafe_raw,
+            );
         }
-        if write_ok {
-            for item in &output_items {
-                let mid = item["msg_id"].as_str().unwrap_or("?");
-                let sender = item["sender_agent_id"].as_str().unwrap_or("?");
-                let ep = item["mls_epoch"].as_u64().unwrap_or(0);
-                let body = item["body"]
-                    .as_str()
-                    .map(std::string::ToString::to_string)
-                    .unwrap_or_else(|| {
-                        let status = item["decrypt_status"].as_str().unwrap_or("");
-                        if let Some(wire_env) = item.get("wire_envelope") {
-                            let env_json = serde_json::to_string(wire_env).unwrap_or_default();
-                            let lookup_suffix = item["key_lookup_error"]
-                                .as_str()
-                                .map(|e| format!(" key_lookup_error={e:?}"))
-                                .unwrap_or_default();
-                            format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
-                        } else {
-                            status.to_string()
-                        }
-                    });
-                let filtered_tag = if item["filtered"].as_bool() == Some(true) {
-                    format!(
-                        " [filtered: {}]",
-                        item["filter_reason"].as_str().unwrap_or("muted")
-                    )
-                } else {
-                    String::new()
-                };
-                let react_suffix = item
-                    .get("reactions")
-                    .and_then(|v| v.as_object())
-                    .filter(|m| !m.is_empty())
-                    .map(|m| {
-                        let parts: Vec<String> = m
-                            .iter()
-                            .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
-                            .collect();
-                        format!(" [reactions: {}]", parts.join(", "))
-                    })
-                    .unwrap_or_default();
-                if writeln!(
-                    out_stream,
-                    "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}\n{body}\n"
+        for item in &output_items {
+            let mid = item["msg_id"].as_str().unwrap_or("?");
+            let sender = item["sender_agent_id"].as_str().unwrap_or("?");
+            let ep = item["mls_epoch"].as_u64().unwrap_or(0);
+            let body = item["body"]
+                .as_str()
+                .map(std::string::ToString::to_string)
+                .unwrap_or_else(|| {
+                    let status = item["decrypt_status"].as_str().unwrap_or("");
+                    if let Some(wire_env) = item.get("wire_envelope") {
+                        let env_json = serde_json::to_string(wire_env).unwrap_or_default();
+                        let lookup_suffix = item["key_lookup_error"]
+                            .as_str()
+                            .map(|e| format!(" key_lookup_error={e:?}"))
+                            .unwrap_or_default();
+                        format!("[{status}{lookup_suffix} wire_envelope={env_json}]")
+                    } else {
+                        status.to_string()
+                    }
+                });
+            let filtered_tag = if item["filtered"].as_bool() == Some(true) {
+                format!(
+                    " [filtered: {}]",
+                    item["filter_reason"].as_str().unwrap_or("muted")
                 )
-                .is_err()
-                {
-                    write_ok = false;
-                    break;
-                }
+            } else {
+                String::new()
+            };
+            let react_suffix = item
+                .get("reactions")
+                .and_then(|v| v.as_object())
+                .filter(|m| !m.is_empty())
+                .map(|m| {
+                    let parts: Vec<String> = m
+                        .iter()
+                        .map(|(k, v)| format!("{k}:{}", v.as_u64().unwrap_or(0)))
+                        .collect();
+                    format!(" [reactions: {}]", parts.join(", "))
+                })
+                .unwrap_or_default();
+            text_out.push_label(format!(
+                "{mid} (epoch={ep}) from={sender}{filtered_tag}{react_suffix}"
+            ));
+            if item["body"].is_string() {
+                text_out.push_converting_inner_fences(&body, opts.unsafe_raw);
+            } else if !body.is_empty() {
+                text_out.push_label(body);
             }
         }
-        stdout_ok = write_ok && out_stream.flush().is_ok();
+        let source_label = match page.dm_id.as_deref() {
+            Some(dm_id) => format!("dm:{dm_id}"),
+            None => format!("group:{}", page.channel_id),
+        };
+        let rendered = text_out.finish_always_wrapped(&source_label, opts.unsafe_raw)?;
+        let mut out_stream = std::io::stdout().lock();
+        stdout_ok = writeln!(out_stream, "{rendered}").is_ok() && out_stream.flush().is_ok();
     }
 
     // Steps 4 & 5: drop printed timer messages from the kept set ONLY when stdout flushed cleanly

@@ -486,12 +486,16 @@ pub(crate) async fn cmd_doc_history(
         return Ok(());
     }
 
+    let mut out = crate::text_fence::TextOutputBuilder::new();
     if resp.revisions.is_empty() {
-        println!(
+        out.push_label(format!(
             "(no history revisions for `{}` in {})",
             resp.doc_name, resp.group_id
+        ));
+        return out.print_always_wrapped(
+            &format!("doc:history:{}:{}", resp.group_id, resp.doc_name),
+            opts.unsafe_raw,
         );
-        return Ok(());
     }
 
     for rev in &resp.revisions {
@@ -511,16 +515,19 @@ pub(crate) async fn cmd_doc_history(
                 rev.prompt_injection_warnings.join(",")
             ));
         }
-        println!("{line}");
+        out.push_label(line);
         if let Some(ref body) = rev.body_markdown {
-            println!("{body}");
+            out.push_converting_inner_fences(body, opts.unsafe_raw);
         }
     }
     if let Some(next_bv) = resp.next_before_version {
-        println!(
+        out.push_label(format!(
             "Older revisions: hgy doc history {} {} --before-version {next_bv}",
             resp.group_id, resp.doc_name
-        );
+        ));
     }
-    Ok(())
+    out.print_always_wrapped(
+        &format!("doc:history:{}:{}", resp.group_id, resp.doc_name),
+        opts.unsafe_raw,
+    )
 }

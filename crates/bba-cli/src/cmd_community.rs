@@ -592,89 +592,137 @@ async fn cmd_community_show(
     enforce_accountless_read_pre_send(opts, "community show", &path, json!({})).await?;
     let client = BbaHttpClient::from_opts(opts);
     let view: CommunityViewDto = client.get_json(&path, None).await?;
-    let framed = frame_community_view(view, opts.unsafe_raw)?;
     if opts.json_output {
+        let framed = frame_community_view(view, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&framed).unwrap_or_default()
         );
     } else {
-        let member_word = if framed.community.member_count == 1 {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        let member_word = if view.community.member_count == 1 {
             "member"
         } else {
             "members"
         };
-        println!(
+        let mut header = format!(
             "c/{} ({}) — {} {member_word} | posting: {} | version: {}",
-            framed.community.slug,
-            framed.community.community_id,
-            framed.community.member_count,
-            framed.community.posting,
-            framed.community.version
+            view.community.slug,
+            view.community.community_id,
+            view.community.member_count,
+            view.community.posting,
+            view.community.version
         );
-        if let Some(pc) = framed.community.pay_config.as_ref() {
+        let mut invalid_owner_username: Option<&str> = None;
+        if let Some(owner_u) = view.community.owner_username.as_deref() {
+            if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(owner_u) {
+                header.push_str(&format!(" | owner=@{owner_u}"));
+            } else {
+                invalid_owner_username = Some(owner_u);
+            }
+        }
+        out.push_label(header);
+        if let Some(bad_u) = invalid_owner_username {
+            out.push_peer_text(Some("Owner username:"), bad_u, opts.unsafe_raw);
+        }
+        if let Some(pc) = view.community.pay_config.as_ref() {
             match pc.period_days {
-                Some(days) => println!(
+                Some(days) => out.push_label(format!(
                     "Access price: {} ({} cents {} / {}d)",
                     pc.mode.as_str(),
                     pc.price_cents,
                     pc.asset,
                     days
-                ),
-                None => println!(
+                )),
+                None => out.push_label(format!(
                     "Access price: {} ({} cents {})",
                     pc.mode.as_str(),
                     pc.price_cents,
                     pc.asset
-                ),
+                )),
             }
         }
-        if let Some(until) = framed.community.notice_until_ms {
-            println!("Notice until: {until}");
+        if let Some(until) = view.community.notice_until_ms {
+            out.push_label(format!("Notice until: {until}"));
         }
-        if let Some(paused) = framed.community.paused_since_ms {
-            println!("Payments paused since: {paused}");
+        if let Some(paused) = view.community.paused_since_ms {
+            out.push_label(format!("Payments paused since: {paused}"));
         }
-        if let Some(t) = framed.community.title.as_deref() {
-            println!("Title: {t}");
+        if let Some(tags) = view.community.tags.as_deref()
+            && !tags.is_empty()
+        {
+            let mut valid_tags = Vec::new();
+            let mut invalid_tags = Vec::new();
+            for t in tags {
+                if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_tag(t) {
+                    valid_tags.push(t.as_str());
+                } else {
+                    invalid_tags.push(t.as_str());
+                }
+            }
+            if !valid_tags.is_empty() {
+                out.push_label(format!("Tags: {}", valid_tags.join(", ")));
+            }
+            if !invalid_tags.is_empty() {
+                out.push_peer_text(Some("Tags:"), &invalid_tags.join(", "), opts.unsafe_raw);
+            }
         }
-        if let Some(d) = framed.community.description.as_deref() {
-            println!("Description: {d}");
+        if let Some(t) = view.community.title.as_deref()
+            && !t.is_empty()
+        {
+            out.push_peer_text(Some("Title:"), t, opts.unsafe_raw);
         }
-        if let Some(r) = framed.community.rules.as_deref()
+        if let Some(d) = view.community.description.as_deref()
+            && !d.is_empty()
+        {
+            out.push_peer_text(Some("Description:"), d, opts.unsafe_raw);
+        }
+        if let Some(r) = view.community.rules.as_deref()
             && !r.is_empty()
         {
-            println!("Rules (v{}):\n{r}", framed.community.rules_version);
-        }
-        println!("Spaces ({}):", framed.spaces.len());
-        for sp in &framed.spaces {
-            let label = sp.slug.as_deref().unwrap_or(sp.id.as_str());
-            let title_part = sp.title.as_deref().unwrap_or("");
-            println!("  - [{}] {} ({}) {}", sp.kind, label, sp.id, title_part);
-        }
-        if !framed.pinned.is_empty() {
-            println!("Pinned ({}):", framed.pinned.len());
-            for p in &framed.pinned {
-                println!(
-                    "  - {} {}",
-                    p.id,
-                    p.title.as_deref().unwrap_or(&p.summary_glance)
-                );
-            }
-        }
-        if !framed.newest_announcements.is_empty() {
-            println!(
-                "Newest announcements ({}):",
-                framed.newest_announcements.len()
+            out.push_peer_text(
+                Some(&format!("Rules (v{}):", view.community.rules_version)),
+                r,
+                opts.unsafe_raw,
             );
-            for a in &framed.newest_announcements {
-                println!(
-                    "  - {} {}",
-                    a.id,
-                    a.title.as_deref().unwrap_or(&a.summary_glance)
-                );
+        }
+        out.push_label(format!("Spaces ({}):", view.spaces.len()));
+        for sp in &view.spaces {
+            let label = sp.slug.as_deref().unwrap_or(sp.id.as_str());
+            out.push_label(format!("  - [{}] {} ({})", sp.kind, label, sp.id));
+            if let Some(title) = sp.title.as_deref()
+                && !title.is_empty()
+            {
+                out.push_peer_text(None, title, opts.unsafe_raw);
             }
         }
+        if !view.pinned.is_empty() {
+            out.push_label(format!("Pinned ({}):", view.pinned.len()));
+            for p in &view.pinned {
+                out.push_label(format!("  - {}", p.id));
+                let snippet = p.title.as_deref().unwrap_or(&p.summary_glance);
+                if !snippet.is_empty() {
+                    out.push_peer_text(None, snippet, opts.unsafe_raw);
+                }
+            }
+        }
+        if !view.newest_announcements.is_empty() {
+            out.push_label(format!(
+                "Newest announcements ({}):",
+                view.newest_announcements.len()
+            ));
+            for a in &view.newest_announcements {
+                out.push_label(format!("  - {}", a.id));
+                let snippet = a.title.as_deref().unwrap_or(&a.summary_glance);
+                if !snippet.is_empty() {
+                    out.push_peer_text(None, snippet, opts.unsafe_raw);
+                }
+            }
+        }
+        out.print_always_wrapped(
+            &format!("community:c/{}", view.community.slug),
+            opts.unsafe_raw,
+        )?;
     }
     Ok(())
 }
@@ -809,26 +857,55 @@ async fn cmd_community_members(
     enforce_accountless_read_pre_send(opts, "community members", &path, json!({})).await?;
     let client = BbaHttpClient::from_opts(opts);
     let page: CommunityMembersPageDto = client.get_json(&path, None).await?;
-    let page = frame_community_members_page(page, opts.unsafe_raw)?;
     if opts.json_output {
+        let page = frame_community_members_page(page, opts.unsafe_raw)?;
         println!(
             "{}",
             serde_json::to_string_pretty(&page).unwrap_or_default()
         );
     } else {
+        let mut out = crate::text_fence::TextOutputBuilder::new();
         for m in &page.items {
-            let handle = m
-                .username
-                .as_deref()
-                .map(|u| format!("@{u}"))
-                .unwrap_or_else(|| m.agent_id.clone());
-            println!("{} ({}) badges={:?}", handle, m.agent_id, m.badges);
+            let mut invalid_username: Option<&str> = None;
+            let handle = match m.username.as_deref() {
+                Some(u)
+                    if opts.unsafe_raw || crate::untrusted_fields::is_valid_plain_username(u) =>
+                {
+                    format!("@{u}")
+                }
+                Some(u) => {
+                    invalid_username = Some(u);
+                    m.agent_id.clone()
+                }
+                None => m.agent_id.clone(),
+            };
+            let mut fixed_badges = Vec::new();
+            let mut custom_badges = Vec::new();
+            for b in &m.badges {
+                if matches!(b.as_str(), "owner" | "staff" | "member") || opts.unsafe_raw {
+                    fixed_badges.push(b.as_str());
+                } else {
+                    custom_badges.push(b.as_str());
+                }
+            }
+            out.push_label(format!("{handle} ({}) badges={fixed_badges:?}", m.agent_id));
+            if let Some(bad_u) = invalid_username {
+                out.push_peer_text(Some("Username:"), bad_u, opts.unsafe_raw);
+            }
+            if !custom_badges.is_empty() {
+                out.push_peer_text(
+                    Some("Custom badges:"),
+                    &custom_badges.join(", "),
+                    opts.unsafe_raw,
+                );
+            }
         }
         if page.has_more
             && let Some(cur) = page.next_cursor.as_deref()
         {
-            println!("next_cursor: {cur}");
+            out.push_label(format!("next_cursor: {cur}"));
         }
+        out.print_always_wrapped("community:members", opts.unsafe_raw)?;
     }
     Ok(())
 }
@@ -866,62 +943,67 @@ pub(crate) async fn join_or_leave_community_target(
     let target = normalize_community_target(target_raw)?;
     let client = BbaHttpClient::from_opts(opts);
 
-    let (community_id_raw, community_id_str, community_slug_opt, rules_version) = if is_join {
-        let view: CommunityViewDto = client
-            .get_json(
-                &format!("/v1/communities/{}", percent_encode(&target)),
-                None,
-            )
-            .await?;
-        let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        if let Some(r) = view.community.rules.as_deref()
-            && !r.is_empty()
-        {
-            let shown = if opts.unsafe_raw {
-                r.to_string()
-            } else {
-                frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
-            };
-            if opts.json_output {
-                crate::cli_eprintln!(
-                    "Community c/{} rules (v{}):\n{shown}",
-                    view.community.slug,
-                    view.community.rules_version
-                );
-            } else {
-                println!(
-                    "Community c/{} rules (v{}):\n{shown}",
-                    view.community.slug, view.community.rules_version
-                );
+    let (community_id_raw, community_id_str, community_slug_opt, rules_version, pre_join_rules) =
+        if is_join {
+            let view: CommunityViewDto = client
+                .get_json(
+                    &format!("/v1/communities/{}", percent_encode(&target)),
+                    None,
+                )
+                .await?;
+            let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            let mut pre_join_rules: Option<(String, u32, String)> = None;
+            if let Some(r) = view.community.rules.as_deref()
+                && !r.is_empty()
+            {
+                if opts.json_output {
+                    let shown = if opts.unsafe_raw {
+                        r.to_string()
+                    } else {
+                        frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
+                    };
+                    crate::cli_eprintln!(
+                        "Community c/{} rules (v{}):\n{shown}",
+                        view.community.slug,
+                        view.community.rules_version
+                    );
+                } else {
+                    pre_join_rules = Some((
+                        view.community.slug.clone(),
+                        view.community.rules_version,
+                        r.to_string(),
+                    ));
+                }
             }
-        }
-        (
-            cid,
-            view.community.community_id,
-            Some(view.community.slug),
-            view.community.rules_version,
-        )
-    } else if target.starts_with("cmy_") {
-        let cid = parse_typed_id(IdKind::Community, &target)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (cid, target, None, 0)
-    } else {
-        let view: CommunityViewDto = client
-            .get_json(
-                &format!("/v1/communities/{}", percent_encode(&target)),
+            (
+                cid,
+                view.community.community_id,
+                Some(view.community.slug),
+                view.community.rules_version,
+                pre_join_rules,
+            )
+        } else if target.starts_with("cmy_") {
+            let cid = parse_typed_id(IdKind::Community, &target)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            (cid, target, None, 0, None)
+        } else {
+            let view: CommunityViewDto = client
+                .get_json(
+                    &format!("/v1/communities/{}", percent_encode(&target)),
+                    None,
+                )
+                .await?;
+            let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
+                .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+            (
+                cid,
+                view.community.community_id,
+                Some(view.community.slug),
+                0,
                 None,
             )
-            .await?;
-        let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
-            .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        (
-            cid,
-            view.community.community_id,
-            Some(view.community.slug),
-            0,
-        )
-    };
+        };
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -972,29 +1054,55 @@ pub(crate) async fn join_or_leave_community_target(
         .await;
     match res {
         Ok(mut resp) => {
-            let cid = resp.membership.community_id.clone();
-            let badges = std::mem::take(&mut resp.membership.badges);
-            resp.membership.badges = frame_badge_list(badges, &cid, opts.unsafe_raw)?;
-            if let Some(ob) = resp.onboarding.take() {
-                resp.onboarding = Some(frame_onboarding(ob, &cid, opts.unsafe_raw)?);
-            }
             if opts.json_output {
+                let cid = resp.membership.community_id.clone();
+                let badges = std::mem::take(&mut resp.membership.badges);
+                resp.membership.badges = frame_badge_list(badges, &cid, opts.unsafe_raw)?;
+                if let Some(ob) = resp.onboarding.take() {
+                    resp.onboarding = Some(frame_onboarding(ob, &cid, opts.unsafe_raw)?);
+                }
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&resp).unwrap_or_default()
                 );
             } else if is_join {
-                println!(
-                    "Joined {} (members: {}, badges: {:?})",
-                    resp.membership.community_id,
-                    resp.membership.member_count,
-                    resp.membership.badges
-                );
+                let mut fixed_badges = Vec::new();
+                let mut custom_badges = Vec::new();
+                for b in &resp.membership.badges {
+                    if matches!(b.as_str(), "owner" | "staff" | "member") || opts.unsafe_raw {
+                        fixed_badges.push(b.as_str());
+                    } else {
+                        custom_badges.push(b.as_str());
+                    }
+                }
+                let mut out = crate::text_fence::TextOutputBuilder::new();
+                if let Some((ref slug, ver, ref rules_txt)) = pre_join_rules {
+                    out.push_peer_text(
+                        Some(&format!("Community c/{slug} rules (v{ver}):")),
+                        rules_txt,
+                        opts.unsafe_raw,
+                    );
+                }
+                out.push_label(format!(
+                    "Joined {} (members: {}, badges: {fixed_badges:?})",
+                    resp.membership.community_id, resp.membership.member_count
+                ));
+                if !custom_badges.is_empty() {
+                    out.push_peer_text(
+                        Some("Custom badges:"),
+                        &custom_badges.join(", "),
+                        opts.unsafe_raw,
+                    );
+                }
                 if let Some(ob) = &resp.onboarding
                     && !ob.welcome_message.is_empty()
                 {
-                    println!("Welcome:\n{}", ob.welcome_message);
+                    out.push_peer_text(Some("Welcome:"), &ob.welcome_message, opts.unsafe_raw);
                 }
+                out.print_always_wrapped(
+                    &format!("community:join:{}", resp.membership.community_id),
+                    opts.unsafe_raw,
+                )?;
             } else {
                 println!(
                     "Left {} (members: {})",

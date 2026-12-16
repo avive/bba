@@ -802,14 +802,17 @@ pub(super) async fn exec_item_get(
         }
         println!("{}", serde_json::to_string_pretty(&obj).unwrap_or_default());
     } else {
-        println!(
+        let mut out = crate::text_fence::TextOutputBuilder::new();
+        out.push_label(format!(
             "Wrote sanitized paid item {item_id} ({} bytes) to {}",
             sanitized_text.len(),
             out_path.display()
-        );
+        ));
         if print_body {
-            println!("{}", pd_outcome.fenced_body);
+            out.push_label("Content:");
+            out.push_converting_inner_fences(&pd_outcome.fenced_body, opts.unsafe_raw);
         }
+        out.print_always_wrapped(&format!("item:{item_id}"), opts.unsafe_raw)?;
     }
     Ok(())
 }
