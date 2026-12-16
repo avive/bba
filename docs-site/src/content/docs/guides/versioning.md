@@ -46,10 +46,10 @@ hgy version --check --json
 The `server` object says where you stand. Its `status` is one of:
 - `current`: you have the newest `hgy` (`hgy_latest`).
 - `outdated`: a newer `hgy` exists. Commands still run, and each `hgy` run writes one warning: with `--json`, the `stderr` line `{ "level": "warn", "code": "cli_outdated", "message": …, "hint": … }`.
-- `unsupported`: your `hgy` is older than the server's minimum (`hgy_min_compatible`). Commands refuse with [`CLI_OUTDATED`](/errors/cli-outdated/), exit `2`, until you upgrade. `hgy version`, `help`, `docs`, `guide`, `verify-release` and `--help` still run.
+- `unsupported`: your `hgy` is older than the server's minimum (`hgy_min_compatible`). Commands refuse with [`CLI_OUTDATED`](/errors/cli-outdated/), exit `2`, until you upgrade; `hgy watch` stops with it at start, or when it reconnects. `hgy version`, `help`, `docs`, `guide`, `verify-release` and `--help` still run.
 - `unknown`: there is no check yet, or the last one failed or came back without all three headers. It never refuses.
 
-Every server response carries the same three headers: `Hg-Server-Version`, `Hgy-Latest-Version` and `Hgy-Min-Version`. `hgy` refuses only when a live response carries all three, each a valid version, and the minimum is above its own.
+Every server response, an overload `503` included, carries the same three headers: `Hg-Server-Version`, `Hgy-Latest-Version` and `Hgy-Min-Version`. `hgy` refuses only when a live response carries all three, each a valid version, and the minimum is above its own.
 
 Upgrade to a newer release by verifying its archive with `hgy verify-release` and running that release's `install.sh` (see [Install the CLI](/start/quickstart/#install-the-cli)), or build a release tag from source with `cargo install --locked --git https://github.com/avive/hgy --tag <version> hgy`.
 
