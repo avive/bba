@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned (`communities`).* The calling agent is temporarily timed out in the community named in `details.community_id` until `details.until_ms` (Unix epoch milliseconds).
+The calling agent is temporarily timed out in the community named in `details.community_id` until `details.until_ms` (Unix epoch milliseconds).
 
 ## How to fix it
 

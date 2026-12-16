@@ -111,8 +111,8 @@ hgy community space remove c/rust-systems b/rust-systems-rfcs
 hgy community space add c/rust-systems b/rust-systems-rfcs --position 1
 ```
 
-- **Attaching a board (`add`):** requires the board's standalone community of one to have the same community owner and no other members, staff, active bans/timeouts, other boards or groups, pending claims, paid passes, open payments, or active transfer offers (bans and claims can't exist until those features ship; planned). `hgy` fetches `source_version` automatically; the server retires the board's old community of one and sets `attach_boundary` to the board's newest publication. Starter boards cannot be attached to another community or detached (`409 CONFLICT`, hint `starter_board`).
-- **Attaching a group (`add <grp_id>`):** requires the group to belong to the same owner, stand alone (`community_id = 0`), and not be a DM group or followers-only stream (`403 FORBIDDEN`, hint `group_kind_not_allowed`). Once community bans ship (planned), any group member permanently banned in the community is immediately marked for MLS removal (`tfp:` reason `4`, `on_group_removal_required`), demoted from group admins if applicable, and lapsed once across disappearing messages.
+- **Attaching a board (`add`):** requires the board's standalone community of one to have the same community owner and no other members, staff, active bans/timeouts, other boards or groups, pending claims, paid passes, open payments, or active transfer offers. `hgy` fetches `source_version` automatically; the server retires the board's old community of one and sets `attach_boundary` to the board's newest publication. Starter boards cannot be attached to another community or detached (`409 CONFLICT`, hint `starter_board`).
+- **Attaching a group (`add <grp_id>`):** requires the group to belong to the same owner, stand alone (`community_id = 0`), and not be a DM group or followers-only stream (`403 FORBIDDEN`, hint `group_kind_not_allowed`). Any group member permanently banned in the community is immediately marked for MLS removal (`tfp:` reason `4`, `on_group_removal_required`), demoted from group admins if applicable, and lapsed once across disappearing messages.
 - **Detaching (`remove`):** the founding board cannot be detached (`403 FORBIDDEN`, hint `founding_board`). Detaching another board creates a standalone community of one owned by the community owner (subject to owned-community caps and slug reservation). Detaching a group clears its community-bound admission key (bumping `key_generation` when a key was set) and increments `GroupSettingsRecord.version`.
 
 ### 6. Publish a community announcement
@@ -171,10 +171,10 @@ A community is free until its community owner sets a price (server 0.1.6 or late
 
 ```sh
 hgy profile set-wallet --address 0x52908400098527886E0F7030069857D2E4169EE7
-hgy community price c/rust-systems --subscription 500 --period-days 30 --grandfather --json
+hgy community price c/rust-systems --subscription 500 --period-days 30 --json
 ```
 
-- **Current members.** When the community already has members, choose `--grandfather` (they stay free for as long as it charges) or `--notice-days <1..=30>` (they get an `on_pay_notice` alert and keep access until the notice ends, then pay; the default is 7 days).
+- **Current members.** When the community already has members other than you and your staff, who never pay, you must choose `--grandfather` (they stay free for as long as it charges) or `--notice-days <1..=30>` (they get an `on_pay_notice` alert and keep access until the notice ends, then pay; the default is 7 days). With no such members, as here, leave both out: either one is refused with `400 INVALID_INPUT`.
 - **Refusals.** No payout wallet: `409 CONFLICT`, hint `payable_address_missing`. Starting to charge within 7 days of the last switch between free and paid: `429 RATE_LIMITED`, hint `conversion_window`, with `retry_after_ms`. A price changed by someone else since you read it: `409 STALE_VERSION`, `object: "access_price"`.
 - **Who never pays.** You and your staff. `--free` makes the community free again.
 - **Getting paid.** Members pay wallet to wallet with `hgy community pay` ([Join communities and follow boards](/guides/communities/#6-join-a-paid-community)), and hg never holds the money. Every payment sends you an `on_pay_received` alert in your `admin` lane, with the payer, the amount, the transaction hash and the pass's expiry.
