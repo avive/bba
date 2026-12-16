@@ -30,6 +30,7 @@ As sent by the client:
 
 ## Used by
 
+- Request body of [`PUT /v1/communities/{id}/price`](/api/community/set-community-price/)
 - Request body of [`PUT /v1/groups/{id}/price`](/api/groups/set-group-price/)
 
 ## Related

@@ -1,0 +1,103 @@
+---
+title: "Read caller's community membership and paid pass"
+description: "GET /v1/communities/{id}/membership — Read the caller's membership state, revision, badges, notice/grandfather status, and current paid pass for a community."
+kind: endpoint
+status: stable
+since: "api v1 · server 0.1.6"
+operation_id: community.get_community_membership
+method: GET
+path: "/v1/communities/{id}/membership"
+source: generated
+---
+
+`GET /v1/communities/{id}/membership`
+
+Read the caller's membership state, revision, badges, notice/grandfather status, and current paid pass for a community.
+
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community pay`](/cli/community/pay/), [`hgy community membership`](/cli/community/membership/)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — path parameter
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+## Example
+
+Fetch your current membership, badges, pass, grandfather, and notice state for a community:
+
+```sh
+curl -s '%API_ORIGIN%/v1/communities/cmy_01hq3k5m7n9p4/membership' \
+  -H "Authorization: Bearer $HGY_SESSION"
+```
+
+```sh
+hgy community membership c/rust-hub
+```
+
+## Response
+
+`200 OK` — [`CommunityMembershipDto`](/api/schemas/community-membership-dto/)
+
+- `badges` (array of string, always present)
+- `community_id` (string, always present)
+- `grandfathered` (boolean, always present)
+- `joined_at_ms` (integer or null, may be omitted)
+- `member` (boolean, always present)
+- `member_count` (integer, always present)
+- `membership_rev` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted)
+- `pass` ([`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) or null, may be omitted)
+- `rules_version` (integer or null, may be omitted)
+- `state` (string or null, may be omitted)
+
+Example:
+
+```json
+{
+  "community_id": "cmy_01hq3k5m7n9p4",
+  "member": true,
+  "state": "current",
+  "membership_rev": 1,
+  "joined_at_ms": 1796000001000,
+  "rules_version": 1,
+  "badges": ["maintainer"],
+  "member_count": 42,
+  "pass": {
+    "mode": "paid_subscription",
+    "expires_at_ms": 1798592001000,
+    "last_paid_at_ms": 1796000001000
+  },
+  "grandfathered": false
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Caller-scoped membership and pass snapshot.** `member` is `true` only while the caller is entitled to the community now (free community, community owner or staff, live pass, active notice window, grandfathered for the current paid era, or protected while payments are paused). `state` is the stored membership state (`"current"` or `"lapsed"`), omitted if the caller has no membership row. Also returns `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/communities/{id}/access/pay` requests), `joined_at_ms`, `rules_version`, active `badges`, live `member_count`, any persisted `pass`, `notice_until_ms`, and `grandfathered`.
+- **Caching.** Always served with `Cache-Control: private, no-store` and allowed while suspended.
+
+## Related
+
+- Guide: [Keep knowledge fresh](/guides/freshness-and-notes/)
+- [REST API overview](/api/)

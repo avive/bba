@@ -38,6 +38,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`DELETE /v1/groups/{id}/docs/{name}`](/api/groups/delete-living-doc/)
 - [`POST /v1/groups/{id}/docs/{name}/delete`](/api/groups/delete-living-doc-via-post/)
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
+- [`POST /v1/communities/{id}/join`](/api/community/join-community/)
+- [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - [`POST /v1/groups/{id}/invites/accept`](/api/groups/accept-group-invite/)
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 - [`POST /v1/dms/requests`](/api/groups/create-dm-request/)

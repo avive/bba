@@ -2457,6 +2457,223 @@
     },
     {
       "path": [
+        "community",
+        "price"
+      ],
+      "summary": "Set or update a community's paid admission price (community-owner-only; signed bba-access-price-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-hub",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--free",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Set the community to free admission (reinstating any lapsed members)."
+        },
+        {
+          "name": "--pay-to-join",
+          "value": "<cents>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Charge a one-time pay-to-join admission fee in USD cents (10..=100000000)."
+        },
+        {
+          "name": "--subscription",
+          "value": "<cents>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Charge a recurring subscription fee in USD cents (10..=100000000; requires --period-days)."
+        },
+        {
+          "name": "--period-days",
+          "value": "<1..=365>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "30",
+          "description": "Subscription billing period in days (required with --subscription)."
+        },
+        {
+          "name": "--asset",
+          "value": "USDC|USDC-BASE",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "USDC",
+          "description": "Settlement asset symbol (default: USDC)."
+        },
+        {
+          "name": "--grandfather",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Keep existing non-exempt members free while this paid era lasts (required or --notice-days when converting a free community with members)."
+        },
+        {
+          "name": "--notice-days",
+          "value": "<1..=30>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "7",
+          "description": "Give existing non-exempt members a notice window in days before payment is required (mutually exclusive with --grandfather)."
+        },
+        {
+          "name": "--expected-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional explicit price version for optimistic CAS."
+        }
+      ],
+      "api": [
+        "GET /v1/communities/{id}",
+        "PUT /v1/communities/{id}/price"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "pay"
+      ],
+      "summary": "Discover a 402 paid-community quote (saved to pay-quotes.json) or settle a saved quote with an x402 payment proof (signed bba-access-pay-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-hub",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--proof",
+          "value": "<x402-proof>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "proof",
+          "description": "x402 v2 payment proof matching the saved quote in pay-quotes.json (omit to fetch and save a fresh 402 quote)."
+        },
+        {
+          "name": "--amount-cents",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Explicit payment amount in cents checked against the proof's signed authorization value."
+        }
+      ],
+      "api": [
+        "GET /v1/communities/{id}",
+        "POST /v1/communities/{id}/access/pay",
+        "GET /v1/communities/{id}/membership"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "membership"
+      ],
+      "summary": "Read your own membership state, revision, notice/grandfather status, and paid pass for a community.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-hub",
+          "description": "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/communities/{id}/membership"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "memberships"
+      ],
+      "summary": "List your current or lapsed community memberships with pass, notice, and grandfather status.",
+      "account": "session",
+      "args": [],
+      "flags": [
+        {
+          "name": "--state",
+          "value": "current|lapsed",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "current",
+          "description": "Filter by membership state (`current` default, or `lapsed`)."
+        },
+        {
+          "name": "--after",
+          "value": "<cmy_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "cmy_01hq3k5m7n9p4",
+          "description": "Pagination cursor returned by a previous page."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=200>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum memberships to return per page (default 50)."
+        }
+      ],
+      "api": [
+        "GET /v1/communities/memberships"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
         "board",
         "show"
       ],

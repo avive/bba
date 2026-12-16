@@ -33,6 +33,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/communities`](/api/community/create-community/)
 - [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
+- [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 - [`POST /v1/following/boards`](/api/social/follow-board/)

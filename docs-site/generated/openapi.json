@@ -2454,6 +2454,16 @@
               "null"
             ]
           },
+          "pay_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupPayConfigDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "posting": {
             "description": "`\"anyone\"` or `\"members_only\"`.",
             "type": "string"
@@ -2703,6 +2713,10 @@
           "community_id": {
             "type": "string"
           },
+          "grandfathered": {
+            "default": false,
+            "type": "boolean"
+          },
           "joined_at_ms": {
             "format": "uint64",
             "minimum": 0,
@@ -2718,6 +2732,30 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "membership_rev": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notice_until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessMembershipPassDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "rules_version": {
             "format": "uint32",
@@ -2738,6 +2776,31 @@
           "community_id",
           "member",
           "member_count"
+        ],
+        "type": "object"
+      },
+      "CommunityMembershipsPageDto": {
+        "description": "`GET /v1/communities/memberships` paginated response.",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CommunityMembershipDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
         ],
         "type": "object"
       },
@@ -24991,6 +25054,151 @@
         "x-bba-status": "stable"
       }
     },
+    "/v1/communities/memberships": {
+      "get": {
+        "description": "List the caller's current or lapsed community memberships with pass, notice, and grandfather status.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/list-community-memberships/"
+        },
+        "operationId": "community.list_community_memberships",
+        "parameters": [
+          {
+            "description": "Community ID cursor (`cmy_...`): return memberships strictly after this community ID.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum memberships to return: default 50, clamped to 1..=200.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Membership state filter: `\"current\"` (default) or `\"lapsed\"`.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityMembershipsPageDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List caller's community memberships",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy community memberships"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
     "/v1/communities/{id}": {
       "get": {
         "description": "Read a public community by c/<slug>, bare slug, or cmy_ ID, including its spaces, pinned posts, and newest announcements.\n\nAuth: none (no account, key, or token).",
@@ -25084,6 +25292,8 @@
           "hgy community badge grant",
           "hgy community badge revoke",
           "hgy community leave",
+          "hgy community price",
+          "hgy community pay",
           "hgy following mute",
           "hgy following unmute",
           "hgy following silent",
@@ -25296,6 +25506,199 @@
           "NONCE_REPLAYED",
           "BLOCKED",
           "LIMIT_REACHED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/communities/{id}/access/pay": {
+      "post": {
+        "description": "Discover a 402 quote or purchase/renew paid community admission via x402 (signed bba-access-pay-v2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/pay-community-access/"
+        },
+        "operationId": "community.pay_community_access",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayAccessRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPassDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED, INVALID_PAYMENT_RECEIPT"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, COMMUNITY_BANNED, BLOCKED, LIMIT_REACHED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, ALREADY_EXISTS, STALE_VERSION, NONCE_REPLAYED, OPERATION_PENDING, USE_OTHER_ROUTE"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Purchase or renew paid community admission via x402",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy community pay"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "ACCOUNT_DELETION_PENDING",
+          "NOT_FOUND",
+          "CONFLICT",
+          "ALREADY_EXISTS",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
+          "INVALID_PAYMENT_RECEIPT",
+          "STALE_VERSION",
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING",
+          "COMMUNITY_BANNED",
+          "BLOCKED",
+          "LIMIT_REACHED",
+          "USE_OTHER_ROUTE"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -25664,6 +26067,16 @@
             },
             "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
           },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "PAYMENT_REQUIRED"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -25692,7 +26105,7 @@
                 }
               }
             },
-            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, STALE_VERSION, NONCE_REPLAYED"
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, STALE_VERSION, NONCE_REPLAYED, OPERATION_PENDING"
           },
           "429": {
             "content": {
@@ -25714,6 +26127,16 @@
                 "$ref": "#/components/headers/Retry-After"
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
           },
           "default": {
             "content": {
@@ -25757,8 +26180,11 @@
           "NOT_FOUND",
           "CONFLICT",
           "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "PAYMENT_REQUIRED",
           "STALE_VERSION",
           "NONCE_REPLAYED",
+          "OPERATION_PENDING",
           "COMMUNITY_BANNED",
           "BLOCKED",
           "LIMIT_REACHED"
@@ -25891,6 +26317,318 @@
           "INVALID_ID_PREFIX",
           "NOT_FOUND",
           "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/communities/{id}/membership": {
+      "get": {
+        "description": "Read the caller's membership state, revision, badges, notice/grandfather status, and current paid pass for a community.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/get-community-membership/"
+        },
+        "operationId": "community.get_community_membership",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityMembershipDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read caller's community membership and paid pass",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy community pay",
+          "hgy community membership"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/communities/{id}/price": {
+      "put": {
+        "description": "Set or update a community's paid admission price (community-owner-only; signed bba-access-price-v2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/community/set-community-price/"
+        },
+        "operationId": "community.set_community_price",
+        "parameters": [
+          {
+            "description": "path parameter",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAccessPriceRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPriceDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "ACCOUNT_DELETION_PENDING, CONFLICT, STALE_VERSION, NONCE_REPLAYED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Set or update community paid-admission price",
+        "tags": [
+          "community"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy community price"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "ACCOUNT_DELETION_PENDING",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"

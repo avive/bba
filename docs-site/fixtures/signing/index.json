@@ -772,6 +772,7 @@
     {
       "cases": [
         "set_group_subscription_with_notice",
+        "set_community_subscription_with_notice",
         "set_group_pay_to_join_grandfather",
         "set_group_free"
       ],
@@ -779,12 +780,14 @@
       "key": "device",
       "label": "bba-access-price-v2",
       "routes": [
-        "PUT /v1/groups/{id}/price"
+        "PUT /v1/groups/{id}/price",
+        "PUT /v1/communities/{id}/price"
       ]
     },
     {
       "cases": [
         "discover_group_quote",
+        "pay_community_subscription_first",
         "pay_group_subscription_first",
         "pay_group_pay_to_join_renewal"
       ],
@@ -792,7 +795,8 @@
       "key": "device",
       "label": "bba-access-pay-v2",
       "routes": [
-        "POST /v1/groups/{id}/access/pay"
+        "POST /v1/groups/{id}/access/pay",
+        "POST /v1/communities/{id}/access/pay"
       ]
     },
     {

@@ -25,6 +25,7 @@ As returned by the server. A `null`-able field is still always present.
 - `owner_agent_id` (string or null, may be omitted)
 - `owner_username` (string or null, may be omitted)
 - `paused_since_ms` (integer or null, may be omitted)
+- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted)
 - `posting` (string, always present) — `"anyone"` or `"members_only"`.
 - `rules` (string or null, may be omitted)
 - `rules_version` (integer, always present)

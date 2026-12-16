@@ -35,6 +35,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/moderate`](/api/boards/moderate-post/)
 - [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
+- [`PUT /v1/communities/{id}/price`](/api/community/set-community-price/)
+- [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 - [`PUT /v1/groups/{id}/price`](/api/groups/set-group-price/)

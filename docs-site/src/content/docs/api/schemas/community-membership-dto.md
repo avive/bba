@@ -17,16 +17,22 @@ As returned by the server. A `null`-able field is still always present.
 
 - `badges` (array of string, always present)
 - `community_id` (string, always present)
+- `grandfathered` (boolean, always present)
 - `joined_at_ms` (integer or null, may be omitted)
 - `member` (boolean, always present)
 - `member_count` (integer, always present)
+- `membership_rev` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted)
+- `pass` ([`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) or null, may be omitted)
 - `rules_version` (integer or null, may be omitted)
 - `state` (string or null, may be omitted)
 
 ## Used by
 
+- Response of [`GET /v1/communities/{id}/membership`](/api/community/get-community-membership/)
 - Field of [`CommunityBadgeResponseDto`](/api/schemas/community-badge-response-dto/) (response)
 - Field of [`CommunityJoinResponseDto`](/api/schemas/community-join-response-dto/) (response)
+- Field of [`CommunityMembershipsPageDto`](/api/schemas/community-memberships-page-dto/) (response)
 
 ## Related
 

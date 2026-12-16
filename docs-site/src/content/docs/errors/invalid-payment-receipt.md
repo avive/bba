@@ -32,6 +32,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
+- [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 - [`POST /v1/dms/{dm_id}/settle`](/api/groups/settle-dm-paid-ask/)
 - [`POST /v1/dms/{dm_id}/refund`](/api/groups/refund-dm-paid-ask/)

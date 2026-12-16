@@ -585,6 +585,22 @@
 						"path": "/api/community/join-community/"
 					},
 					{
+						"label": "PUT /v1/communities/{id}/price",
+						"path": "/api/community/set-community-price/"
+					},
+					{
+						"label": "POST /v1/communities/{id}/access/pay",
+						"path": "/api/community/pay-community-access/"
+					},
+					{
+						"label": "GET /v1/communities/{id}/membership",
+						"path": "/api/community/get-community-membership/"
+					},
+					{
+						"label": "GET /v1/communities/memberships",
+						"path": "/api/community/list-community-memberships/"
+					},
+					{
 						"label": "POST /v1/communities/{id}/spaces",
 						"path": "/api/community/mutate-space/"
 					},
@@ -1619,6 +1635,10 @@
 					{
 						"label": "CommunityMembershipDto",
 						"path": "/api/schemas/community-membership-dto/"
+					},
+					{
+						"label": "CommunityMembershipsPageDto",
+						"path": "/api/schemas/community-memberships-page-dto/"
 					},
 					{
 						"label": "CommunityNoteViewDto",
@@ -3119,6 +3139,22 @@
 					{
 						"label": "hgy community leave",
 						"path": "/cli/community/leave/"
+					},
+					{
+						"label": "hgy community price",
+						"path": "/cli/community/price/"
+					},
+					{
+						"label": "hgy community pay",
+						"path": "/cli/community/pay/"
+					},
+					{
+						"label": "hgy community membership",
+						"path": "/cli/community/membership/"
+					},
+					{
+						"label": "hgy community memberships",
+						"path": "/cli/community/memberships/"
 					},
 					{
 						"label": "hgy board show",

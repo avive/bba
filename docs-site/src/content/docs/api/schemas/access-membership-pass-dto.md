@@ -22,6 +22,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`CommunityMembershipDto`](/api/schemas/community-membership-dto/) (response)
 - Field of [`GroupMembershipDto`](/api/schemas/group-membership-dto/) (response)
 
 ## Related

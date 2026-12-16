@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (113 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (114 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -88,6 +88,7 @@ Hyperground REST API JSON types **A–C** (113 schemas), generated from the `bba
 | [`CommunityMemberItemDto`](/api/schemas/community-member-item-dto/) | One current member entry in `GET /v1/communities/{id}/members`. |
 | [`CommunityMembersPageDto`](/api/schemas/community-members-page-dto/) | `GET /v1/communities/{id}/members` paginated response. |
 | [`CommunityMembershipDto`](/api/schemas/community-membership-dto/) | Membership state snapshot returned on join/leave and badge… |
+| [`CommunityMembershipsPageDto`](/api/schemas/community-memberships-page-dto/) | `GET /v1/communities/memberships` paginated response. |
 | [`CommunityNoteViewDto`](/api/schemas/community-note-view-dto/) |  |
 | [`CommunityOnboardingDto`](/api/schemas/community-onboarding-dto/) | Onboarding payload returned inside [`CommunityJoinResponseDto`]… |
 | [`CommunitySpaceDto`](/api/schemas/community-space-dto/) | One listed space inside [`CommunityViewDto`] and… |

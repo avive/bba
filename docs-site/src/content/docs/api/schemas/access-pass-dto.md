@@ -32,6 +32,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Response of [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - Response of [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 
 ## Related

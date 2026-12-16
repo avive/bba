@@ -28,6 +28,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Response of [`PUT /v1/communities/{id}/price`](/api/community/set-community-price/)
 - Response of [`PUT /v1/groups/{id}/price`](/api/groups/set-group-price/)
 
 ## Related

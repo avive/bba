@@ -31,6 +31,7 @@ As sent by the client:
 
 ## Used by
 
+- Request body of [`POST /v1/communities/{id}/access/pay`](/api/community/pay-community-access/)
 - Request body of [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 
 ## Related
