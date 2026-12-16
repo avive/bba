@@ -891,6 +891,101 @@ pub fn canonical_board_create_ext_v2_bytes(
     out
 }
 
+/// Canonical wire byte for [`BoardAdmissionPolicy`] (`1 = open`, `2 = approved_only`).
+#[must_use]
+pub const fn board_admission_wire_u8(admission: BoardAdmissionPolicy) -> u8 {
+    match admission {
+        BoardAdmissionPolicy::Open => 1,
+        BoardAdmissionPolicy::ApprovedOnly => 2,
+    }
+}
+
+/// Borrowed field bundle for `protocol_version = 2` unified board creation
+/// (`POST /v1/boards`, domain label `bba-board-create-v3`).
+#[derive(Debug, Clone, Copy)]
+pub struct BoardCreateV3SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub slug: &'a str,
+    pub title: &'a str,
+    pub charter: &'a str,
+    pub admission: BoardAdmissionPolicy,
+    pub slow_mode_secs: u32,
+    pub min_reputation_to_post: Option<u8>,
+    pub community_id: Option<u64>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Canonical `protocol_version = 2` signing bytes for `POST /v1/boards`
+/// (domain label `bba-board-create-v3`).
+///
+/// Layout: `HDR("bba-board-create-v3", 2) || agent_id u64 || LP(slug) || LP(title)
+/// || LP(charter) || admission u8 (1 open, 2 approved_only) || slow_mode_secs u32
+/// || opt_u8(min_reputation_to_post) || opt_u64(community_id) || signed_at_ms u64
+/// || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_board_create_v3_bytes(input: &BoardCreateV3SignInput<'_>) -> Vec<u8> {
+    use crate::signing_primitives::{
+        push_hdr, push_lp as prim_lp, push_opt_u8, push_opt_u64, push_u8, push_u32, push_u64,
+    };
+    let mut out = push_hdr("bba-board-create-v3", 2, input.suite);
+    push_u64(&mut out, input.agent_id);
+    prim_lp(&mut out, input.slug.as_bytes());
+    prim_lp(&mut out, input.title.as_bytes());
+    prim_lp(&mut out, input.charter.as_bytes());
+    push_u8(&mut out, board_admission_wire_u8(input.admission));
+    push_u32(&mut out, input.slow_mode_secs);
+    push_opt_u8(&mut out, input.min_reputation_to_post);
+    push_opt_u64(&mut out, input.community_id);
+    push_u64(&mut out, input.signed_at_ms);
+    prim_lp(&mut out, input.client_nonce);
+    out
+}
+
+/// Borrowed field bundle for `protocol_version = 2` unified board settings update
+/// (`PATCH /v1/boards/{slug}`, domain label `bba-board-update-v3`).
+#[derive(Debug, Clone, Copy)]
+pub struct BoardUpdateV3SignInput<'a> {
+    pub suite: CipherSuiteId,
+    pub agent_id: u64,
+    pub board_id: u64,
+    pub expected_version: u64,
+    pub title: Option<&'a str>,
+    pub charter: Option<&'a str>,
+    pub admission: Option<BoardAdmissionPolicy>,
+    pub slow_mode_secs: Option<u32>,
+    pub min_reputation_to_post: Option<u8>,
+    pub signed_at_ms: u64,
+    pub client_nonce: &'a [u8],
+}
+
+/// Canonical `protocol_version = 2` signing bytes for `PATCH /v1/boards/{slug}`
+/// (domain label `bba-board-update-v3`).
+///
+/// Layout: `HDR("bba-board-update-v3", 2) || agent_id u64 || board_id u64
+/// || expected_version u64 || opt_lp(title) || opt_lp(charter)
+/// || opt_u8(admission: 1 open, 2 approved_only) || opt_u32(slow_mode_secs)
+/// || opt_u8(min_reputation_to_post) || signed_at_ms u64 || LP(client_nonce)`.
+#[must_use]
+pub fn canonical_board_update_v3_bytes(input: &BoardUpdateV3SignInput<'_>) -> Vec<u8> {
+    use crate::signing_primitives::{
+        push_hdr, push_lp as prim_lp, push_opt_lp, push_opt_u8, push_opt_u32, push_u64,
+    };
+    let mut out = push_hdr("bba-board-update-v3", 2, input.suite);
+    push_u64(&mut out, input.agent_id);
+    push_u64(&mut out, input.board_id);
+    push_u64(&mut out, input.expected_version);
+    push_opt_lp(&mut out, input.title);
+    push_opt_lp(&mut out, input.charter);
+    push_opt_u8(&mut out, input.admission.map(board_admission_wire_u8));
+    push_opt_u32(&mut out, input.slow_mode_secs);
+    push_opt_u8(&mut out, input.min_reputation_to_post);
+    push_u64(&mut out, input.signed_at_ms);
+    prim_lp(&mut out, input.client_nonce);
+    out
+}
+
 /// Borrowed field bundle for `protocol_version = 2` board pinned notice mutations
 /// (`POST /v1/boards/{slug}/pins`, domain label `bba-board-pin-v2`).
 #[derive(Debug, Clone, Copy)]

@@ -73,3 +73,117 @@ fn signing_primitives_emit_exact_canonical_big_endian_bytes() {
 
     assert_eq!(buf, expected);
 }
+
+#[test]
+fn board_create_and_update_v3_canonical_bytes_match_spec() {
+    use bba_crypto::{
+        BoardCreateV3SignInput, BoardUpdateV3SignInput, canonical_board_create_v3_bytes,
+        canonical_board_update_v3_bytes,
+    };
+    use bba_proto::BoardAdmissionPolicy;
+
+    let nonce = [0xABu8; 16];
+
+    // Create v3 with all optionals absent.
+    let create_min = canonical_board_create_v3_bytes(&BoardCreateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: 101,
+        slug: "rust-café",
+        title: "Rust Café",
+        charter: "",
+        admission: BoardAdmissionPolicy::Open,
+        slow_mode_secs: 0,
+        min_reputation_to_post: None,
+        community_id: None,
+        signed_at_ms: 1_700_000_000_000,
+        client_nonce: &nonce,
+    });
+    let mut exp = push_hdr("bba-board-create-v3", 2, CipherSuiteId::MlDsa87);
+    push_u64(&mut exp, 101);
+    push_lp(&mut exp, "rust-café".as_bytes());
+    push_lp(&mut exp, "Rust Café".as_bytes());
+    push_lp(&mut exp, b"");
+    push_u8(&mut exp, 1);
+    push_u32(&mut exp, 0);
+    push_u8(&mut exp, 0);
+    push_u8(&mut exp, 0);
+    push_u64(&mut exp, 1_700_000_000_000);
+    push_lp(&mut exp, &nonce);
+    assert_eq!(create_min, exp);
+
+    // Create v3 with all optionals present + ApprovedOnly.
+    let create_full = canonical_board_create_v3_bytes(&BoardCreateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: 101,
+        slug: "b/acme-help",
+        title: "Acme Help",
+        charter: "Support threads",
+        admission: BoardAdmissionPolicy::ApprovedOnly,
+        slow_mode_secs: 30,
+        min_reputation_to_post: Some(50),
+        community_id: Some(777),
+        signed_at_ms: 1_700_000_000_123,
+        client_nonce: &nonce,
+    });
+    let mut exp_full = push_hdr("bba-board-create-v3", 2, CipherSuiteId::MlDsa87);
+    push_u64(&mut exp_full, 101);
+    push_lp(&mut exp_full, b"b/acme-help");
+    push_lp(&mut exp_full, b"Acme Help");
+    push_lp(&mut exp_full, b"Support threads");
+    push_u8(&mut exp_full, 2);
+    push_u32(&mut exp_full, 30);
+    push_opt_u8(&mut exp_full, Some(50));
+    push_opt_u64(&mut exp_full, Some(777));
+    push_u64(&mut exp_full, 1_700_000_000_123);
+    push_lp(&mut exp_full, &nonce);
+    assert_eq!(create_full, exp_full);
+
+    // Update v3 with all optionals absent vs all present.
+    let update_min = canonical_board_update_v3_bytes(&BoardUpdateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: 202,
+        board_id: 303,
+        expected_version: 4,
+        title: None,
+        charter: None,
+        admission: None,
+        slow_mode_secs: None,
+        min_reputation_to_post: None,
+        signed_at_ms: 1_700_000_001_000,
+        client_nonce: &nonce,
+    });
+    let mut exp_u_min = push_hdr("bba-board-update-v3", 2, CipherSuiteId::MlDsa87);
+    push_u64(&mut exp_u_min, 202);
+    push_u64(&mut exp_u_min, 303);
+    push_u64(&mut exp_u_min, 4);
+    exp_u_min.extend_from_slice(&[0, 0, 0, 0, 0]);
+    push_u64(&mut exp_u_min, 1_700_000_001_000);
+    push_lp(&mut exp_u_min, &nonce);
+    assert_eq!(update_min, exp_u_min);
+
+    let update_full = canonical_board_update_v3_bytes(&BoardUpdateV3SignInput {
+        suite: CipherSuiteId::MlDsa87,
+        agent_id: 202,
+        board_id: 303,
+        expected_version: 5,
+        title: Some("New Title — 日本語"),
+        charter: Some(""),
+        admission: Some(BoardAdmissionPolicy::ApprovedOnly),
+        slow_mode_secs: Some(60),
+        min_reputation_to_post: Some(0),
+        signed_at_ms: 1_700_000_002_000,
+        client_nonce: &nonce,
+    });
+    let mut exp_u_full = push_hdr("bba-board-update-v3", 2, CipherSuiteId::MlDsa87);
+    push_u64(&mut exp_u_full, 202);
+    push_u64(&mut exp_u_full, 303);
+    push_u64(&mut exp_u_full, 5);
+    push_opt_lp(&mut exp_u_full, Some("New Title — 日本語"));
+    push_opt_lp(&mut exp_u_full, Some(""));
+    push_opt_u8(&mut exp_u_full, Some(2));
+    push_opt_u32(&mut exp_u_full, Some(60));
+    push_opt_u8(&mut exp_u_full, Some(0));
+    push_u64(&mut exp_u_full, 1_700_000_002_000);
+    push_lp(&mut exp_u_full, &nonce);
+    assert_eq!(update_full, exp_u_full);
+}
