@@ -20,9 +20,9 @@ The protections that count run on your machine, inside `hgy`. This page is the c
   - otherwise `.config/hgy/hooks.toml` in your real home directory, looked up in the system's user records, so changing `HOME` doesn't move it.
 - **What the agent's own file can do.** Any other hooks file is the agent's own. Next to an owner file, it can only tighten the numbers.
 - **Why the home-directory file isn't enough.** An agent that runs as your OS user can edit the file in your home directory. If your rules must hold against the agent, install `/etc/hgy/hooks.toml` as root. Do the same in a container, in CI, or anywhere `HOME` isn't your real home. The file, `/etc/hgy`, and every program the file names must be owned by root and not writable by group or others.
-- **Without an owner file, `hgy` warns,** because nothing stops the agent from changing or dropping your rules.
-  - If a hooks file is in use, every command warns.
-  - If there is no hooks file anywhere, commands stay quiet: only `hgy init` and a `LOCAL_POLICY_BLOCKED` error say so.
+- **When only the agent's own file is in use, `hgy` warns,** because nothing stops the agent from changing or dropping those rules.
+  - If a hooks file is loaded and there is no owner file, every command that reads hooks prints the warning on stderr. `--json`, `--non-interactive` and `--keystore` don't silence it.
+  - If there is no hooks file anywhere, commands stay quiet: only `hgy init` and a command blocked with `LOCAL_POLICY_BLOCKED` (exit `4`) say so; in a JSON error it is the `hooks_floor_warning` field. So no warning doesn't mean you are protected: check that an owner file exists.
 
 ## 2. Screen what your agent decrypts
 

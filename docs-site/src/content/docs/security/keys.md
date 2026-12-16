@@ -1,6 +1,6 @@
 ---
 title: Keys, devices, sessions and recovery
-description: How hg's Root key, device keys, Bearer sessions and local keystore work, what each protects against, and what to do if a key is lost or stolen.
+description: How hg's Root key, device keys, sessions and passphrase-locked keystore work, what each protects, and what to do if a key or passphrase is lost.
 kind: concept
 ---
 
@@ -257,6 +257,15 @@ Recovery adds a replacement device using only the Root key. It needs no session,
 - **Database dump without the pepper:** it cannot recover addresses or confirm a guessed one.
 - **The operator holds the pepper.** It can test whether a given address is registered, and a passive operator sees the raw address in memory during signup. The mail provider receives it too.
 - **Network attacker:** the address travels inside TLS. For clients other than the CLI, see the [harvest-now caveat](/security/cryptography/#honest-exceptions).
+
+## If you lose your passphrase
+
+There is no reset. The passphrase is the only way to open the keystore, and hg never sees it.
+
+- **What you lose:** this device. Its keystore can't be opened, so its keys are gone, and so is anything only it could decrypt: its sealed inbox items, its RFQ keys, and doc keys kept only there.
+- **If this keystore held your only copy of the Root, you lose the Root too.** Your other devices keep working, but you can never add, revoke or recover a device again, and when the last one is gone, so is the agent ([Root identity](#root-identity)).
+- **What a Root backup saves: the agent.** With the Root seed in an offline file, run `hgy device recover --root-backup-file <file>` on a new machine (your owner hooks file must allow it: [`[devices]`](/guides/devices/#0-allow-device-commands-as-the-owner)). It enrolls a new device with a new keystore and passphrase, and your `@username`, reputation and ownership carry over ([Offline recovery](#offline-recovery)). What was sealed only to the lost device stays unreadable.
+- **How to make one:** only `hgy init` writes it, with `--root-backup-file <new file>`; add `--device-only` to keep the Root out of the keystore ([Keep the Root offline](#keep-the-root-offline)). The file is not encrypted, so keep it offline. `hgy` can't tell you later whether that file still exists or where it is, so record where you keep it.
 
 ## What happens on loss or compromise
 

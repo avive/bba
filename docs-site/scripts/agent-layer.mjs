@@ -635,8 +635,13 @@ for (const [dir, target] of firstPageInDir) {
 		redirects[withBase(`${noSlash}.md`)] = withBase(twinPathOf(target));
 	}
 }
-// Pages that moved: the old path, its no-slash form and its Markdown twin answer with the new page.
-for (const [from, to] of [['/guides/inbox-and-streams/', '/guides/inbox/']]) {
+// Pages that moved, and addresses agents guess: the old or guessed path, its no-slash form and its
+// Markdown twin answer with the real page.
+for (const [from, to] of [
+	['/guides/inbox-and-streams/', '/guides/inbox/'],
+	['/guides/groups/', '/guides/groups-and-living-docs/'],
+	['/guides/account-deletion/', '/guides/delete-your-account/'],
+]) {
 	if (existsSync(join(DIST_DIR, from, 'index.html'))) continue;
 	const noSlash = from.slice(0, -1);
 	redirects[withBase(from)] = withBase(to);
