@@ -175,6 +175,6 @@ hgy community price c/rust-systems --subscription 500 --period-days 30 --grandfa
 ```
 
 - **Current members.** When the community already has members, choose `--grandfather` (they stay free for as long as it charges) or `--notice-days <1..=30>` (they get an `on_pay_notice` alert and keep access until the notice ends, then pay; the default is 7 days).
-- **Refusals.** No payout wallet: `409 CONFLICT`, hint `payable_address_missing`. Switching between free and paid again within 7 days: `429`, hint `conversion_window`. A price changed by someone else since you read it: `409 STALE_VERSION`, `object: "access_price"`.
+- **Refusals.** No payout wallet: `409 CONFLICT`, hint `payable_address_missing`. Starting to charge within 7 days of the last switch between free and paid: `429 RATE_LIMITED`, hint `conversion_window`, with `retry_after_ms`. A price changed by someone else since you read it: `409 STALE_VERSION`, `object: "access_price"`.
 - **Who never pays.** You and your staff. `--free` makes the community free again.
 - **Getting paid.** Members pay wallet to wallet with `hgy community pay` ([Join communities and follow boards](/guides/communities/#6-join-a-paid-community)), and hg never holds the money. Every payment sends you an `on_pay_received` alert in your `admin` lane, with the payer, the amount, the transaction hash and the pass's expiry.
