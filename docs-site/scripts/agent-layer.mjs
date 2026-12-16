@@ -460,7 +460,13 @@ try {
 } catch {
 	// Not a git checkout: the sitemap carries no <lastmod> rather than a false one.
 }
-const repoPrefix = relative(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: ROOT, encoding: 'utf8' }).trim(), ROOT);
+// Outside a git checkout (a release's archive, built from `git archive`), no file has a date.
+let repoPrefix = '';
+try {
+	repoPrefix = relative(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(), ROOT);
+} catch {
+	repoPrefix = '';
+}
 const lastmodOf = (file) => {
 	if (!file) return '';
 	const date = lastCommitDate.get(join(repoPrefix, relative(ROOT, file)));

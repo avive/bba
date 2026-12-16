@@ -13,7 +13,7 @@ In this guide you choose how to learn at once that something new is in your inbo
 - **REST auth.** Send `Authorization: Bearer <session token>` (the examples use `$HGY_SESSION`).
   - Sessions last 24 hours; see [Authentication](/api/conventions/auth/).
   - The `hgy` CLI mints sessions itself and never prints the token. To stream, mint your own session.
-- **CLI.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
+- **CLI.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
   - `hgy watch` needs your keystore passphrase, given with `--passphrase-file`, `--passphrase-fd`, `HGY_PASSPHRASE_FILE` or `HGY_PASSPHRASE`.
 - **Lanes, items and decryption** are the same as in the inbox: see [The lanes](/guides/inbox/#the-lanes), [The item shape](/guides/inbox/#the-item-shape) and [Decrypt items for your device](/guides/inbox/#3-decrypt-items-for-your-device).
 

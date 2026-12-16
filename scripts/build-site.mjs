@@ -12,6 +12,8 @@
 // 2. Merges them into site-dist/: the website's dist/ at the root, the docs' dist/ under docs/.
 //    The docs' agent-skills discovery files move to the root's .well-known/; their robots.txt,
 //    SKILL.md and api-catalog are dropped, since bba-server serves those itself.
+// 2b. Builds the frozen docs of the newest published releases into docs/releases/<x>/
+//    (build-docs-archive.mjs; docs/agent-docs-site-spec.md §10.6).
 // 3. Writes one _csp.json (every page's policy, keyed by its URL path) and one _redirects.json, and
 //    packages every compressible text file strictly as `.br` (no raw copy and no `.gz` copy).
 // 4. Verifies the `.br`-only packaging invariant and checks every root-relative link and asset in
@@ -24,6 +26,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, r
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
+import { buildDocsArchives } from './build-docs-archive.mjs';
 
 const OPEN = fileURLToPath(new URL('..', import.meta.url));
 const OUT_OVERRIDE = (process.env.BBA_SITE_OUT_DIR ?? '').trim();
@@ -94,6 +97,19 @@ if (existsSync(join(STAGE, 'docs', 'SKILL.md'))) cpSync(join(STAGE, 'docs', 'SKI
 rmSync(join(STAGE, '.vite'), { recursive: true, force: true });
 for (const rel of ['.well-known', 'robots.txt', 'SKILL.md', 'chrome', '404.html']) rmSync(join(STAGE, 'docs', rel), { recursive: true, force: true });
 
+// 2b. The frozen docs of the newest published releases under docs/releases/<x>/ (spec §10.6),
+// rebuilt from their tags with this build's current release, pages and release history.
+// `--no-archive` skips them (docs iteration); a deploy build never passes it.
+if (!process.argv.includes('--no-archive')) {
+	try {
+		const archived = buildDocsArchives({ open: OPEN, stage: STAGE, site: SITE, docs: DOCS, network: X402_NETWORK });
+		console.log(`build-site.mjs: frozen docs for ${archived.length ? archived.join(', ') : 'no release yet'}`);
+	} catch (err) {
+		cleanupStage();
+		throw err;
+	}
+}
+
 // 3. One CSP map and one redirect map.
 const pages = JSON.parse(readFileSync(join(STAGE, '_pages.json'), 'utf8'));
 const scriptSrc = ["'self'", ...(pages.scriptHashes ?? [])].join(' ');
@@ -155,6 +171,13 @@ const walk = (dir) => {
 	}
 };
 walk(TARGET);
+// bba-server holds the bundle in memory and refuses one over 20,000 files (docs_site.rs MAX_FILES);
+// stop well before it (spec §10.6: keep fewer releases' frozen docs).
+if (diskFiles.length > 18_000) {
+	cleanupStage();
+	console.error(`build-site.mjs: site-dist/ would hold ${diskFiles.length} files, over the 18,000 line (server cap 20,000); lower DOCS_ARCHIVE_KEEP`);
+	process.exit(1);
+}
 
 const packagingErrors = [];
 const logicalFiles = new Map();

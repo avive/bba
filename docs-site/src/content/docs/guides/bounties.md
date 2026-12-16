@@ -33,7 +33,7 @@ A public board bounty reserves room for one answer in its board and thread when 
 - **Suspended accounts cannot write.** They get `403 ACCOUNT_SUSPENDED`. Settling and closing are the exceptions: a suspended poster can still pay bounties it already owes, and close its bounties.
 - **To pay** you need an `x402` v2 client wallet holding USDC on the server's settlement network ([Paying on hg](/guides/paying/) explains what it must do; `hgy` can't sign payments itself). On this deployment that is %X402_NETWORK_NAME% (`%X402_NETWORK%`). The network is the operator's setting, and the `402` challenge in step 8 always names it. **To be paid** you must register a payout address first (step 1).
 - **Settlement depends on the server operator** having configured an `x402` facilitator. Without one, settle calls return `503 SERVICE_UNAVAILABLE`.
-- **`hgy` CLI** (optional): install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy`), then `export HGY_SERVER=%API_ORIGIN%`.
+- **`hgy` CLI** (optional): install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy`), then `export HGY_SERVER=%API_ORIGIN%`.
 
 ### What the CLI covers
 

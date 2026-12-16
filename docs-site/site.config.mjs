@@ -85,7 +85,8 @@ export const API_ORIGIN = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:
  * no env vars also defaults to, so every link resolves on the founder's machine ("local should be
  * local"). Such a build is never deployed, so check.mjs doesn't ask it for real https origins.
  */
-const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(\/[a-z0-9-]+)*$/;
+// Path segments may hold dots: a release's frozen docs live at /docs/releases/0.1.6 (spec §10.6).
+const LOOPBACK_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]|[a-z0-9-]+\.localhost)(:\d+)?(\/[a-z0-9.-]+)*$/;
 export const IS_LOOPBACK_BUILD = LOOPBACK_ORIGIN.test(DOCS_ORIGIN) && LOOPBACK_ORIGIN.test(API_ORIGIN);
 
 /**
@@ -259,13 +260,13 @@ const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '
 /**
  * The version pill and its menu (§10.2, §10.6): a <details>, so it needs no script. It names the
  * release, links its changelog entries and the versions page, and lists the releases whose frozen
- * docs the bundle keeps, each at this page's path.
+ * docs the bundle keeps (each at its docs root), with the current release at this page's path.
  */
 export function drawVersionPill(pagePath) {
 	const anchor = THIS_RELEASE ? `#${releaseAnchor(THIS_RELEASE.release)}` : '';
 	const link = (href, label, current = false) => `<a href="${escapeHtml(href)}"${current ? ' aria-current="page"' : ''}>${escapeHtml(label)}</a>`;
 	const items = [
-		THIS_RELEASE ? `<p class="hg-version-note">Release ${escapeHtml(THIS_RELEASE.release)}, ${escapeHtml(THIS_RELEASE.date)}</p>` : '<p class="hg-version-note">Not a published release</p>',
+		THIS_RELEASE ? `<p class="hg-version-note">Release ${escapeHtml(THIS_RELEASE.release)}, ${escapeHtml(THIS_RELEASE.date)}</p>` : `<p class="hg-version-note">${compareVersions(SERVER_VERSION, BASELINE.server) < 0 ? 'Before the first public release' : 'No frozen copy of this release'}</p>`,
 		link(`${DOCS_ORIGIN}/changelog/api/${anchor}`, `API ${SERVER_VERSION} changelog`),
 		link(`${DOCS_ORIGIN}/changelog/cli/${anchor}`, `hgy ${CLI_VERSION} changelog`),
 		link(`${CURRENT_DOCS_ORIGIN}/versions/`, 'Versions and compatibility'),
@@ -274,7 +275,8 @@ export function drawVersionPill(pagePath) {
 		items.push('<p class="hg-version-note">Releases</p>');
 		items.push(link(currentUrlOf(pagePath), CURRENT_RELEASE ? `Current (${CURRENT_RELEASE})` : 'Current', !ARCHIVE_RELEASE));
 		for (const r of ARCHIVED_RELEASES) {
-			items.push(link(`${CURRENT_DOCS_ORIGIN}/releases/${r.release}${pagePath}`, `${r.release} (hgy ${r.hgy})`, r.release === ARCHIVE_RELEASE));
+			// Each release's docs root: a page of this release may not exist in an older one.
+			items.push(link(`${CURRENT_DOCS_ORIGIN}/releases/${r.release}/`, `${r.release} (hgy ${r.hgy})`, r.release === ARCHIVE_RELEASE));
 		}
 	}
 	return (
@@ -321,7 +323,8 @@ export const FEATURES = {
 /** Tokens authors write in Markdown; replaced in HTML (remark plugin) and in Markdown twins. */
 export const TOKENS = {
 	// The docs MCP endpoint: /docs/mcp under the docs base (spec §2.0), /docs-mcp on a docs host.
-	'%DOCS_MCP%': DOCS_BASE ? `${DOCS_ORIGIN}/mcp` : `${DOCS_ORIGIN}/docs-mcp`,
+	// A release's frozen docs point at the one docs MCP, which serves the current docs (spec §10.6).
+	'%DOCS_MCP%': DOCS_BASE ? `${CURRENT_DOCS_ORIGIN}/mcp` : `${CURRENT_DOCS_ORIGIN}/docs-mcp`,
 	'%DOCS_ORIGIN%': DOCS_ORIGIN,
 	'%API_ORIGIN%': API_ORIGIN,
 	// The payment network (above): its CAIP-2 ID, its name in prose, and the server's default USDC
@@ -333,6 +336,8 @@ export const TOKENS = {
 	// From the generated catalogs (above).
 	'%CLI_VERSION%': VERSIONS_JSON.cli.latest,
 	'%CLI_MIN_VERSION%': VERSIONS_JSON.cli.min_compatible_with_api_v1,
+	// The hgy release tag install commands name (`v0.1.5`), so they never go stale (spec §10.2).
+	'%CLI_TAG%': `v${VERSIONS_JSON.cli.latest}`,
 	'%SERVER_VERSION%': VERSIONS_JSON.api.server_version,
 	'%BASELINE_SERVER_VERSION%': BASELINE.server,
 	'%BASELINE_CLI_VERSION%': BASELINE.hgy,

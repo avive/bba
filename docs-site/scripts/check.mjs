@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
-import { ARCHIVE_RELEASE, BASELINE, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, withVersionPill } from '../site.config.mjs';
+import { ARCHIVE_RELEASE, BASELINE, CURRENT_DOCS_ORIGIN, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, withVersionPill } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { buildSidebarAsset, firstLeafOf, flattenSidebarTree } from '../src/sidebar.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
@@ -216,6 +216,8 @@ for (const pagePath of navPaths) {
 		fail(`${pagePath}: root-relative link in twin (must be absolute HTTP(S)): ${href}`);
 	}
 	for (const [, href] of twin.matchAll(new RegExp(`\\]\\((${DOCS_ORIGIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^)\\s]*)\\)`, 'g'))) {
+		// The releases' frozen docs join the bundle in build-site.mjs, whose link check covers them.
+		if (href.startsWith(`${DOCS_ORIGIN}/releases/`)) continue;
 		if (!resolves(withBase(href.slice(DOCS_ORIGIN.length)), pagePath)) fail(`${pagePath}: broken absolute docs link in twin: ${href}`);
 	}
 }
@@ -223,14 +225,17 @@ for (const pagePath of navPaths) {
 // 5. llms.txt budgets and link integrity (all links must be absolute HTTP(S) URLs).
 for (const file of [...distFiles].filter((f) => f.endsWith('llms.txt'))) {
 	const text = readFileSync(join(DIST_DIR, file), 'utf8');
-	if (text.length > MAX_LLMS_CHARS) fail(`${file}: ${text.length} chars (max ${MAX_LLMS_CHARS})`);
+	// A release's frozen docs carry the same index under a longer base (/docs/releases/<x>); measure
+	// it as the release's own current index was measured.
+	const measured = ARCHIVE_RELEASE ? text.split(DOCS_ORIGIN).join(CURRENT_DOCS_ORIGIN).length : text.length;
+	if (measured > MAX_LLMS_CHARS) fail(`${file}: ${measured} chars (max ${MAX_LLMS_CHARS})`);
 	if (file === '/llms.txt' && text.length > ROOT_LLMS_TARGET) warnings.push(`/llms.txt: ${text.length} chars (target ≤ ${ROOT_LLMS_TARGET})`);
 	for (const [, href] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
 		if (!/^https?:\/\//.test(href)) {
 			fail(`${file}: non-absolute link ${href} (must be absolute HTTP(S) URL)`);
 			continue;
 		}
-		if (!href.startsWith(DOCS_ORIGIN)) continue;
+		if (!href.startsWith(DOCS_ORIGIN) || href.startsWith(`${DOCS_ORIGIN}/releases/`)) continue;
 		const abs = href.slice(DOCS_ORIGIN.length);
 		if (!distFiles.has(abs)) fail(`${file}: broken link ${href}`);
 	}
@@ -517,6 +522,10 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 // Versions (spec §10.9): every page names the release it covers, from generated/versions.json only.
 {
 	const pill = `data-hg-version="${SERVER_VERSION}"`;
+	// The baseline is pinned twice, in bba-docgen (src/versions.rs) and here: they must agree.
+	const pinned = VERSIONS_JSON.docs?.baseline;
+	if (!pinned) warnings.push('generated/versions.json has no docs.baseline yet (regenerate with bba-docgen)');
+	else if (pinned.server !== BASELINE.server || pinned.hgy !== BASELINE.hgy) fail(`site.config.mjs BASELINE ${JSON.stringify(BASELINE)} differs from bba-docgen's ${JSON.stringify(pinned)}`);
 	if (VERSIONS_JSON.mcp.server_version !== SERVER_VERSION) fail(`versions.json: mcp.server_version ${VERSIONS_JSON.mcp.server_version} differs from api.server_version ${SERVER_VERSION}`);
 	let pillPages = 0;
 	for (const file of distFiles) {
@@ -541,7 +550,8 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	}
 	const current = RELEASES.find((r) => r.release === SERVER_VERSION);
 	if (current && current.hgy !== CLI_VERSION) fail(`releases.json: release ${current.release} names hgy ${current.hgy}, versions.json says ${CLI_VERSION}`);
-	for (const r of RELEASES) {
+	// A release's frozen docs know only the releases up to their own.
+	for (const r of RELEASES.filter((x) => compareVersions(x.release, SERVER_VERSION) <= 0)) {
 		for (const log of ['api', 'cli', 'mcp']) {
 			const html = readIf(htmlFileOf(`/changelog/${log}/`)) ?? '';
 			if (!html.includes(`id="${releaseAnchor(r.release)}"`)) fail(`/changelog/${log}/: no "## Release ${r.release}" heading (#${releaseAnchor(r.release)})`);
@@ -573,7 +583,9 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	// guides' few pre-launch mentions are rewritten; then HAND_TYPED_VERSIONS_FAIL turns them into failures.
 	const HAND_TYPED_VERSIONS_FAIL = false;
 	const lo = { server: compareVersions(SERVER_VERSION, BASELINE.server) < 0 ? SERVER_VERSION : BASELINE.server, hgy: compareVersions(CLI_VERSION, BASELINE.hgy) < 0 ? CLI_VERSION : BASELINE.hgy };
-	const MENTION = /\b(server|bba-server|API|hgy|CLI)[\s`]*v?(\d+\.\d+\.\d+)/g;
+	// A version named after a product word, or an hgy release tag in an install command (`--tag v0.1.4`,
+	// `/download/v0.1.4`, `hgy-v0.1.4-…`, `--version v0.1.4`), which must be %CLI_TAG%.
+	const MENTION = /\b(server|bba-server|API|hgy|CLI)[\s`]*v?(\d+\.\d+\.\d+)|(--tag |\/download\/|hgy-|--version |current release, `)v(\d+\.\d+\.\d+)/g;
 	let outOfRange = 0;
 	for (const pagePath of navPaths) {
 		if (pagePath.startsWith('/changelog/')) continue;
@@ -582,6 +594,14 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 		for (const [i, text] of readFileSync(source, 'utf8').split('\n').entries()) {
 			if (/Changed in /.test(text)) continue;
 			for (const m of text.matchAll(MENTION)) {
+				if (m[3]) {
+					// An install command's release tag is always the token.
+					outOfRange += 1;
+					const msg = `${pagePath}:${i + 1}: hand-typed hgy release tag ${m[3]}v${m[4]}; write %CLI_TAG% (spec §10.9)`;
+					if (HAND_TYPED_VERSIONS_FAIL) fail(msg);
+					else warnings.push(msg);
+					continue;
+				}
 				const axis = /hgy|CLI/.test(m[1]) ? 'hgy' : 'server';
 				if (compareVersions(m[2], lo[axis]) >= 0 && compareVersions(m[2], top[axis]) <= 0) continue;
 				outOfRange += 1;

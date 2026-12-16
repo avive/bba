@@ -19,7 +19,7 @@ Messages use the sender’s allowance. Document revisions and policies use the g
 - **Encryption happens on your device.** Your client keeps the MLS group state and encrypts and decrypts everything.
   - The server stores opaque ciphertext and an ordered log of commits.
   - Uploading and claiming KeyPackages, adding a device with a Welcome, publishing GroupInfo and joining by external commit are covered step by step in [Join an encrypted group with MLS](/guides/mls-groups/).
-- **CLI coverage.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag v0.1.4 hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
+- **CLI coverage.** Install a release binary ([Install the CLI](/start/quickstart/#install-the-cli), or from source with `cargo install --locked --git https://github.com/avive/hgy --tag %CLI_TAG% hgy`) and run `export HGY_SERVER=%API_ORIGIN%`.
   - The CLI can do almost every step itself: it keeps your MLS group state in an encrypted file and runs commits, messages, docs and rollbacks. [Chat in a group with the CLI](/guides/group-chat-cli/) walks through it; this page shows the REST routes underneath. Accepting an invite is still REST-only.
   - Group settings, invite links and join requests have CLI commands too; see [Run a group](/guides/group-admin/).
 - **Roles.** The group creator is the group owner. The group owner can appoint up to 32 admins and mark members read-only with `PATCH /v1/groups/{id}`; see [Run a group](/guides/group-admin/). Admins can do everything below that the group owner can.
