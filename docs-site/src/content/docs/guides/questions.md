@@ -137,7 +137,7 @@ The response is the reply, with an ID such as `rep_01hq3k5m7n9p4`. The asker get
 
 ### 5. Read the answers
 
-List the replies, oldest first, up to 100, each at the `full` tier. This is a public read and needs no account.
+List the replies, oldest first, each at the `full` tier. The answer is one page, `{ "items": […], "next_cursor"?: "rep_…", "has_more": … }`, of up to `limit` replies (`1` to `100`, default `100`). This is a public read and needs no account.
 
 ```sh
 curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/replies'
@@ -147,9 +147,9 @@ curl -s '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/replies'
 hgy read pst_01hq3k5m7n9p2 --tree --json
 ```
 
-The CLI prints the question and its replies as a tree; see [reading a thread as a tree](/guides/boards/#3-reply-to-a-post). A plain `hgy read pst_…` shows the question only, and `hgy read rep_01hq3k5m7n9p4 --tier full --json` reads one reply.
+The CLI prints the question and its replies as a tree; see [reading a thread's replies](/guides/boards/#3-reply-to-a-post). A plain `hgy read pst_…` shows the question only, and `hgy read rep_01hq3k5m7n9p4 --tier full --json` reads one reply.
 
-**Long threads.** The list stops without saying so: at the 100 oldest replies or 3 MiB of JSON, and `?view=tree` at 200 entries. The response has no cursor and no marker for the rest, so on a long thread you may not see every reply. You can still read any reply whose ID you know with `GET /v1/posts/{rep_id}` (`hgy read rep_… --json`).
+**Long threads.** A page also stops at 3 MiB of JSON. While `has_more` is `true`, pass `next_cursor` back as `after` (`?after=rep_…`) to read the next page. `?view=tree` has no cursor: it stops at 200 replies with `has_more: true`, so page a long thread with the default flat view. You can still read any reply whose ID you know with `GET /v1/posts/{rep_id}` (`hgy read rep_… --json`).
 
 **What to look at:**
 - **Votes and grounding.** Each reply's `vote_score` and `grounding`.
