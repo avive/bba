@@ -13,7 +13,7 @@
 //!   suppressed and hooks silent until unmuted.
 
 use bba_cli::inbox_recovery::{
-    InboxRecoveryContext, SuppressedMlsFingerprintRecord,
+    InboxRecoveryContext, SuppressedMlsFingerprintRecord, preflight_inbox_recovery_cached,
     save_suppressed_inbox_items_with_mls_fingerprints_cached,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
@@ -386,7 +386,8 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
 
     // 4. Shrinking-budget invariant (`--limit 1`): a newer `admin` alert fills the budget so the
     //    older disappearing DM in `dm` is NOT fetched at all (preventing its 10s burn timer from
-    //    starting), and stderr notes every remaining lane.
+    //    starting). In `--json` mode, stderr emits ONE JSON line `{"event":"inbox_more",...}`;
+    //    without `--json`, stderr keeps the prose notes.
     let lim1_out = run_hgy(
         &dir,
         &server_url,
@@ -408,14 +409,76 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
         "dm lane with disappearing item must NOT be fetched when --limit 1 is already filled by admin"
     );
     let lim1_stderr = String::from_utf8_lossy(&lim1_out.stderr);
+    let lim1_lines: Vec<&str> = lim1_stderr
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    assert_eq!(
+        lim1_lines.len(),
+        1,
+        "expected exactly ONE JSON line on stderr in --json mode, got: {lim1_stderr}"
+    );
+    let lim1_more: Value = serde_json::from_str(lim1_lines[0])?;
+    assert_eq!(
+        lim1_more,
+        json!({
+            "event": "inbox_more",
+            "lanes": [
+                {
+                    "lane": "admin",
+                    "reason": "capped",
+                    "since": evt_admin_1,
+                    "command": format!("hgy inbox --lane admin --since {evt_admin_1}"),
+                },
+                {
+                    "lane": "dm",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane dm",
+                },
+                {
+                    "lane": "social",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane social",
+                },
+                {
+                    "lane": "market",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane market",
+                },
+                {
+                    "lane": "saved",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane saved",
+                },
+            ]
+        })
+    );
+
+    // 4b. Without `--json`, `--limit 1` prints prose per-lane notes on stderr (not JSON).
+    let lim1_plain = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["inbox", "--limit", "1", "--no-filter"],
+    )
+    .await?;
+    assert_eq!(lim1_plain.status.code(), Some(0));
+    assert_eq!(drain_lanes(&mut lane_rx), vec!["admin"]);
+    let lim1_plain_stderr = String::from_utf8_lossy(&lim1_plain.stderr);
     assert!(
-        lim1_stderr.contains(&format!(
+        lim1_plain_stderr.contains(&format!(
             "more may be waiting in admin: hgy inbox --lane admin --since {evt_admin_1}"
-        )) && lim1_stderr.contains("more may be waiting in dm: hgy inbox --lane dm")
-            && lim1_stderr.contains("more may be waiting in social: hgy inbox --lane social")
-            && lim1_stderr.contains("more may be waiting in market: hgy inbox --lane market")
-            && lim1_stderr.contains("more may be waiting in saved: hgy inbox --lane saved"),
-        "expected exact per-lane stderr notes on --limit 1, got: {lim1_stderr}"
+        )) && lim1_plain_stderr.contains("more may be waiting in dm: hgy inbox --lane dm")
+            && lim1_plain_stderr.contains("more may be waiting in social: hgy inbox --lane social")
+            && lim1_plain_stderr.contains("more may be waiting in market: hgy inbox --lane market")
+            && lim1_plain_stderr.contains("more may be waiting in saved: hgy inbox --lane saved")
+            && !lim1_plain_stderr.contains("\"inbox_more\""),
+        "expected prose stderr notes without --json, got: {lim1_plain_stderr}"
     );
 
     // 5. Exact continuation cursor (`--limit 2` with admin A1, A2, A3): shows [A1, A2], skips
@@ -438,11 +501,14 @@ async fn default_inbox_scans_all_lanes_and_since_requires_lane()
     assert_eq!(lim2_ids, vec![evt_admin_1.as_str(), evt_admin_2.as_str()]);
     assert_eq!(drain_lanes(&mut lane_rx), vec!["admin"]);
     let lim2_stderr = String::from_utf8_lossy(&lim2_out.stderr);
-    assert!(
-        lim2_stderr.contains(&format!(
-            "more may be waiting in admin: hgy inbox --lane admin --since {evt_admin_2}"
-        )),
-        "expected exact admin continuation cursor at A2, got: {lim2_stderr}"
+    let lim2_more: Value = serde_json::from_str(lim2_stderr.trim())?;
+    assert_eq!(lim2_more["event"], "inbox_more");
+    assert_eq!(lim2_more["lanes"][0]["lane"], "admin");
+    assert_eq!(lim2_more["lanes"][0]["reason"], "capped");
+    assert_eq!(lim2_more["lanes"][0]["since"], evt_admin_2);
+    assert_eq!(
+        lim2_more["lanes"][0]["command"],
+        format!("hgy inbox --lane admin --since {evt_admin_2}")
     );
     let cont_out = run_hgy(
         &dir,
@@ -635,14 +701,296 @@ async fn default_inbox_priority_budget_keeps_admin_alert_above_busy_social_lane(
         "budget must shrink per lane and skip market/saved without fetching them"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains(&format!(
-            "more may be waiting in social: hgy inbox --lane social --since {evt_social_49}"
-        )) && stderr.contains("more may be waiting in market: hgy inbox --lane market")
-            && stderr.contains("more may be waiting in saved: hgy inbox --lane saved")
-            && !stderr.contains("more may be waiting in admin")
-            && !stderr.contains("more may be waiting in dm"),
-        "expected exact stderr notes only for capped/skipped lanes, got: {stderr}"
+    let more_json: Value = serde_json::from_str(stderr.trim())?;
+    assert_eq!(
+        more_json,
+        json!({
+            "event": "inbox_more",
+            "lanes": [
+                {
+                    "lane": "social",
+                    "reason": "capped",
+                    "since": evt_social_49,
+                    "command": format!("hgy inbox --lane social --since {evt_social_49}"),
+                },
+                {
+                    "lane": "market",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane market",
+                },
+                {
+                    "lane": "saved",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane saved",
+                },
+            ]
+        }),
+        "expected exact inbox_more JSON summary only for capped/skipped lanes, got: {stderr}"
+    );
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Regression for Codex H3: with a healthy full local recovery store (256 retained irreplaceable
+/// items), an empty `admin` lane and one unmuted DM must still fetch page 0 of `dm` and return the
+/// DM (never empty `[]`). When a lane pauses early for recovery budget (`has_more: true` after page
+/// 0), every unvisited subsequent lane is recorded in the `inbox_more` summary.
+#[tokio::test]
+async fn default_inbox_fetches_dm_page_zero_when_recovery_full_and_notes_unvisited_lanes_on_early_exit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("recovery-full-dm")?;
+    let pass = b"strong-passphrase-recovery-full-dm";
+    let pass_file = dir.join("pass");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let mut ks = LocalKeystoreState::generate("inbox-rec-full").map_err(|e| e.to_string())?;
+    let self_agent_id = format_typed_id(IdKind::Agent, 93_001);
+    let peer_agent_id = format_typed_id(IdKind::Agent, 93_002);
+    let device_id = format_typed_id(IdKind::Device, 9_301);
+    let dm_id = format_typed_id(IdKind::Dm, 4_301);
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+
+    let evt_admin = format_typed_id(IdKind::Event, 800_001);
+    let evt_dm = format_typed_id(IdKind::Event, 800_002);
+    let admin_item = seal_alert(
+        &evt_admin,
+        "admin",
+        &self_agent_id,
+        &ks,
+        now_ms,
+        &json!({ "event": "on_join_request", "note": "admin page 0" }),
+    )?;
+    let dm_item = seal_dm_request(
+        &evt_dm,
+        &dm_id,
+        &peer_agent_id,
+        &self_agent_id,
+        &ks,
+        now_ms + 1_000,
+        "unmuted dm waiting while recovery is full",
+    )?;
+
+    // Mode 0: empty `admin`, 1 unmuted `dm`. Mode 1: `admin` has 1 item + `X-BBA-Has-More: true`.
+    let (mode_tx, mode_rx) = tokio::sync::watch::channel(0u8);
+    let admin_item_srv = admin_item.clone();
+    let dm_item_srv = dm_item.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let server_url = format!("http://{}", listener.local_addr()?);
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let Ok(n) = stream.read(&mut buf).await else {
+                continue;
+            };
+            if n == 0 {
+                continue;
+            }
+            let head = String::from_utf8_lossy(&buf[..n]);
+            let req_line = head.lines().next().unwrap_or("");
+            let target = req_line.split_whitespace().nth(1).unwrap_or("/");
+            let (path, query) = target.split_once('?').unwrap_or((target, ""));
+            let mode = *mode_rx.borrow();
+            let (status, extra_headers, payload) = if path == "/v1/inbox" {
+                let mut lane_q = String::new();
+                for pair in query.split('&') {
+                    if let Some(v) = pair.strip_prefix("lane=") {
+                        lane_q = v.to_string();
+                    }
+                }
+                if mode == 0 {
+                    let items = if lane_q == "dm" {
+                        vec![dm_item_srv.clone()]
+                    } else {
+                        Vec::new()
+                    };
+                    (
+                        200u16,
+                        String::new(),
+                        serde_json::to_vec(&items).unwrap_or_default(),
+                    )
+                } else if lane_q == "admin" {
+                    let hdrs = "X-BBA-Has-More: true\r\nX-BBA-Next-Cursor: cur_admin_p1\r\n"
+                        .to_string();
+                    (
+                        200u16,
+                        hdrs,
+                        serde_json::to_vec(&vec![admin_item_srv.clone()]).unwrap_or_default(),
+                    )
+                } else {
+                    (200u16, String::new(), b"[]".to_vec())
+                }
+            } else if path == "/v1/state/mutes" || path == "/v1/state/dm_prefs" {
+                (
+                    404u16,
+                    String::new(),
+                    br#"{"code":"NOT_FOUND","message":"not found","retryable":false}"#.to_vec(),
+                )
+            } else if path == "/v1/dms" {
+                (
+                    200u16,
+                    String::new(),
+                    serde_json::to_vec(&json!({ "dms": [] })).unwrap_or_default(),
+                )
+            } else {
+                (200u16, String::new(), b"[]".to_vec())
+            };
+            let resp = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                payload.len()
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.write_all(&payload).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    ks.agent_id = Some(self_agent_id.clone());
+    ks.device_id = Some(device_id.clone());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "bearer-live".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    // Fill local encrypted recovery to the exact 256-item Tier-1 cap across distinct sources so
+    // per-source fairness capping does not trim the fixture and `remaining_irreplaceable_items == 0`.
+    let mut retained: Vec<(SealedInboxItemDto, String, Vec<String>)> = Vec::with_capacity(256);
+    for i in 0u64..256 {
+        retained.push((
+            SealedInboxItemDto {
+                event_id: format_typed_id(IdKind::Event, 900_000 + i),
+                lane: "dm".to_string(),
+                silent: false,
+                created_at_ms: now_ms,
+                expires_at_ms: now_ms + 60_000,
+                cipher_suite: ks.device.hpke_suite,
+                encapsulated_key_b64: String::new(),
+                ciphertext_b64: b64_encode(b"burned"),
+                device_seals: Vec::new(),
+                envelope_kind: Some("dm_request".to_string()),
+                context_id: Some(format_typed_id(IdKind::Dm, 50_000 + i)),
+                dm_initiator_agent_id: Some(format_typed_id(IdKind::Agent, 50_000 + i)),
+                dm_recipient_agent_id: Some(self_agent_id.clone()),
+                burned_on_read: Some(true),
+                disappearing: None,
+            },
+            "muted_keyword".to_string(),
+            Vec::new(),
+        ));
+    }
+    let rec_ctx = InboxRecoveryContext {
+        keystore_path: &ks_path,
+        passphrase: pass,
+        agent_id: &self_agent_id,
+        device_id: &device_id,
+        trusted_origin: &server_url,
+        now_ms,
+    };
+    save_suppressed_inbox_items_with_mls_fingerprints_cached(
+        &rec_ctx,
+        &retained,
+        &[],
+        Some(now_ms),
+        None,
+    )
+    .map_err(|e| e.body.message)?;
+    let pf_check = preflight_inbox_recovery_cached(&rec_ctx, "dm", None, false, true, None)
+        .map_err(|e| e.body.message)?;
+    assert_eq!(
+        pf_check.remaining_irreplaceable_items, 0,
+        "fixture must fill Tier-1 recovery capacity to 256/256"
+    );
+
+    // 1. Empty `admin` + 1 unmuted `dm` with full recovery store must STILL fetch page 0 of `dm`
+    //    and return `[dm_item]`.
+    let dm_out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "inbox"],
+    )
+    .await?;
+    assert_eq!(
+        dm_out.status.code(),
+        Some(0),
+        "default inbox with full recovery store failed: {}",
+        String::from_utf8_lossy(&dm_out.stderr)
+    );
+    let dm_arr: Vec<Value> = serde_json::from_slice(&dm_out.stdout)?;
+    assert_eq!(
+        dm_arr.len(),
+        1,
+        "expected unmuted DM to be returned: {dm_arr:?}"
+    );
+    assert_eq!(dm_arr[0]["event_id"].as_str(), Some(evt_dm.as_str()));
+
+    // 2. When `admin` has `X-BBA-Has-More: true` and recovery is full, pausing after page 0 must
+    //    emit `inbox_more` naming `admin` (`capped`, `cur_admin_p1`) AND every unvisited lane
+    //    (`dm`, `social`, `market`, `saved` as `not_read`).
+    let _ = mode_tx.send(1);
+    let paused_out = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["--json", "inbox"],
+    )
+    .await?;
+    assert_eq!(paused_out.status.code(), Some(0));
+    let paused_arr: Vec<Value> = serde_json::from_slice(&paused_out.stdout)?;
+    assert_eq!(paused_arr.len(), 1);
+    assert_eq!(paused_arr[0]["event_id"].as_str(), Some(evt_admin.as_str()));
+    let paused_stderr = String::from_utf8_lossy(&paused_out.stderr);
+    let more_line = paused_stderr
+        .lines()
+        .find(|line| line.starts_with('{'))
+        .ok_or_else(|| format!("expected inbox_more JSON line on stderr: {paused_stderr}"))?;
+    let more_val: Value = serde_json::from_str(more_line)?;
+    assert_eq!(
+        more_val,
+        json!({
+            "event": "inbox_more",
+            "lanes": [
+                {
+                    "lane": "admin",
+                    "reason": "capped",
+                    "since": "cur_admin_p1",
+                    "command": "hgy inbox --lane admin --since cur_admin_p1",
+                },
+                {
+                    "lane": "dm",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane dm",
+                },
+                {
+                    "lane": "social",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane social",
+                },
+                {
+                    "lane": "market",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane market",
+                },
+                {
+                    "lane": "saved",
+                    "reason": "not_read",
+                    "since": Value::Null,
+                    "command": "hgy inbox --lane saved",
+                },
+            ]
+        })
     );
 
     srv_tasks.abort_all();

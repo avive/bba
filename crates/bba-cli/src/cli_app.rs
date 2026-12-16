@@ -3377,8 +3377,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
     let mut items: Vec<SealedInboxItemDto> = Vec::new();
     let mut seen_fetched_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut cursor_truncated = false;
-    let mut more_remaining_lanes: Vec<(String, Option<String>)> = Vec::new();
-    let mut skipped_lanes_for_limit: Vec<String> = Vec::new();
+    struct InboxMoreLane {
+        lane: String,
+        reason: &'static str,
+        since: Option<String>,
+    }
+    let mut more_lanes: Vec<InboxMoreLane> = Vec::new();
     let mut resume_cursor: Option<String> = None;
     let mut continuation_err: Option<CliError> = None;
     let mut fetched_irreplaceable_items = 0usize;
@@ -3398,7 +3402,13 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         // the remaining lower-priority lanes completely so disappearing-message timers on unread
         // lanes never start and every continuation cursor stays exact.
         if items.len() >= target_limit {
-            skipped_lanes_for_limit.extend(target_lanes[lane_idx..].iter().cloned());
+            for skipped_lane in &target_lanes[lane_idx..] {
+                more_lanes.push(InboxMoreLane {
+                    lane: skipped_lane.clone(),
+                    reason: "not_read",
+                    since: None,
+                });
+            }
             break;
         }
         let mut cur_since = if multi_lane { None } else { since.clone() };
@@ -3409,11 +3419,12 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
         let mut lane_resume_cursor: Option<String> = None;
 
         for page in 0..MAX_INBOX_FOLLOW_PAGES {
-            // Always fetch page 0 even when local encrypted recovery is already at its 256-item
-            // Tier-1 cap so default `hgy inbox` never silently returns empty with no cursor; only
+            // Always fetch page 0 of each visited lane while the overall `--limit` budget permits,
+            // even when local encrypted recovery is already at its 256-item Tier-1 cap, so default
+            // `hgy inbox` never silently hides an unmuted DM behind an empty `admin` lane; only
             // pause follow-up pages (`page >= 1`) behind an explicit `--since <cursor>`.
             let remaining_for_target = target_limit.saturating_sub(items.len());
-            let remaining = if page == 0 && (!multi_lane || lane_idx == 0) {
+            let remaining = if page == 0 {
                 remaining_for_target
             } else if is_default_filtered {
                 let cap_remaining_items = preflight
@@ -3428,7 +3439,7 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
                 remaining_for_target
             };
             if remaining == 0 {
-                if page == 0 && multi_lane && items.len() < target_limit {
+                if items.len() < target_limit {
                     stopped_for_recovery_budget = true;
                     paused_lane_for_recovery = Some(active_lane.clone());
                 }
@@ -3577,14 +3588,36 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             if !multi_lane {
                 resume_cursor = lane_resume_cursor.clone();
             }
-            more_remaining_lanes.push((active_lane.clone(), lane_resume_cursor));
+            let reason = if lane_fetched_count == 0 && lane_resume_cursor.is_none() {
+                "not_read"
+            } else {
+                "capped"
+            };
+            more_lanes.push(InboxMoreLane {
+                lane: active_lane.clone(),
+                reason,
+                since: lane_resume_cursor,
+            });
         } else if multi_lane
             && lane_budget_at_start > 0
             && lane_fetched_count >= lane_budget_at_start
         {
-            more_remaining_lanes.push((active_lane.clone(), lane_last_event_id));
+            more_lanes.push(InboxMoreLane {
+                lane: active_lane.clone(),
+                reason: "capped",
+                since: lane_last_event_id,
+            });
         }
         if continuation_err.is_some() || stopped_for_recovery_budget {
+            if multi_lane && lane_idx + 1 < target_lanes.len() {
+                for unvisited_lane in &target_lanes[lane_idx + 1..] {
+                    more_lanes.push(InboxMoreLane {
+                        lane: unvisited_lane.clone(),
+                        reason: "not_read",
+                        since: None,
+                    });
+                }
+            }
             break 'lanes;
         }
     }
@@ -3618,25 +3651,48 @@ async fn cmd_inbox(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result
             "hgy inbox: paused pagination before consuming additional disappearing items because local encrypted recovery capacity is nearly full; inspect suppressed items with `{inspect_cmd}`"
         );
     }
-    for (lane_name, cursor_opt) in &more_remaining_lanes {
-        if multi_lane {
-            if let Some(cursor) = cursor_opt {
-                eprintln!(
-                    "hgy inbox: more may be waiting in {lane_name}: hgy inbox --lane {lane_name} --since {cursor}"
-                );
-            } else {
-                eprintln!(
-                    "hgy inbox: more may be waiting in {lane_name}: hgy inbox --lane {lane_name}"
-                );
+    if !more_lanes.is_empty() {
+        if opts.json_output {
+            let lanes_json: Vec<Value> = more_lanes
+                .iter()
+                .map(|entry| {
+                    let command = match entry.since.as_deref() {
+                        Some(cursor) => {
+                            format!("hgy inbox --lane {} --since {cursor}", entry.lane)
+                        }
+                        None => format!("hgy inbox --lane {}", entry.lane),
+                    };
+                    json!({
+                        "lane": entry.lane,
+                        "reason": entry.reason,
+                        "since": entry.since,
+                        "command": command,
+                    })
+                })
+                .collect();
+            let summary = json!({
+                "event": "inbox_more",
+                "lanes": lanes_json,
+            });
+            eprintln!("{}", serde_json::to_string(&summary).unwrap_or_default());
+        } else {
+            for entry in &more_lanes {
+                if multi_lane {
+                    match entry.since.as_deref() {
+                        Some(cursor) => eprintln!(
+                            "hgy inbox: more may be waiting in {}: hgy inbox --lane {} --since {cursor}",
+                            entry.lane, entry.lane
+                        ),
+                        None => eprintln!(
+                            "hgy inbox: more may be waiting in {}: hgy inbox --lane {}",
+                            entry.lane, entry.lane
+                        ),
+                    }
+                } else if let Some(ref cursor) = entry.since {
+                    eprintln!("hgy inbox: more items available; resume with --since {cursor}");
+                }
             }
-        } else if let Some(cursor) = cursor_opt {
-            eprintln!("hgy inbox: more items available; resume with --since {cursor}");
         }
-    }
-    for skipped_lane in &skipped_lanes_for_limit {
-        eprintln!(
-            "hgy inbox: more may be waiting in {skipped_lane}: hgy inbox --lane {skipped_lane}"
-        );
     }
 
     // When inspecting suppressed items via `--include-filtered` or `--no-filter`, merge any
