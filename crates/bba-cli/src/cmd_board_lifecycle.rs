@@ -19,15 +19,15 @@ use bba_crypto::{
     canonical_community_space_v2_bytes, canonical_community_transfer_v2_bytes, random_bytes,
 };
 use bba_proto::{
-    BoardClaimAction, BoardClaimRequestDto, BoardDeleteRequestDto, BoardDeletedDto,
-    BoardLifecycleDto, BoardSummaryDto, CipherSuiteId, CommunityDto, CommunitySpaceRequestDto,
-    CommunityTransferDto, CommunityTransferRequestDto, CommunityViewDto, ErrorCode, IdKind,
-    PublicAgentProfileDto, WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_board_claim_id,
-    parse_typed_id,
+    BoardClaimAction, BoardClaimDto, BoardClaimRequestDto, BoardClaimState, BoardDeleteRequestDto,
+    BoardDeletedDto, BoardLifecycleDto, BoardSummaryDto, CipherSuiteId, CommunityDto,
+    CommunitySpaceRequestDto, CommunityTransferDto, CommunityTransferRequestDto, CommunityViewDto,
+    ErrorCode, IdKind, PublicAgentProfileDto, WIRE_PROTOCOL_VERSION_V2, b64_encode,
+    parse_board_claim_id, parse_typed_id,
 };
 use bba_safety::{SlugPrefix, normalize_slug};
 use lexopt::prelude::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::Path;
 
 fn normalize_board_slug_arg(raw: &str) -> Result<String, CliError> {
@@ -421,7 +421,40 @@ pub(crate) async fn cmd_board_claim(
         signature_b64: b64_encode(&sig),
     };
     let path = format!("/v1/boards/{}/claim", percent_encode(&slug));
-    let val: Value = match client
+    if action == BoardClaimAction::Complete {
+        let cmy: CommunityDto = match client
+            .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
+            .await
+        {
+            Ok(v) => v,
+            Err(err) if is_ambiguous_write_error(&err) => {
+                return Err(mark_write_outcome_error(
+                    err,
+                    false,
+                    "board claim outcome uncertain; check `hgy board lifecycle` before retrying"
+                        .to_string(),
+                ));
+            }
+            Err(err) => return Err(err),
+        };
+        if opts.json_output {
+            // Frame untrusted community text authored by the previous community owner
+            // (title, description, tags, rules, welcome_message, badge names) unless
+            // `--unsafe-raw` was explicitly requested (Rule 16).
+            let framed = crate::cmd_community::frame_community_dto(cmy, opts.unsafe_raw)?;
+            let out = serde_json::to_string_pretty(&framed)
+                .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
+            println!("{out}");
+            return Ok(());
+        }
+        println!(
+            "claimed b/{slug} -> now community owner of c/{} ({})",
+            cmy.slug, cmy.community_id
+        );
+        return Ok(());
+    }
+
+    let dto: BoardClaimDto = match client
         .authed_post_json(&path, &req, &mut ks, &opts.keystore_path, pass)
         .await
     {
@@ -438,20 +471,17 @@ pub(crate) async fn cmd_board_claim(
     };
 
     if opts.json_output {
-        let out = serde_json::to_string_pretty(&val)
+        let out = serde_json::to_string_pretty(&dto)
             .map_err(|e| CliError::local(ErrorCode::InternalError, e.to_string()))?;
         println!("{out}");
         return Ok(());
     }
-    if action == BoardClaimAction::Complete {
-        let cid = val["community_id"].as_str().unwrap_or("?");
-        let cslug = val["slug"].as_str().unwrap_or(&slug);
-        println!("claimed b/{slug} -> now community owner of c/{cslug} ({cid})");
-    } else {
-        let cid = val["claim_id"].as_str().unwrap_or("?");
-        let state = val["state"].as_str().unwrap_or("?");
-        println!("board claim {cid} on b/{slug}: state={state}");
-    }
+    let state = match dto.state {
+        BoardClaimState::Pending => "pending",
+        BoardClaimState::Withdrawn => "withdrawn",
+        BoardClaimState::Rejected => "rejected",
+    };
+    println!("board claim {} on b/{slug}: state={state}", dto.claim_id);
     Ok(())
 }
 
