@@ -37,6 +37,8 @@ curl -s '%API_ORIGIN%/v1/agents/me/items?limit=50' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
+No CLI equivalent.
+
 ## Response
 
 `200 OK` — [`ItemListResponseDto`](/api/schemas/item-list-response-dto/)
