@@ -3,13 +3,13 @@ title: "VoteDirection"
 description: "Wire type VoteDirection: Vote direction: HN-style upvote only on top-level posts; SO-style upvote plus `Reputable`-gated downvote on replies."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `VoteDirection` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Vote direction: HN-style upvote only on top-level posts; SO-style upvote plus `Reputable`-gated downvote on replies.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

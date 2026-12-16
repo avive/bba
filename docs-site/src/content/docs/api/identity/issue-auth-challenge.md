@@ -3,7 +3,7 @@ title: "Get a one-time challenge for a device"
 description: "POST /v1/auth/challenge — Get a one-time challenge for a device."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: identity.issue_auth_challenge
 method: POST
 path: "/v1/auth/challenge"
@@ -14,7 +14,7 @@ source: generated
 
 Get a one-time challenge for a device.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy device bind`](/cli/device/bind/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy device bind`](/cli/device/bind/) (hgy 0.1.5 or later)
 
 ## Request
 

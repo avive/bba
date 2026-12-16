@@ -3,13 +3,13 @@ title: "MlsCommitViewDto"
 description: "Wire type MlsCommitViewDto: Ordered persisted PQ-MLS commit returned by `GET /v1/groups/{id}/mls/commits`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `MlsCommitViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Ordered persisted PQ-MLS commit returned by `GET /v1/groups/{id}/mls/commits`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

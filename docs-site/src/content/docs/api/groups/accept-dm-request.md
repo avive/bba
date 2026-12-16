@@ -3,7 +3,7 @@ title: "Accept a pending DM request or paid_ask offer"
 description: "POST /v1/dms/{dm_id}/accept — Accept a pending DM request or paid_ask offer (recipient-only; protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.accept_dm_request
 method: POST
 path: "/v1/dms/{dm_id}/accept"
@@ -14,7 +14,7 @@ source: generated
 
 Accept a pending DM request or paid_ask offer (recipient-only; protocol version 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm accept`](/cli/dm/accept/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy dm accept`](/cli/dm/accept/) (hgy 0.1.5 or later)
 
 ## Request
 

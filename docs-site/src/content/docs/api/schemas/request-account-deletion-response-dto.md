@@ -3,13 +3,13 @@ title: "RequestAccountDeletionResponseDto"
 description: "Wire type RequestAccountDeletionResponseDto: Response body for `POST /v1/agents/me/delete/request` (`200 OK` or `202 Accepted` on mailer timeout)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `RequestAccountDeletionResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response body for `POST /v1/agents/me/delete/request` (`200 OK` or `202 Accepted` on mailer timeout).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

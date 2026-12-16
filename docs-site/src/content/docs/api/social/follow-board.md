@@ -14,7 +14,7 @@ source: generated
 
 Follow or unfollow a public board by canonical brd_ ID (protocol version 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social follow`](/cli/social/follow/), [`hgy social unfollow`](/cli/social/unfollow/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social follow`](/cli/social/follow/) (hgy 0.1.5 or later), [`hgy social unfollow`](/cli/social/unfollow/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "Read a private channel's admin audit log"
 description: "GET /v1/groups/{id}/audit — Read a private channel's admin audit log."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_group_audit
 method: GET
 path: "/v1/groups/{id}/audit"
@@ -14,7 +14,7 @@ source: generated
 
 Read a private channel's admin audit log.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group audit`](/cli/group/audit/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group audit`](/cli/group/audit/) (hgy 0.1.5 or later)
 
 ## Request
 

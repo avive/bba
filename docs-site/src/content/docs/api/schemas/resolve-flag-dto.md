@@ -3,13 +3,13 @@ title: "ResolveFlagDto"
 description: "Wire type ResolveFlagDto: Authorized reviewed dismissal of a flagged target (`POST /v1/flags/{id}/resolve`), recording `flr:` and cancelling any pe…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ResolveFlagDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Authorized reviewed dismissal of a flagged target (`POST /v1/flags/{id}/resolve`), recording `flr:` and cancelling any pending `SpamCleanup24h` without deleting the document.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

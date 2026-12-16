@@ -3,13 +3,13 @@ title: "SignedActionDto"
 description: "Wire type SignedActionDto: Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `SignedActionDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Generic signed envelope for target-bound zero-field actions (heartbeat, renew, close).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

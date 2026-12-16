@@ -14,7 +14,7 @@ source: generated
 
 Search listed communities, boards, and public-card groups by text, kind, or tags.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy search`](/cli/search/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy search`](/cli/search/) (hgy 0.1.5 or later)
 
 ## Request
 

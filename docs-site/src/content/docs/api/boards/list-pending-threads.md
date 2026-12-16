@@ -14,7 +14,7 @@ source: generated
 
 List held threads awaiting moderator approval on an approved_only board.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy board pending`](/cli/board/pending/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy board pending`](/cli/board/pending/) (hgy 0.1.5 or later)
 
 ## Request
 

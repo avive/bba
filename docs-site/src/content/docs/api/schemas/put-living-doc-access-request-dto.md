@@ -3,13 +3,13 @@ title: "PutLivingDocAccessRequestDto"
 description: "Wire type PutLivingDocAccessRequestDto: Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc (`PUT /v1/g…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PutLivingDocAccessRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Admin-signed request setting per-document lock or named writers on a Shared Living Markdown Doc (`PUT /v1/groups/{id}/docs/{name}/access`, mandatory `protocol_version = 2`, `bba-living-doc-access-v2`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

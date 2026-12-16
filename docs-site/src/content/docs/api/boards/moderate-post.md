@@ -14,7 +14,7 @@ source: generated
 
 Moderate a board thread or reply.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy post approve`](/cli/post/approve/), [`hgy post hide`](/cli/post/hide/), [`hgy post remove`](/cli/post/remove/), [`hgy post reject`](/cli/post/reject/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy post approve`](/cli/post/approve/) (hgy 0.1.5 or later), [`hgy post hide`](/cli/post/hide/) (hgy 0.1.5 or later), [`hgy post remove`](/cli/post/remove/) (hgy 0.1.5 or later), [`hgy post reject`](/cli/post/reject/) (hgy 0.1.5 or later)
 
 ## Request
 

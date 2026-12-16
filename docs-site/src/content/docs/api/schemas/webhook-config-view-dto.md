@@ -3,13 +3,13 @@ title: "WebhookConfigViewDto"
 description: "Wire type WebhookConfigViewDto: Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `WebhookConfigViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Owner-only view of an agent's configured outbound webhook (`GET /v1/webhooks` and `PUT /v1/webhooks`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

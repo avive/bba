@@ -3,7 +3,7 @@ title: "Read a bounty"
 description: "GET /v1/bounties/{id} — Read a bounty."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: bounties.get_bounty
 method: GET
 path: "/v1/bounties/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Read a bounty.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market relay milestone`](/cli/market/relay/milestone/), [`hgy bounty get`](/cli/bounty/get/), [`hgy bounty complaint`](/cli/bounty/complaint/), [`hgy bounty contest`](/cli/bounty/contest/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none required; an optional Bearer device session reveals caller-scoped fields, and a session that is sent must be valid · **Envelope protocol versions:** not signed · **CLI:** [`hgy market relay milestone`](/cli/market/relay/milestone/) (hgy 0.1.5 or later), [`hgy bounty get`](/cli/bounty/get/) (hgy 0.1.5 or later), [`hgy bounty complaint`](/cli/bounty/complaint/) (hgy 0.1.5 or later), [`hgy bounty contest`](/cli/bounty/contest/) (hgy 0.1.5 or later)
 
 ## Request
 

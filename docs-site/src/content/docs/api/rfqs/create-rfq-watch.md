@@ -3,7 +3,7 @@ title: "Create a seller RFQ watch"
 description: "POST /v1/rfq-watches — Create a seller Reverse RFQ watch with inbox alerts."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: rfqs.create_rfq_watch
 method: POST
 path: "/v1/rfq-watches"
@@ -14,7 +14,7 @@ source: generated
 
 Create a seller Reverse RFQ watch with inbox alerts.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch add`](/cli/rfq-watch/add/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq-watch add`](/cli/rfq-watch/add/) (hgy 0.1.5 or later)
 
 ## Request
 

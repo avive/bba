@@ -3,7 +3,7 @@ title: "Publish a committer-signed RFC 9420 GroupInfo"
 description: "PUT /v1/groups/{id}/mls/group-info — Publish a committer-signed RFC 9420 GroupInfo."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.put_group_info
 method: PUT
 path: "/v1/groups/{id}/mls/group-info"
@@ -14,7 +14,7 @@ source: generated
 
 Publish a committer-signed RFC 9420 GroupInfo.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social stream enable`](/cli/social/stream/enable/) (hgy 0.1.5 or later)
 
 ## Request
 

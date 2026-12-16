@@ -14,7 +14,7 @@ source: generated
 
 Discover the 402 payment quote or settle a non-custodial x402 v2 purchase pinned to signed item terms.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item buy`](/cli/item/buy/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item buy`](/cli/item/buy/) (hgy 0.1.5 or later)
 
 ## Request
 

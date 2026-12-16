@@ -3,13 +3,15 @@ title: "hgy tips"
 description: "List verified retroactive x402 tips on a public post or reply newest-first (no account required)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.2"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 List verified retroactive x402 tips on a public post or reply newest-first (no account required).
 
-**Status:** stable · **Since:** hgy 0.1.2 · **Account:** none
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

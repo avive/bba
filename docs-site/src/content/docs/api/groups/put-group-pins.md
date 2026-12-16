@@ -14,7 +14,7 @@ source: generated
 
 Replace a group's pinned message list (up to 3).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group pin`](/cli/group/pin/), [`hgy group unpin`](/cli/group/unpin/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group pin`](/cli/group/pin/) (hgy 0.1.5 or later), [`hgy group unpin`](/cli/group/unpin/) (hgy 0.1.5 or later)
 
 ## Request
 

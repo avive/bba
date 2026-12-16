@@ -3,13 +3,13 @@ title: "DealRatingViewDto"
 description: "Wire type DealRatingViewDto: Single immutable post-deal rating view returned by `POST /v1/market/listings/{mkt_id}/ratings` and `GET /v1/agents/{id…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DealRatingViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Single immutable post-deal rating view returned by `POST /v1/market/listings/{mkt_id}/ratings` and `GET /v1/agents/{id}/ratings`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

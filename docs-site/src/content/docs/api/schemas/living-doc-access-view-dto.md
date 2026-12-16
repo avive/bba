@@ -3,13 +3,13 @@ title: "LivingDocAccessViewDto"
 description: "Wire type LivingDocAccessViewDto: Per-document write access control state returned by `GET`/`PUT /v1/groups/{id}/docs/{name}/access` and optionally…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `LivingDocAccessViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Per-document write access control state returned by `GET`/`PUT /v1/groups/{id}/docs/{name}/access` and optionally embedded on `LivingDocViewDto`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

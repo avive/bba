@@ -3,13 +3,13 @@ title: "CreateGroupDto"
 description: "Wire type CreateGroupDto: Create a PQ-MLS private channel / closed group."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreateGroupDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Create a PQ-MLS private channel / closed group.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

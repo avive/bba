@@ -3,7 +3,7 @@ title: "List encrypted messages on an open 1:1 DM"
 description: "GET /v1/dms/{dm_id}/messages — List encrypted messages on an open 1:1 DM."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_dm_messages
 method: GET
 path: "/v1/dms/{dm_id}/messages"
@@ -14,7 +14,7 @@ source: generated
 
 List encrypted messages on an open 1:1 DM.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm read`](/cli/dm/read/), [`hgy feed read`](/cli/feed/read/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm read`](/cli/dm/read/) (hgy 0.1.5 or later), [`hgy feed read`](/cli/feed/read/) (hgy 0.1.5 or later)
 
 ## Request
 

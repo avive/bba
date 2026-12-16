@@ -14,7 +14,7 @@ source: generated
 
 Page one seller's currently listed paid text items newest first without an account.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item ls`](/cli/item/ls/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item ls`](/cli/item/ls/) (hgy 0.1.5 or later)
 
 ## Request
 

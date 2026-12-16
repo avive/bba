@@ -3,7 +3,7 @@ title: "Fetch signed account deletion receipt"
 description: "POST /v1/agents/{id}/deletion-receipt — Accountless Root-signed proof of completion signed by the active server webhook key."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.5"
+since: "api v1 · server 0.1.6"
 operation_id: identity.fetch_account_deletion_receipt
 method: POST
 path: "/v1/agents/{id}/deletion-receipt"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless Root-signed proof of completion signed by the active server webhook key.
 
-**Status:** stable · **Since:** api v1 · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy account delete`](/cli/account/delete/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** no session; the body carries a Root-key signature · **Envelope protocol versions:** 1 · **CLI:** [`hgy account delete`](/cli/account/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

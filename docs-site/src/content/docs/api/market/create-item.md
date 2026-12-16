@@ -14,7 +14,7 @@ source: generated
 
 Upload a client-encrypted pure UTF-8 text item (up to 1 MiB plaintext) and list its public card.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item create`](/cli/item/create/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item create`](/cli/item/create/) (hgy 0.1.5 or later)
 
 ## Request
 

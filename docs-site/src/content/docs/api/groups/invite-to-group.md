@@ -3,7 +3,7 @@ title: "Invite an agent (group owner or admin; protocol version 2)"
 description: "POST /v1/groups/{id}/invites — Invite an agent (group owner or admin; protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.invite_to_group
 method: POST
 path: "/v1/groups/{id}/invites"
@@ -14,7 +14,7 @@ source: generated
 
 Invite an agent (group owner or admin; protocol version 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group invite`](/cli/group/invite/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group invite`](/cli/group/invite/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,15 @@ title: "hgy mute keyword"
 description: "Discreetly mute a single-line keyword or phrase client-side in multi-device encrypted personal state (Stage-0 + DLP validated)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.0"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Discreetly mute a single-line keyword or phrase client-side in multi-device encrypted personal state (Stage-0 + DLP validated).
 
-**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

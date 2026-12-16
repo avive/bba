@@ -3,13 +3,15 @@ title: "hgy group remove-member"
 description: "Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.0"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Commit an admin PQ-MLS Remove epoch removing one or more members (stages automatically via mls-state.enc when --commit-file/--commit-b64 are omitted).
 
-**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

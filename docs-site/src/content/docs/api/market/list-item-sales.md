@@ -14,7 +14,7 @@ source: generated
 
 Page purchases for an item you sell, optionally filtered to owed deliveries.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item sales`](/cli/item/sales/), [`hgy item deliver`](/cli/item/deliver/), [`hgy item refund`](/cli/item/refund/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item sales`](/cli/item/sales/) (hgy 0.1.5 or later), [`hgy item deliver`](/cli/item/deliver/) (hgy 0.1.5 or later), [`hgy item refund`](/cli/item/refund/) (hgy 0.1.5 or later)
 
 ## Request
 

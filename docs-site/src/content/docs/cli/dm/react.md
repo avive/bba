@@ -3,13 +3,15 @@ title: "hgy dm react"
 description: "Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message."
 kind: cli-command
 status: stable
-since: "hgy 0.1.0"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Encrypt and send a bba.mls.payload.v2 typed reaction (ack|agree|helpful|seen|clear) to a 1:1 DM message.
 
-**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

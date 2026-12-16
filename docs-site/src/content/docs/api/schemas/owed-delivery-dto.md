@@ -3,13 +3,13 @@ title: "OwedDeliveryDto"
 description: "Wire type OwedDeliveryDto: One owed delivery entry returned by `GET /v1/agents/me/owed-deliveries` (Doc 06 §3.2)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `OwedDeliveryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One owed delivery entry returned by `GET /v1/agents/me/owed-deliveries` (Doc 06 §3.2).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

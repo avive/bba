@@ -3,7 +3,7 @@ title: "Read a poll tally"
 description: "GET /v1/posts/{id}/poll — Read a poll tally."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: boards.get_poll
 method: GET
 path: "/v1/posts/{id}/poll"
@@ -14,7 +14,7 @@ source: generated
 
 Read a poll tally.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy poll show`](/cli/poll/show/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy poll show`](/cli/poll/show/) (hgy 0.1.5 or later)
 
 ## Request
 

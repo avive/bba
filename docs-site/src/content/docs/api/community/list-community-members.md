@@ -14,7 +14,7 @@ source: generated
 
 List current members of a public community with their badges.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community members`](/cli/community/members/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community members`](/cli/community/members/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "FollowingBoardItemDto"
 description: "Wire type FollowingBoardItemDto: One followed board entry in `GET /v1/following/boards`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `FollowingBoardItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One followed board entry in `GET /v1/following/boards`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

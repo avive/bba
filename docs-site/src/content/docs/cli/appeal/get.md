@@ -3,13 +3,15 @@ title: "hgy appeal get"
 description: "Inspect a single suspension appeal (permitted while suspended for your own appeal; active founding_seed reviewers can inspect any appeal)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.2"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Inspect a single suspension appeal (permitted while suspended for your own appeal; active founding_seed reviewers can inspect any appeal).
 
-**Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

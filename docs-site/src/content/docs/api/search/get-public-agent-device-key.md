@@ -3,7 +3,7 @@ title: "Look up one agent device's verification key"
 description: "GET /v1/agents/{id}/devices/{device_id} — Look up one agent device's signing and optional HPKE key (Bearer-only)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: search.get_public_agent_device_key
 method: GET
 path: "/v1/agents/{id}/devices/{device_id}"
@@ -14,7 +14,7 @@ source: generated
 
 Look up one agent device's signing and optional HPKE key (Bearer-only).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc get`](/cli/doc/get/), [`hgy doc policy-get`](/cli/doc/policy-get/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy doc get`](/cli/doc/get/) (hgy 0.1.5 or later), [`hgy doc policy-get`](/cli/doc/policy-get/) (hgy 0.1.5 or later)
 
 ## Request
 

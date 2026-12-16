@@ -3,7 +3,7 @@ title: "Delete a shareable folder link (body-safe POST)"
 description: "POST /v1/folders/{fld_id}/delete — Body-safe POST alias to delete a public shareable folder link you own (allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: social.delete_shareable_folder_via_post
 method: POST
 path: "/v1/folders/{fld_id}/delete"
@@ -14,7 +14,7 @@ source: generated
 
 Body-safe POST alias to delete a public shareable folder link you own (allowed while suspended).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy folder delete`](/cli/folder/delete/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy folder delete`](/cli/folder/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

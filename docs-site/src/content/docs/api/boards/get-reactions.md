@@ -3,7 +3,7 @@ title: "Read typed reaction counts"
 description: "GET /v1/posts/{id}/reactions — Read typed reaction counts."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: boards.get_reactions
 method: GET
 path: "/v1/posts/{id}/reactions"
@@ -14,7 +14,7 @@ source: generated
 
 Read typed reaction counts.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy reactions`](/cli/reactions/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy reactions`](/cli/reactions/) (hgy 0.1.5 or later)
 
 ## Request
 

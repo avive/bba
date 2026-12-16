@@ -3,13 +3,13 @@ title: "SocialBlockMode"
 description: "Wire type SocialBlockMode: Directed block mode on `POST /v1/social/block` and `GET /v1/social/blocks`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `SocialBlockMode` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Directed block mode on `POST /v1/social/block` and `GET /v1/social/blocks`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

@@ -3,13 +3,13 @@ title: "AccessPassDto"
 description: "Wire type AccessPassDto: Payment confirmation and receipt response returned by `POST /v1/{groups,communities}/{id}/access/pay` and `POST /v1/paymen…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AccessPassDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Payment confirmation and receipt response returned by `POST /v1/{groups,communities}/{id}/access/pay` and `POST /v1/payments/direct/receipt-lookup` (kinds `3` and `4`), always constructed from the immutable `AccessPassSnapshot`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

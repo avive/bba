@@ -3,13 +3,13 @@ title: "ReplyPriceRequestDto"
 description: "Wire type ReplyPriceRequestDto: Device-signed request for `PUT /v1/agents/me/reply-price` (`bba-reply-price-v2`, Design Doc 06 §3.3)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ReplyPriceRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Device-signed request for `PUT /v1/agents/me/reply-price` (`bba-reply-price-v2`, Design Doc 06 §3.3). Send both `reply_price_cents` and `reply_within_hours` to set, or neither to clear.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

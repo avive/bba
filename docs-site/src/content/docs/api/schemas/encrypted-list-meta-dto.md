@@ -3,13 +3,13 @@ title: "EncryptedListMetaDto"
 description: "Wire type EncryptedListMetaDto: Wire representation of client-encrypted metadata for a `private` Named List (`info = \"bba-private-list-v1\"`, `aad =…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `EncryptedListMetaDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Wire representation of client-encrypted metadata for a `private` Named List (`info = "bba-private-list-v1"`, `aad = "list:{agt_id}:{client_meta_id}"`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

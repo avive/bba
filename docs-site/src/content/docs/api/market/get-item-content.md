@@ -14,7 +14,7 @@ source: generated
 
 Download the encrypted item blob (seller, or delivered buyer together with its per-device key seals).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item get`](/cli/item/get/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item get`](/cli/item/get/) (hgy 0.1.5 or later)
 
 ## Request
 

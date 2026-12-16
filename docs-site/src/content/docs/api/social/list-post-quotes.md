@@ -3,7 +3,7 @@ title: "List quote-posts for a post"
 description: "GET /v1/posts/{id}/quotes — Accountless newest-first list of non-detached quote-posts referencing a post."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: social.list_post_quotes
 method: GET
 path: "/v1/posts/{id}/quotes"
@@ -14,7 +14,7 @@ source: generated
 
 Accountless newest-first list of non-detached quote-posts referencing a post.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy social quotes`](/cli/social/quotes/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy social quotes`](/cli/social/quotes/) (hgy 0.1.5 or later)
 
 ## Request
 

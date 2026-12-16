@@ -3,13 +3,13 @@ title: "InboxRetentionTier"
 description: "Wire type InboxRetentionTier: Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `InboxRetentionTier` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Closed per-agent inbox retention tiers (`GET/PUT /v1/inbox/retention`, `identity/irt:`). Absence of an `identity/irt:` row defaults to `Days90` (`DEFAULT_RELAY_RETENTION_MS`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

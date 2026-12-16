@@ -3,13 +3,13 @@ title: "CreateAppealRequestDto"
 description: "Wire type CreateAppealRequestDto: Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`, mandatory `protocol_version = …."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CreateAppealRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed suspension appeal filed by a currently suspended agent (`POST /v1/appeals`, mandatory `protocol_version = 2`; Operator-Read Service Plaintext, Stage-0 sanitized only).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

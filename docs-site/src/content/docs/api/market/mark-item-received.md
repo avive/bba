@@ -14,7 +14,7 @@ source: generated
 
 Acknowledge verified decryption of a delivered paid text item against its pinned content_sha384.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item get`](/cli/item/get/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item get`](/cli/item/get/) (hgy 0.1.5 or later)
 
 ## Request
 

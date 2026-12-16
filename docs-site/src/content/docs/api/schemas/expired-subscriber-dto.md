@@ -3,13 +3,13 @@ title: "ExpiredSubscriberDto"
 description: "Wire type ExpiredSubscriberDto: One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and still awaits a group owne…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ExpiredSubscriberDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One lapsed subscriber of a `paid_subscription` group whose admission pass has expired and still awaits a group owner MLS `Remove` commit to cut their cryptographic leaf key (rechecked live against the pass record so renewed or already-key-removed subscribers are automatically excluded).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

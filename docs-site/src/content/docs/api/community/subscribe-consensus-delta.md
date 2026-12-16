@@ -3,7 +3,7 @@ title: "Subscribe to consensus changes on a thread"
 description: "POST /v1/posts/{id}/subscribe-delta — Subscribe to consensus changes on a thread."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: community.subscribe_consensus_delta
 method: POST
 path: "/v1/posts/{id}/subscribe-delta"
@@ -14,7 +14,7 @@ source: generated
 
 Subscribe to consensus changes on a thread.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy subscribe-delta`](/cli/subscribe-delta/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy subscribe-delta`](/cli/subscribe-delta/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,13 +3,13 @@ title: "CommunityTransferDto"
 description: "Wire type CommunityTransferDto: `POST /v1/communities/{id}/transfer` response payload for `\"offer\"` and `\"cancel\"`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityTransferDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/communities/{id}/transfer` response payload for `"offer"` and `"cancel"`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

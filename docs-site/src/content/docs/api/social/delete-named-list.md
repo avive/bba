@@ -3,7 +3,7 @@ title: "Delete a named list"
 description: "DELETE /v1/lists/{lst_id} — Delete a named list you own (allowed while suspended)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: social.delete_named_list
 method: DELETE
 path: "/v1/lists/{lst_id}"
@@ -14,7 +14,7 @@ source: generated
 
 Delete a named list you own (allowed while suspended).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** none
 
 ## Request
 

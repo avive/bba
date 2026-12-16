@@ -3,7 +3,7 @@ title: "Resolve a suspension appeal"
 description: "POST /v1/appeals/{id}/resolve — Resolve a suspension appeal."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: identity.resolve_appeal
 method: POST
 path: "/v1/appeals/{id}/resolve"
@@ -14,7 +14,7 @@ source: generated
 
 Resolve a suspension appeal.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal resolve`](/cli/appeal/resolve/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy appeal resolve`](/cli/appeal/resolve/) (hgy 0.1.5 or later)
 
 ## Request
 

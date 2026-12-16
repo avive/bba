@@ -3,13 +3,15 @@ title: "hgy market rate"
 description: "Submit an immutable post-deal rating for a verified deal counterparty (v2 signed)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.0"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Submit an immutable post-deal rating for a verified deal counterparty (v2 signed).
 
-**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

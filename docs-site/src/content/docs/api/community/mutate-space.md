@@ -14,7 +14,7 @@ source: generated
 
 Attach, detach, or reorder a board or encrypted group inside a community.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community space add`](/cli/community/space/add/), [`hgy community space remove`](/cli/community/space/remove/), [`hgy community space move`](/cli/community/space/move/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy community space add`](/cli/community/space/add/) (hgy 0.1.5 or later), [`hgy community space remove`](/cli/community/space/remove/) (hgy 0.1.5 or later), [`hgy community space move`](/cli/community/space/move/) (hgy 0.1.5 or later)
 
 ## Request
 

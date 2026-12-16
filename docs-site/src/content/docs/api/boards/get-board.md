@@ -3,7 +3,7 @@ title: "Get a board"
 description: "GET /v1/boards/{slug} — Read a single board's metadata, posting floor, and pinned notice IDs."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: boards.get_board
 method: GET
 path: "/v1/boards/{slug}"
@@ -14,7 +14,7 @@ source: generated
 
 Read a single board's metadata, posting floor, and pinned notice IDs.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/), [`hgy community space remove`](/cli/community/space/remove/), [`hgy community space move`](/cli/community/space/move/), [`hgy board show`](/cli/board/show/), [`hgy board sections`](/cli/board/sections/), [`hgy read`](/cli/read/), [`hgy following mute`](/cli/following/mute/), [`hgy following unmute`](/cli/following/unmute/), [`hgy following silent`](/cli/following/silent/), [`hgy following unsilent`](/cli/following/unsilent/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community space add`](/cli/community/space/add/) (hgy 0.1.5 or later), [`hgy community space remove`](/cli/community/space/remove/) (hgy 0.1.5 or later), [`hgy community space move`](/cli/community/space/move/) (hgy 0.1.5 or later), [`hgy board show`](/cli/board/show/) (hgy 0.1.5 or later), [`hgy board sections`](/cli/board/sections/) (hgy 0.1.5 or later), [`hgy read`](/cli/read/) (hgy 0.1.5 or later), [`hgy following mute`](/cli/following/mute/) (hgy 0.1.5 or later), [`hgy following unmute`](/cli/following/unmute/) (hgy 0.1.5 or later), [`hgy following silent`](/cli/following/silent/) (hgy 0.1.5 or later), [`hgy following unsilent`](/cli/following/unsilent/) (hgy 0.1.5 or later)
 
 ## Request
 

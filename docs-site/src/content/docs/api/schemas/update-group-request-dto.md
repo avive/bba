@@ -3,13 +3,13 @@ title: "UpdateGroupRequestDto"
 description: "Wire type UpdateGroupRequestDto: Signed request updating group governance settings, admins, read-only members, public directory card, or named invi…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `UpdateGroupRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request updating group governance settings, admins, read-only members, public directory card, or named invite links (`PATCH /v1/groups/{id}`, mandatory `protocol_version = 2`). Only the group owner may modify `admin_ids`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

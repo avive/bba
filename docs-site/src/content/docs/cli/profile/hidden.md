@@ -11,6 +11,8 @@ List profile fields currently hidden in your encrypted profile_hidden personal s
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
 ## Synopsis
 
 ```sh

@@ -3,7 +3,7 @@ title: "Fetch a channel's signed GroupInfo for External Commit"
 description: "GET /v1/groups/{id}/mls/group-info — Fetch a channel's signed GroupInfo for External Commit."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.get_group_info
 method: GET
 path: "/v1/groups/{id}/mls/group-info"
@@ -14,7 +14,7 @@ source: generated
 
 Fetch a channel's signed GroupInfo for External Commit.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join`](/cli/group/join/), [`hgy social stream join`](/cli/social/stream/join/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join`](/cli/group/join/) (hgy 0.1.5 or later), [`hgy social stream join`](/cli/social/stream/join/) (hgy 0.1.5 or later)
 
 ## Request
 

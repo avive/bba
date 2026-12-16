@@ -3,7 +3,7 @@ title: "Confirm scheduled account deletion"
 description: "POST /v1/agents/me/delete/confirm — Root-signed step 2: verifies the email code, sends the notice, and starts the 7-day grace period."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.5"
+since: "api v1 · server 0.1.6"
 operation_id: identity.confirm_my_account_deletion
 method: POST
 path: "/v1/agents/me/delete/confirm"
@@ -14,7 +14,7 @@ source: generated
 
 Root-signed step 2: verifies the email code, sends the notice, and starts the 7-day grace period.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a Root-key signature in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy account delete`](/cli/account/delete/) (hgy 0.1.5 or later)
 
 ## Request
 

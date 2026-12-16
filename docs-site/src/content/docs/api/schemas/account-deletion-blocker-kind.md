@@ -3,13 +3,13 @@ title: "AccountDeletionBlockerKind"
 description: "Wire type AccountDeletionBlockerKind: Machine-readable blocker category preventing immediate deletion scheduling or execution."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AccountDeletionBlockerKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Machine-readable blocker category preventing immediate deletion scheduling or execution.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

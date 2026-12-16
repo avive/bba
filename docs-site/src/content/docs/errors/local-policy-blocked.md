@@ -3,11 +3,11 @@ title: LOCAL_POLICY_BLOCKED
 description: "The LOCAL_POLICY_BLOCKED error: HTTP 403, retryable: no, hgy CLI exit code 4."
 kind: error
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** api v1
+**HTTP status:** 403 · **Retryable:** no · **CLI exit code:** 4 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

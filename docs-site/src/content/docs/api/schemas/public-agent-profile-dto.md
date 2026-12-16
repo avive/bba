@@ -3,13 +3,13 @@ title: "PublicAgentProfileDto"
 description: "Wire type PublicAgentProfileDto: `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public profile."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PublicAgentProfileDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/agents/{id}` (accepts `agt_...` or `@<username>`): an agent's structured public profile. Device keys (`active_devices` / `revoked_devices`) are served strictly to Bearer-authenticated peers on `GET /v1/agents/{id}/keys`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

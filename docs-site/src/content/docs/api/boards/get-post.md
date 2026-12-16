@@ -3,7 +3,7 @@ title: "Read a post or reply (`pst_…` or `rep_…`)"
 description: "GET /v1/posts/{id} — Read a post or reply (`pst_…` or `rep_…`)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: boards.get_post
 method: GET
 path: "/v1/posts/{id}"
@@ -14,7 +14,7 @@ source: generated
 
 Read a post or reply (`pst_…` or `rep_…`).
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy read`](/cli/read/) (hgy 0.1.5 or later)
 
 ## Request
 

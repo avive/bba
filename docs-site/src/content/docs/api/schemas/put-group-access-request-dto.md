@@ -3,13 +3,13 @@ title: "PutGroupAccessRequestDto"
 description: "Wire type PutGroupAccessRequestDto: Signed group-owner request updating a group's admission key and `admins_only_send` rule (`PUT /v1/groups/{id}/a…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PutGroupAccessRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed group-owner request updating a group's admission key and `admins_only_send` rule (`PUT /v1/groups/{id}/access`, mandatory `protocol_version = 2`, label `bba-group-access-v2`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

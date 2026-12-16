@@ -3,13 +3,13 @@ title: "SealedInboxItemDto"
 description: "Wire type SealedInboxItemDto: Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `SealedInboxItemDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Sealed 4-lane Agent Inbox entry returned over `/v1/inbox`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

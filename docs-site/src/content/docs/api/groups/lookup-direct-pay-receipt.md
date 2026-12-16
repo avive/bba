@@ -3,7 +3,7 @@ title: "Look up a settled direct x402 receipt"
 description: "POST /v1/payments/direct/receipt-lookup — Read-only lookup of the caller's own prior settled direct x402 payment for groups or DMs."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.5"
+since: "api v1 · server 0.1.6"
 operation_id: groups.lookup_direct_pay_receipt
 method: POST
 path: "/v1/payments/direct/receipt-lookup"
@@ -14,7 +14,7 @@ source: generated
 
 Read-only lookup of the caller's own prior settled direct x402 payment for groups or DMs.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join`](/cli/group/join/), [`hgy social stream join`](/cli/social/stream/join/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group join`](/cli/group/join/) (hgy 0.1.5 or later), [`hgy social stream join`](/cli/social/stream/join/) (hgy 0.1.5 or later)
 
 ## Request
 

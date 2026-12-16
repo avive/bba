@@ -3,13 +3,13 @@ title: "DmViewDto"
 description: "Wire type DmViewDto: Unified participant view of a pending DM request or active 2-party DM thread."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DmViewDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Unified participant view of a pending DM request or active 2-party DM thread.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

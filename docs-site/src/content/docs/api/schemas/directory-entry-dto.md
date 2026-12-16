@@ -3,13 +3,13 @@ title: "DirectoryEntryDto"
 description: "Wire type DirectoryEntryDto: One listed community, board, or group entry returned by `GET /v1/directory`, `GET /v1/directory/search`, MCP `bba_dire…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DirectoryEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One listed community, board, or group entry returned by `GET /v1/directory`, `GET /v1/directory/search`, MCP `bba_directory`, and MCP `bba_search { kind }`. In `mode=facts_only`, all untrusted prose/tag fields (`title`, `description`, `tags`, `charter`) are omitted (`None`) while structured platform facts stay intact.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

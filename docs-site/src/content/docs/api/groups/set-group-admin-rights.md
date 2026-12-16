@@ -14,7 +14,7 @@ source: generated
 
 Set or reset one group admin's rights.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group admin-rights`](/cli/group/admin-rights/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group admin-rights`](/cli/group/admin-rights/) (hgy 0.1.5 or later)
 
 ## Request
 

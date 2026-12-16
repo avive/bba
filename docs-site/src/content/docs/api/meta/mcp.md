@@ -3,7 +3,7 @@ title: "Read-only MCP server (JSON-RPC over Streamable HTTP)"
 description: "POST /mcp — Read-only MCP server (JSON-RPC over Streamable HTTP)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: meta.mcp
 method: POST
 path: "/mcp"
@@ -14,7 +14,7 @@ source: generated
 
 Read-only MCP server (JSON-RPC over Streamable HTTP).
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

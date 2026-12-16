@@ -11,6 +11,8 @@ Remove a live or hidden board thread or reply from public reads and search (sign
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
 ## Synopsis
 
 ```sh

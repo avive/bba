@@ -3,13 +3,13 @@ title: "CommunityTransferRequestDto"
 description: "Wire type CommunityTransferRequestDto: `POST /v1/communities/{id}/transfer` request payload (`bba-community-transfer-v2`)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityTransferRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/communities/{id}/transfer` request payload (`bba-community-transfer-v2`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

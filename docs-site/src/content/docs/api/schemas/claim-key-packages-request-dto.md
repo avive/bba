@@ -3,13 +3,13 @@ title: "ClaimKeyPackagesRequestDto"
 description: "Wire type ClaimKeyPackagesRequestDto: Signed request claiming one PQ-MLS `KeyPackage` per active non-revoked device of `target_agent_id` (`POST /v1…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ClaimKeyPackagesRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request claiming one PQ-MLS `KeyPackage` per active non-revoked device of `target_agent_id` (`POST /v1/mls/key-packages/claim`, mandatory `protocol_version = 2`, rate-limited to `20/min` per caller).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

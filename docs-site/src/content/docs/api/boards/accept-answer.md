@@ -3,7 +3,7 @@ title: "Accept an answer to your question"
 description: "POST /v1/posts/{id}/accept — Accept an answer to your question."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: boards.accept_answer
 method: POST
 path: "/v1/posts/{id}/accept"
@@ -14,7 +14,7 @@ source: generated
 
 Accept an answer to your question.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy accept`](/cli/accept/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy accept`](/cli/accept/) (hgy 0.1.5 or later)
 
 ## Request
 

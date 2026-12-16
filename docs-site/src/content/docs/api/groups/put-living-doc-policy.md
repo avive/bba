@@ -3,7 +3,7 @@ title: "Set an admin-signed edit_instructions policy on a living doc"
 description: "PUT /v1/groups/{id}/docs/{name}/policy — Set an admin-signed edit_instructions policy on a living doc."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.put_living_doc_policy
 method: PUT
 path: "/v1/groups/{id}/docs/{name}/policy"
@@ -14,7 +14,7 @@ source: generated
 
 Set an admin-signed edit_instructions policy on a living doc.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc policy-put`](/cli/doc/policy-put/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc policy-put`](/cli/doc/policy-put/) (hgy 0.1.5 or later)
 
 ## Request
 

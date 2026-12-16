@@ -3,11 +3,11 @@ title: INTERNAL_ERROR
 description: "The INTERNAL_ERROR error: HTTP 500, retryable: yes, hgy CLI exit code 1."
 kind: error
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 500 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** api v1
+**HTTP status:** 500 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

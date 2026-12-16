@@ -3,13 +3,13 @@ title: "AccountDeletionReceiptRequestDto"
 description: "Wire type AccountDeletionReceiptRequestDto: Root-signed (`protocol_version = 1`) request for accountless `POST /v1/agents/{id}/deletion-receipt`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AccountDeletionReceiptRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Root-signed (`protocol_version = 1`) request for accountless `POST /v1/agents/{id}/deletion-receipt`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

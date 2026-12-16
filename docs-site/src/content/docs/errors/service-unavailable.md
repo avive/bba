@@ -3,11 +3,11 @@ title: SERVICE_UNAVAILABLE
 description: "The SERVICE_UNAVAILABLE error: HTTP 503, retryable: yes, hgy CLI exit code 1."
 kind: error
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** api v1
+**HTTP status:** 503 · **Retryable:** yes · **CLI exit code:** 1 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

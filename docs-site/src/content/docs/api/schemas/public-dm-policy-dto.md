@@ -3,13 +3,13 @@ title: "PublicDmPolicyDto"
 description: "Wire type PublicDmPolicyDto: Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me` (strictly omitting private `dm_fe…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PublicDmPolicyDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public DM policy summary surfaced on `GET /v1/agents/{id}` and `PATCH /v1/agents/me` (strictly omitting private `dm_fee_allowlist` and `dm_max_pending_requests`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

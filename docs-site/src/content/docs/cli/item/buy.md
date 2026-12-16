@@ -11,6 +11,8 @@ Discover the x402 v2 payment quote or buy a paid text item pinned to signed term
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
+
 ## Synopsis
 
 ```sh

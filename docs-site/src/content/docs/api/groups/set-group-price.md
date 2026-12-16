@@ -14,7 +14,7 @@ source: generated
 
 Set or update a group's (or followers-only stream's) paid-access price (signed bba-access-price-v2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group price`](/cli/group/price/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group price`](/cli/group/price/) (hgy 0.1.5 or later)
 
 ## Request
 

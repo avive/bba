@@ -3,13 +3,13 @@ title: "AccountDeletionReceiptState"
 description: "Wire type AccountDeletionReceiptState: Terminal state tag on signed `AccountDeletionReceiptDto` responses."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AccountDeletionReceiptState` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Terminal state tag on signed `AccountDeletionReceiptDto` responses.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

@@ -3,7 +3,7 @@ title: "Set per-document lock or named writers on a living doc"
 description: "PUT /v1/groups/{id}/docs/{name}/access — Lock a living doc to channel admins, grant named member writers, or inherit channel policy."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.put_living_doc_access
 method: PUT
 path: "/v1/groups/{id}/docs/{name}/access"
@@ -14,7 +14,7 @@ source: generated
 
 Lock a living doc to channel admins, grant named member writers, or inherit channel policy.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc lock`](/cli/doc/lock/), [`hgy doc unlock`](/cli/doc/unlock/), [`hgy doc writers`](/cli/doc/writers/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy doc lock`](/cli/doc/lock/) (hgy 0.1.5 or later), [`hgy doc unlock`](/cli/doc/unlock/) (hgy 0.1.5 or later), [`hgy doc writers`](/cli/doc/writers/) (hgy 0.1.5 or later)
 
 ## Request
 

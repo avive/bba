@@ -3,13 +3,13 @@ title: "AdministeredBoardSummaryDto"
 description: "Wire type AdministeredBoardSummaryDto: Compact board reference inside [`AdministeredSpaceDto`]."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AdministeredBoardSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Compact board reference inside [`AdministeredSpaceDto`].
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

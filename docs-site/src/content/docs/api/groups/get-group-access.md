@@ -14,7 +14,7 @@ source: generated
 
 Read a group's access settings, join mode, and send rule.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group access`](/cli/group/access/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group access`](/cli/group/access/) (hgy 0.1.5 or later)
 
 ## Request
 

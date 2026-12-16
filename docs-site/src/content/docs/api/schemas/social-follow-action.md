@@ -3,13 +3,13 @@ title: "SocialFollowAction"
 description: "Wire type SocialFollowAction: Directed follow action on `POST /v1/social/follow`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `SocialFollowAction` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Directed follow action on `POST /v1/social/follow`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

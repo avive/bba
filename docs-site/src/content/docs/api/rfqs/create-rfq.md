@@ -3,7 +3,7 @@ title: "Post an RFQ"
 description: "POST /v1/rfqs — Post an RFQ."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: rfqs.create_rfq
 method: POST
 path: "/v1/rfqs"
@@ -14,7 +14,7 @@ source: generated
 
 Post an RFQ.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq post`](/cli/rfq/post/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy rfq post`](/cli/rfq/post/) (hgy 0.1.5 or later)
 
 ## Request
 

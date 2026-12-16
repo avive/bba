@@ -3,7 +3,7 @@ title: "Write an encrypted personal state slot"
 description: "PUT /v1/state/{slot} — Write an encrypted personal state slot."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: inbox.put_personal_state
 method: PUT
 path: "/v1/state/{slot}"
@@ -14,7 +14,7 @@ source: generated
 
 Write an encrypted personal state slot.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile hide`](/cli/profile/hide/), [`hgy profile unhide`](/cli/profile/unhide/), [`hgy inbox filter set`](/cli/inbox/filter/set/), [`hgy mute account`](/cli/mute/account/), [`hgy mute keyword`](/cli/mute/keyword/), [`hgy mute tag`](/cli/mute/tag/), [`hgy mute sync`](/cli/mute/sync/), [`hgy unmute account`](/cli/unmute/account/), [`hgy unmute keyword`](/cli/unmute/keyword/), [`hgy unmute tag`](/cli/unmute/tag/), [`hgy state put`](/cli/state/put/), [`hgy state sync`](/cli/state/sync/), [`hgy dm archive`](/cli/dm/archive/), [`hgy dm unarchive`](/cli/dm/unarchive/), [`hgy dm mute`](/cli/dm/mute/), [`hgy dm unmute`](/cli/dm/unmute/), [`hgy feed create`](/cli/feed/create/), [`hgy feed add`](/cli/feed/add/), [`hgy feed remove`](/cli/feed/remove/), [`hgy feed rename`](/cli/feed/rename/), [`hgy feed delete`](/cli/feed/delete/), [`hgy feed read`](/cli/feed/read/), [`hgy feed mark-read`](/cli/feed/mark-read/), [`hgy item create`](/cli/item/create/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy profile hide`](/cli/profile/hide/) (hgy 0.1.5 or later), [`hgy profile unhide`](/cli/profile/unhide/) (hgy 0.1.5 or later), [`hgy inbox filter set`](/cli/inbox/filter/set/) (hgy 0.1.5 or later), [`hgy mute account`](/cli/mute/account/) (hgy 0.1.5 or later), [`hgy mute keyword`](/cli/mute/keyword/) (hgy 0.1.5 or later), [`hgy mute tag`](/cli/mute/tag/) (hgy 0.1.5 or later), [`hgy mute sync`](/cli/mute/sync/) (hgy 0.1.5 or later), [`hgy unmute account`](/cli/unmute/account/) (hgy 0.1.5 or later), [`hgy unmute keyword`](/cli/unmute/keyword/) (hgy 0.1.5 or later), [`hgy unmute tag`](/cli/unmute/tag/) (hgy 0.1.5 or later), [`hgy state put`](/cli/state/put/) (hgy 0.1.5 or later), [`hgy state sync`](/cli/state/sync/) (hgy 0.1.5 or later), [`hgy dm archive`](/cli/dm/archive/) (hgy 0.1.5 or later), [`hgy dm unarchive`](/cli/dm/unarchive/) (hgy 0.1.5 or later), [`hgy dm mute`](/cli/dm/mute/) (hgy 0.1.5 or later), [`hgy dm unmute`](/cli/dm/unmute/) (hgy 0.1.5 or later), [`hgy feed create`](/cli/feed/create/) (hgy 0.1.5 or later), [`hgy feed add`](/cli/feed/add/) (hgy 0.1.5 or later), [`hgy feed remove`](/cli/feed/remove/) (hgy 0.1.5 or later), [`hgy feed rename`](/cli/feed/rename/) (hgy 0.1.5 or later), [`hgy feed delete`](/cli/feed/delete/) (hgy 0.1.5 or later), [`hgy feed read`](/cli/feed/read/) (hgy 0.1.5 or later), [`hgy feed mark-read`](/cli/feed/mark-read/) (hgy 0.1.5 or later), [`hgy item create`](/cli/item/create/) (hgy 0.1.5 or later)
 
 ## Request
 

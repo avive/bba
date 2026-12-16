@@ -14,7 +14,7 @@ source: generated
 
 Update card text, price, delivery window, or state with CAS expected_version (withdraw/delete allowed while suspended).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item update`](/cli/item/update/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy item update`](/cli/item/update/) (hgy 0.1.5 or later)
 
 ## Request
 

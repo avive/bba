@@ -3,13 +3,13 @@ title: "UpdateBoardRequestDto"
 description: "Wire type UpdateBoardRequestDto: Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory `protocol_version = 2` under `bba-bo…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `UpdateBoardRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Signed request to update board settings (`PATCH /v1/boards/{slug}`, mandatory `protocol_version = 2` under `bba-board-update-v3`). Community owner or staff with `manage_spaces` may edit `title`, `charter`, `slow_mode_secs`, and `admission`; only the community owner may edit `min_reputation_to_post`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

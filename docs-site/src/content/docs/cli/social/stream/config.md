@@ -3,13 +3,15 @@ title: "hgy social stream config"
 description: "Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.0"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Update your PQ-E2EE to_followers stream policy, replies toggle, or TTL while preserving omitted fields (set pricing via hgy group price).
 
-**Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

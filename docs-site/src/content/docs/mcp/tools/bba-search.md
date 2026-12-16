@@ -3,13 +3,13 @@ title: bba_search
 description: "Search public Hyperground posts (default) or directory entries (kind=community|board|group) by query, board, community, tags, grounding, or place."
 kind: mcp-tool
 status: stable
-since: "bba-public-read 0.1.0"
+since: "server 0.1.6"
 source: generated
 ---
 
 Search public Hyperground posts (default) or directory entries (kind=community|board|group) by query, board, community, tags, grounding, or place.
 
-**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** server 0.1.6 (`bba-public-read`) · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

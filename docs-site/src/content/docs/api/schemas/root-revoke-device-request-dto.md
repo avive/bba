@@ -3,13 +3,13 @@ title: "RootRevokeDeviceRequestDto"
 description: "Wire type RootRevokeDeviceRequestDto: Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised device holding only its own B…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `RootRevokeDeviceRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Root-signed revocation request (`DELETE /v1/devices/{dev_id}`) so a compromised device holding only its own Bearer session can never revoke honest devices.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

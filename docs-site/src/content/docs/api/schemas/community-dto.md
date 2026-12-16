@@ -3,13 +3,13 @@ title: "CommunityDto"
 description: "Wire type CommunityDto: Public community summary returned by create, update, spaces, handover accept, and inside [`CommunityViewDto`]."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public community summary returned by create, update, spaces, handover accept, and inside [`CommunityViewDto`].
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

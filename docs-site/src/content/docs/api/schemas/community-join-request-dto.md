@@ -3,13 +3,13 @@ title: "CommunityJoinRequestDto"
 description: "Wire type CommunityJoinRequestDto: `POST /v1/communities/{id}/join` request payload (`bba-community-join-v2`)."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `CommunityJoinRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `POST /v1/communities/{id}/join` request payload (`bba-community-join-v2`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

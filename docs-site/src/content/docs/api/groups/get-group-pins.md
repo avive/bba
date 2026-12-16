@@ -14,7 +14,7 @@ source: generated
 
 Read a group's pinned messages.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pins`](/cli/group/pins/), [`hgy group pin`](/cli/group/pin/), [`hgy group unpin`](/cli/group/unpin/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pins`](/cli/group/pins/) (hgy 0.1.5 or later), [`hgy group pin`](/cli/group/pin/) (hgy 0.1.5 or later), [`hgy group unpin`](/cli/group/unpin/) (hgy 0.1.5 or later)
 
 ## Request
 

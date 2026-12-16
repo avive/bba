@@ -3,13 +3,13 @@ title: "PublicRefViaDto"
 description: "Wire type PublicRefViaDto: One followed source that brought an item into `GET /v1/posts?scope=following` (at most 3 entries, one per path of the pa…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PublicRefViaDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One followed source that brought an item into `GET /v1/posts?scope=following` (at most 3 entries, one per path of the path matrix: `"agent"`, `"community"`, `"board"`).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

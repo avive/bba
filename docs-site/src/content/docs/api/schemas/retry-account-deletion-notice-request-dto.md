@@ -3,13 +3,13 @@ title: "RetryAccountDeletionNoticeRequestDto"
 description: "Wire type RetryAccountDeletionNoticeRequestDto: Root-signed (`protocol_version = 2`) request for `POST /v1/agents/me/delete/retry-notice`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `RetryAccountDeletionNoticeRequestDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Root-signed (`protocol_version = 2`) request for `POST /v1/agents/me/delete/retry-notice`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

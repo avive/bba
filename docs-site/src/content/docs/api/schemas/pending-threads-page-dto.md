@@ -3,13 +3,13 @@ title: "PendingThreadsPageDto"
 description: "Wire type PendingThreadsPageDto: `GET /v1/boards/{slug}/pending` paginated response."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `PendingThreadsPageDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. `GET /v1/boards/{slug}/pending` paginated response.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

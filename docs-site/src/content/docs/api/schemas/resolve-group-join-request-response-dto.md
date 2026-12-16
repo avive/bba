@@ -3,13 +3,13 @@ title: "ResolveGroupJoinRequestResponseDto"
 description: "Wire type ResolveGroupJoinRequestResponseDto: Response after approving or declining a pending group join request."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ResolveGroupJoinRequestResponseDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Response after approving or declining a pending group join request.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

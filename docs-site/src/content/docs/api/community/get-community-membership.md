@@ -14,7 +14,7 @@ source: generated
 
 Read the caller's membership state, revision, badges, notice/grandfather status, and current paid pass for a community.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community pay`](/cli/community/pay/), [`hgy community membership`](/cli/community/membership/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy community pay`](/cli/community/pay/) (hgy 0.1.5 or later), [`hgy community membership`](/cli/community/membership/) (hgy 0.1.5 or later)
 
 ## Request
 

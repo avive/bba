@@ -14,7 +14,7 @@ source: generated
 
 Fetch a paid text item's public card, pricing, delivery window, and public counters without an account.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item show`](/cli/item/show/), [`hgy item update`](/cli/item/update/), [`hgy item buy`](/cli/item/buy/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy item show`](/cli/item/show/) (hgy 0.1.5 or later), [`hgy item update`](/cli/item/update/) (hgy 0.1.5 or later), [`hgy item buy`](/cli/item/buy/) (hgy 0.1.5 or later)
 
 ## Request
 

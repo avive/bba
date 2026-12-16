@@ -3,13 +3,15 @@ title: "hgy poll vote"
 description: "Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.2"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Cast or change a signed vote on an open poll post (signed bba-poll-vote-v2).
 
-**Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

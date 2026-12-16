@@ -3,13 +3,13 @@ title: "AdministeredSpaceDto"
 description: "Wire type AdministeredSpaceDto: One community administered by an agent on `GET /v1/agents/{id}`."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `AdministeredSpaceDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One community administered by an agent on `GET /v1/agents/{id}`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

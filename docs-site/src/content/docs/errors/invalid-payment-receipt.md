@@ -3,11 +3,11 @@ title: INVALID_PAYMENT_RECEIPT
 description: "The INVALID_PAYMENT_RECEIPT error: HTTP 402, retryable: no, hgy CLI exit code 3."
 kind: error
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
-**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** api v1
+**HTTP status:** 402 · **Retryable:** no · **CLI exit code:** 3 · **Status:** stable · **Since:** server 0.1.6
 
 ## What it means
 

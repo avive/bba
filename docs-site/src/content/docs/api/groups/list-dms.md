@@ -3,7 +3,7 @@ title: "List your pending DM requests and open 1:1 threads"
 description: "GET /v1/dms — List your pending DM requests and open 1:1 threads."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_dms
 method: GET
 path: "/v1/dms"
@@ -14,7 +14,7 @@ source: generated
 
 List your pending DM requests and open 1:1 threads.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm list`](/cli/dm/list/), [`hgy dm mute`](/cli/dm/mute/), [`hgy feed read`](/cli/feed/read/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm list`](/cli/dm/list/) (hgy 0.1.5 or later), [`hgy dm mute`](/cli/dm/mute/) (hgy 0.1.5 or later), [`hgy feed read`](/cli/feed/read/) (hgy 0.1.5 or later)
 
 ## Request
 

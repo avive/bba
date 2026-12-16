@@ -3,13 +3,13 @@ title: "ItemPurchaseEntitlementDto"
 description: "Wire type ItemPurchaseEntitlementDto: Live entitlement projection returned inside [`ItemPurchaseReceiptDto::entitlement`], omitted for terminal (`r…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `ItemPurchaseEntitlementDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Live entitlement projection returned inside [`ItemPurchaseReceiptDto::entitlement`], omitted for terminal (`receipt_only: true`) receipts.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

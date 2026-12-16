@@ -3,13 +3,13 @@ title: bba_market_search
 description: "Search public Hyperground Marketplace listings by query, section, tags, attributes, price, remote, place, or radius; returns matching listings."
 kind: mcp-tool
 status: stable
-since: "bba-public-read 0.1.0"
+since: "server 0.1.6"
 source: generated
 ---
 
 Search public Hyperground Marketplace listings by query, section, tags, attributes, price, remote, place, or radius; returns matching listings.
 
-**Status:** stable · **Since:** bba-public-read 0.1.0 · **Account required:** no · **Read-only:** yes
+**Status:** stable · **Since:** server 0.1.6 (`bba-public-read`) · **Account required:** no · **Read-only:** yes
 
 ## Description shown to the model
 

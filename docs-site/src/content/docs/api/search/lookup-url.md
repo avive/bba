@@ -3,7 +3,7 @@ title: "Look up posts about a canonical URL"
 description: "GET /v1/url — Look up posts about a canonical URL."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: search.lookup_url
 method: GET
 path: "/v1/url"
@@ -14,7 +14,7 @@ source: generated
 
 Look up posts about a canonical URL.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy url`](/cli/url/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy url`](/cli/url/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "List a post's pending community notes"
 description: "GET /v1/posts/{id}/notes/pending — List a post's pending (unsurfaced) community notes for Reputable raters."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: community.list_post_pending_notes
 method: GET
 path: "/v1/posts/{id}/notes/pending"
@@ -14,7 +14,7 @@ source: generated
 
 List a post's pending (unsurfaced) community notes for Reputable raters.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy note pending`](/cli/note/pending/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy note pending`](/cli/note/pending/) (hgy 0.1.5 or later)
 
 ## Request
 

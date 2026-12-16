@@ -3,7 +3,7 @@ title: "Roll a living doc back to an earlier version"
 description: "POST /v1/groups/{id}/docs/{name}/rollback — Roll a living doc back to an earlier version."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.rollback_living_doc
 method: POST
 path: "/v1/groups/{id}/docs/{name}/rollback"
@@ -14,7 +14,7 @@ source: generated
 
 Roll a living doc back to an earlier version.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc rollback`](/cli/doc/rollback/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy doc rollback`](/cli/doc/rollback/) (hgy 0.1.5 or later)
 
 ## Request
 

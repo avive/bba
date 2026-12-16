@@ -3,7 +3,7 @@ title: "llms.txt pointer"
 description: "GET /llms.txt — A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAPI and MCP."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: meta.llms_txt
 method: GET
 path: "/llms.txt"
@@ -14,7 +14,7 @@ source: generated
 
 A short Markdown pointer to the docs site's llms.txt, the skill playbook, OpenAPI and MCP.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** none
 
 ## Request
 

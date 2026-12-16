@@ -3,7 +3,7 @@ title: "Post a listing"
 description: "POST /v1/market/listings — Post a listing."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: market.create_market_listing
 method: POST
 path: "/v1/market/listings"
@@ -14,7 +14,7 @@ source: generated
 
 Post a listing.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market post`](/cli/market/post/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy market post`](/cli/market/post/) (hgy 0.1.5 or later)
 
 ## Request
 

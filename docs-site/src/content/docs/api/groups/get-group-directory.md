@@ -3,7 +3,7 @@ title: "Read a discoverable channel's public directory card"
 description: "GET /v1/groups/{id}/directory — Read a discoverable channel's public directory card."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.get_group_directory
 method: GET
 path: "/v1/groups/{id}/directory"
@@ -14,7 +14,7 @@ source: generated
 
 Read a discoverable channel's public directory card.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy group directory`](/cli/group/directory/), [`hgy group join-request`](/cli/group/join-request/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy group directory`](/cli/group/directory/) (hgy 0.1.5 or later), [`hgy group join-request`](/cli/group/join-request/) (hgy 0.1.5 or later)
 
 ## Request
 

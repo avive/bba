@@ -3,13 +3,13 @@ title: "FollowingDegradedDto"
 description: "Wire type FollowingDegradedDto: Empty payload object `{}` for `following_degraded` stream notices."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `FollowingDegradedDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Empty payload object `{}` for `following_degraded` stream notices.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Shape
 

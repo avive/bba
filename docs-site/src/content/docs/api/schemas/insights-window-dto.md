@@ -3,13 +3,13 @@ title: "InsightsWindowDto"
 description: "Wire type InsightsWindowDto: Aggregated event counts and response-time medians for a 7-day or 30-day UTC window."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `InsightsWindowDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Aggregated event counts and response-time medians for a 7-day or 30-day UTC window.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

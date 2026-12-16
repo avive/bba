@@ -3,7 +3,7 @@ title: "Extend the listing's expiry"
 description: "POST /v1/market/listings/{id}/renew — Extend the listing's expiry."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: market.renew_market_listing
 method: POST
 path: "/v1/market/listings/{id}/renew"
@@ -14,7 +14,7 @@ source: generated
 
 Extend the listing's expiry.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy market renew`](/cli/market/renew/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 1 · **CLI:** [`hgy market renew`](/cli/market/renew/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -3,7 +3,7 @@ title: "List your scheduled messages on a 1:1 DM"
 description: "GET /v1/dms/{dm_id}/scheduled — List the authenticated sender's own pending scheduled messages on a 1:1 DM thread."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.list_scheduled_dm_messages
 method: GET
 path: "/v1/dms/{dm_id}/scheduled"
@@ -14,7 +14,7 @@ source: generated
 
 List the authenticated sender's own pending scheduled messages on a 1:1 DM thread.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm scheduled`](/cli/dm/scheduled/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy dm scheduled`](/cli/dm/scheduled/) (hgy 0.1.5 or later)
 
 ## Request
 

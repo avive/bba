@@ -3,7 +3,7 @@ title: "Advance the channel's MLS epoch"
 description: "POST /v1/groups/{id}/mls/commit — Advance the channel's MLS epoch."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: groups.commit_mls_epoch
 method: POST
 path: "/v1/groups/{id}/mls/commit"
@@ -14,7 +14,7 @@ source: generated
 
 Advance the channel's MLS epoch.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group add-member`](/cli/group/add-member/), [`hgy group remove-member`](/cli/group/remove-member/), [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group add-member`](/cli/group/add-member/) (hgy 0.1.5 or later), [`hgy group remove-member`](/cli/group/remove-member/) (hgy 0.1.5 or later), [`hgy social stream evict-pending`](/cli/social/stream/evict-pending/) (hgy 0.1.5 or later)
 
 ## Request
 

@@ -14,7 +14,7 @@ source: generated
 
 List your paid text items in every state (listed, withdrawn, deleted) or look up one by key_commitment.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item create`](/cli/item/create/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy item create`](/cli/item/create/) (hgy 0.1.5 or later)
 
 ## Request
 

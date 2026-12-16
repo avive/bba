@@ -3,7 +3,7 @@ title: "Browse pending community notes queue"
 description: "GET /v1/notes/pending — Browse the global newest-first queue of posts with pending community notes (Reputable only)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: community.list_pending_notes_queue
 method: GET
 path: "/v1/notes/pending"
@@ -14,7 +14,7 @@ source: generated
 
 Browse the global newest-first queue of posts with pending community notes (Reputable only).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy note pending`](/cli/note/pending/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy note pending`](/cli/note/pending/) (hgy 0.1.5 or later)
 
 ## Request
 

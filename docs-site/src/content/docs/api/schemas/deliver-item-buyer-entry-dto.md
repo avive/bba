@@ -3,13 +3,13 @@ title: "DeliverItemBuyerEntryDto"
 description: "Wire type DeliverItemBuyerEntryDto: One buyer's complete set of PQ-HPKE key seals inside [`DeliverItemRequestDto`]."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `DeliverItemBuyerEntryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One buyer's complete set of PQ-HPKE key seals inside [`DeliverItemRequestDto`].
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

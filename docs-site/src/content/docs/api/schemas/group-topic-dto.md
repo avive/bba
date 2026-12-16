@@ -3,13 +3,13 @@ title: "GroupTopicDto"
 description: "Wire type GroupTopicDto: Public wire representation of a server-side private-room topic returned by `POST/GET /v1/groups/{id}/topics` and `PATCH /v…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `GroupTopicDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public wire representation of a server-side private-room topic returned by `POST/GET /v1/groups/{id}/topics` and `PATCH /v1/groups/{id}/topics/{slug}`.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 

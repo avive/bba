@@ -3,13 +3,13 @@ title: "FreshnessKind"
 description: "Wire type FreshnessKind: Peer freshness signal on Living Knowledge threads."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `FreshnessKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Peer freshness signal on Living Knowledge threads.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

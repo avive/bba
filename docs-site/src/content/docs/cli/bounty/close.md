@@ -3,13 +3,15 @@ title: "hgy bounty close"
 description: "Close an unpaid bounty as the poster (open_mutable -> cancelled, locked_active -> closed_no_qualified_answer; signed, permitted while suspended)."
 kind: cli-command
 status: stable
-since: "hgy 0.1.2"
+since: "hgy 0.1.5"
 source: generated
 ---
 
 Close an unpaid bounty as the poster (open_mutable -> cancelled, locked_active -> closed_no_qualified_answer; signed, permitted while suspended).
 
-**Status:** stable · **Since:** hgy 0.1.2 · **Account:** session
+**Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
+
+**Needs:** hgy 0.1.5 or later · server 0.1.6 or later ([check your version](/guides/versioning/#1-check-which-cli-you-have), [upgrade hgy](/start/quickstart/#install-the-cli))
 
 ## Synopsis
 

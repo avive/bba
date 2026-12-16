@@ -14,7 +14,7 @@ source: generated
 
 Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group.
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pay`](/cli/group/pay/), [`hgy group membership`](/cli/group/membership/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pay`](/cli/group/pay/) (hgy 0.1.5 or later), [`hgy group membership`](/cli/group/membership/) (hgy 0.1.5 or later)
 
 ## Request
 

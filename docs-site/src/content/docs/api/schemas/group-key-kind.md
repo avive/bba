@@ -3,13 +3,13 @@ title: "GroupKeyKind"
 description: "Wire type GroupKeyKind: Wire kind for `GroupSettingsRecord.key` in `PUT /v1/groups/{id}/access` and responses."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `GroupKeyKind` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Wire kind for `GroupSettingsRecord.key` in `PUT /v1/groups/{id}/access` and responses.
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Values
 

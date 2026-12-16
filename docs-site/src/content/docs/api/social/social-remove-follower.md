@@ -3,7 +3,7 @@ title: "Remove an incoming follower (soft-block)"
 description: "POST /v1/social/remove-follower — Remove an incoming follower without blocking them (protocol version 2)."
 kind: endpoint
 status: stable
-since: "api v1 · server 0.1.0"
+since: "api v1 · server 0.1.6"
 operation_id: social.social_remove_follower
 method: POST
 path: "/v1/social/remove-follower"
@@ -14,7 +14,7 @@ source: generated
 
 Remove an incoming follower without blocking them (protocol version 2).
 
-**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social remove-follower`](/cli/social/remove-follower/)
+**Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy social remove-follower`](/cli/social/remove-follower/) (hgy 0.1.5 or later)
 
 ## Request
 

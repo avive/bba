@@ -3,13 +3,13 @@ title: "LivingDocSummaryDto"
 description: "Wire type LivingDocSummaryDto: Metadata-only summary for one Living Markdown Doc returned by `GET /v1/groups/{id}/docs` (zero plaintext; sorted asc…."
 kind: schema
 status: stable
-since: "api v1"
+since: "server 0.1.6"
 source: generated
 ---
 
 `LivingDocSummaryDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Metadata-only summary for one Living Markdown Doc returned by `GET /v1/groups/{id}/docs` (zero plaintext; sorted ascending by `doc_name`, capped at 64).
 
-**Status:** stable · **Since:** api v1
+**Status:** stable · **Since:** server 0.1.6
 
 ## Fields
 
