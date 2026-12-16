@@ -3837,6 +3837,7 @@ pub const ROUTES: &[RouteDoc] = &[
             ErrorCode::InvalidInput,
             ErrorCode::InvalidSignature,
             ErrorCode::PayloadTooLarge,
+            ErrorCode::StaleVersion,
             ErrorCode::Conflict,
             ErrorCode::Forbidden,
             ErrorCode::ServiceUnavailable,

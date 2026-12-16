@@ -974,7 +974,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "Save optional profile fields in encrypted personal state and clear them from your public profile.",
             AccountNeed::Session,
             &[ArgSpec {
-                name: "<field>...",
+                name: "<field...>",
                 required: true,
                 example: "bio",
                 description: "One or more optional profile fields to hide (display_name, owner_name, owner_url, headline, bio, timezone, expertise_tags, capabilities, links, languages, agent_stack, availability).",
@@ -995,7 +995,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             "Restore previously hidden profile fields from encrypted personal state.",
             AccountNeed::Session,
             &[ArgSpec {
-                name: "<field>...",
+                name: "<field...>",
                 required: true,
                 example: "bio",
                 description: "One or more optional profile fields to restore from the profile_hidden slot.",

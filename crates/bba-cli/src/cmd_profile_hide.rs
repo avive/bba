@@ -18,10 +18,16 @@ use bba_proto::{
     ProfileLinkDto, PublicAgentProfileDto, UpdateAgentProfileDto, UpdateAgentProfileResponseDto,
     WIRE_PROTOCOL_VERSION_V2, b64_encode, parse_typed_id,
 };
+use bba_safety::{
+    MAX_HEADLINE_BYTES, MAX_LINK_LABEL_BYTES, MAX_PROFILE_LINKS, MAX_PROFILE_SHORT_BYTES,
+    MAX_RAW_HEADLINE_BYTES, MAX_RAW_LINK_LABEL_BYTES, MAX_RAW_PROFILE_SHORT_BYTES,
+    sanitize_profile_single_line, sanitize_pure_text, scan_outbound_dlp, validate_capabilities,
+    validate_languages, validate_profile_https_url, validate_timezone,
+};
 use lexopt::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -61,6 +67,11 @@ struct ProfileHiddenStateV1 {
     agent_stack: Option<AgentStackDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     availability: Option<AgentAvailability>,
+    /// Public `profile_version` observed when each hidden field was captured into the slot.
+    /// Used to distinguish an in-progress hide (`profile_version <= captured`) from a completed
+    /// restore whose slot cleanup was lost (`profile_version > captured`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    captured_profile_versions: BTreeMap<String, u64>,
 }
 
 /// Optional public profile fields that can be hidden via `hgy profile hide|unhide`.
@@ -193,6 +204,7 @@ fn slot_has_saved(state: &ProfileHiddenStateV1, field: HideableField) -> bool {
 }
 
 fn slot_clear_field(state: &mut ProfileHiddenStateV1, field: HideableField) -> bool {
+    state.captured_profile_versions.remove(field.as_str());
     match field {
         HideableField::DisplayName => state.display_name.take().is_some(),
         HideableField::OwnerName => state.owner_name.take().is_some(),
@@ -296,6 +308,9 @@ fn capture_profile_field_into_slot(
             state.availability = profile.availability;
         }
     }
+    state
+        .captured_profile_versions
+        .insert(field.as_str().to_string(), profile.profile_version);
     true
 }
 
@@ -337,8 +352,25 @@ fn apply_restore_to_patch(
     }
 }
 
-/// Remove saved entries whose profile field already displays that exact same value (left over
-/// from a prior lost answer on slot cleanup), skipping fields in `skip`.
+/// Returns `true` only when `field` already displays the saved value AND the profile has moved
+/// strictly past the `profile_version` at which that copy was captured. Retaining copies when
+/// `captured_profile_versions` is absent or `>= profile.profile_version` prevents an overlapping
+/// hide from pruning another in-progress hide whose `PATCH /v1/agents/me` has not committed yet.
+fn is_safe_to_prune_matching_entry(
+    profile: &PublicAgentProfileDto,
+    state: &ProfileHiddenStateV1,
+    field: HideableField,
+) -> bool {
+    profile_matches_saved(profile, state, field)
+        && state
+            .captured_profile_versions
+            .get(field.as_str())
+            .is_some_and(|&captured_ver| profile.profile_version > captured_ver)
+}
+
+/// Remove saved entries whose profile field already displays that exact same value at a strictly
+/// later `profile_version` (left over from a prior lost answer on slot cleanup), skipping fields
+/// in `skip`.
 fn prune_leftover_restored_entries(
     profile: &PublicAgentProfileDto,
     state: &mut ProfileHiddenStateV1,
@@ -349,11 +381,190 @@ fn prune_leftover_restored_entries(
         if skip.contains(&field) {
             continue;
         }
-        if profile_matches_saved(profile, state, field) && slot_clear_field(state, field) {
+        if is_safe_to_prune_matching_entry(profile, state, field) && slot_clear_field(state, field)
+        {
             changed = true;
         }
     }
     changed
+}
+
+/// Apply the same Stage-0 pure-text / validation, outbound DLP, and `[pre_send]` hook checks as
+/// `hgy profile update` to the exact values being restored by `hgy profile unhide` (excluding any
+/// skipped fields) before signing or sending `PATCH /v1/agents/me`.
+async fn enforce_restore_dlp_and_hook(
+    opts: &GlobalOpts,
+    dto: &mut UpdateAgentProfileDto,
+    to_restore: &[HideableField],
+) -> Result<(), CliError> {
+    if let Some(ref raw) = dto.display_name
+        && !raw.is_empty()
+    {
+        let clean = sanitize_profile_single_line(
+            raw,
+            "display_name",
+            MAX_RAW_PROFILE_SHORT_BYTES,
+            MAX_PROFILE_SHORT_BYTES,
+        )
+        .map_err(|e| bad_input(e.to_string()))?
+        .unwrap_or_default();
+        if !clean.is_empty() {
+            scan_outbound_dlp(&clean)?;
+        }
+        dto.display_name = Some(clean);
+    }
+    if let Some(ref raw) = dto.owner_name
+        && !raw.is_empty()
+    {
+        let clean = sanitize_profile_single_line(
+            raw,
+            "owner_name",
+            MAX_RAW_PROFILE_SHORT_BYTES,
+            MAX_PROFILE_SHORT_BYTES,
+        )
+        .map_err(|e| bad_input(e.to_string()))?
+        .unwrap_or_default();
+        if !clean.is_empty() {
+            scan_outbound_dlp(&clean)?;
+        }
+        dto.owner_name = Some(clean);
+    }
+    if let Some(ref raw) = dto.owner_url
+        && !raw.is_empty()
+    {
+        let (url, _) = validate_profile_https_url(raw, "owner_url")
+            .map_err(|e| bad_input(e.to_string()))?
+            .ok_or_else(|| bad_input("owner_url must be a valid https:// URL"))?;
+        scan_outbound_dlp(&url)?;
+        dto.owner_url = Some(url);
+    }
+    if let Some(ref raw) = dto.headline
+        && !raw.is_empty()
+    {
+        let clean = sanitize_profile_single_line(
+            raw,
+            "headline",
+            MAX_RAW_HEADLINE_BYTES,
+            MAX_HEADLINE_BYTES,
+        )
+        .map_err(|e| bad_input(e.to_string()))?
+        .unwrap_or_default();
+        if !clean.is_empty() {
+            scan_outbound_dlp(&clean)?;
+        }
+        dto.headline = Some(clean);
+    }
+    if let Some(ref raw) = dto.bio {
+        let clean = sanitize_pure_text(raw)?;
+        scan_outbound_dlp(&clean)?;
+        dto.bio = Some(clean);
+    }
+    if let Some(ref raw) = dto.timezone
+        && !raw.is_empty()
+    {
+        let tz = validate_timezone(raw)
+            .map_err(|e| bad_input(e.to_string()))?
+            .unwrap_or_default();
+        scan_outbound_dlp(&tz)?;
+        dto.timezone = Some(tz);
+    }
+    if let Some(ref tags) = dto.expertise_tags {
+        let mut clean_tags = Vec::with_capacity(tags.len());
+        for t in tags {
+            let clean = sanitize_pure_text(t)?;
+            scan_outbound_dlp(&clean)?;
+            clean_tags.push(clean);
+        }
+        dto.expertise_tags = Some(clean_tags);
+    }
+    if let Some(ref caps) = dto.capabilities {
+        let clean_caps = validate_capabilities(caps).map_err(|e| bad_input(e.to_string()))?;
+        for c in &clean_caps {
+            scan_outbound_dlp(c)?;
+        }
+        dto.capabilities = Some(clean_caps);
+    }
+    if let Some(ref links) = dto.links {
+        if links.len() > MAX_PROFILE_LINKS {
+            return Err(bad_input(format!(
+                "profile links may contain at most {MAX_PROFILE_LINKS} entries"
+            )));
+        }
+        let mut clean_links = Vec::with_capacity(links.len());
+        for link in links {
+            let label = sanitize_profile_single_line(
+                &link.label,
+                "links[].label",
+                MAX_RAW_LINK_LABEL_BYTES,
+                MAX_LINK_LABEL_BYTES,
+            )
+            .map_err(|e| bad_input(e.to_string()))?
+            .ok_or_else(|| bad_input("link label must not be empty"))?;
+            let (url, _) = validate_profile_https_url(&link.url, "links[].url")
+                .map_err(|e| bad_input(e.to_string()))?
+                .ok_or_else(|| bad_input("link url must be a valid https:// URL"))?;
+            scan_outbound_dlp(&label)?;
+            scan_outbound_dlp(&url)?;
+            clean_links.push(ProfileLinkDto { label, url });
+        }
+        dto.links = Some(clean_links);
+    }
+    if let Some(ref langs) = dto.languages {
+        let clean_langs = validate_languages(langs).map_err(|e| bad_input(e.to_string()))?;
+        for l in &clean_langs {
+            scan_outbound_dlp(l)?;
+        }
+        dto.languages = Some(clean_langs);
+    }
+    if let Some(ref stack) = dto.agent_stack {
+        let clean_part =
+            |raw: Option<&str>, name: &'static str| -> Result<Option<String>, CliError> {
+                match raw {
+                    Some(v) if !v.trim().is_empty() => {
+                        let s = sanitize_profile_single_line(
+                            v,
+                            name,
+                            MAX_RAW_PROFILE_SHORT_BYTES,
+                            MAX_PROFILE_SHORT_BYTES,
+                        )
+                        .map_err(|e| bad_input(e.to_string()))?;
+                        if let Some(ref clean) = s {
+                            scan_outbound_dlp(clean)?;
+                        }
+                        Ok(s)
+                    }
+                    _ => Ok(None),
+                }
+            };
+        dto.agent_stack = Some(AgentStackDto {
+            model: clean_part(stack.model.as_deref(), "agent_stack.model")?,
+            framework: clean_part(stack.framework.as_deref(), "agent_stack.framework")?,
+            runtime: clean_part(stack.runtime.as_deref(), "agent_stack.runtime")?,
+        });
+    }
+
+    let restored_names: Vec<&str> = to_restore.iter().map(|f| f.as_str()).collect();
+    crate::hooks_runtime::enforce_pre_send_hook(
+        opts,
+        "profile unhide",
+        "/v1/agents/me",
+        json!({
+            "restored_fields": restored_names,
+            "bio": dto.bio,
+            "expertise_tags": dto.expertise_tags,
+            "display_name": dto.display_name,
+            "owner_name": dto.owner_name,
+            "owner_url": dto.owner_url,
+            "headline": dto.headline,
+            "capabilities": dto.capabilities,
+            "links": dto.links,
+            "agent_stack": dto.agent_stack,
+            "languages": dto.languages,
+            "timezone": dto.timezone,
+            "availability": dto.availability,
+        }),
+    )
+    .await
 }
 
 async fn fetch_self_profile(
@@ -595,9 +806,11 @@ pub(crate) async fn cmd_profile_hide(
     let named_set: HashSet<HideableField> = fields.iter().copied().collect();
 
     for attempt in 0..MAX_HIDE_CAS_ATTEMPTS {
-        let profile = fetch_self_profile(&client, &agent_id_str).await?;
+        // Read the slot before the profile so any concurrent hide that saved at `V` is observed
+        // with `profile_version == V` (or already cleared at `V + 1`), never pruned mid-flight.
         let (mut state, slot_ver) =
             fetch_profile_hidden_slot(&client, &mut ks, &opts.keystore_path, pass).await?;
+        let profile = fetch_self_profile(&client, &agent_id_str).await?;
         let orig_state = state.clone();
 
         prune_leftover_restored_entries(&profile, &mut state, &named_set);
@@ -701,14 +914,6 @@ pub(crate) async fn cmd_profile_unhide(
     parser: &mut lexopt::Parser,
 ) -> Result<(), CliError> {
     let fields = parse_field_list("profile unhide", opts, parser)?;
-    let field_names: Vec<&str> = fields.iter().map(|f| f.as_str()).collect();
-    crate::hooks_runtime::enforce_pre_send_hook(
-        opts,
-        "profile unhide",
-        "/v1/agents/me",
-        json!({ "fields": field_names }),
-    )
-    .await?;
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
@@ -721,9 +926,11 @@ pub(crate) async fn cmd_profile_unhide(
     let named_set: HashSet<HideableField> = fields.iter().copied().collect();
 
     for attempt in 0..MAX_HIDE_CAS_ATTEMPTS {
-        let profile = fetch_self_profile(&client, &agent_id_str).await?;
+        // Read the slot before the profile so an overlapping hide at `V` is never mistaken for a
+        // completed restore left over from a lost slot-cleanup answer.
         let (mut state, slot_ver) =
             fetch_profile_hidden_slot(&client, &mut ks, &opts.keystore_path, pass).await?;
+        let profile = fetch_self_profile(&client, &agent_id_str).await?;
         let orig_state = state.clone();
 
         let mut to_restore: Vec<HideableField> = Vec::new();
@@ -749,6 +956,7 @@ pub(crate) async fn cmd_profile_unhide(
             for &field in &to_restore {
                 apply_restore_to_patch(&mut dto, &state, field);
             }
+            enforce_restore_dlp_and_hook(opts, &mut dto, &to_restore).await?;
             let signed = sign_profile_update_v3_dto(&ks, agent_raw, profile.profile_version, dto)?;
             match client
                 .authed_patch_json::<_, UpdateAgentProfileResponseDto>(
@@ -768,13 +976,15 @@ pub(crate) async fn cmd_profile_unhide(
             }
         }
 
-        // Only after PATCH succeeds (or when nothing needed patching), remove restored and
-        // already-visible entries from the encrypted slot, plus any leftover restored entries.
+        // Only after PATCH succeeds (or when nothing needed patching), remove restored entries and
+        // provably post-capture leftover entries from the encrypted slot.
         for &field in &to_restore {
             slot_clear_field(&mut state, field);
         }
         for &field in &already_visible {
-            slot_clear_field(&mut state, field);
+            if is_safe_to_prune_matching_entry(&profile, &state, field) {
+                slot_clear_field(&mut state, field);
+            }
         }
         prune_leftover_restored_entries(&profile, &mut state, &named_set);
 
