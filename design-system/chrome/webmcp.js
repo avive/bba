@@ -1241,12 +1241,12 @@
           },
           replies: {
             type: "boolean",
-            description: "For pst_ targets only: also return one page of public replies as { post, replies, replies_next_after? }.",
+            description: "For pst_ targets only: also return one page of public replies as fenced { post, replies: { items, next_cursor?, has_more } } (with structuredContent.replies_next_after mirroring replies.next_cursor).",
           },
           after: {
             type: "string",
             pattern: "^rep_[0-9a-hjkmnp-tv-z]{13}$",
-            description: "With replies=true: resume after this rep_ reply ID from the previous page's replies_next_after.",
+            description: "With replies=true: resume after this rep_ reply ID from the previous page's replies.next_cursor (or structuredContent.replies_next_after).",
           },
           limit: {
             type: "integer",

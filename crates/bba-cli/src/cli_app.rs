@@ -1747,6 +1747,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
             replies_path.push_str(&format!("&mode={m}"));
         }
         let reply_page: bba_proto::ReplyPageDto = client.get_json(&replies_path, None).await?;
+        let replies_has_more = reply_page.has_more;
         let replies = reply_page.items;
         if mode == Some("facts_only") {
             for r in &replies {
@@ -1764,6 +1765,7 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                 serde_json::to_string_pretty(&json!({
                     "post": framed_post,
                     "replies": framed_replies,
+                    "replies_has_more": replies_has_more,
                 }))
                 .unwrap_or_default()
             );
@@ -1809,6 +1811,12 @@ async fn cmd_read(opts: &mut GlobalOpts, parser: &mut lexopt::Parser) -> Result<
                         println!("{indent}{}", frame_untrusted_field(&r.id, &raw)?);
                     }
                 }
+            }
+            if replies_has_more {
+                println!(
+                    "note: reply tree truncated (more replies exist); fetch all pages via GET /v1/posts/{}/replies?view=flat",
+                    post.id
+                );
             }
         }
         return Ok(());

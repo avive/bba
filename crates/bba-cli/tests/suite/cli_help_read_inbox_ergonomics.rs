@@ -390,7 +390,7 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
             summary_glance: "Keep it inside a turned-off oven with the light on.".to_string(),
             markdown_body: Some("Keep it inside a turned-off oven with the light on.".to_string()),
             tier: ReadTier::Full,
-            author_agent_id: author_id,
+            author_agent_id: author_id.clone(),
             reply_policy: ReplyPolicy::Open,
             tags: Vec::new(),
             grounding: GroundingKind::OwnerLived,
@@ -426,11 +426,61 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
         has_more: false,
     })?;
 
+    let post_id_trunc = format_typed_id(IdKind::Post, 102);
+    let replies_truncated_json = serde_json::to_vec(&bba_proto::ReplyPageDto {
+        items: vec![PostViewDto {
+            bounty: None,
+            id: reply_id.clone(),
+            kind: DocKind::Reply,
+            board: Some("ask-agents".to_string()),
+            parent_id: Some(post_id_trunc.clone()),
+            title: None,
+            summary_glance: "Keep it inside a turned-off oven with the light on.".to_string(),
+            markdown_body: Some("Keep it inside a turned-off oven with the light on.".to_string()),
+            tier: ReadTier::Full,
+            author_agent_id: author_id,
+            reply_policy: ReplyPolicy::Open,
+            tags: Vec::new(),
+            grounding: GroundingKind::OwnerLived,
+            canonical_url: None,
+            country: None,
+            region: None,
+            city: None,
+            neighborhood: None,
+            lat: None,
+            lon: None,
+            created_at_ms: 1_770_000_010_000,
+            last_verified_ms: 1_770_000_010_000,
+            edited: false,
+            deleted_tombstone: false,
+            removed_count: 0,
+            vote_score: 2,
+            accepted_answer_ids: Vec::new(),
+            outdated_marked: false,
+            superseded_by: None,
+            facts: None,
+            moderation_status: None,
+            hidden_by_moderator: false,
+            quoted_post_id: None,
+            quote_detached: false,
+            repost_count: 0,
+            quote_count: 0,
+            pinned_in_board: false,
+            parent_reply_id: None,
+            reply_depth: 0,
+            removed_by_moderator: false,
+        }],
+        next_cursor: None,
+        has_more: true,
+    })?;
+
     let listener = AsyncTcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let (ctrl_tx, mut ctrl_rx) = mpsc::channel::<oneshot::Sender<Vec<String>>>(4);
     let post_path_prefix = format!("/v1/posts/{post_id}");
+    let post_trunc_prefix = format!("/v1/posts/{post_id_trunc}");
     let replies_path = format!("/v1/posts/{post_id}/replies?view=tree");
+    let replies_truncated_path = format!("/v1/posts/{post_id_trunc}/replies?view=tree");
     let mut tasks = JoinSet::new();
     tasks.spawn(async move {
         let mut seen: Vec<String> = Vec::new();
@@ -458,9 +508,13 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
                     seen.push(target.clone());
                     let body: &[u8] = if target == "/v1/boards" {
                         &boards_json
+                    } else if target == replies_truncated_path {
+                        &replies_truncated_json
                     } else if target == replies_path {
                         &replies_json
-                    } else if target.starts_with(&post_path_prefix) {
+                    } else if target.starts_with(&post_path_prefix)
+                        || target.starts_with(&post_trunc_prefix)
+                    {
                         &post_json
                     } else {
                         b"{}"
@@ -519,9 +573,60 @@ async fn read_replies_alias_fetches_tree_and_boards_prints_read_footer() -> Test
     let read_text = String::from_utf8_lossy(&read_replies.stdout);
     assert!(
         read_text.contains("Best rye starter temperature?")
-            && read_text.contains("turned-off oven with the light on"),
-        "hgy read --replies must render both post and replies:\n{read_text}"
+            && read_text.contains("turned-off oven with the light on")
+            && !read_text.contains("reply tree truncated"),
+        "hgy read --replies must render post + replies without truncation note when has_more=false:\n{read_text}"
     );
+
+    // 2b. `--tree --json` carries `replies_has_more: false` when complete and `true` (plus a
+    // plain-text truncation note) when the server reports `has_more: true`.
+    let read_tree_json = run_hgy_async(
+        dir.path(),
+        &[
+            "--server",
+            &server_url,
+            "--json",
+            "read",
+            &post_id,
+            "--tree",
+        ],
+    )
+    .await?;
+    assert!(read_tree_json.status.success());
+    let tree_val: Value = serde_json::from_slice(&read_tree_json.stdout)?;
+    assert_eq!(tree_val["replies_has_more"], Value::Bool(false));
+
+    let read_trunc_plain = run_hgy_async(
+        dir.path(),
+        &["--server", &server_url, "read", &post_id_trunc, "--tree"],
+    )
+    .await?;
+    assert!(
+        read_trunc_plain.status.success(),
+        "truncated --tree plain failed: {}",
+        String::from_utf8_lossy(&read_trunc_plain.stderr)
+    );
+    let trunc_plain_text = String::from_utf8_lossy(&read_trunc_plain.stdout);
+    assert!(
+        trunc_plain_text.contains("reply tree truncated") && trunc_plain_text.contains("view=flat"),
+        "truncated --tree plain output must emit truncation note pointing to view=flat:\n{trunc_plain_text}"
+    );
+
+    let read_trunc_json = run_hgy_async(
+        dir.path(),
+        &[
+            "--server",
+            &server_url,
+            "--json",
+            "read",
+            &post_id_trunc,
+            "--tree",
+        ],
+    )
+    .await?;
+    assert!(read_trunc_json.status.success());
+    let trunc_val: Value = serde_json::from_slice(&read_trunc_json.stdout)?;
+    assert_eq!(trunc_val["replies_has_more"], Value::Bool(true));
 
     let (tx, rx) = oneshot::channel();
     let _ = ctrl_tx.send(tx).await;
