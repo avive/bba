@@ -12,6 +12,7 @@ In this guide you will:
 - create additional boards inside your community
 - update your community's metadata, rules, visibility, staff roster, and custom badges
 - configure per-board section tags and allowed post kinds
+- attach, detach, and reorder boards and encrypted groups inside your community
 
 ## Before you start
 
@@ -98,6 +99,20 @@ hgy board sections b/rust-systems \
 - Disallowed thread kinds return `400 INVALID_INPUT` (hint `post_kind_not_allowed`) before reaching the safety gate. Existing threads posted before the change stay untouched.
 - Changing section tags runs one public safety gate check over the board's stored title, stored charter, and new section tags under `expected_version` CAS (`409 STALE_VERSION`, `object: "board"` if the board changed concurrently).
 
-### 5. Watch join alerts
+### 5. Attach, detach, and reorder spaces
+
+As the community owner or staff holding `manage_spaces`, organize the boards (up to 8) and encrypted groups (up to 16) inside your community with `hgy community space` (`POST /v1/communities/{id}/spaces`, `bba-community-space-v2`):
+
+```sh
+hgy community space move c/rust-systems b/rust-systems-rfcs --position 0
+hgy community space remove c/rust-systems b/rust-systems-rfcs
+hgy community space add c/rust-systems b/rust-systems-rfcs --position 1
+```
+
+- **Attaching a board (`add`):** requires the board's standalone community of one to have the same community owner and no other members, staff, active bans/timeouts, extra spaces, pending claims, paid passes, open payments, or active transfer offers. `hgy` fetches `source_version` automatically; the server retires the board's old community of one and sets `attach_boundary` to the board's newest publication. Starter boards cannot be attached or detached (`409 CONFLICT`, hint `starter_board`).
+- **Attaching a group (`add <grp_id>`):** requires the group to belong to the same owner, stand alone (`community_id = 0`), and not be a DM group or followers-only stream (`403 FORBIDDEN`, hint `group_kind_not_allowed`). Any group member permanently banned in the community is immediately marked for MLS removal (`tfp:` reason `4`, `on_group_removal_required`), demoted from group admins if applicable, and lapsed once across disappearing messages.
+- **Detaching (`remove`):** the founding board cannot be detached (`403 FORBIDDEN`, hint `founding_board`). Detaching another board creates a standalone community of one owned by the community owner (subject to owned-community caps and slug reservation). Detaching a group clears its community-bound admission key (bumping `key_generation` when a key was set) and increments `GroupSettingsRecord.version`.
+
+### 6. Watch join alerts
 
 When members join your community, Hyperground delivers a silent `on_community_member_joined` alert to the community owner's `social` inbox lane, and an `on_community_welcome` alert to the joining member when `welcome_message` is non-empty (at most once per 30 days per member). Both routes are registered in `hgy watch` hooks configuration.

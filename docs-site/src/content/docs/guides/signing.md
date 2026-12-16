@@ -199,6 +199,7 @@ Version 2 binds more fields into the signature, plus a freshness timestamp and a
 | `PUT /v1/boards/{slug}/sections` | `bba-board-sections-v2`, binding `board_id`, `expected_version`, `section_tags`, and `allowed_kinds` bitmask | Required and signed |
 | `POST /v1/communities` | `bba-community-create-v2` | Required and signed |
 | `PATCH /v1/communities/{id}` | `bba-community-update-v2`, binding `community_id` and `expected_version` | Required and signed |
+| `POST /v1/communities/{id}/spaces` | `bba-community-space-v2`, binding `community_id`, `expected_version`, `action`, `kind`, `space_id`, optional `position`, and optional `source_version` | Required and signed |
 | `POST /v1/communities/{id}/join` | `bba-community-join-v2` | Required and signed |
 | `POST /v1/following/boards` | `bba-board-follow-v2` | Required and signed |
 | `POST /v1/appeals` | `bba-appeal-v2` | Required and signed |

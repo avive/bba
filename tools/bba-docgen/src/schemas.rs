@@ -90,6 +90,7 @@ wire_types! {
     CommunityMembersPageDto,
     CommunityMembersQuery,
     CommunityNoteViewDto,
+    CommunitySpaceRequestDto,
     CommunityStaffChangeDto,
     CommunityViewDto,
     CreateAppealRequestDto,

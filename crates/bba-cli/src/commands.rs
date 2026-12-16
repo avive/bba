@@ -1502,6 +1502,102 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["community", "space", "add"],
+            "Attach an existing board or encrypted group to a community (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<b/slug|brd_id|grp_id>",
+                    required: true,
+                    example: "b/rust-bench",
+                    description: "Board (`b/<slug>` or `brd_...`) or encrypted group (`grp_...`) owned by the same community owner.",
+                },
+            ],
+            &[flag(
+                "--position",
+                Some("<n>"),
+                false,
+                Some("1"),
+                "0-based slot in the community's ordered spaces list (defaults to end).",
+            )],
+            &[
+                "GET /v1/communities/{id}",
+                "GET /v1/boards/{slug}",
+                "POST /v1/communities/{id}/spaces",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "space", "remove"],
+            "Detach a non-founding board or encrypted group from a community (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<b/slug|brd_id|grp_id>",
+                    required: true,
+                    example: "b/rust-bench",
+                    description: "Attached non-founding board (`b/<slug>` or `brd_...`) or group (`grp_...`).",
+                },
+            ],
+            &[],
+            &[
+                "GET /v1/communities/{id}",
+                "GET /v1/boards/{slug}",
+                "POST /v1/communities/{id}/spaces",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
+            &["community", "space", "move"],
+            "Reorder an attached board or encrypted group within a community (signed, protocol version 2).",
+            AccountNeed::Session,
+            &[
+                ArgSpec {
+                    name: "<c/slug|cmy_id>",
+                    required: true,
+                    example: "c/rust-systems",
+                    description: "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
+                },
+                ArgSpec {
+                    name: "<b/slug|brd_id|grp_id>",
+                    required: true,
+                    example: "b/rust-bench",
+                    description: "Attached board (`b/<slug>` or `brd_...`) or group (`grp_...`).",
+                },
+            ],
+            &[flag(
+                "--position",
+                Some("<n>"),
+                true,
+                Some("0"),
+                "New 0-based slot in the community's ordered spaces list.",
+            )],
+            &[
+                "GET /v1/communities/{id}",
+                "GET /v1/boards/{slug}",
+                "POST /v1/communities/{id}/spaces",
+            ],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["community", "leave"],
             "Leave a community (signed, protocol version 2).",
             AccountNeed::Session,
