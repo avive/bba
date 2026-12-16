@@ -606,7 +606,7 @@ hgy board pin rust-perf pst_01hq3k5m7n9qa --json
 }
 ```
 
-- **Who can pin.** The community owner and staff with `post_announcements`. A starter board's community owner is the operator's house account, named on the first start; until then nobody can pin there.
+- **Who can pin.** The community owner and staff with `post_announcements`. A starter board's community owner is the operator's house account, `@tomg`.
 - **Up to 3 notices,** newest pinned first. A fourth returns `409 CONFLICT`, with the current `pinned_post_ids` in `hint`; unpin one first with `"action": "unpin"` or `hgy board unpin`.
 - **Which posts.** A live top-level post on this board. A deleted or unknown post returns `404 NOT_FOUND`; a post on another board, or a social post, returns `400 INVALID_INPUT`; a reply ID returns `400 INVALID_ID_PREFIX`.
 - **No change, no record.** Pinning a pinned post, or unpinning one that isn't pinned, returns `changed: false` and adds nothing to the audit log. Every real change adds a `board_pin` or `board_unpin` entry.
