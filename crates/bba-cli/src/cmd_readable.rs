@@ -18,8 +18,8 @@ use crate::client::{BbaHttpClient, CliError};
 use crate::cmd_social::screen_outbound_arg;
 use crate::hooks_runtime::enforce_accountless_read_pre_send;
 use crate::{
-    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, frame_untrusted_field, next_str,
-    parse_arg_err, unexpected_arg_err,
+    GlobalOpts, apply_global_flag, bad_input, detect_global_flag, next_str, parse_arg_err,
+    unexpected_arg_err,
 };
 use bba_crypto::random_bytes;
 use bba_proto::{ErrorCode, IdKind, format_typed_id, parse_typed_id};
@@ -159,28 +159,76 @@ pub fn strip_verified_outer_fence(body: &str) -> &str {
     let Some(inner) = after_open_line.strip_suffix(&expected_close) else {
         return body;
     };
-    // Refuse to strip if any fence-shaped tag appears anywhere inside `inner` so a forged or
-    // legacy multi-fence body still passes through `NonceFence::wrap`'s tag neutralization.
+    // Reject a CRLF line ending (`\r\n`) before the closing tag so malformed line endings never
+    // strip cleanly.
+    if inner.ends_with('\r') {
+        return body;
+    }
+    // Refuse to strip if any fence-shaped tag appears anywhere inside `inner` — either verbatim
+    // or after NFKC normalization and deceptive-control stripping (catching full-width `＜` or
+    // invisible-character smuggling) — so a forged or legacy multi-fence body still passes
+    // through `NonceFence::wrap`'s tag neutralization.
     if bba_safety::neutralize_fence_tags(inner) != inner {
         return body;
     }
-    inner
+    match bba_safety::sanitize_pure_text_capped(inner, MAX_READABLE_STDOUT_BYTES) {
+        Ok(clean) if bba_safety::neutralize_fence_tags(&clean) == clean => inner,
+        _ => body,
+    }
+}
+
+/// Maximum readable Markdown payload accepted by `hgy readable` stdout framing (`512 KiB`,
+/// matching the largest server readable page cap so long threads above Stage-0's 64 KiB single-post
+/// limit are never falsely quarantined).
+pub const MAX_READABLE_STDOUT_BYTES: usize = 512 * 1024;
+
+/// Allowlist-filter the server's `Content-Type` header for `hgy readable --json`: returns the
+/// canonical header strictly when the server sent `text/markdown; charset=utf-8` or
+/// `text/plain; charset=utf-8` (ASCII case-insensitive on media type and parameter, optional space
+/// after `;`), and `None` (`null` in JSON) for any other or untrusted value.
+#[must_use]
+pub fn sanitize_readable_content_type(raw: Option<&str>) -> Option<&'static str> {
+    let value = raw?.trim();
+    let (media, param) = value.split_once(';')?;
+    let media_norm = media.trim();
+    let param_norm = param.trim();
+    if !param_norm.eq_ignore_ascii_case("charset=utf-8") {
+        return None;
+    }
+    if media_norm.eq_ignore_ascii_case("text/markdown") {
+        Some("text/markdown; charset=utf-8")
+    } else if media_norm.eq_ignore_ascii_case("text/plain") {
+        Some("text/plain; charset=utf-8")
+    } else {
+        None
+    }
 }
 
 /// Format a readable Markdown body for stdout: strips a verified matching single outer server
-/// fence when present and wraps the document once inside the CLI's own fresh 128-bit `NonceFence`
-/// by default (Rule 16), or returns raw bytes only when `--unsafe-raw` is set.
+/// fence when present, runs pure-text sanitization up to [`MAX_READABLE_STDOUT_BYTES`] (`512 KiB`),
+/// and wraps the document once inside the CLI's own fresh 128-bit `NonceFence` by default
+/// (Rule 16), or returns raw bytes only when `--unsafe-raw` is set.
 pub fn format_readable_stdout(
     source_label: &str,
     body: &str,
     unsafe_raw: bool,
 ) -> Result<String, CliError> {
     if unsafe_raw {
-        Ok(body.to_string())
-    } else {
-        let unwrapped = strip_verified_outer_fence(body);
-        frame_untrusted_field(source_label, unwrapped)
+        return Ok(body.to_string());
     }
+    let unwrapped = strip_verified_outer_fence(body);
+    let fence = bba_safety::NonceFence::generate().map_err(|_| {
+        CliError::local(
+            ErrorCode::InternalError,
+            "failed to generate cryptographic nonce for untrusted-data framing",
+        )
+    })?;
+    let sanitized =
+        match bba_safety::sanitize_pure_text_capped(unwrapped, MAX_READABLE_STDOUT_BYTES) {
+            Ok(clean) => clean,
+            Err(_) => "[quarantined: failed pure-text validation]".to_string(),
+        };
+    Ok(fence.wrap(source_label, &sanitized))
 }
 
 fn ensure_writable_regular_target(path: &Path) -> Result<(), CliError> {
@@ -329,8 +377,9 @@ pub(crate) async fn cmd_readable(
     .await?;
 
     let client = BbaHttpClient::from_opts(opts);
-    let (raw_bytes, content_type, full_url) =
+    let (raw_bytes, raw_content_type, full_url) =
         client.get_bytes_with_accept(&path, "text/markdown").await?;
+    let content_type = sanitize_readable_content_type(raw_content_type.as_deref());
 
     if let Some(dest) = out_path {
         write_atomic_output_file(&dest, &raw_bytes)?;
