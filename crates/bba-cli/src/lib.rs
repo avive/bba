@@ -35,6 +35,7 @@ mod cmd_feed_read;
 mod cmd_feed_resolve;
 mod cmd_following;
 mod cmd_inbox_retention;
+mod cmd_item;
 mod cmd_lists;
 mod cmd_market;
 mod cmd_market_relay;
