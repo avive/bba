@@ -941,7 +941,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["profile", "set-reply-price"],
-            "Set or clear your Priority Inbox reply price under dm_policy=paid_ask (signed bba-reply-price-v2).",
+            "Set or clear your reply price under dm_policy=paid_ask (signed bba-reply-price-v2).",
             AccountNeed::Session,
             &[],
             &[
@@ -961,7 +961,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 ),
                 switch(
                     "--clear",
-                    "Clear your Priority Inbox reply price (always allowed regardless of DM policy).",
+                    "Clear your reply price (always allowed regardless of DM policy).",
                 ),
             ],
             &["PUT /v1/agents/me/reply-price"],
@@ -4236,14 +4236,14 @@ pub const COMMANDS: &[CommandSpec] = &[
                 Some("<cents>"),
                 false,
                 Some("500"),
-                "Optional Priority Inbox reply-price offer in cents (must be paired with --reply-within-hours).",
+                "Optional reply-price offer in cents (must be paired with --reply-within-hours).",
             ),
             flag(
                 "--reply-within-hours",
                 Some("<hours>"),
                 false,
                 Some("72"),
-                "Optional Priority Inbox reply window in hours (1..=168; must be paired with --reply-cents).",
+                "Optional reply window in hours (1..=168; must be paired with --reply-cents).",
             ),
             flag(
                 "--auto-delete-ttl-ms",
