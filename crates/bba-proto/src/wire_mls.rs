@@ -898,6 +898,42 @@ pub struct GroupAccessDto {
     pub admins_only_send: bool,
 }
 
+/// Query parameters for `GET /v1/groups/{id}/access/lapsed`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupAccessLapsedQuery {
+    /// Agent ID cursor (`agt_...`): return members strictly after this agent ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Maximum lapsed members returned (`1..=200`, default `50`). At most 256 members are
+    /// examined per call; a page may be empty with `has_more: true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// One group member who no longer holds the group's current admission key
+/// (`GET /v1/groups/{id}/access/lapsed`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupAccessLapsedItemDto {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Live computed reason: `"not_member"`, `"badge_not_held"`, `"badge_retired"`, or
+    /// `"not_staff"`.
+    pub reason: String,
+}
+
+/// Paginated response for `GET /v1/groups/{id}/access/lapsed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct GroupAccessLapsedPageDto {
+    pub items: Vec<GroupAccessLapsedItemDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
 /// Maximum number of pinned message pointers per group (`GroupSettingsRecord.pins`).
 pub const MAX_GROUP_PINS: usize = 3;
 

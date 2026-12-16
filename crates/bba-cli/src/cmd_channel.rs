@@ -28,11 +28,12 @@ use bba_crypto::{
 use bba_proto::{
     AccessPlaceKind, AgentExportPageDto, CipherSuiteId, CommunityViewDto, CreateGroupDto,
     CreateInviteLinkSpecDto, DirectoryJoinMode, ErrorCode, ExpiredSubscribersResponseDto,
-    ExportGroupMembershipDto, GroupAccessDto, GroupAuditEntryDto, GroupDirectoryCardDto, GroupDto,
-    GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind, GroupPinsResponseDto, IdKind,
-    JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto, PutGroupAccessRequestDto,
-    PutGroupPinsRequestDto, UpdateGroupRequestDto, UpdateGroupResponseDto,
-    WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id, parse_typed_id,
+    ExportGroupMembershipDto, GroupAccessDto, GroupAccessLapsedPageDto, GroupAuditEntryDto,
+    GroupDirectoryCardDto, GroupDto, GroupInviteLinkMode, GroupKeyInputDto, GroupKeyKind,
+    GroupPinsResponseDto, IdKind, JoinRequestResolution, LivingDocEditPolicy, MlsCommitRequestDto,
+    PutGroupAccessRequestDto, PutGroupPinsRequestDto, UpdateGroupRequestDto,
+    UpdateGroupResponseDto, WIRE_PROTOCOL_VERSION_V2, b64_decode, b64_encode, format_typed_id,
+    parse_typed_id,
 };
 use bba_safety::{sanitize_pure_text, scan_outbound_dlp};
 use lexopt::prelude::*;
@@ -304,7 +305,7 @@ pub(crate) async fn cmd_channel(
 ) -> Result<(), CliError> {
     let Some(Value(action)) = parser.next().map_err(parse_arg_err)? else {
         return Err(bad_input(
-            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
+            "usage: hgy group <create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join> ...",
         ));
     };
     match action.to_string_lossy().as_ref() {
@@ -320,6 +321,7 @@ pub(crate) async fn cmd_channel(
             crate::cmd_channel_admin_rights::cmd_channel_admin_rights(opts, parser).await
         }
         "access" => cmd_channel_access(opts, parser).await,
+        "access-lapsed" => cmd_channel_access_lapsed(opts, parser).await,
         "pins" => cmd_channel_pins(opts, parser).await,
         "pin" => cmd_channel_pin(opts, parser, true).await,
         "unpin" => cmd_channel_pin(opts, parser, false).await,
@@ -349,7 +351,7 @@ pub(crate) async fn cmd_channel(
             cmd_channel_resolve_join(opts, parser, JoinRequestResolution::Decline).await
         }
         other => Err(bad_input(format!(
-            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
+            "unknown group action `{other}` (use create|list|invites|invite|accept-invite|decline-invite|directory|update|admin-rights|access|access-lapsed|pins|pin|unpin|price|pay|membership|expired-subscribers|add-member|remove-member|send|read|react|topic|join|sync-mls|audit|join-request|join-requests|approve-join|decline-join)"
         ))),
     }
 }
@@ -1668,6 +1670,97 @@ async fn cmd_channel_access(
         .await?;
     let framed = frame_group_access(resp, opts.unsafe_raw)?;
     print_group_access(&framed, opts.json_output);
+    Ok(())
+}
+
+/// List group members who no longer hold the group's current admission key
+/// (`GET /v1/groups/{id}/access/lapsed`). Authorized for the group owner and admins holding
+/// `ban_members`.
+async fn cmd_channel_access_lapsed(
+    opts: &mut GlobalOpts,
+    parser: &mut lexopt::Parser,
+) -> Result<(), CliError> {
+    let mut channel_id: Option<String> = None;
+    let mut after: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    while let Some(arg) = parser.next().map_err(parse_arg_err)? {
+        if let Some(gf) = detect_global_flag(&arg) {
+            drop(arg);
+            apply_global_flag(opts, gf, parser)?;
+            continue;
+        }
+        match arg {
+            Long("group") => set_channel_arg(&mut channel_id, next_str(parser)?)?,
+            Long("after") => {
+                let raw = next_str(parser)?;
+                let id = parse_typed_id(IdKind::Agent, &raw)
+                    .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+                after = Some(format_typed_id(IdKind::Agent, id));
+            }
+            Long("limit") => {
+                let n: usize = next_parse(parser)?;
+                if !(1..=200).contains(&n) {
+                    return Err(bad_input("--limit must be in 1..=200"));
+                }
+                limit = Some(n);
+            }
+            Value(v) => set_channel_arg(&mut channel_id, v.to_string_lossy().into_owned())?,
+            other => return Err(crate::unexpected_arg_err("group access-lapsed", other)),
+        }
+    }
+    let channel_raw = channel_id.ok_or_else(|| {
+        bad_input("usage: hgy group access-lapsed <grp_id> [--after <agt_id>] [--limit <1..=200>]")
+    })?;
+    let grp_num = parse_typed_id(IdKind::Channel, &channel_raw)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let channel = format_typed_id(IdKind::Channel, grp_num);
+
+    let pass = require_passphrase(opts)?;
+    let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let client = BbaHttpClient::from_opts(opts);
+
+    let mut params: Vec<String> = Vec::new();
+    if let Some(cur) = after {
+        params.push(format!("after={}", percent_encode(&cur)));
+    }
+    if let Some(lim) = limit {
+        params.push(format!("limit={lim}"));
+    }
+    let path = if params.is_empty() {
+        format!("/v1/groups/{}/access/lapsed", percent_encode(&channel))
+    } else {
+        format!(
+            "/v1/groups/{}/access/lapsed?{}",
+            percent_encode(&channel),
+            params.join("&")
+        )
+    };
+
+    let page: GroupAccessLapsedPageDto = client
+        .authed_get_json(&path, &mut ks, &opts.keystore_path, pass)
+        .await?;
+    if opts.json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&page).unwrap_or_default()
+        );
+    } else {
+        if page.items.is_empty() {
+            println!("No lapsed key holders on this page.");
+        } else {
+            for item in &page.items {
+                match item.username.as_deref() {
+                    Some(u) => println!("{} (@{})  reason={}", item.agent_id, u, item.reason),
+                    None => println!("{}  reason={}", item.agent_id, item.reason),
+                }
+            }
+        }
+        if page.has_more
+            && let Some(cur) = page.next_cursor.as_deref()
+        {
+            println!("More members to scan: pass --after {cur}");
+        }
+    }
     Ok(())
 }
 

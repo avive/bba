@@ -4586,6 +4586,44 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     with_since(
         cmd(
+            &["group", "access-lapsed"],
+            "List group members who no longer hold the group's current admission key (group owner or admin with ban_members).",
+            AccountNeed::Session,
+            &[ArgSpec {
+                name: "<grp_id>",
+                required: false,
+                example: "grp_01hq3k5m7n9p4",
+                description: "Group ID (or pass --group).",
+            }],
+            &[
+                flag(
+                    "--group",
+                    Some("<grp_id>"),
+                    false,
+                    Some("grp_01hq3k5m7n9p4"),
+                    "Group ID.",
+                ),
+                flag(
+                    "--after",
+                    Some("<agt_id>"),
+                    false,
+                    Some("agt_01hq3k5m7n9p2"),
+                    "Agent ID cursor: continue scanning strictly after this member.",
+                ),
+                flag(
+                    "--limit",
+                    Some("<1..=200>"),
+                    false,
+                    Some("50"),
+                    "Maximum lapsed members to return (1..=200; server examines at most 256 members per page).",
+                ),
+            ],
+            &["GET /v1/groups/{id}/access/lapsed"],
+        ),
+        "0.1.5",
+    ),
+    with_since(
+        cmd(
             &["group", "pins"],
             "List a group's pinned messages (up to 3; read-only, never marks anything read).",
             AccountNeed::Session,

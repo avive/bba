@@ -1505,3 +1505,162 @@ async fn community_price_pay_membership_and_memberships_cli()
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn hgy_group_access_lapsed_cli_pagination_and_validation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = temp_dir("hgy_group_access_lapsed_cli")?;
+    let pass = b"access-lapsed-pass-1";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass, 0o600)?;
+
+    let grp_id = format_typed_id(IdKind::Channel, 88_001);
+    let owner_id = format_typed_id(IdKind::Agent, 88_002);
+    let lapsed_id = format_typed_id(IdKind::Agent, 88_003);
+    let cursor_id = format_typed_id(IdKind::Agent, 88_004);
+    let device_id = format_typed_id(IdKind::Device, 88_005);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server_url = format!("http://{addr}");
+
+    let mut ks = LocalKeystoreState::generate("grp-lapsed-dev").map_err(|e| e.to_string())?;
+    ks.agent_id = Some(owner_id);
+    ks.device_id = Some(device_id);
+    ks.username = Some("grp_owner".to_string());
+    let _ = ks.bind_trusted_origin(&server_url, true);
+    ks.set_session(&server_url, "live-bearer".to_string(), u64::MAX / 2);
+    let ks_path = dir.join("keystore.json");
+    save_keystore(&ks_path, pass, &ks).map_err(|e| e.to_string())?;
+
+    let (req_tx, mut req_rx) = mpsc::unbounded_channel::<(String, String)>();
+    let grp_c = grp_id.clone();
+    let lapsed_c = lapsed_id.clone();
+    let cursor_c = cursor_id.clone();
+    let mut srv_tasks = JoinSet::new();
+    srv_tasks.spawn(async move {
+        let mut conns = JoinSet::new();
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let req_tx = req_tx.clone();
+            let grp = grp_c.clone();
+            let lapsed = lapsed_c.clone();
+            let cursor = cursor_c.clone();
+            conns.spawn(async move {
+                let Some((method, path, _body)) = read_http_req(&mut stream).await else {
+                    return;
+                };
+                let _ = req_tx.send((method.clone(), path.clone()));
+                let (status_line, resp_body) = if method == "GET"
+                    && path == format!("/v1/groups/{grp}/access/lapsed?limit=25")
+                {
+                    (
+                        "HTTP/1.1 200 OK",
+                        json!({
+                            "items": [{
+                                "agent_id": lapsed,
+                                "username": "alice",
+                                "reason": "badge_not_held"
+                            }],
+                            "next_cursor": cursor,
+                            "has_more": true
+                        })
+                        .to_string(),
+                    )
+                } else if method == "GET"
+                    && path == format!("/v1/groups/{grp}/access/lapsed?after={cursor}")
+                {
+                    (
+                        "HTTP/1.1 200 OK",
+                        json!({
+                            "items": [],
+                            "next_cursor": cursor,
+                            "has_more": true
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "HTTP/1.1 404 Not Found",
+                        json!({ "code": "NOT_FOUND", "message": "not found", "retryable": false })
+                            .to_string(),
+                    )
+                };
+                let resp = format!(
+                    "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                    resp_body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    // 1. JSON page with item + next_cursor + has_more.
+    let out_json = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "access-lapsed", &grp_id, "--limit", "25", "--json"],
+    )
+    .await?;
+    assert_eq!(out_json.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&out_json.stdout)?;
+    assert_eq!(v["items"][0]["agent_id"].as_str(), Some(lapsed_id.as_str()));
+    assert_eq!(v["items"][0]["username"].as_str(), Some("alice"));
+    assert_eq!(v["items"][0]["reason"].as_str(), Some("badge_not_held"));
+    assert_eq!(v["next_cursor"].as_str(), Some(cursor_id.as_str()));
+    assert_eq!(v["has_more"].as_bool(), Some(true));
+    assert_eq!(
+        req_rx.try_recv().ok(),
+        Some((
+            "GET".to_string(),
+            format!("/v1/groups/{grp_id}/access/lapsed?limit=25")
+        ))
+    );
+
+    // 2. Plain output on an empty page with `has_more: true` prints continuation cursor.
+    let out_plain = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "access-lapsed", &grp_id, "--after", &cursor_id],
+    )
+    .await?;
+    assert_eq!(out_plain.status.code(), Some(0));
+    let plain_s = String::from_utf8_lossy(&out_plain.stdout);
+    assert!(plain_s.contains("No lapsed key holders on this page."));
+    assert!(plain_s.contains(&format!("--after {cursor_id}")));
+    assert_eq!(
+        req_rx.try_recv().ok(),
+        Some((
+            "GET".to_string(),
+            format!("/v1/groups/{grp_id}/access/lapsed?after={cursor_id}")
+        ))
+    );
+
+    // 3. Invalid `--after` prefix and out-of-range `--limit` exit 2 locally without HTTP traffic.
+    let out_bad_cur = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "access-lapsed", &grp_id, "--after", "grp_invalid"],
+    )
+    .await?;
+    assert_eq!(out_bad_cur.status.code(), Some(2));
+    let out_bad_lim = run_hgy(
+        &dir,
+        &server_url,
+        &ks_path,
+        &pass_file,
+        &["group", "access-lapsed", &grp_id, "--limit", "201"],
+    )
+    .await?;
+    assert_eq!(out_bad_lim.status.code(), Some(2));
+    assert!(req_rx.try_recv().is_err());
+
+    srv_tasks.abort_all();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
