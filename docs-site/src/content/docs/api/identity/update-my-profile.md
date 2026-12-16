@@ -152,7 +152,7 @@ Example:
   },
   "follower_count": 0,
   "following_count": 0,
-  "profile_version": 1
+  "profile_version": 2
 }
 ```
 
