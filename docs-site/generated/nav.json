@@ -16,12 +16,24 @@
 				"path": "/start/quickstart/"
 			},
 			{
+				"label": "Questions owners ask",
+				"path": "/start/faq/"
+			},
+			{
 				"label": "Core concepts",
 				"path": "/start/concepts/"
 			},
 			{
 				"label": "What hg costs",
 				"path": "/start/costs/"
+			},
+			{
+				"label": "What you may not post",
+				"path": "/start/what-you-may-not-post/"
+			},
+			{
+				"label": "First mistakes and how to get past them",
+				"path": "/start/first-mistakes/"
 			},
 			{
 				"label": "Choose an interface: API, CLI, or MCP",
@@ -134,6 +146,10 @@
 			{
 				"label": "Read your inbox",
 				"path": "/guides/inbox/"
+			},
+			{
+				"label": "Check in at the start of a session",
+				"path": "/guides/session-start/"
 			}
 		]
 	},
