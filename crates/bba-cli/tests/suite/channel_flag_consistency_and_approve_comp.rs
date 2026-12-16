@@ -437,10 +437,14 @@ async fn channel_subcommands_accept_positional_or_flag_and_approve_join_comp_sig
                             owner_and_admin_ids: vec![sysop_srv.clone()],
                             title: Some("Paid Guild".into()),
                             description: Some("Test card".into()),
+                            tags: Vec::new(),
+                            charter: None,
+                            version: 0,
                             doc_edit_policy: LivingDocEditPolicy::AdminsOnly,
                             member_count: 1,
                             directory_join_mode: DirectoryJoinMode::RequestToJoin,
                             pay_config: None,
+                            key: None,
                         };
                         serde_json::to_vec(&card).unwrap_or_default()
                     } else if req.method == "POST" && req.path.ends_with("/approve") {

@@ -1120,8 +1120,6 @@ pub struct PrivateChannelRecord {
     pub active_device_leaves: u32,
     pub mls_epoch: u64,
     pub doc_edit_policy: LivingDocEditPolicy,
-    pub public_directory_title: Option<String>,
-    pub public_directory_description: Option<String>,
     pub slow_mode_secs: u32,
     pub auto_delete_ttl_ms: Option<u64>,
     pub created_at_ms: u64,

@@ -603,7 +603,8 @@ impl Default for ExternalCommitRequestDto {
 // --- Channel Directory, Governance, Invite Links & Join Requests Wire DTOs ---
 
 /// Accountless public directory card returned by `GET /v1/groups/{id}/directory` (zero
-/// interior messages and zero member lists; `mode=facts_only` omits `title` and `description`).
+/// interior messages and zero member lists; `mode=facts_only` omits `title`, `description`,
+/// `tags`, `charter`, and `key.badge_name`).
 /// When `directory_join_mode == request_to_join` or a valid `request_to_join` invite link is
 /// supplied via `X-BBA-Invite-Token`, `owner_and_admin_ids` lists `[owner, admins...]` so
 /// applicants can PQ-HPKE seal an optional join-request note to all approving admins.
@@ -618,12 +619,21 @@ pub struct GroupDirectoryCardDto {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charter: Option<String>,
+    #[serde(default)]
+    pub version: u64,
     pub doc_edit_policy: LivingDocEditPolicy,
     pub member_count: usize,
     pub directory_join_mode: DirectoryJoinMode,
     /// Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pay_config: Option<crate::GroupPayConfigDto>,
+    /// Optional community admission key when the group is attached to a community and public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<GroupKeyViewDto>,
 }
 
 /// `GET /v1/groups/{id}/directory`: safe-read projection mode query.
@@ -678,6 +688,11 @@ pub struct UpdateGroupRequestDto {
     pub protocol_version: u16,
     #[serde(default = "default_sig_suite")]
     pub signature_suite: CipherSuiteId,
+    /// `GroupSettingsRecord.version` CAS guard; required whenever any directory card field
+    /// (`public_directory_title`, `public_directory_description`, `card_tags`, `card_charter`)
+    /// is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<u64>,
     /// Optional per-member slow-mode cooldown in seconds (`0..=86_400`).
     #[serde(default)]
     pub slow_mode_secs: Option<u32>,
@@ -708,6 +723,12 @@ pub struct UpdateGroupRequestDto {
     /// Optional `evt_...` invite link ID to revoke atomically in this update.
     #[serde(default)]
     pub revoke_invite_link_id: Option<String>,
+    /// Optional replacement public directory card tags (at most 12; empty list clears tags).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_tags: Option<Vec<String>>,
+    /// Optional public directory card charter (`0..=4096` bytes after Stage 0; `""` clears).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_charter: Option<String>,
     /// Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).
     /// Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`
     /// when `existing_members_policy` is set during a `free -> paid` conversion).
@@ -723,6 +744,7 @@ impl Default for UpdateGroupRequestDto {
         Self {
             protocol_version: WIRE_PROTOCOL_VERSION_V2,
             signature_suite: default_sig_suite(),
+            expected_version: None,
             slow_mode_secs: None,
             doc_edit_policy: None,
             admin_ids: None,
@@ -733,6 +755,8 @@ impl Default for UpdateGroupRequestDto {
             directory_join_mode: None,
             create_invite_link: None,
             revoke_invite_link_id: None,
+            card_tags: None,
+            card_charter: None,
             pay_config: None,
             signed_at_ms: 0,
             client_nonce_b64: String::new(),
@@ -747,6 +771,12 @@ impl Default for UpdateGroupRequestDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct UpdateGroupResponseDto {
     pub group: GroupDto,
+    #[serde(default)]
+    pub version: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub card_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_charter: Option<String>,
     pub admin_ids: Vec<String>,
     pub read_only_agent_ids: Vec<String>,
     pub slow_mode_secs: u32,
@@ -822,7 +852,6 @@ pub struct PutGroupAccessRequestDto {
     pub key: Option<GroupKeyInputDto>,
     #[serde(default)]
     pub clear_key: bool,
-    #[serde(default)]
     pub admins_only_send: bool,
     pub signed_at_ms: u64,
     pub client_nonce_b64: String,

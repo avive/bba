@@ -60,6 +60,8 @@ wire_types! {
     GroupJoinRequestViewDto,
     GroupJoinRequestsQuery,
     GroupJoinRequestsResponseDto,
+    GroupKeyKind,
+    GroupKeyViewDto,
     GroupMemberKeyEntryDto,
     GroupMemberKeysPageDto,
     GroupMemberKeysQuery,

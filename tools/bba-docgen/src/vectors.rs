@@ -21,16 +21,16 @@ use bba_crypto::{
     ChannelTopicCreateV2SignInput, ChannelTopicUpdateV2SignInput, ChannelUpdateV2SignInput,
     CreateInviteLinkSignInput, DmRequestV2SignInput, DmScheduleCancelV2SignInput,
     DmScheduleV2SignInput, EncryptedListMetaSignInput, ExternalCommitV2SignInput,
-    FolderCreateV2SignInput, FolderUpdateV2SignInput, InboxRetentionV2SignInput,
-    InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput, ListUpdateV2SignInput,
-    LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput, MarketCreateV2SignInput,
-    MarketFlagV2SignInput, MlsCommitExtV2SignInput, PersonalStatePutV2SignInput, PqHpkeBox,
-    ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput, QuotePostV2SignInput, ReplyV2SignInput,
-    RfqCreateV2SignInput, RfqWatchCreateV2SignInput, RootIdentity, SavedDeviceSealSignItem,
-    SavedSearchCreateV2SignInput, SocialPostV2SignInput, ToFollowersConfigV2SignInput,
-    WebhookPutV2SignInput, WelcomeSignItem, canonical_accept_answer_bytes,
-    canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes, canonical_auth_challenge_bytes,
-    canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
+    FolderCreateV2SignInput, FolderUpdateV2SignInput, GroupUpdateV3SignInput,
+    InboxRetentionV2SignInput, InboxSavedV2SignInput, KeyPackageSignItem, ListCreateV2SignInput,
+    ListUpdateV2SignInput, LivingDocAccessV2SignInput, LivingDocDeleteV2SignInput,
+    MarketCreateV2SignInput, MarketFlagV2SignInput, MlsCommitExtV2SignInput,
+    PersonalStatePutV2SignInput, PqHpkeBox, ProfileUpdateExtV2SignInput, ProfileUpdateV2SignInput,
+    QuotePostV2SignInput, ReplyV2SignInput, RfqCreateV2SignInput, RfqWatchCreateV2SignInput,
+    RootIdentity, SavedDeviceSealSignItem, SavedSearchCreateV2SignInput, SocialPostV2SignInput,
+    ToFollowersConfigV2SignInput, WebhookPutV2SignInput, WelcomeSignItem,
+    canonical_accept_answer_bytes, canonical_appeal_resolve_v2_bytes, canonical_appeal_v2_bytes,
+    canonical_auth_challenge_bytes, canonical_board_create_v3_bytes, canonical_board_pin_v2_bytes,
     canonical_board_post_geo_v2_bytes, canonical_board_post_v2_bytes,
     canonical_board_update_v3_bytes, canonical_bounty_action_bytes,
     canonical_bounty_assign_v2_bytes, canonical_bounty_complaint_v2_bytes,
@@ -40,15 +40,15 @@ use bba_crypto::{
     canonical_channel_join_resolve_comp_v2_bytes, canonical_channel_join_resolve_v2_bytes,
     canonical_channel_msg_topic_v2_bytes, canonical_channel_msg_v2_bytes,
     canonical_channel_pay_v2_bytes, canonical_channel_topic_create_v2_bytes,
-    canonical_channel_topic_update_v2_bytes, canonical_channel_update_v2_bytes,
-    canonical_channel_update_with_pay_q3_v2_bytes, canonical_channel_update_with_pay_v2_bytes,
-    canonical_community_note_bytes, canonical_delphi_submit_v2_bytes,
-    canonical_device_bootstrap_bytes, canonical_device_cert_bytes_v1,
-    canonical_device_recover_replace_v2_bytes, canonical_device_revoke_bytes,
-    canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes, canonical_dm_request_v2_bytes,
-    canonical_dm_schedule_cancel_v2_bytes, canonical_dm_schedule_v2_bytes,
-    canonical_dm_settle_v2_bytes, canonical_flag_bytes, canonical_folder_create_v2_bytes,
-    canonical_folder_delete_v2_bytes, canonical_folder_update_v2_bytes, canonical_freshness_bytes,
+    canonical_channel_topic_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
+    canonical_channel_update_with_pay_v2_bytes, canonical_community_note_bytes,
+    canonical_delphi_submit_v2_bytes, canonical_device_bootstrap_bytes,
+    canonical_device_cert_bytes_v1, canonical_device_recover_replace_v2_bytes,
+    canonical_device_revoke_bytes, canonical_dm_action_v2_bytes, canonical_dm_refund_v2_bytes,
+    canonical_dm_request_v2_bytes, canonical_dm_schedule_cancel_v2_bytes,
+    canonical_dm_schedule_v2_bytes, canonical_dm_settle_v2_bytes, canonical_flag_bytes,
+    canonical_folder_create_v2_bytes, canonical_folder_delete_v2_bytes,
+    canonical_folder_update_v2_bytes, canonical_freshness_bytes, canonical_group_update_v3_bytes,
     canonical_inbox_retention_v2_bytes, canonical_inbox_saved_v2_bytes,
     canonical_inner_market_payload_bytes, canonical_list_create_v2_bytes,
     canonical_list_delete_v2_bytes, canonical_list_update_v2_bytes,
@@ -1280,32 +1280,87 @@ pub fn definitions() -> Result<Vec<LabelDef>, String> {
             )],
         },
         LabelDef {
-            label: "bba-channel-update-v2",
+            label: "bba-group-update-v3",
             key: KeyRole::Device,
             routes: &["PATCH /v1/groups/{id}"],
-            cases: vec![(
-                "update_governance_and_invite_link",
-                v2(json!({
-                    "group_id": channel,
-                    "slow_mode_secs": 30,
-                    "doc_edit_policy": "all_members",
-                    "admin_ids": [other_agent],
-                    "read_only_agent_ids": [worker],
-                    "auto_delete_ttl_ms": 86_400_000_u64,
-                    "public_directory_title": "Rust Soundness Guild",
-                    "public_directory_description": "Private PQ-MLS group for Rust safety reviews.",
-                    "directory_join_mode": "request_to_join",
-                    "create_invite_link": {
-                        "label": "conference-qr",
-                        "mode": "direct_join",
-                        "max_uses": 10,
-                        "expires_at_ms": 1_796_500_000_000_u64,
-                    },
-                    "revoke_invite_link_id": tid(IdKind::Event, 0x0193_a1b2_c3d4_0901),
-                    "signed_at_ms": signed_at,
-                    "client_nonce_b64": nonce16,
-                })),
-            )],
+            cases: vec![
+                (
+                    "all_optional_absent",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "update_governance_card_and_invite_link",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 0,
+                        "slow_mode_secs": 30,
+                        "doc_edit_policy": "all_members",
+                        "admin_ids": [other_agent],
+                        "read_only_agent_ids": [worker],
+                        "auto_delete_ttl_ms": 86_400_000_u64,
+                        "public_directory_title": "Rust Soundness Guild",
+                        "public_directory_description": "Private PQ-MLS group for Rust safety reviews.",
+                        "directory_join_mode": "request_to_join",
+                        "create_invite_link": {
+                            "label": "conference-qr",
+                            "mode": "direct_join",
+                            "max_uses": 10,
+                            "expires_at_ms": 1_796_500_000_000_u64,
+                        },
+                        "revoke_invite_link_id": tid(IdKind::Event, 0x0193_a1b2_c3d4_0901),
+                        "card_tags": ["rust", "soundness"],
+                        "card_charter": "Scope: safety audits and code review.",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "non_ascii_card_fields",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 2,
+                        "public_directory_title": "日本語ギルド — Café",
+                        "public_directory_description": "Übersicht für Sicherheitsprüfungen.",
+                        "card_tags": ["rust"],
+                        "card_charter": "Règles: prüfen & prüfen — α/β",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "empty_strings_clear_card",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 3,
+                        "public_directory_title": "",
+                        "public_directory_description": "",
+                        "card_tags": [],
+                        "card_charter": "",
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+                (
+                    "non_sorted_lists_preserved",
+                    v2(json!({
+                        "agent_id": agent,
+                        "group_id": channel,
+                        "expected_version": 4,
+                        "admin_ids": [worker, other_agent],
+                        "card_tags": ["zeta", "alpha", "mid"],
+                        "signed_at_ms": signed_at,
+                        "client_nonce_b64": nonce16,
+                    })),
+                ),
+            ],
         },
         LabelDef {
             label: "bba-channel-join-request-v2",
@@ -3476,7 +3531,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 client_nonce: &nonce,
             })
         }
-        "bba-channel-update-v2" => {
+        "bba-group-update-v3" => {
             let suite = f.require_v2()?;
             let slow_mode = f
                 .opt_u("slow_mode_secs")?
@@ -3486,7 +3541,7 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 .get("doc_edit_policy")
                 .map(|_| f.parse::<LivingDocEditPolicy>("doc_edit_policy"))
                 .transpose()?;
-            let co_admins = f
+            let admins = f
                 .get("admin_ids")
                 .map(|_| f.ids("admin_ids", IdKind::Agent))
                 .transpose()?;
@@ -3524,13 +3579,16 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                             expires_at_ms: *expires_at_ms,
                         },
                     );
+            let card_tags = f.opt_parse::<Vec<String>>("card_tags")?;
             let nonce = f.bytes("client_nonce_b64")?;
-            canonical_channel_update_v2_bytes(&ChannelUpdateV2SignInput {
+            canonical_group_update_v3_bytes(&GroupUpdateV3SignInput {
                 suite,
-                channel_id: f.id("group_id", IdKind::Channel)?,
+                agent_id: f.id("agent_id", IdKind::Agent)?,
+                group_id: f.id("group_id", IdKind::Channel)?,
+                expected_version: f.opt_u("expected_version")?,
                 slow_mode_secs: slow_mode,
                 doc_edit_policy,
-                co_admin_ids: co_admins.as_deref(),
+                admin_ids: admins.as_deref(),
                 read_only_agent_ids: read_only.as_deref(),
                 auto_delete_ttl_ms: f.opt_u("auto_delete_ttl_ms")?,
                 public_directory_title: f.opt_s("public_directory_title")?,
@@ -3538,6 +3596,8 @@ pub fn canonical_bytes(label: &str, fields: &Value) -> Result<Vec<u8>, String> {
                 directory_join_mode: join_mode,
                 create_invite_link: create_link,
                 revoke_invite_link_id: f.opt_id("revoke_invite_link_id", IdKind::Event)?,
+                card_tags: card_tags.as_deref(),
+                card_charter: f.opt_s("card_charter")?,
                 signed_at_ms: f.u("signed_at_ms")?,
                 client_nonce: &nonce,
             })

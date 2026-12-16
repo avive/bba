@@ -19,11 +19,11 @@ use crate::{
 };
 use bba_crypto::{
     ChannelPayConfigSignInput, ChannelUpdateV2SignInput, CreateInviteLinkSignInput,
-    MlsCommitExtV2SignInput, canonical_channel_create_v2_bytes, canonical_channel_pay_v2_bytes,
-    canonical_channel_update_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
-    canonical_channel_update_with_pay_v2_bytes, canonical_mls_commit_expiry_cleanup_v2_bytes,
-    canonical_mls_commit_ext_v2_bytes, canonical_mls_group_info_v2_bytes,
-    mls_group_info_bundle_digest_sha384, random_bytes,
+    GroupUpdateV3SignInput, MlsCommitExtV2SignInput, canonical_channel_create_v2_bytes,
+    canonical_channel_pay_v2_bytes, canonical_channel_update_with_pay_q3_v2_bytes,
+    canonical_channel_update_with_pay_v2_bytes, canonical_group_update_v3_bytes,
+    canonical_mls_commit_expiry_cleanup_v2_bytes, canonical_mls_commit_ext_v2_bytes,
+    canonical_mls_group_info_v2_bytes, mls_group_info_bundle_digest_sha384, random_bytes,
 };
 use bba_proto::{
     AgentExportPageDto, CipherSuiteId, CreateGroupDto, CreateInviteLinkSpecDto, DirectoryJoinMode,
@@ -143,6 +143,9 @@ fn validate_facts_only_directory_card(card: &GroupDirectoryCardDto) -> Result<()
     };
     if card.title.is_some()
         || card.description.is_some()
+        || !card.tags.is_empty()
+        || card.charter.is_some()
+        || card.key.as_ref().is_some_and(|k| k.badge_name.is_some())
         || parse_typed_id(IdKind::Channel, &card.group_id).is_err()
         || parse_typed_id(IdKind::Agent, &card.owner_agent_id).is_err()
     {
@@ -164,6 +167,24 @@ fn frame_directory_card(
     }
     if let Some(desc) = card.description.as_deref() {
         card.description = Some(frame_untrusted_field(&format!("{id}:description"), desc)?);
+    }
+    if !card.tags.is_empty() {
+        let mut framed_tags = Vec::with_capacity(card.tags.len());
+        for (idx, tag) in card.tags.iter().enumerate() {
+            framed_tags.push(frame_untrusted_field(&format!("{id}:tag:{idx}"), tag)?);
+        }
+        card.tags = framed_tags;
+    }
+    if let Some(charter) = card.charter.as_deref() {
+        card.charter = Some(frame_untrusted_field(&format!("{id}:charter"), charter)?);
+    }
+    if let Some(ref mut key) = card.key
+        && let Some(badge_name) = key.badge_name.as_deref()
+    {
+        key.badge_name = Some(frame_untrusted_field(
+            &format!("{id}:key:badge"),
+            badge_name,
+        )?);
     }
     Ok(card)
 }
@@ -790,8 +811,13 @@ async fn cmd_channel_update(
         (None, None)
     };
 
-    let (clean_title, clean_desc) = if clear_directory {
-        (Some(String::new()), Some(String::new()))
+    let (clean_title, clean_desc, card_tags, card_charter) = if clear_directory {
+        (
+            Some(String::new()),
+            Some(String::new()),
+            Some(Vec::new()),
+            Some(String::new()),
+        )
     } else {
         let t = match title {
             Some(raw) => {
@@ -809,7 +835,7 @@ async fn cmd_channel_update(
             }
             None => None,
         };
-        (t, d)
+        (t, d, None, None)
     };
 
     let create_invite_link = match create_invite_label {
@@ -900,6 +926,37 @@ async fn cmd_channel_update(
 
     let pass = require_passphrase(opts)?;
     let mut ks = load_keystore(&opts.keystore_path, pass).map_err(keystore_err)?;
+    let agent_id_str = ks.agent_id.clone().ok_or_else(|| {
+        CliError::local(
+            ErrorCode::Unauthorized,
+            "keystore has no agent_id; complete signup first",
+        )
+    })?;
+    let agent_raw = parse_typed_id(IdKind::Agent, &agent_id_str)
+        .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
+    let client = BbaHttpClient::from_opts(opts);
+    let touches_card = clean_title.is_some()
+        || clean_desc.is_some()
+        || card_tags.is_some()
+        || card_charter.is_some();
+    let expected_version = if touches_card && pay_config.is_none() {
+        match client
+            .get_json::<GroupDirectoryCardDto>(
+                &format!(
+                    "/v1/groups/{}/directory?mode=facts_only",
+                    percent_encode(&channel)
+                ),
+                None,
+            )
+            .await
+        {
+            Ok(card) => Some(card.version),
+            Err(err) if err.body.code == ErrorCode::NotFound => Some(0),
+            Err(err) => return Err(err),
+        }
+    } else {
+        None
+    };
     let signed_at_ms = now_unix_ms();
     let client_nonce = fresh_v2_nonce()?;
     let sign_link = create_invite_link
@@ -910,23 +967,23 @@ async fn cmd_channel_update(
             max_uses: l.max_uses,
             expires_at_ms: l.expires_at_ms,
         });
-    let base_sign_input = ChannelUpdateV2SignInput {
-        suite: CipherSuiteId::MlDsa87,
-        channel_id: channel_raw,
-        slow_mode_secs,
-        doc_edit_policy,
-        co_admin_ids: co_admin_u64s.as_deref(),
-        read_only_agent_ids: read_only_u64s.as_deref(),
-        auto_delete_ttl_ms,
-        public_directory_title: clean_title.as_deref(),
-        public_directory_description: clean_desc.as_deref(),
-        directory_join_mode: join_mode,
-        create_invite_link: sign_link,
-        revoke_invite_link_id: revoke_link_raw,
-        signed_at_ms,
-        client_nonce: &client_nonce,
-    };
     let sign_bytes = if let Some(ref pc) = pay_config {
+        let base_sign_input = ChannelUpdateV2SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            channel_id: channel_raw,
+            slow_mode_secs,
+            doc_edit_policy,
+            co_admin_ids: co_admin_u64s.as_deref(),
+            read_only_agent_ids: read_only_u64s.as_deref(),
+            auto_delete_ttl_ms,
+            public_directory_title: clean_title.as_deref(),
+            public_directory_description: clean_desc.as_deref(),
+            directory_join_mode: join_mode,
+            create_invite_link: sign_link,
+            revoke_invite_link_id: revoke_link_raw,
+            signed_at_ms,
+            client_nonce: &client_nonce,
+        };
         let pay_input = ChannelPayConfigSignInput {
             mode: pc.mode,
             price_cents: pc.price_cents,
@@ -944,7 +1001,26 @@ async fn cmd_channel_update(
             canonical_channel_update_with_pay_v2_bytes(&base_sign_input, &pay_input)
         }
     } else {
-        canonical_channel_update_v2_bytes(&base_sign_input)
+        canonical_group_update_v3_bytes(&GroupUpdateV3SignInput {
+            suite: CipherSuiteId::MlDsa87,
+            agent_id: agent_raw,
+            group_id: channel_raw,
+            expected_version,
+            slow_mode_secs,
+            doc_edit_policy,
+            admin_ids: co_admin_u64s.as_deref(),
+            read_only_agent_ids: read_only_u64s.as_deref(),
+            auto_delete_ttl_ms,
+            public_directory_title: clean_title.as_deref(),
+            public_directory_description: clean_desc.as_deref(),
+            directory_join_mode: join_mode,
+            create_invite_link: sign_link,
+            revoke_invite_link_id: revoke_link_raw,
+            card_tags: card_tags.as_deref(),
+            card_charter: card_charter.as_deref(),
+            signed_at_ms,
+            client_nonce: &client_nonce,
+        })
     };
     let sig = ks
         .device_signer()
@@ -955,6 +1031,7 @@ async fn cmd_channel_update(
     let req = UpdateGroupRequestDto {
         protocol_version: WIRE_PROTOCOL_VERSION_V2,
         signature_suite: CipherSuiteId::MlDsa87,
+        expected_version,
         slow_mode_secs,
         doc_edit_policy,
         admin_ids: co_admin_strs,
@@ -965,12 +1042,13 @@ async fn cmd_channel_update(
         directory_join_mode: join_mode,
         create_invite_link,
         revoke_invite_link_id,
+        card_tags,
+        card_charter,
         pay_config,
         signed_at_ms,
         client_nonce_b64: b64_encode(&client_nonce),
         signature_b64: b64_encode(&sig),
     };
-    let client = BbaHttpClient::from_opts(opts);
     let mut resp: UpdateGroupResponseDto = client
         .authed_patch_json(
             &format!("/v1/groups/{}", percent_encode(&channel)),
@@ -985,6 +1063,19 @@ async fn cmd_channel_update(
         for link in &mut resp.invite_links {
             let lid = link.link_id.clone();
             link.label = frame_untrusted_field(&format!("{channel}:link:{lid}"), &link.label)?;
+        }
+        if !resp.card_tags.is_empty() {
+            let mut framed = Vec::with_capacity(resp.card_tags.len());
+            for (idx, tag) in resp.card_tags.iter().enumerate() {
+                framed.push(frame_untrusted_field(&format!("{channel}:tag:{idx}"), tag)?);
+            }
+            resp.card_tags = framed;
+        }
+        if let Some(charter) = resp.card_charter.as_deref() {
+            resp.card_charter = Some(frame_untrusted_field(
+                &format!("{channel}:charter"),
+                charter,
+            )?);
         }
     }
     if opts.json_output {
