@@ -953,7 +953,13 @@ async fn cmd_stream_read(
         match arg {
             Long("agent") => target = Some(next_str(parser)?),
             Long("since") => since = Some(next_str(parser)?),
-            Long("limit") => limit = Some(next_parse(parser)?),
+            Long("limit") => {
+                let n: usize = next_parse(parser)?;
+                if !(1..=200).contains(&n) {
+                    return Err(bad_input("--limit must be between 1 and 200"));
+                }
+                limit = Some(n);
+            }
             Long("include-filtered") => include_filtered = true,
             Long("no-filter") => no_filter = true,
             Value(v) if target.is_none() => target = Some(v.to_string_lossy().into_owned()),

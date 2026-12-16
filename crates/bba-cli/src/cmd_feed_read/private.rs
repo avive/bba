@@ -543,65 +543,194 @@ pub(super) async fn read_private_feed_sources(
             let mut had_cached_remaining = false;
             let mut last_next_since: Option<String> = None;
             let mut shown_any_cached = false;
+            let mut drained_kept_timers = false;
+            let mut newly_printed_timers: Vec<u64> = Vec::new();
+            let mut drained_timer_raws: Vec<u64> = Vec::new();
 
-            // After start: show cached messages above `pos` FIRST without any HTTP request.
-            for (idx_c, (evt_raw, cached)) in cached_before_fetch.iter().enumerate() {
-                if prior_catchup_printed.contains(evt_raw) {
-                    // Timed message already printed during earlier catch-up: consume without
-                    // reprinting once all earlier normal messages have been emitted.
+            // Doc 05 §4.3 ("The next reader of a group prints its kept messages first. A message
+            // may be printed twice, never zero times"): drain any already-decrypted ready kept
+            // timer messages locally BEFORE showing cached messages so a full cache share can
+            // never skip a kept burn-on-read message or advance `pos` past it. Zero `/messages`
+            // HTTP requests and zero `pages_used` / `pages_fetched_this_source` debit.
+            if ready_kept_timers > 0 {
+                drained_kept_timers = true;
+                let drain_args = MlsReadArgs {
+                    since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
+                    limit: None,
+                    include_filtered: false,
+                    no_filter: false,
+                    topic: None,
+                    stream_owner_agent_id: None,
+                    opening_dm: None,
+                };
+                match ingest_mls_channel_page(
+                    ctx.opts,
+                    &target,
+                    &drain_args,
+                    MlsIngestMode::DrainKeptTimersOnly,
+                )
+                .await
+                {
+                    Ok(MlsIngestOutcome::NoSpace { .. }) => {
+                        deferred_hint = Some("retention_full".to_string());
+                    }
+                    Ok(MlsIngestOutcome::Page(page)) => {
+                        let page = *page;
+                        let sync_or_fatal_err = page
+                            .sync_error
+                            .or(page.step1_failed_write_err)
+                            .or(page.save_error)
+                            .or(page.recovery_save_err);
+                        let timer_id_set: HashSet<String> = page
+                            .commit_handle
+                            .printed_timer_msg_ids()
+                            .iter()
+                            .cloned()
+                            .collect();
+                        let deferred_commit = page.commit_handle.into_deferred_commit();
+
+                        if let Some(err) = sync_or_fatal_err {
+                            // Never mark timer messages as flushed when the drain aborted on error.
+                            deferred_commit
+                                .finish(ctx.opts, ctx.pass, false, &[], false)
+                                .await;
+                            if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited
+                            {
+                                rate_limited = true;
+                                deferred_hint = Some("rate_limited".to_string());
+                            } else {
+                                skipped_err = Some((error_code_str(err.body.code), err.body.hint));
+                            }
+                        } else {
+                            ctx.deferred_commits.push(deferred_commit);
+                            malformed_ids.extend(page.malformed_ids);
+                            expired_undecrypted_ids.extend(page.expired_undecrypted_ids);
+                            oldest_set_aside_raw = page
+                                .oldest_set_aside_msg_id
+                                .as_deref()
+                                .and_then(|id| parse_typed_id(IdKind::Event, id).ok());
+
+                            let emit_now = now_unix_ms();
+                            for (deadline_opt, val) in page.output_items {
+                                if deadline_opt.is_some_and(|d| emit_now > d)
+                                    || val["decrypt_status"].as_str() == Some("expired_undecrypted")
+                                {
+                                    continue;
+                                }
+                                let Some(mid) = val["msg_id"].as_str() else {
+                                    continue;
+                                };
+                                let Ok(evt_raw) = parse_typed_id(IdKind::Event, mid) else {
+                                    continue;
+                                };
+                                cur_frontier = cur_frontier.max(evt_raw);
+                                if evt_raw <= pos_before || prior_catchup_printed.contains(&evt_raw)
+                                {
+                                    continue;
+                                }
+                                let is_timer = timer_id_set.contains(mid);
+                                let blocked_by_set_aside =
+                                    oldest_set_aside_raw.is_some_and(|sa| evt_raw >= sa);
+                                if !is_timer && blocked_by_set_aside {
+                                    continue;
+                                }
+                                if seen_event_ids.insert(mid.to_string()) {
+                                    ctx.selected_items.push(SelectedFeedItem {
+                                        event_id_raw: evt_raw,
+                                        event_id: mid.to_string(),
+                                        source_sid: src.sid.clone(),
+                                        source_kind: src.kind,
+                                        source_ref: src.target_ref.clone(),
+                                        expires_deadline_ms: deadline_opt,
+                                        payload: SelectedItemPayload::Private(val),
+                                    });
+                                    items_selected += 1;
+                                    shown_any_cached = true;
+                                    if is_timer {
+                                        newly_printed_timers.push(evt_raw);
+                                    }
+                                    if !blocked_by_set_aside {
+                                        drained_timer_raws.push(evt_raw);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited {
+                            rate_limited = true;
+                            deferred_hint = Some("rate_limited".to_string());
+                        } else {
+                            skipped_err = Some((error_code_str(err.body.code), err.body.hint));
+                        }
+                    }
+                }
+            }
+
+            // After start: show cached messages above `pos` without any HTTP request, holding
+            // `new_pos` strictly below the first unprinted cached item so draining a newer kept
+            // timer ahead of an unprinted cached normal message never skips the cached message.
+            if deferred_hint.is_none() && skipped_err.is_none() {
+                let mut first_unprinted_cached_raw: Option<u64> = None;
+                for (evt_raw, cached) in &cached_before_fetch {
+                    if prior_catchup_printed.contains(evt_raw)
+                        || seen_event_ids.contains(&cached.event_id)
+                    {
+                        // Timed message already printed during earlier catch-up or drained above:
+                        // consume without reprinting once all earlier normal messages have been
+                        // emitted.
+                        new_pos = new_pos.max(*evt_raw);
+                        continue;
+                    }
+                    if items_selected >= ctx.private_item_budget {
+                        first_unprinted_cached_raw.get_or_insert(*evt_raw);
+                        had_cached_remaining = true;
+                        break;
+                    }
+                    if let Some(val) = render_cached_mls_message(
+                        cached,
+                        &cached_bodies_before,
+                        ctx.mutes_state,
+                        ctx.opts.unsafe_raw,
+                        ctx.now_ms,
+                    ) && seen_event_ids.insert(cached.event_id.clone())
+                    {
+                        ctx.selected_items.push(SelectedFeedItem {
+                            event_id_raw: *evt_raw,
+                            event_id: cached.event_id.clone(),
+                            source_sid: src.sid.clone(),
+                            source_kind: src.kind,
+                            source_ref: src.target_ref.clone(),
+                            expires_deadline_ms: cached.expires_at_ms,
+                            payload: SelectedItemPayload::Private(val),
+                        });
+                        items_selected += 1;
+                        shown_any_cached = true;
+                    }
                     new_pos = new_pos.max(*evt_raw);
-                    continue;
                 }
-                if items_selected >= ctx.private_item_budget {
+                for t_raw in drained_timer_raws {
+                    if first_unprinted_cached_raw.is_none_or(|c| t_raw < c) {
+                        new_pos = new_pos.max(t_raw);
+                    }
+                }
+                // When the local kept-timer drain filled (or helped fill) the private share so no
+                // server page was polled, mark `behind` so the caller knows the server has not
+                // been checked yet.
+                if drained_kept_timers && items_selected >= ctx.private_item_budget {
                     had_cached_remaining = true;
-                    break;
-                }
-                if let Some(val) = render_cached_mls_message(
-                    cached,
-                    &cached_bodies_before,
-                    ctx.mutes_state,
-                    ctx.opts.unsafe_raw,
-                    ctx.now_ms,
-                ) && seen_event_ids.insert(cached.event_id.clone())
-                {
-                    ctx.selected_items.push(SelectedFeedItem {
-                        event_id_raw: *evt_raw,
-                        event_id: cached.event_id.clone(),
-                        source_sid: src.sid.clone(),
-                        source_kind: src.kind,
-                        source_ref: src.target_ref.clone(),
-                        expires_deadline_ms: cached.expires_at_ms,
-                        payload: SelectedItemPayload::Private(val),
-                    });
-                    items_selected += 1;
-                    shown_any_cached = true;
-                }
-                new_pos = new_pos.max(*evt_raw);
-                if idx_c + 1 < cached_before_fetch.len()
-                    && items_selected >= ctx.private_item_budget
-                {
-                    had_cached_remaining = true;
-                    break;
                 }
             }
 
             // With share remaining, fetch up to 2 pages from this device's frontier.
-            while items_selected < ctx.private_item_budget
+            while deferred_hint.is_none()
+                && skipped_err.is_none()
+                && items_selected < ctx.private_item_budget
                 && pages_fetched_this_source < MAX_PAGES_PER_SOURCE
                 && pages_used < MAX_PRIVATE_SOURCE_PAGES
             {
                 let share_left = ctx.private_item_budget.saturating_sub(items_selected);
-                // Reserve share room for any already-decrypted kept timer messages that
-                // `ingest_mls_channel_page` merges into page 1 after a prior broken pipe; when
-                // kept timers already fill `share_left`, drain them locally (`limit = 0`) without
-                // consuming a server page or fetching extra rows past the share.
-                let drain_only = ready_kept_timers >= share_left;
-                let fetch_limit = if drain_only {
-                    0
-                } else {
-                    share_left.saturating_sub(ready_kept_timers).clamp(1, 200)
-                };
-                ready_kept_timers = 0;
+                let fetch_limit = share_left.clamp(1, 200);
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
                     limit: Some(fetch_limit),
@@ -611,9 +740,7 @@ pub(super) async fn read_private_feed_sources(
                     stream_owner_agent_id: None,
                     opening_dm: None,
                 };
-                if !drain_only {
-                    pages_used += 1;
-                }
+                pages_used += 1;
                 match ingest_mls_channel_page(
                     ctx.opts,
                     &target,
@@ -714,6 +841,9 @@ pub(super) async fn read_private_feed_sources(
                                     payload: SelectedItemPayload::Private(val),
                                 });
                                 items_selected += 1;
+                                if is_timer {
+                                    newly_printed_timers.push(evt_raw);
+                                }
                                 if !blocked_by_set_aside {
                                     new_pos = new_pos.max(evt_raw);
                                 }
@@ -726,10 +856,6 @@ pub(super) async fn read_private_feed_sources(
                             cur_frontier = cur_frontier.max(ns_raw);
                         }
                         last_next_since = page.effective_next_since;
-                        if drain_only {
-                            had_cached_remaining = true;
-                            break;
-                        }
                         if last_next_since.is_none() || page.server_page_empty {
                             break;
                         }
@@ -768,9 +894,9 @@ pub(super) async fn read_private_feed_sources(
             if let Some(sa) = oldest_set_aside_raw {
                 new_pos = new_pos.min(sa.saturating_sub(1));
             }
-            if !prior_catchup_printed.is_empty() {
+            if !newly_printed_timers.is_empty() || !prior_catchup_printed.is_empty() {
                 ctx.catchup_printed_updates
-                    .push((catchup_key, Vec::new(), new_pos));
+                    .push((catchup_key, newly_printed_timers, new_pos));
             }
             let behind =
                 had_cached_remaining || last_next_since.is_some() || cur_frontier < new_pos;
@@ -803,32 +929,24 @@ pub(super) async fn read_private_feed_sources(
                     break;
                 }
                 let drain_only = ready_kept_timers >= share_left;
-                let fetch_limit = if drain_only {
-                    0
-                } else {
-                    share_left.saturating_sub(ready_kept_timers).clamp(1, 200)
-                };
+                let fetch_limit = share_left.saturating_sub(ready_kept_timers).clamp(1, 200);
                 ready_kept_timers = 0;
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
-                    limit: Some(fetch_limit),
+                    limit: (!drain_only).then_some(fetch_limit),
                     include_filtered: false,
                     no_filter: false,
                     topic: None,
                     stream_owner_agent_id: None,
                     opening_dm: None,
                 };
-                if !drain_only {
+                let ingest_mode = if drain_only {
+                    MlsIngestMode::DrainKeptTimersOnly
+                } else {
                     pages_used += 1;
-                }
-                match ingest_mls_channel_page(
-                    ctx.opts,
-                    &target,
-                    &read_args,
-                    MlsIngestMode::NonInteractiveFeedOrWatch,
-                )
-                .await
-                {
+                    MlsIngestMode::NonInteractiveFeedOrWatch
+                };
+                match ingest_mls_channel_page(ctx.opts, &target, &read_args, ingest_mode).await {
                     Ok(MlsIngestOutcome::NoSpace { .. }) => {
                         if pages_fetched_this_source == 0 {
                             deferred_hint = Some("retention_full".to_string());
@@ -837,7 +955,6 @@ pub(super) async fn read_private_feed_sources(
                     }
                     Ok(MlsIngestOutcome::Page(page)) => {
                         let page = *page;
-                        pages_fetched_this_source += 1;
                         let sync_or_fatal_err = page
                             .sync_error
                             .or(page.step1_failed_write_err)
@@ -859,13 +976,16 @@ pub(super) async fn read_private_feed_sources(
                             if err.parsed_from_api_error && err.body.code == ErrorCode::RateLimited
                             {
                                 rate_limited = true;
-                                if pages_fetched_this_source == 1 {
+                                if pages_fetched_this_source == 0 {
                                     deferred_hint = Some("rate_limited".to_string());
                                 }
-                            } else if pages_fetched_this_source == 1 {
+                            } else if pages_fetched_this_source == 0 {
                                 skipped_err = Some((error_code_str(err.body.code), err.body.hint));
                             }
                             break;
+                        }
+                        if !drain_only {
+                            pages_fetched_this_source += 1;
                         }
                         ctx.deferred_commits.push(deferred_commit);
 

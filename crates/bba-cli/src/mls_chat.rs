@@ -599,6 +599,11 @@ pub enum MlsIngestMode {
     /// Programmatic `hgy watch` / `hgy feed read`: returns [`MlsIngestOutcome::NoSpace`] without
     /// fetching when either local store cannot take a page of one message.
     NonInteractiveFeedOrWatch,
+    /// Local-only kept-timer drain used strictly by `hgy feed read`: skips `.budget` reservation,
+    /// join/KeyPackage sync, `GET /messages`, `retained_pending`, commit catch-up, and post-read
+    /// commit probes while returning already-decrypted kept timer messages and letting Step 4
+    /// remove them after stdout flushes.
+    DrainKeptTimersOnly,
 }
 
 /// Commit handle returned by [`ingest_mls_channel_page`] so the caller flushes output BEFORE
@@ -1024,7 +1029,7 @@ pub(crate) async fn ingest_mls_channel_page(
         None => None,
     };
 
-    let drain_kept_only = args.limit == Some(0);
+    let drain_kept_only = mode == MlsIngestMode::DrainKeptTimersOnly;
     let requested_limit = args.limit.unwrap_or(50).clamp(1, 200);
     let now_pre = now_unix_ms();
     // Prune locally expired kept rows before computing available capacity so expired items never

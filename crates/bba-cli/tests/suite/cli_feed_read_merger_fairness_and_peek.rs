@@ -2421,3 +2421,782 @@ async fn feed_read_h5_catchup_unexpired_timed_dm_prints_once_without_skipping_no
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn feed_read_kept_timer_drain_order_budget_step4_and_interactive_limit_validation()
+-> TestResult {
+    use bba_cli::mls_state::CachedMlsMessage;
+    use bba_proto::encode_mls_app_payload_v2;
+
+    let dir = temp_dir("kept-drain-and-limit")?;
+    let pass = "feed-read-kept-drain-pass-2026";
+    let pass_file = dir.join("pass.txt");
+    write_mode(&pass_file, pass.as_bytes(), 0o600)?;
+
+    let alice_aid = 4101u64;
+    let alice_did = 4102u64;
+    let bob_aid = 4201u64;
+    let bob_did = 4202u64;
+    let grp_a = format_typed_id(IdKind::Channel, 4301);
+    let grp_b = format_typed_id(IdKind::Channel, 4302);
+    let grp_c = format_typed_id(IdKind::Channel, 4303);
+    let budget_groups: Vec<String> = (0u64..16)
+        .map(|i| format_typed_id(IdKind::Channel, 4400 + i))
+        .collect();
+
+    let alice_aid_str = format_typed_id(IdKind::Agent, alice_aid);
+    let alice_did_str = format_typed_id(IdKind::Device, alice_did);
+    let bob_aid_str = format_typed_id(IdKind::Agent, bob_aid);
+    let bob_did_str = format_typed_id(IdKind::Device, bob_did);
+
+    let mut alice_ks = LocalKeystoreState::generate("alice-kd")?;
+    alice_ks.agent_id = Some(alice_aid_str.clone());
+    alice_ks.device_id = Some(alice_did_str.clone());
+    let alice_root = RootIdentity::from_seed(alice_ks.root_seed.expect("alice root"))?;
+    let alice_signer = alice_ks.device_signer()?;
+
+    let mut bob_ks = LocalKeystoreState::generate("bob-kd")?;
+    bob_ks.agent_id = Some(bob_aid_str.clone());
+    bob_ks.device_id = Some(bob_did_str.clone());
+    let bob_root = RootIdentity::from_seed(bob_ks.root_seed.expect("bob root"))?;
+    let bob_signer = bob_ks.device_signer()?;
+
+    let alice_mls = MlsAgentClient::new_bound(alice_aid, alice_did, &alice_signer)?;
+    let mut bob_mls = MlsAgentClient::new_bound(bob_aid, bob_did, &bob_signer)?;
+    let expected_bob = ExpectedMlsDeviceIdentity {
+        agent_id: bob_aid,
+        device_id: bob_did,
+        device_signing_pubkey: bob_signer.public_key_bytes().to_vec(),
+    };
+    let resolve_pk = |aid: u64, did: u64| -> Option<Vec<u8>> {
+        if aid == alice_aid && did == alice_did {
+            Some(alice_signer.public_key_bytes().to_vec())
+        } else if aid == bob_aid && did == bob_did {
+            Some(bob_signer.public_key_bytes().to_vec())
+        } else {
+            None
+        }
+    };
+
+    let mut all_groups = vec![grp_a.clone(), grp_b.clone(), grp_c.clone()];
+    all_groups.extend(budget_groups.iter().cloned());
+
+    let mut alice_groups = BTreeMap::new();
+    let mut bob_gmap = BTreeMap::new();
+    for chn_id in &all_groups {
+        let mut ag = alice_mls.create_group()?;
+        let bob_kp = bob_mls.create_key_package_bytes(false)?;
+        let staged = alice_mls
+            .stage_add_members_from_key_package_bytes(&mut ag, &[(&bob_kp, &expected_bob)])?;
+        alice_mls.merge_pending_commit(&mut ag)?;
+        let bg = match bob_mls.join_from_welcome_bytes(
+            &staged.welcome_bytes,
+            Some(&staged.ratchet_tree_bytes),
+            resolve_pk,
+        )? {
+            WelcomeJoinOutcome::Joined(g) => g,
+            WelcomeJoinOutcome::AlreadyJoined { .. } => panic!("expected Joined"),
+        };
+        bob_gmap.insert(chn_id.clone(), bg.group_id().as_slice().to_vec());
+        alice_groups.insert(chn_id.clone(), ag);
+    }
+
+    let make_enc_msg = |ag: &mut bba_crypto::MlsGroup,
+                        evt_raw: u64,
+                        body: &str,
+                        exp_ms: u64,
+                        dar: Option<u64>|
+     -> Result<EncryptedGroupMessageViewDto, Box<dyn std::error::Error>> {
+        let ct = alice_mls.encrypt_mls_app_payload_v2(
+            ag,
+            &MlsAppPayloadV2::Message {
+                body: body.into(),
+                reply_to: None,
+                quote: None,
+            },
+        )?;
+        Ok(EncryptedGroupMessageViewDto {
+            protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+            msg_id: format_typed_id(IdKind::Event, evt_raw),
+            sender_agent_id: alice_aid_str.clone(),
+            mls_epoch: 1,
+            cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+            ciphertext_b64: b64_encode(&ct),
+            author_signature_b64: b64_encode(&[0xCC; 64]),
+            silent: false,
+            created_at_ms: now_ms(),
+            expires_at_ms: exp_ms,
+            expires_in_ms: None,
+            delete_after_read_ms: dar,
+            signing_domain: None,
+            scheduled_id: None,
+            deliver_at_ms: None,
+            signed_at_ms: None,
+            client_nonce_b64: None,
+            topic: None,
+        })
+    };
+
+    let now = now_ms();
+    let mut server_queues: BTreeMap<String, VecDeque<EncryptedGroupMessageViewDto>> =
+        BTreeMap::new();
+    server_queues.insert(
+        grp_c.clone(),
+        [make_enc_msg(
+            alice_groups.get_mut(&grp_c).expect("grp_c"),
+            302,
+            "SERVER-AFTER-302",
+            now + 3_600_000,
+            None,
+        )?]
+        .into(),
+    );
+    for (idx, g) in budget_groups.iter().enumerate() {
+        let base_evt = 10_000u64 + (idx as u64) * 10 + 1;
+        let second_evt = if idx == 15 { 20_500u64 } else { base_evt + 1 };
+        let ag = alice_groups.get_mut(g).expect("budget group");
+        let m1 = make_enc_msg(
+            ag,
+            base_evt,
+            &format!("BUDGET-P{idx}-{base_evt}"),
+            now + 3_600_000,
+            None,
+        )?;
+        let m2 = make_enc_msg(
+            ag,
+            second_evt,
+            &format!("BUDGET-P{idx}-{second_evt}"),
+            now + 3_600_000,
+            None,
+        )?;
+        server_queues.insert(g.clone(), [m1, m2].into());
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+
+    let bob_ks_path = dir.join("bob-ks.enc");
+    let bob_mls_path = dir.join("bob-mls.enc");
+    bob_ks.bind_trusted_origin(&base_url, true)?;
+    bob_ks.set_session(
+        &base_url,
+        format!("bba_sess_{}", "c".repeat(64)),
+        now + 3_600_000,
+    );
+    save_keystore(&bob_ks_path, pass.as_bytes(), &bob_ks)?;
+
+    let make_burn_dto = |evt_raw: u64| EncryptedGroupMessageViewDto {
+        protocol_version: Some(WIRE_PROTOCOL_VERSION_V2),
+        msg_id: format_typed_id(IdKind::Event, evt_raw),
+        sender_agent_id: alice_aid_str.clone(),
+        mls_epoch: 1,
+        cipher_suite: CipherSuiteId::MlsPqCnsa2Level5,
+        ciphertext_b64: String::new(),
+        author_signature_b64: b64_encode(&[0xDD; 64]),
+        silent: false,
+        created_at_ms: now,
+        expires_at_ms: now + 3_600_000,
+        expires_in_ms: None,
+        delete_after_read_ms: Some(0),
+        signing_domain: None,
+        scheduled_id: None,
+        deliver_at_ms: None,
+        signed_at_ms: None,
+        client_nonce_b64: None,
+        topic: None,
+    };
+
+    // Seed Bob's local MLS state:
+    // - `grp_a` (pos=100, frontier=102): cached normal 101 + kept burn-on-read 102.
+    // - `grp_b` (pos=200, frontier=202): kept burn-on-read 201 + cached normal 202.
+    // - `grp_c` (pos=0,   frontier=301): kept burn-on-read 301 (server holds 302).
+    // - `budget_groups[0]` (pos=100, frontier=101): kept burn-on-read 101 (server holds 102, 103).
+    // - `budget_groups[1..16]` (pos=100, frontier=100): clean (server holds 101, 102 each).
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let mut loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now,
+            &lock,
+        )?;
+        loaded.state.key_packages_uploaded = true;
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_a, 1, 102);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_b, 1, 202);
+        loaded
+            .state
+            .record_unfiltered_read_watermark(&grp_c, 1, 301);
+        for g in &budget_groups {
+            loaded.state.record_unfiltered_read_watermark(g, 1, 10_000);
+        }
+
+        // grp_a: cached normal 101 + kept burn-on-read 102
+        loaded.state.record_cached_message(
+            CachedMlsMessage {
+                channel_id: grp_a.clone(),
+                event_id: format_typed_id(IdKind::Event, 101),
+                sender_agent_id: alice_aid_str.clone(),
+                sender_device_id: Some(alice_did_str.clone()),
+                mls_epoch: 1,
+                created_at_ms: now,
+                expires_at_ms: Some(now + 3_600_000),
+                raw_payload_bytes: encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                    body: "CACHED-NORM-101".into(),
+                    reply_to: None,
+                    quote: None,
+                })?,
+                is_scheduled_placeholder: false,
+            },
+            now,
+        );
+        loaded.state.store_decrypted_kept_message(
+            &grp_a,
+            &make_burn_dto(102),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "KEPT-BURN-102".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+
+        // grp_b: kept burn-on-read 201 + cached normal 202
+        loaded.state.store_decrypted_kept_message(
+            &grp_b,
+            &make_burn_dto(201),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "KEPT-BURN-201".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+        loaded.state.record_cached_message(
+            CachedMlsMessage {
+                channel_id: grp_b.clone(),
+                event_id: format_typed_id(IdKind::Event, 202),
+                sender_agent_id: alice_aid_str.clone(),
+                sender_device_id: Some(alice_did_str.clone()),
+                mls_epoch: 1,
+                created_at_ms: now,
+                expires_at_ms: Some(now + 3_600_000),
+                raw_payload_bytes: encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                    body: "CACHED-NORM-202".into(),
+                    reply_to: None,
+                    quote: None,
+                })?,
+                is_scheduled_placeholder: false,
+            },
+            now,
+        );
+
+        // grp_c: kept burn-on-read 301 at start (`pos == 0`)
+        loaded.state.store_decrypted_kept_message(
+            &grp_c,
+            &make_burn_dto(301),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "KEPT-START-301".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+
+        // budget_groups[0]: kept burn-on-read 20001 (`> pos_before 20000`) ahead of 2 server pages
+        loaded.state.store_decrypted_kept_message(
+            &budget_groups[0],
+            &make_burn_dto(20_001),
+            encode_mls_app_payload_v2(&MlsAppPayloadV2::Message {
+                body: "BUDGET-KEPT-20001".into(),
+                reply_to: None,
+                quote: None,
+            })?,
+            Some(alice_did_str.clone()),
+            false,
+            now,
+            None,
+        );
+
+        loaded.persist_groups_with_client_locked(
+            &bob_mls,
+            &bob_gmap,
+            pass.as_bytes(),
+            now,
+            &lock,
+        )?;
+    }
+
+    let mut feed_doc = NamedFeedsDocV1::default();
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000001".to_string(),
+        name: "f-a".to_string(),
+        sources: vec![make_source(
+            "d000000000000001",
+            FeedSourceKind::Group,
+            &grp_a,
+            "100",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000002".to_string(),
+        name: "f-b".to_string(),
+        sources: vec![make_source(
+            "d000000000000002",
+            FeedSourceKind::Group,
+            &grp_b,
+            "200",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000003".to_string(),
+        name: "f-c".to_string(),
+        sources: vec![make_source(
+            "d000000000000003",
+            FeedSourceKind::Group,
+            &grp_c,
+            "0",
+            10,
+        )],
+        extra: BTreeMap::new(),
+    });
+    feed_doc.feeds.push(NamedFeedV1 {
+        id: "4000000000000004".to_string(),
+        name: "f-budget".to_string(),
+        sources: budget_groups
+            .iter()
+            .enumerate()
+            .map(|(idx, g)| {
+                make_source(
+                    &format!("e{:015x}", idx + 1),
+                    FeedSourceKind::Group,
+                    g,
+                    "20000",
+                    10 + idx as u64,
+                )
+            })
+            .collect(),
+        extra: BTreeMap::new(),
+    });
+
+    let initial_feeds_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "feeds",
+        1,
+        &feed_doc.encode_padded_bytes()?,
+    )?;
+    let initial_mutes_slot = seal_slot(
+        &bob_ks,
+        &bob_aid_str,
+        &bob_did_str,
+        "mutes",
+        1,
+        &serde_json::to_vec(&PersonalMutesStateV1::default())?,
+    )?;
+    let bob_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: bob_aid_str.clone(),
+        root_pubkey_b64: b64_encode(bob_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: bob_did_str.clone(),
+            signing_pubkey_b64: b64_encode(bob_signer.public_key_bytes()),
+            hpke_suite: bob_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&bob_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+    let alice_keys_resp = serde_json::to_vec(&AgentDeviceKeysDto {
+        agent_id: alice_aid_str.clone(),
+        root_pubkey_b64: b64_encode(alice_root.public_key_bytes()),
+        active_devices: vec![PublicDeviceKeyDto {
+            device_id: alice_did_str.clone(),
+            signing_pubkey_b64: b64_encode(alice_signer.public_key_bytes()),
+            hpke_suite: alice_ks.device.hpke_suite,
+            hpke_pubkey_b64: b64_encode(&alice_ks.device.hpke_public_key),
+        }],
+        revoked_devices: Vec::new(),
+    })?;
+
+    let total_http_reqs = Arc::new(AtomicUsize::new(0));
+    let total_msg_gets = Arc::new(AtomicUsize::new(0));
+    let g0_msg_gets = Arc::new(AtomicUsize::new(0));
+    let srv_http_reqs = Arc::clone(&total_http_reqs);
+    let srv_msg_gets = Arc::clone(&total_msg_gets);
+    let srv_g0_gets = Arc::clone(&g0_msg_gets);
+    let srv_g0_id = budget_groups[0].clone();
+    let srv_bob_aid = bob_aid_str.clone();
+    let srv_alice_aid = alice_aid_str.clone();
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut feeds_slot = initial_feeds_slot;
+        loop {
+            let mut stream = tokio::select! {
+                _ = &mut stop_rx => break,
+                acc = listener.accept() => match acc {
+                    Ok((s, _)) => s,
+                    Err(_) => break,
+                },
+            };
+            let Some((method, target, _has_auth, body)) = read_http(&mut stream).await else {
+                continue;
+            };
+            srv_http_reqs.fetch_add(1, Ordering::Relaxed);
+            let (status, resp) = if method == "GET" && target == "/v1/state/feeds" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&feeds_slot).unwrap_or_default(),
+                )
+            } else if method == "PUT" && target == "/v1/state/feeds" {
+                let req: PutEncryptedPersonalStateDto =
+                    serde_json::from_slice(&body).expect("put feeds");
+                let ver = req.expected_version.unwrap_or(0) + 1;
+                feeds_slot = PersonalStateViewDto {
+                    protocol_version: req.protocol_version,
+                    signature_suite: req.signature_suite,
+                    cipher_suite: req.cipher_suite,
+                    encapsulated_key_b64: req.encapsulated_key_b64,
+                    ciphertext_b64: req.ciphertext_b64,
+                    version: ver,
+                    expected_version: ver,
+                };
+                (
+                    "200 OK",
+                    serde_json::to_vec(&PutPersonalStateResponseDto {
+                        stored: true,
+                        slot: "feeds".to_string(),
+                        version: ver,
+                    })
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && target == "/v1/state/mutes" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&initial_mutes_slot).unwrap_or_default(),
+                )
+            } else if method == "GET" && target == format!("/v1/agents/{srv_bob_aid}/keys") {
+                ("200 OK", bob_keys_resp.clone())
+            } else if method == "GET" && target == format!("/v1/agents/{srv_alice_aid}/keys") {
+                ("200 OK", alice_keys_resp.clone())
+            } else if method == "GET" && target == "/v1/mls/key-packages/mine" {
+                (
+                    "200 OK",
+                    serde_json::to_vec(&json!({
+                        "available_single_use": 10,
+                        "has_last_resort": true,
+                    }))
+                    .unwrap_or_default(),
+                )
+            } else if method == "GET" && (target == "/v1/mls/welcomes" || target.contains("/mls/"))
+            {
+                ("200 OK", b"[]".to_vec())
+            } else if method == "GET"
+                && target.starts_with("/v1/groups/")
+                && target.contains("/messages")
+            {
+                srv_msg_gets.fetch_add(1, Ordering::Relaxed);
+                let grp_id = target
+                    .strip_prefix("/v1/groups/")
+                    .and_then(|rest| rest.split('/').next())
+                    .unwrap_or("");
+                if grp_id == srv_g0_id {
+                    srv_g0_gets.fetch_add(1, Ordering::Relaxed);
+                }
+                // Serve at most 1 message per `/messages` page so each of the 16 budget groups
+                // exercises both pages (`MAX_PAGES_PER_SOURCE = 2`, 32 pages total).
+                let mut batch = Vec::new();
+                if let Some(q) = server_queues.get_mut(grp_id)
+                    && let Some(msg) = q.pop_front()
+                {
+                    batch.push(msg);
+                }
+                ("200 OK", serde_json::to_vec(&batch).unwrap_or_default())
+            } else {
+                (
+                    "404 Not Found",
+                    serde_json::to_vec(&ApiErrorBody::new(ErrorCode::NotFound, "not found"))
+                        .unwrap_or_default(),
+                )
+            };
+            write_http(&mut stream, status, &resp).await;
+        }
+    });
+
+    let run_bob = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_hgy"));
+        cmd.env_clear()
+            .env("HOME", &dir)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .args([
+                "--server",
+                &base_url,
+                "--keystore",
+                bob_ks_path.to_str().unwrap_or_default(),
+                "--mls-state",
+                bob_mls_path.to_str().unwrap_or_default(),
+                "--passphrase-file",
+                pass_file.to_str().unwrap_or_default(),
+            ])
+            .args(args);
+        cmd
+    };
+
+    let kept_count_on_disk = |chn: &str| -> Result<usize, Box<dyn std::error::Error>> {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_ms(),
+            &lock,
+        )?;
+        Ok(loaded
+            .state
+            .kept_decrypted_messages_for_channel(chn, now_ms(), None)
+            .len())
+    };
+
+    // 1. Interactive read commands must refuse `--limit 0` (and `--limit 201`) locally with
+    //    `INVALID_INPUT` (exit 2) and ZERO HTTP requests across all three commands.
+    for bad_args in [
+        &["group", "read", &grp_a, "--limit", "0", "--json"][..],
+        &["group", "read", &grp_a, "--limit", "201", "--json"][..],
+        &["dm", "read", "dm_000000000001", "--limit", "0", "--json"][..],
+        &["dm", "read", "dm_000000000001", "--limit", "201", "--json"][..],
+        &["social", "stream", "read", "--limit", "0", "--json"][..],
+        &["social", "stream", "read", "--limit", "201", "--json"][..],
+    ] {
+        let out = run_bob(bad_args).output().await?;
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 INVALID_INPUT for {bad_args:?}, got {:?} stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let err_val: Value = serde_json::from_slice(&out.stderr)?;
+        assert_eq!(err_val["code"], json!("INVALID_INPUT"));
+    }
+    assert_eq!(
+        total_http_reqs.load(Ordering::Relaxed),
+        0,
+        "--limit 0/201 refusal must make zero HTTP requests"
+    );
+
+    // 2a. `pos > 0` (`behind`): kept burn-on-read 102 prints FIRST even though cached normal 101
+    //     would fill `R = 1`, makes zero `/messages` calls, holds `pos_after` at `"100"` below
+    //     unprinted cached 101, and Step 4 clears the kept set on disk.
+    assert_eq!(kept_count_on_disk(&grp_a)?, 1);
+    total_msg_gets.store(0, Ordering::Relaxed);
+    let out_a1 = run_bob(&["feed", "read", "f-a", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_a1.status.success(),
+        "f-a read 1 failed: {}",
+        String::from_utf8_lossy(&out_a1.stderr)
+    );
+    let a1_txt = String::from_utf8_lossy(&out_a1.stdout);
+    let a1_val: Value = serde_json::from_slice(&out_a1.stdout)?;
+    assert_eq!(
+        total_msg_gets.load(Ordering::Relaxed),
+        0,
+        "f-a drain must make zero /messages requests"
+    );
+    assert!(
+        a1_txt.contains("KEPT-BURN-102") && !a1_txt.contains("CACHED-NORM-101"),
+        "kept burn-on-read 102 must print first ahead of cached 101:\n{a1_txt}"
+    );
+    assert_eq!(a1_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(a1_val["sources"][0]["pos_after"], json!("100"));
+    assert_eq!(
+        kept_count_on_disk(&grp_a)?,
+        0,
+        "Step 4 must clear grp_a kept set after flush"
+    );
+
+    let out_a2 = run_bob(&["feed", "read", "f-a", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(out_a2.status.success());
+    let a2_txt = String::from_utf8_lossy(&out_a2.stdout);
+    let a2_val: Value = serde_json::from_slice(&out_a2.stdout)?;
+    assert!(
+        a2_txt.contains("CACHED-NORM-101") && !a2_txt.contains("KEPT-BURN-102"),
+        "f-a read 2 must print cached 101 without repeating 102:\n{a2_txt}"
+    );
+    assert_eq!(a2_val["sources"][0]["pos_after"], json!("101"));
+
+    // 2b. `pos > 0` (`behind`): kept burn-on-read 201 BEFORE cached normal 202: kept 201 prints
+    //     first (never printed zero times and destroyed!), makes zero `/messages` calls, advances
+    //     `pos_after` to `"201"` (strictly below unprinted 202), and Step 4 clears the kept set.
+    assert_eq!(kept_count_on_disk(&grp_b)?, 1);
+    total_msg_gets.store(0, Ordering::Relaxed);
+    let out_b1 = run_bob(&["feed", "read", "f-b", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_b1.status.success(),
+        "f-b read 1 failed: {}",
+        String::from_utf8_lossy(&out_b1.stderr)
+    );
+    let b1_txt = String::from_utf8_lossy(&out_b1.stdout);
+    let b1_val: Value = serde_json::from_slice(&out_b1.stdout)?;
+    assert_eq!(
+        total_msg_gets.load(Ordering::Relaxed),
+        0,
+        "f-b drain must make zero /messages requests"
+    );
+    assert!(
+        b1_txt.contains("KEPT-BURN-201") && !b1_txt.contains("CACHED-NORM-202"),
+        "kept burn-on-read 201 must print first:\n{b1_txt}"
+    );
+    assert_eq!(b1_val["sources"][0]["status"], json!("behind"));
+    assert_eq!(b1_val["sources"][0]["pos_after"], json!("201"));
+    assert_eq!(
+        kept_count_on_disk(&grp_b)?,
+        0,
+        "Step 4 must clear grp_b kept set after flush"
+    );
+
+    let out_b2 = run_bob(&["feed", "read", "f-b", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(out_b2.status.success());
+    let b2_txt = String::from_utf8_lossy(&out_b2.stdout);
+    let b2_val: Value = serde_json::from_slice(&out_b2.stdout)?;
+    assert!(
+        b2_txt.contains("CACHED-NORM-202") && !b2_txt.contains("KEPT-BURN-201"),
+        "f-b read 2 must print cached 202:\n{b2_txt}"
+    );
+    assert_eq!(b2_val["sources"][0]["pos_after"], json!("202"));
+
+    // 3. `pos == 0` (`catching_up`): ready kept burn-on-read 301 fills `R = 1`, makes zero
+    //    `/messages` requests, reports `catching_up` with `pos_after = "0"`, and Step 4 clears it.
+    assert_eq!(kept_count_on_disk(&grp_c)?, 1);
+    total_msg_gets.store(0, Ordering::Relaxed);
+    let out_c1 = run_bob(&["feed", "read", "f-c", "--limit", "2", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_c1.status.success(),
+        "f-c read 1 failed: {}",
+        String::from_utf8_lossy(&out_c1.stderr)
+    );
+    let c1_txt = String::from_utf8_lossy(&out_c1.stdout);
+    let c1_val: Value = serde_json::from_slice(&out_c1.stdout)?;
+    assert_eq!(
+        total_msg_gets.load(Ordering::Relaxed),
+        0,
+        "f-c catching_up drain must make zero /messages requests"
+    );
+    assert!(
+        c1_txt.contains("KEPT-START-301") && !c1_txt.contains("SERVER-AFTER-302"),
+        "f-c read 1 must print kept 301 locally without fetching 302:\n{c1_txt}"
+    );
+    assert_eq!(c1_val["sources"][0]["status"], json!("catching_up"));
+    assert_eq!(c1_val["sources"][0]["pos_after"], json!("0"));
+    assert_eq!(
+        kept_count_on_disk(&grp_c)?,
+        0,
+        "Step 4 must clear grp_c kept set after catching_up drain"
+    );
+
+    let out_c2 = run_bob(&["feed", "read", "f-c", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(out_c2.status.success());
+    let c2_txt = String::from_utf8_lossy(&out_c2.stdout);
+    let c2_val: Value = serde_json::from_slice(&out_c2.stdout)?;
+    assert!(
+        total_msg_gets.load(Ordering::Relaxed) >= 1,
+        "f-c read 2 must now poll /messages"
+    );
+    assert!(
+        c2_txt.contains("SERVER-AFTER-302") && !c2_txt.contains("KEPT-START-301"),
+        "f-c read 2 must print server 302 without repeating 301:\n{c2_txt}"
+    );
+    assert_eq!(c2_val["sources"][0]["status"], json!("read"));
+    assert_eq!(c2_val["sources"][0]["pos_after"], json!("302"));
+
+    // 4. `pages_used` and `pages_fetched_this_source` remain unchanged across a local drain:
+    //    with `--limit 4` (`R = 2`), `budget_groups[0]` drains and prints its kept burn-on-read
+    //    timer (`BUDGET-KEPT-20001`, leaving `share_left = 1` so every `/messages` reservation
+    //    is 1 msg / 384 KiB), then all 16 private groups (`p0..p15`) consume the full
+    //    `MAX_PRIVATE_SOURCE_PAGES = 32` `/messages` pages (`p0` gets 2, `p15` page 2 prints
+    //    `BUDGET-P15-20500`) with zero `budget_exhausted` deferrals.
+    assert_eq!(kept_count_on_disk(&budget_groups[0])?, 1);
+    total_msg_gets.store(0, Ordering::Relaxed);
+    g0_msg_gets.store(0, Ordering::Relaxed);
+    let out_budget = run_bob(&["feed", "read", "f-budget", "--limit", "4", "--json"])
+        .output()
+        .await?;
+    assert!(
+        out_budget.status.success(),
+        "f-budget read failed: {}",
+        String::from_utf8_lossy(&out_budget.stderr)
+    );
+    let budget_txt = String::from_utf8_lossy(&out_budget.stdout);
+    let budget_val: Value = serde_json::from_slice(&out_budget.stdout)?;
+    assert!(
+        budget_txt.contains("BUDGET-KEPT-20001") && budget_txt.contains("BUDGET-P15-20500"),
+        "f-budget must print kept timer plus 32nd server page on p15:\n{budget_txt}"
+    );
+    assert_eq!(budget_val["sources"][0]["pos_after"], json!("20001"));
+    assert_eq!(budget_val["sources"][15]["pos_after"], json!("20500"));
+    assert_eq!(
+        g0_msg_gets.load(Ordering::Relaxed),
+        2,
+        "local drain on p0 must not debit pages_fetched_this_source"
+    );
+    assert_eq!(
+        total_msg_gets.load(Ordering::Relaxed),
+        32,
+        "local drain on p0 must leave pages_used unchanged so all 32 private pages are fetched"
+    );
+    let deferred_count = budget_val["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["status"] == json!("deferred"))
+        .count();
+    assert_eq!(
+        deferred_count, 0,
+        "zero sources should hit budget_exhausted when drain leaves pages_used unchanged: {budget_val}"
+    );
+    assert_eq!(
+        kept_count_on_disk(&budget_groups[0])?,
+        0,
+        "Step 4 must clear budget_groups[0] kept set after flush"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = tasks.join_next().await;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
