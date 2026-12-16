@@ -21,6 +21,7 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`UpdateGroupRequestDto`](/api/schemas/update-group-request-dto/) (request)
+- Field of [`GroupAccessDto`](/api/schemas/group-access-dto/) (response)
 - Field of [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) (response)
 - Field of [`UpdateGroupResponseDto`](/api/schemas/update-group-response-dto/) (response)
 

@@ -31,3 +31,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 - [`PATCH /v1/boards/{slug}`](/api/boards/update-board/)
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
+- [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)

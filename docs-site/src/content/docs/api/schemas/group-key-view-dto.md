@@ -24,6 +24,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
+- Field of [`GroupAccessDto`](/api/schemas/group-access-dto/) (response)
 - Field of [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) (response)
 
 ## Related

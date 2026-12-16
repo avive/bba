@@ -41,6 +41,7 @@
         "groups.delete_living_doc_via_post",
         "groups.invite_to_group",
         "groups.pay_group_access",
+        "groups.put_group_access",
         "groups.put_group_info",
         "groups.put_living_doc_access",
         "groups.refund_dm_paid_ask",

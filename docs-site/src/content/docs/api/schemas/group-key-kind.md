@@ -21,6 +21,7 @@ Sent as a JSON string, one of:
 
 ## Used by
 
+- Field of [`GroupKeyInputDto`](/api/schemas/group-key-input-dto/) (request)
 - Field of [`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) (response)
 
 ## Related

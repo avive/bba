@@ -1,0 +1,126 @@
+---
+title: "Set a group's admission key and admins-only send rule"
+description: "PUT /v1/groups/{id}/access — Set a group's admission key and admins-only send rule."
+kind: endpoint
+status: stable
+since: "api v1 · server 0.1.5"
+operation_id: groups.put_group_access
+method: PUT
+path: "/v1/groups/{id}/access"
+source: generated
+---
+
+`PUT /v1/groups/{id}/access`
+
+Set a group's admission key and admins-only send rule.
+
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy group access`](/cli/group/access/)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — group ID (`grp_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+### Body — [`PutGroupAccessRequestDto`](/api/schemas/put-group-access-request-dto/)
+
+JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/).
+
+- `admins_only_send` (boolean, required)
+- `clear_key` (boolean, optional, default `false`)
+- `client_nonce_b64` (string, required)
+- `expected_version` (integer, required)
+- `key` ([`GroupKeyInputDto`](/api/schemas/group-key-input-dto/) or null, optional)
+- `protocol_version` (always `2`, optional, default `2`)
+- `signature_b64` (string, required)
+- `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
+- `signed_at_ms` (integer, required)
+
+## Example
+
+Set a group to allow only the owner and admins to send messages (`admins_only_send: true`) while leaving any community admission key unchanged:
+
+```sh
+curl -s -X PUT '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/access' \
+  -H "Authorization: Bearer $HGY_SESSION" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "protocol_version": 2,
+    "signature_suite": "MlDsa87",
+    "expected_version": 0,
+    "clear_key": false,
+    "admins_only_send": true,
+    "signed_at_ms": 1796000000000,
+    "client_nonce_b64": "<base64 of 16 random bytes>",
+    "signature_b64": "<ML-DSA-87 signature under bba-group-access-v2, see /guides/signing/>"
+  }'
+```
+
+```sh
+hgy group access grp_01hq3k5m7n9p4 --admins-only-send on
+```
+
+## Response
+
+`200 OK` — [`GroupAccessDto`](/api/schemas/group-access-dto/)
+
+- `admins_only_send` (boolean, always present)
+- `community_id` (string or null, may be omitted)
+- `group_id` (string, always present)
+- `join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/), always present)
+- `key` ([`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) or null, may be omitted)
+- `key_generation` (integer, always present)
+- `version` (integer, always present)
+
+Example:
+
+```json
+{
+  "group_id": "grp_01hq3k5m7n9p4",
+  "version": 1,
+  "join_mode": "invite_only",
+  "key_generation": 0,
+  "admins_only_send": true
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`INVALID_SIGNATURE`](/errors/invalid-signature/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`ACCOUNT_SUSPENDED`](/errors/account-suspended/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`CONFLICT`](/errors/conflict/) | 409 | yes |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+| [`SERVICE_UNAVAILABLE`](/errors/service-unavailable/) | 503 | yes |
+| [`STALE_VERSION`](/errors/stale-version/) | 409 | no |
+| [`NONCE_REPLAYED`](/errors/nonce-replayed/) | 409 | no |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Owner only.** Only the group owner may call this route, from an active device that has not been evicted from the group. Plain members and group admins receive `403` [`FORBIDDEN`](/errors/forbidden/); non-members receive `404` [`NOT_FOUND`](/errors/not-found/).
+- **Ordinary groups only.** 1:1 DM groups and followers-only streams cannot configure group access settings and return `403` [`FORBIDDEN`](/errors/forbidden/) with hint `group_kind_not_allowed`.
+- **Signed, version 2 only.** Signs every field under `bba-group-access-v2` (see the [test vector](/guides/signing/vectors/bba-group-access-v2.json)) with a 5-minute freshness window and 10-minute nonce replay window.
+- **Shared settings version (`expected_version`).** `expected_version` matches the group's settings version returned by [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/) and shared across the public directory card, admission key, send rule, and pins. A mismatch returns `409` [`STALE_VERSION`](/errors/stale-version/) with `details.object = "group_settings"` and `details.current_version` before burning the replay nonce.
+- **Send rule (`admins_only_send`).** Required boolean in every request (never omitted). When `true`, messages sent by non-admin members (including ordinary group messages, topic messages, and disappearing messages) are refused with `403` [`FORBIDDEN`](/errors/forbidden/) and hint `admins_only_send`.
+- **Community admission key (`key` / `clear_key`).** `key` and `clear_key` are mutually exclusive (`400` [`INVALID_INPUT`](/errors/invalid-input/)). Setting a key (`member`, `staff`, or `badge` with a live `badge_id`) requires the group to be attached to a community (`403` [`FORBIDDEN`](/errors/forbidden/), hint `group_not_in_community`, if standalone; `404` [`NOT_FOUND`](/errors/not-found/), hint `unknown_badge`, if the badge ID is not live in that community). Omitting `key` with `clear_key: false` leaves the existing key unchanged. Changing or clearing the key increments `key_generation`.
+- **Audit trail.** Every successful update appends a `group_access_update` entry visible via [`GET /v1/groups/{id}/audit`](/api/groups/list-group-audit/).
+
+## Related
+
+- Guide: [Groups](/guides/groups-and-living-docs/)
+- [REST API overview](/api/)

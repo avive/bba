@@ -47,6 +47,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`GET /v1/groups/{id}/topics`](/api/groups/list-topics/)
 - [`GET /v1/groups/{id}/messages`](/api/groups/list-encrypted-group-messages/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
+- [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/)
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/approve`](/api/groups/approve-group-join-request/)
 - [`PUT /v1/groups/{id}/mls/group-info`](/api/groups/put-group-info/)
 - [`GET /v1/groups/{id}/mls/group-info`](/api/groups/get-group-info/)

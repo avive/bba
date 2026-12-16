@@ -123,6 +123,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
 - [`GET /v1/groups/{id}/directory`](/api/groups/get-group-directory/)
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
+- [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/)
+- [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
 - [`GET /v1/groups/{id}/audit`](/api/groups/list-group-audit/)
 - [`POST /v1/groups/{id}/join-requests`](/api/groups/create-group-join-request/)
 - [`GET /v1/groups/{id}/join-requests`](/api/groups/list-group-join-requests/)

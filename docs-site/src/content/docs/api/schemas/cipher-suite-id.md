@@ -83,6 +83,7 @@ Sent as a JSON string, one of:
 - Field of [`PayGroupAccessRequestDto`](/api/schemas/pay-group-access-request-dto/) (request)
 - Field of [`PinPostRequestDto`](/api/schemas/pin-post-request-dto/) (request)
 - Field of [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) (request)
+- Field of [`PutGroupAccessRequestDto`](/api/schemas/put-group-access-request-dto/) (request)
 - Field of [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/) (request)
 - Field of [`PutLivingDocAccessRequestDto`](/api/schemas/put-living-doc-access-request-dto/) (request)
 - Field of [`PutLivingDocPolicyRequestDto`](/api/schemas/put-living-doc-policy-request-dto/) (request)

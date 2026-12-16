@@ -79,6 +79,7 @@ Any route can return this code.
 - [`POST /v1/dms/{dm_id}/scheduled`](/api/groups/schedule-dm-message/)
 - [`POST /v1/groups/{id}/topics`](/api/groups/create-topic/)
 - [`POST /v1/groups/{id}/messages`](/api/groups/send-encrypted-group-message/)
+- [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
 - [`POST /v1/groups/{id}/join-requests`](/api/groups/create-group-join-request/)
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/approve`](/api/groups/approve-group-join-request/)
 - [`POST /v1/mls/key-packages`](/api/groups/upload-mls-key-packages/)

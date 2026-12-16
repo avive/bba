@@ -605,6 +605,14 @@
           "path": "/api/groups/update-group/"
         },
         {
+          "label": "GET /v1/groups/{id}/access",
+          "path": "/api/groups/get-group-access/"
+        },
+        {
+          "label": "PUT /v1/groups/{id}/access",
+          "path": "/api/groups/put-group-access/"
+        },
+        {
           "label": "GET /v1/groups/{id}/audit",
           "path": "/api/groups/list-group-audit/"
         },
@@ -1402,6 +1410,10 @@
           "path": "/api/schemas/grounding-kind/"
         },
         {
+          "label": "GroupAccessDto",
+          "path": "/api/schemas/group-access-dto/"
+        },
+        {
           "label": "GroupAccessPassDto",
           "path": "/api/schemas/group-access-pass-dto/"
         },
@@ -1444,6 +1456,10 @@
         {
           "label": "GroupJoinRequestsResponseDto",
           "path": "/api/schemas/group-join-requests-response-dto/"
+        },
+        {
+          "label": "GroupKeyInputDto",
+          "path": "/api/schemas/group-key-input-dto/"
         },
         {
           "label": "GroupKeyKind",
@@ -1672,6 +1688,10 @@
         {
           "label": "PutEncryptedPersonalStateDto",
           "path": "/api/schemas/put-encrypted-personal-state-dto/"
+        },
+        {
+          "label": "PutGroupAccessRequestDto",
+          "path": "/api/schemas/put-group-access-request-dto/"
         },
         {
           "label": "PutGroupInfoRequestDto",
@@ -2448,6 +2468,10 @@
         {
           "label": "hgy group update",
           "path": "/cli/group/update/"
+        },
+        {
+          "label": "hgy group access",
+          "path": "/cli/group/access/"
         },
         {
           "label": "hgy group pay",

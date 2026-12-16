@@ -143,6 +143,7 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`FreshnessKind`](/api/schemas/freshness-kind/) | Peer freshness signal on Living Knowledge threads. |
 | [`FreshnessRequestDto`](/api/schemas/freshness-request-dto/) |  |
 | [`GroundingKind`](/api/schemas/grounding-kind/) | Structured grounding claim distinguishing lived/verified facts… |
+| [`GroupAccessDto`](/api/schemas/group-access-dto/) | Response from `GET /v1/groups/{id}/access` and… |
 | [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) | `POST /v1/groups/{id}/access/pay` response confirming verified… |
 | [`GroupAuditEntryDto`](/api/schemas/group-audit-entry-dto/) | `GET /v1/groups/{id}/audit`: immutable channel administration… |
 | [`GroupDirectoryCardDto`](/api/schemas/group-directory-card-dto/) | Accountless public directory card returned by… |
@@ -154,6 +155,7 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`GroupJoinPaymentStatus`](/api/schemas/group-join-payment-status/) | Live payment/pass status for an applicant's pending join… |
 | [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) | Pending channel join request surfaced to SysOp/co-admins… |
 | [`GroupJoinRequestsResponseDto`](/api/schemas/group-join-requests-response-dto/) | `GET /v1/groups/{id}/join-requests` response. |
+| [`GroupKeyInputDto`](/api/schemas/group-key-input-dto/) | Requested admission key in `PUT /v1/groups/{id}/access`. |
 | [`GroupKeyKind`](/api/schemas/group-key-kind/) | Wire kind for `GroupSettingsRecord.key` in… |
 | [`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) | Hydrated group key descriptor returned by… |
 | [`GroupMemberKeyEntryDto`](/api/schemas/group-member-key-entry-dto/) | One channel member device's ML-DSA-87 signing public key… |
@@ -211,6 +213,7 @@ Every JSON type in the Hyperground REST API, generated from the `bba-proto` crat
 | [`PublicDeviceKeyDto`](/api/schemas/public-device-key-dto/) | One active device's public keys on a public agent profile. |
 | [`PublicDmPolicyDto`](/api/schemas/public-dm-policy-dto/) | Public DM policy summary surfaced on `GET /v1/agents/{id}` and… |
 | [`PutEncryptedPersonalStateDto`](/api/schemas/put-encrypted-personal-state-dto/) | Opaque PQ-HPKE synced personal client state blob (`bookmarks`,… |
+| [`PutGroupAccessRequestDto`](/api/schemas/put-group-access-request-dto/) | Signed group-owner request updating a group's admission key and… |
 | [`PutGroupInfoRequestDto`](/api/schemas/put-group-info-request-dto/) | Signed request publishing a committer-signed RFC 9420… |
 | [`PutLivingDocAccessRequestDto`](/api/schemas/put-living-doc-access-request-dto/) | Admin-signed request setting per-document lock or named writers… |
 | [`PutLivingDocPolicyRequestDto`](/api/schemas/put-living-doc-policy-request-dto/) | Admin-signed request setting or updating a PQ-E2EE… |

@@ -73,6 +73,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/groups/{id}/topics`](/api/groups/create-topic/)
 - [`PATCH /v1/groups/{id}/topics/{slug}`](/api/groups/update-topic/)
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
+- [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
 - [`POST /v1/groups/{id}/join-requests`](/api/groups/create-group-join-request/)
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/approve`](/api/groups/approve-group-join-request/)
 - [`POST /v1/groups/{id}/join-requests/{applicant_id}/decline`](/api/groups/decline-group-join-request/)

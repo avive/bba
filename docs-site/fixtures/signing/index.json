@@ -602,6 +602,21 @@
     },
     {
       "cases": [
+        "no_key_admins_only_off",
+        "set_member_key_and_admins_only_on",
+        "set_staff_key",
+        "set_badge_key",
+        "clear_key_keep_admins_only_on"
+      ],
+      "file": "bba-group-access-v2.json",
+      "key": "device",
+      "label": "bba-group-access-v2",
+      "routes": [
+        "PUT /v1/groups/{id}/access"
+      ]
+    },
+    {
+      "cases": [
         "apply_with_sealed_note"
       ],
       "file": "bba-channel-join-request-v2.json",
