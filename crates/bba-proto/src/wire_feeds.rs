@@ -511,10 +511,21 @@ impl NamedFeedsDocV1 {
         self.gone.iter().any(|g| g == id)
     }
 
-    /// Apply one ID-bound, idempotent CAS mutation operation (Design Doc 07 §1.6).
-    /// Returns `Ok(true)` when the document changed and must be written back, `Ok(false)` on an
-    /// idempotent no-op, or a structured [`NamedFeedsError`] before any write occurs.
+    /// Apply one ID-bound, idempotent CAS mutation operation (Design Doc 07 §1.6) atomically in
+    /// memory: validates a cloned candidate before replacing `self`, so a rejected mutation never
+    /// leaves partial or over-cap state in memory. Returns `Ok(true)` when the document changed
+    /// and must be written back, `Ok(false)` on an idempotent no-op, or a structured
+    /// [`NamedFeedsError`] before any write occurs.
     pub fn apply_op(&mut self, op: &FeedMutationOp) -> Result<bool, NamedFeedsError> {
+        let mut candidate = self.clone();
+        let changed = candidate.apply_op_inner(op)?;
+        if changed {
+            *self = candidate;
+        }
+        Ok(changed)
+    }
+
+    fn apply_op_inner(&mut self, op: &FeedMutationOp) -> Result<bool, NamedFeedsError> {
         if self.format != NAMED_FEEDS_FORMAT {
             return Err(NamedFeedsError::ForeignSlot);
         }

@@ -351,7 +351,7 @@ write('all.md', allIndexTwin);
 
 // Machine files (spec §6.5): origin tokens replaced; versions.json gains its build-time fields
 // (§10.3): generated_at, and docs.build = BBA_BUILD_SHA or the open/ commit the site was built from.
-for (const name of ['cli.json', 'mcp-tools.json', 'errors.json']) {
+for (const name of ['cli.json', 'mcp-tools.json', 'errors.json', 'feeds.schema.json']) {
 	const src = join(GENERATED_DIR, name);
 	if (existsSync(src)) write(name, replaceTokens(readFileSync(src, 'utf8')));
 }

@@ -88,6 +88,7 @@ fn generate(args: &[String]) -> Result<String, String> {
     fs::write(&openapi_path, openapi_text)
         .map_err(|e| format!("{}: {e}", openapi_path.display()))?;
     for (name, value) in [
+        ("feeds.schema.json", bba_docgen::machine::feeds_schema()),
         ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
         ("errors.json", bba_docgen::machine::errors()),
         (

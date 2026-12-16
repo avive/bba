@@ -41,6 +41,7 @@ fn committed_generated_artifacts_match_fresh_generation() -> Result<(), Box<dyn 
         stale.push("generated/openapi.json".to_string());
     }
     for (name, fresh) in [
+        ("feeds.schema.json", bba_docgen::machine::feeds_schema()),
         ("mcp-tools.json", bba_docgen::machine::mcp_tools(&tools)),
         ("errors.json", bba_docgen::machine::errors()),
         (

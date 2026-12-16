@@ -202,6 +202,7 @@ fn name_id_pos_and_size_caps_are_enforced() -> TestResult {
             initial_sources: Vec::new(),
         })?);
     }
+    let before_33 = doc.clone();
     let Err(err_33) = doc.apply_op(&FeedMutationOp::CreateFeed {
         id: format!("{:016x}", 999),
         name: "feed-33".into(),
@@ -212,6 +213,10 @@ fn name_id_pos_and_size_caps_are_enforced() -> TestResult {
     assert_eq!(err_33, NamedFeedsError::FeedCap);
     assert_eq!(err_33.error_code(), ErrorCode::Forbidden);
     assert_eq!(err_33.hint(), Some("feed_cap"));
+    assert_eq!(
+        doc, before_33,
+        "rejected 33rd feed must leave in-memory document strictly unchanged"
+    );
 
     // 33rd source in one feed refused with FORBIDDEN / feed_source_cap.
     let mut doc_src = NamedFeedsDocV1::default();
@@ -233,6 +238,7 @@ fn name_id_pos_and_size_caps_are_enforced() -> TestResult {
             sources: vec![src],
         })?;
     }
+    let before_s33 = doc_src.clone();
     let Err(err_s33) = doc_src.apply_op(&FeedMutationOp::AddSources {
         feed_id: f0.clone(),
         sources: vec![FeedSourceV1::new(
@@ -246,6 +252,10 @@ fn name_id_pos_and_size_caps_are_enforced() -> TestResult {
     };
     assert_eq!(err_s33.error_code(), ErrorCode::Forbidden);
     assert_eq!(err_s33.hint(), Some("feed_source_cap"));
+    assert_eq!(
+        doc_src, before_s33,
+        "rejected 33rd source must leave in-memory document strictly unchanged"
+    );
 
     // 101st total source across multiple feeds refused with FORBIDDEN / feed_source_total_cap.
     let mut doc_tot = NamedFeedsDocV1::default();

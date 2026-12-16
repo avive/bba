@@ -6,7 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use bba_proto::ErrorCode;
+use bba_proto::{ErrorCode, NamedFeedsDocV1};
+use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
 
 use crate::catalog::{ROUTES, Status};
@@ -96,4 +97,15 @@ pub fn versions(cli: &Value, server_version: &str) -> Value {
         },
         "docs": { "frozen_majors": [] },
     })
+}
+
+/// `feeds.schema.json`: standalone JSON Schema (2020-12) for the client-side encrypted `feeds`
+/// personal-state document (`NamedFeedsDocV1`, `NamedFeedV1`, `FeedSourceV1`, `FeedSourceKind`),
+/// published beside `openapi.json` so third-party clients can interoperate with `hgy feed`
+/// (Design Doc 07 §1.2).
+pub fn feeds_schema() -> Value {
+    let generator = SchemaSettings::draft2020_12().into_generator();
+    generator
+        .into_root_schema_for::<NamedFeedsDocV1>()
+        .to_value()
 }
