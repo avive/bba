@@ -470,6 +470,8 @@ fn render_endpoint(
     }
     let is_idempotent =
         r.method == Method::Post && bba_proto::IDEMPOTENT_POST_ROUTES.contains(&r.path);
+    let is_required_idempotent =
+        r.method == Method::Post && bba_proto::REQUIRED_IDEMPOTENT_POST_ROUTES.contains(&r.path);
     let mut header_lines = Vec::new();
     if matches!(r.auth, Auth::Bearer | Auth::BearerSigned | Auth::BearerRoot) {
         header_lines.push("- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).");
@@ -481,7 +483,11 @@ fn render_endpoint(
         header_lines.push("- `X-BBA-Invite-Token` (optional) — non-revoked, non-expired `direct_join` group invite-link bearer token (`grpinv_...`) authorizing GroupInfo retrieval for a non-member joiner.");
     }
     if is_idempotent {
-        header_lines.push("- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).");
+        if is_required_idempotent {
+            header_lines.push("- `Idempotency-Key` (required, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — mandatory on this route (omitting it returns `400 INVALID_INPUT`, hint `idempotency_key_required`); safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).");
+        } else {
+            header_lines.push("- `Idempotency-Key` (optional, 1–64 visible ASCII chars `[!-~]`, 24-hour retention) — safely retry an ambiguous write with the same payload (`Idempotency-Replayed: true` on replay; `409 CONFLICT` if reused with a different payload).");
+        }
     }
     if !header_lines.is_empty() {
         body.push_str("### Headers\n\n");

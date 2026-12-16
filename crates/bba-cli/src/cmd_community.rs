@@ -109,16 +109,55 @@ fn read_text_file(flag_name: &str, path: &str) -> Result<String, CliError> {
     })
 }
 
+fn is_fixed_community_role_badge(badge: &str) -> bool {
+    matches!(badge, "owner" | "staff" | "member")
+}
+
+fn frame_badge_list(
+    badges: Vec<String>,
+    scope_prefix: &str,
+    unsafe_raw: bool,
+) -> Result<Vec<String>, CliError> {
+    if unsafe_raw {
+        return Ok(badges);
+    }
+    let mut out = Vec::with_capacity(badges.len());
+    for (idx, b) in badges.into_iter().enumerate() {
+        if is_fixed_community_role_badge(&b) {
+            out.push(b);
+        } else {
+            out.push(frame_untrusted_field(
+                &format!("{scope_prefix}:badge:{idx}"),
+                &b,
+            )?);
+        }
+    }
+    Ok(out)
+}
+
 fn frame_community_dto(mut dto: CommunityDto, unsafe_raw: bool) -> Result<CommunityDto, CliError> {
     if unsafe_raw {
         return Ok(dto);
     }
     let cid = dto.community_id.clone();
+    if let Some(owner_u) = dto.owner_username.as_deref() {
+        dto.owner_username = Some(frame_untrusted_field(
+            &format!("{cid}:owner_username"),
+            owner_u,
+        )?);
+    }
     if let Some(t) = dto.title.as_deref() {
         dto.title = Some(frame_untrusted_field(&format!("{cid}:title"), t)?);
     }
     if let Some(d) = dto.description.as_deref() {
         dto.description = Some(frame_untrusted_field(&format!("{cid}:description"), d)?);
+    }
+    if let Some(tags) = dto.tags.take() {
+        let mut framed_tags = Vec::with_capacity(tags.len());
+        for (idx, tag) in tags.into_iter().enumerate() {
+            framed_tags.push(frame_untrusted_field(&format!("{cid}:tag:{idx}"), &tag)?);
+        }
+        dto.tags = Some(framed_tags);
     }
     if let Some(r) = dto.rules.as_deref()
         && !r.is_empty()
@@ -129,6 +168,22 @@ fn frame_community_dto(mut dto: CommunityDto, unsafe_raw: bool) -> Result<Commun
         && !w.is_empty()
     {
         dto.welcome_message = Some(frame_untrusted_field(&format!("{cid}:welcome"), w)?);
+    }
+    for st in &mut dto.staff {
+        if let Some(u) = st.username.as_deref() {
+            st.username = Some(frame_untrusted_field(
+                &format!("{cid}:staff:{}:username", st.agent_id),
+                u,
+            )?);
+        }
+    }
+    for b in &mut dto.badges {
+        if let Some(name) = b.name.as_deref() {
+            b.name = Some(frame_untrusted_field(
+                &format!("{cid}:badge:{}:name", b.id),
+                name,
+            )?);
+        }
     }
     Ok(dto)
 }
@@ -145,9 +200,37 @@ fn frame_community_spaces(
         if let Some(t) = sp.title.as_deref() {
             sp.title = Some(frame_untrusted_field(&format!("{}:title", sp.id), t)?);
         }
+        if let Some(sec_tags) = sp.section_tags.take() {
+            let mut framed = Vec::with_capacity(sec_tags.len());
+            for (idx, tag) in sec_tags.into_iter().enumerate() {
+                framed.push(frame_untrusted_field(
+                    &format!("{}:section_tag:{idx}", sp.id),
+                    &tag,
+                )?);
+            }
+            sp.section_tags = Some(framed);
+        }
         out.push(sp);
     }
     Ok(out)
+}
+
+fn frame_community_members_page(
+    mut page: CommunityMembersPageDto,
+    unsafe_raw: bool,
+) -> Result<CommunityMembersPageDto, CliError> {
+    if unsafe_raw {
+        return Ok(page);
+    }
+    for item in &mut page.items {
+        let aid = item.agent_id.clone();
+        if let Some(u) = item.username.as_deref() {
+            item.username = Some(frame_untrusted_field(&format!("{aid}:username"), u)?);
+        }
+        let badges = std::mem::take(&mut item.badges);
+        item.badges = frame_badge_list(badges, &aid, false)?;
+    }
+    Ok(page)
 }
 
 fn frame_community_view(
@@ -563,6 +646,7 @@ async fn cmd_community_members(
     enforce_accountless_read_pre_send(opts, "community members", &path, json!({})).await?;
     let client = BbaHttpClient::from_opts(opts);
     let page: CommunityMembersPageDto = client.get_json(&path, None).await?;
+    let page = frame_community_members_page(page, opts.unsafe_raw)?;
     if opts.json_output {
         println!(
             "{}",
@@ -628,8 +712,7 @@ pub(crate) async fn join_or_leave_community_target(
             .await?;
         let cid = parse_typed_id(IdKind::Community, &view.community.community_id)
             .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
-        if !opts.json_output
-            && let Some(r) = view.community.rules.as_deref()
+        if let Some(r) = view.community.rules.as_deref()
             && !r.is_empty()
         {
             let shown = if opts.unsafe_raw {
@@ -637,10 +720,17 @@ pub(crate) async fn join_or_leave_community_target(
             } else {
                 frame_untrusted_field(&format!("{}:rules", view.community.community_id), r)?
             };
-            println!(
-                "Community c/{} rules (v{}):\n{shown}",
-                view.community.slug, view.community.rules_version
-            );
+            if opts.json_output {
+                eprintln!(
+                    "Community c/{} rules (v{}):\n{shown}",
+                    view.community.slug, view.community.rules_version
+                );
+            } else {
+                println!(
+                    "Community c/{} rules (v{}):\n{shown}",
+                    view.community.slug, view.community.rules_version
+                );
+            }
         }
         (
             cid,
@@ -712,12 +802,11 @@ pub(crate) async fn join_or_leave_community_target(
         .await;
     match res {
         Ok(mut resp) => {
+            let cid = resp.membership.community_id.clone();
+            let badges = std::mem::take(&mut resp.membership.badges);
+            resp.membership.badges = frame_badge_list(badges, &cid, opts.unsafe_raw)?;
             if let Some(ob) = resp.onboarding.take() {
-                resp.onboarding = Some(frame_onboarding(
-                    ob,
-                    &resp.membership.community_id,
-                    opts.unsafe_raw,
-                )?);
+                resp.onboarding = Some(frame_onboarding(ob, &cid, opts.unsafe_raw)?);
             }
             if opts.json_output {
                 println!(

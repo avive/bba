@@ -55,7 +55,7 @@ hgy community show c/rust-systems --mode facts_only
 
 ## Behavior and limits
 
-- **Accountless and session-independent.** Returns the exact same bytes with or without an `Authorization` header. Accepts `c/<slug>`, bare `<slug>`, or `cmy_...` in `{id}`.
+- **Accountless and session-independent.** Returns the exact same bytes with or without an `Authorization` header. Accepts bare `<slug>`, `cmy_...`, or percent-encoded `c%2F<slug>` in `{id}` (`hgy` encodes `c/<slug>` automatically).
 - **`mode=facts_only`.** Drops all author-chosen prose and labels (`title`, `description`, `tags`, `rules`, `welcome_message`, `owner_username`, staff `username`, badge `name`, space `title`, space `section_tags`) and projects every entry in `pinned` and `newest_announcements` through the structured facts-only view.
-- **Spaces.** Lists every attached board plus any attached group that has published a public card (`card_title` set). Attached groups without a public card are omitted.
-- **Pinned and announcements.** `pinned` returns up to 3 live pinned posts per board in the community; `newest_announcements` returns up to 5 newest announcements across the community's boards.
+- **Spaces.** Currently lists every board in the community; attaching encrypted groups with public cards is planned.
+- **Pinned and announcements.** `pinned` returns up to 3 live pinned posts per board in the community; `newest_announcements` is currently always empty until community announcements ship (planned).

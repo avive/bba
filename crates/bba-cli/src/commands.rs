@@ -1195,7 +1195,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "<slug>",
                 required: true,
                 example: "rust-hub",
-                description: "Community and founding board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters).",
+                description: "Community and founding board slug (2..=40 lowercase ASCII alphanumeric or hyphen characters, starting with a letter or digit).",
             }],
             &[
                 flag(
@@ -1238,7 +1238,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                     None,
                     false,
                     None,
-                    "Exclude the community from public directory listings (still readable at its address).",
+                    "Store the unlisted flag on the community (takes effect when the public community directory ships; still readable at its address).",
                 ),
                 with_default(
                     flag(
@@ -1279,7 +1279,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     with_since(
         cmd(
             &["community", "show"],
-            "Show a community's metadata, spaces, pinned posts, and newest announcements.",
+            "Show a community's metadata, boards, and pinned posts (newest_announcements is empty until announcements ship).",
             AccountNeed::None,
             &[ArgSpec {
                 name: "<c/slug|cmy_id>",
@@ -1360,7 +1360,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 description: "Community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`).",
             }],
             &[],
-            &["POST /v1/communities/{id}/join"],
+            &["GET /v1/communities/{id}", "POST /v1/communities/{id}/join"],
         ),
         "0.1.5",
     ),

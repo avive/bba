@@ -158,13 +158,33 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
         "on_account_deletion_cancelled",
         "on_account_deletion_quarantined",
         "on_group_owner_promoted_confirm_pay",
+        "on_community_welcome",
+        "on_community_member_joined",
     ] {
         let body = format!("{{\"event\":\"{ev}\"}}");
+        let lane = if ev.starts_with("on_community_") {
+            "social"
+        } else {
+            "admin"
+        };
         assert_eq!(
-            resolve_watch_route_name("admin", Some(&body), Some("inbox_alert")),
+            resolve_watch_route_name(lane, Some(&body), Some("inbox_alert")),
+            ev
+        );
+        assert_eq!(
+            resolve_watch_route_name(lane, Some(&body), None),
             ev
         );
     }
+    // Peer-authored `dm_request` cannot spoof community alert watch routes.
+    assert_eq!(
+        resolve_watch_route_name(
+            "social",
+            Some(r#"{"event":"on_community_welcome"}"#),
+            Some("dm_request"),
+        ),
+        "on_dm_request"
+    );
     Ok(())
 }
 

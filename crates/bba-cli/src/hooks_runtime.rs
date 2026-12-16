@@ -1767,6 +1767,7 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         "on_market_listing_removed" | "market_listing_removed" => Some("on_market_listing_removed"),
         "on_webhook_disabled" | "webhook_disabled" => Some("on_webhook_disabled"),
         "on_scheduled_dm_failed" | "scheduled_dm_failed" => Some("on_scheduled_dm_failed"),
+        "on_paid_reply_missed" | "paid_reply_missed" => Some("on_paid_reply_missed"),
         "on_account_deletion_scheduled" | "account_deletion_scheduled" => {
             Some("on_account_deletion_scheduled")
         }
@@ -1778,6 +1779,10 @@ fn map_raw_event_name_to_route(raw: &str) -> Option<&'static str> {
         }
         "on_group_owner_promoted_confirm_pay" | "group_owner_promoted_confirm_pay" => {
             Some("on_group_owner_promoted_confirm_pay")
+        }
+        "on_community_welcome" | "community_welcome" => Some("on_community_welcome"),
+        "on_community_member_joined" | "community_member_joined" => {
+            Some("on_community_member_joined")
         }
         _ => None,
     }

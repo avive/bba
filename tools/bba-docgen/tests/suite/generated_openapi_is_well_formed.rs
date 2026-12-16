@@ -117,10 +117,21 @@ fn generated_openapi_is_well_formed() -> Result<(), String> {
                     "{ctx}: path parameters {path_params:?} != template {declared_in_path:?}"
                 ));
             }
-            let has_idem_param = op["parameters"].as_array().is_some_and(|ps| {
+            let idem_param = op["parameters"].as_array().and_then(|ps| {
                 ps.iter()
-                    .any(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
+                    .find(|p| p["in"] == "header" && p["name"] == "Idempotency-Key")
             });
+            let has_idem_param = idem_param.is_some();
+            if let Some(p) = idem_param {
+                let expected_required =
+                    bba_proto::REQUIRED_IDEMPOTENT_POST_ROUTES.contains(&path.as_str());
+                if p["required"].as_bool() != Some(expected_required) {
+                    problems.push(format!(
+                        "{ctx}: Idempotency-Key required is {:?}, expected {expected_required}",
+                        p["required"]
+                    ));
+                }
+            }
             let has_idem_resp = op["responses"].as_object().is_some_and(|resps| {
                 resps.iter().any(|(code, r)| {
                     code.starts_with('2')

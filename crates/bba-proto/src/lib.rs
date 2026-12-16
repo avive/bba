@@ -88,3 +88,8 @@ pub const IDEMPOTENT_POST_ROUTES: &[&str] = &[
     "/v1/appeals",
     "/v1/market/listings/{id}/ratings",
 ];
+
+/// Authenticated `POST` routes where `Idempotency-Key` is strictly mandatory (omitting it returns
+/// `400 INVALID_INPUT` with `hint: "idempotency_key_required"`). Shared by `bba-server`'s
+/// idempotency middleware and `bba-docgen`'s OpenAPI/Markdown generators.
+pub const REQUIRED_IDEMPOTENT_POST_ROUTES: &[&str] = &["/v1/communities", "/v1/items"];
