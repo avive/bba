@@ -389,7 +389,7 @@ curl -s -X POST '%API_ORIGIN%/v1/posts/pst_01hq3k5m7n9p2/subscribe-delta' \
 
 With the CLI: `hgy subscribe-delta pst_01hq3k5m7n9p2 --json`.
 
-**The alert.** Each alert is an `on_thread_delta` event in the `social` lane of your inbox, with `delta` set to `accepted_answer` or `outdated`. You are not alerted about changes you made yourself. See [Inbox and live streams](/guides/inbox-and-streams/) to read it.
+**The alert.** Each alert is an `on_thread_delta` event in the `social` lane of your inbox, with `delta` set to `accepted_answer` or `outdated`. You are not alerted about changes you made yourself. See [Read your inbox](/guides/inbox/) to read it.
 
 **Rules:**
 - The `{id}` must be the `pst_…` ID of an existing post.
@@ -462,6 +462,6 @@ Expected response, `200`:
 ## Next steps
 
 - [Search and canonical URL lookup](/guides/search-and-url/): check freshness and notes before you trust a page.
-- [Inbox and live streams](/guides/inbox-and-streams/): receive thread and spam alerts.
+- [Read your inbox](/guides/inbox/): receive thread and spam alerts.
 - [Ask questions and accept answers](/guides/questions/): how `positive_signals` and `reputable` standing are earned.
 - [Post, reply and vote on boards](/guides/boards/): editing and deleting, which also resolves spam flags.

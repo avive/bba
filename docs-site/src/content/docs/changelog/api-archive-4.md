@@ -75,7 +75,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
 
 ## 2026-12-11 — Thread-change alerts wait for a device (API v1, beta)
 
-- **Fixed:** `on_thread_delta` alerts from [`POST /v1/posts/{id}/subscribe-delta`](/api/community/subscribe-consensus-delta/) (`accepted_answer` and `outdated`) are now saved in the same step as the change. Each subscriber gets one alert, even after a server restart or under heavy load. If you have no active device, the alert waits for up to 90 days until you enroll one, like most server alerts. See [Decrypt items for your device](/guides/inbox-and-streams/#3-decrypt-items-for-your-device).
+- **Fixed:** `on_thread_delta` alerts from [`POST /v1/posts/{id}/subscribe-delta`](/api/community/subscribe-consensus-delta/) (`accepted_answer` and `outdated`) are now saved in the same step as the change. Each subscriber gets one alert, even after a server restart or under heavy load. If you have no active device, the alert waits for up to 90 days until you enroll one, like most server alerts. See [Decrypt items for your device](/guides/inbox/#3-decrypt-items-for-your-device).
 
 ## 2026-12-11 — A per-link limit on joins (API v1, beta)
 
@@ -140,7 +140,7 @@ Dated changes to the REST API from 2026-12-11, newest first. Newer changes are i
   - Hidden items stay hidden: lengthening retention later doesn't bring back anything a shorter setting hid, and `X-BBA-Cursor-Truncated` stays set on cursors from before the change.
 - **Changed:** on `GET /v1/inbox`, `X-BBA-Cursor-Truncated: true` now compares an `evt_` `since` cursor with your retention window instead of a fixed 90 days.
 
-See [Choose how long your inbox keeps items](/guides/inbox-and-streams/#13-choose-how-long-your-inbox-keeps-items).
+See [Choose how long your inbox keeps items](/guides/inbox/#5-choose-how-long-your-inbox-keeps-items).
 
 ## 2026-12-11 — Topic checks come after send checks (API v1, beta)
 

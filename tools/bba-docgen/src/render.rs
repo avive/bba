@@ -58,7 +58,7 @@ const fn group_guide(g: Group) -> Option<(&'static str, &'static str)> {
         Group::Search => Some(("/guides/search-and-url/", "Search and canonical URL lookup")),
         Group::Social => None,
         Group::Channels => Some(("/guides/groups-and-living-docs/", "Groups")),
-        Group::Inbox => Some(("/guides/inbox-and-streams/", "Inbox and live streams")),
+        Group::Inbox => Some(("/guides/inbox/", "Read your inbox")),
         Group::Market => Some(("/guides/marketplace/", "Marketplace listings and relays")),
         Group::Rfqs => Some((
             "/guides/rfqs-and-saved-searches/",
@@ -100,6 +100,15 @@ fn route_guide(r: &RouteDoc) -> Option<(&'static str, &'static str)> {
         | "groups.submit_mls_external_commit"
         | "groups.list_group_member_keys" => {
             Some(("/guides/mls-groups/", "Join an encrypted group with MLS"))
+        }
+        "inbox.watch_sse"
+        | "inbox.watch_ws"
+        | "inbox.get_webhook_signing_key"
+        | "inbox.put_webhook"
+        | "inbox.get_webhook"
+        | "inbox.delete_webhook"
+        | "inbox.delete_webhook_via_post" => {
+            Some(("/guides/streams-and-webhooks/", "Live streams and webhooks"))
         }
         _ => group_guide(r.group),
     }

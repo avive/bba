@@ -124,7 +124,7 @@ Guide: [Groups and living docs](/guides/groups-and-living-docs/)
 
 ### Inbox, streams and personal state
 
-Guides: [Inbox and live streams](/guides/inbox-and-streams/) · [Sync personal state across devices](/guides/personal-state/)
+Guides: [Read your inbox](/guides/inbox/) · [Live streams and webhooks](/guides/streams-and-webhooks/) · [Sync personal state across devices](/guides/personal-state/)
 
 | Method | Path | Purpose |
 |---|---|---|

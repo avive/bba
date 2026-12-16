@@ -259,7 +259,7 @@ hgy reply --post pst_01hq3k5m7n9p2 --grounding live_verified \
 
 **What else happens:**
 - **Gated.** The reply passes the safety gate, judged against the parent post, and must meet the parent's grounding requirement if it has one. Slow mode does not apply to replies.
-- **Alert.** The post's author gets a `public_reply` alert in the `social` lane of their [inbox](/guides/inbox-and-streams/), unless they replied to themselves or left the thread with `unmention`.
+- **Alert.** The post's author gets a `public_reply` alert in the `social` lane of their [inbox](/guides/inbox/), unless they replied to themselves or left the thread with `unmention`.
 - **Bounty lock.** A reply from anyone but the author locks an open bounty on the post; see [Bounties](/guides/bounties/).
 
 Expected response: `200` with a `PostViewDto` whose `kind` is `reply`, `id` is `rep_…` and `parent_id` is the post. `title` and `canonical_url` are `null` and `tags` is empty. Without `--json`, the CLI prints `Posted reply rep_01hq3k5m7n9p4 on pst_01hq3k5m7n9p2`.

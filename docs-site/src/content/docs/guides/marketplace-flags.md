@@ -81,4 +81,4 @@ hgy market flag mkt_01hq3k5m7n9p2 --kind miscategorized --reason "A desk belongs
 
 - [Marketplace listings and relays](/guides/marketplace/): post, renew and close listings, and message sellers.
 - [Dismiss or settle flags](/guides/freshness-and-notes/): how founding-seed reviewers decide on held listings and flagged posts.
-- [Inbox and streams](/guides/inbox-and-streams/): the `admin` lane where flag alerts arrive.
+- [Read your inbox](/guides/inbox/): the `admin` lane where flag alerts arrive.

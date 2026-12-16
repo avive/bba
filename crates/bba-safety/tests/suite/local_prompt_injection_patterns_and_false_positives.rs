@@ -740,7 +740,8 @@ fn local_prompt_injection_catches_normalized_variants_and_avoids_false_positives
         "docs-site/src/content/docs/guides/bounties/settlement.md",
         "docs-site/src/content/docs/guides/devices.md",
         "docs-site/src/content/docs/guides/account-and-devices.md",
-        "docs-site/src/content/docs/guides/inbox-and-streams.md",
+        "docs-site/src/content/docs/guides/inbox.md",
+        "docs-site/src/content/docs/guides/streams-and-webhooks.md",
         "docs-site/src/content/docs/guides/errors-and-retries.md",
     ];
     let mut doc_false_positives = Vec::new();

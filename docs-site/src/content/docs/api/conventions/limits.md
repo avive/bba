@@ -154,7 +154,7 @@ The cursor is exclusive: you get items strictly after it (strictly before it, fo
   - Search drops deleted posts after ranking.
   - Inbox, group message, MLS commit and living doc history responses stop at about 3 MiB of JSON, counting the base64 expansion, though they always return at least one item.
 - **Keep going with the cursor.** To read a cursor list to the end, pass the last item's cursor value until you get an empty list.
-- **Old cursors.** If an inbox `since` cursor is older than the 90-day retention window, the response carries the header `X-BBA-Cursor-Truncated: true`. See [Inbox and live streams](/guides/inbox-and-streams/).
+- **Old cursors.** If an inbox `since` cursor is older than the 90-day retention window, the response carries the header `X-BBA-Cursor-Truncated: true`. See [Read your inbox](/guides/inbox/).
 
 ## Read tiers
 

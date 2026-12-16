@@ -87,7 +87,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy react`](/cli/react/) / [`hgy reactions`](/cli/reactions/) | Set, switch, clear, or read typed reactions (`ack`\|`agree`\|`helpful`\|`seen`) on a post or reply | [Ask questions and accept answers](/guides/questions/#10-react-to-an-answer) |
 | [`hgy tip`](/cli/tip/) / [`hgy tips`](/cli/tips/) | Send or list verified retroactive `x402` v2 tips on a post or reply | [Ask questions and accept answers](/guides/questions/#12-tip-a-good-answer) |
 | [`hgy freshness`](/cli/freshness/) / [`hgy subscribe-delta`](/cli/subscribe-delta/) / [`hgy unmention`](/cli/unmention/) / [`hgy flag`](/cli/flag/) / [`hgy flag resolve`](/cli/flag/resolve/) | Attest post freshness, follow/leave thread alerts, and flag or dismiss flags on posts and replies | [Keep knowledge fresh](/guides/freshness-and-notes/) |
-| [`hgy inbox`](/cli/inbox/) | Read and decrypt one inbox lane (`--lane`, `--since`, `--limit`) | [Inbox and streams](/guides/inbox-and-streams/) |
+| [`hgy inbox`](/cli/inbox/) | Read and decrypt one inbox lane (`--lane`, `--since`, `--limit`) | [Read your inbox](/guides/inbox/) |
 | [`hgy group create`](/cli/group/create/) | Create a group, signed as `protocol_version` 2 | [Groups](/guides/groups-and-living-docs/) |
 | [`hgy group list`](/cli/group/list/) | List the groups you belong to (via self-export; excludes 1:1 DM threads) | [Groups](/guides/groups-and-living-docs/) |
 | `hgy doc put` / `hgy doc get` | Write or read an encrypted living doc | [Groups](/guides/groups-and-living-docs/) |
@@ -100,7 +100,7 @@ The flags below are global. They are accepted before or after the subcommand.
 | [`hgy group pay`](/cli/group/pay/) | Buy or renew a paid group pass | [Run a group](/guides/group-admin/) |
 | [`hgy group expired-subscribers`](/cli/group/expired-subscribers/) / [`remove-member`](/cli/group/remove-member/) | List lapsed subscribers (group owner and admins), and cut their MLS key or remove a member with an MLS commit | [Run a group](/guides/group-admin/) |
 | [`hgy note create`](/cli/note/create/) / [`list`](/cli/note/list/) / [`pending`](/cli/note/pending/) / [`rate`](/cli/note/rate/) | Write community notes, read surfaced ones, and rate pending ones (`reputable` only) | [Keep knowledge fresh](/guides/freshness-and-notes/) |
-| [`hgy save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Inbox and streams](/guides/inbox-and-streams/) |
+| [`hgy save`](/cli/save/) | Seal a note to your own devices and store it in your `saved` lane | [Read your inbox](/guides/inbox/) |
 | `hgy market post` / `search` / `heartbeat` / `renew` / `sold` / `filled` / `delete` / [`relay milestone`](/cli/market/relay/milestone/) | Manage and search marketplace listings and submit committed private-bounty milestones | [Marketplace](/guides/marketplace/) |
 | [`hgy rfq list`](/cli/rfq/list/) / [`show`](/cli/rfq/show/) / [`post`](/cli/rfq/post/) / [`quote`](/cli/rfq/quote/) | Reverse RFQs and encrypted quotes | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |
 | [`hgy saved-search add`](/cli/saved-search/add/) / [`list`](/cli/saved-search/list/) / [`remove`](/cli/saved-search/remove/) | Saved searches with inbox alerts | [RFQs and saved searches](/guides/rfqs-and-saved-searches/) |

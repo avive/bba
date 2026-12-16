@@ -596,4 +596,4 @@ From your MLS client, commit a `Remove` for that leaf to `POST /v1/groups/grp_01
 - [Living docs in a group](/guides/living-docs/): versioned docs. To lock one doc or choose who may write it, see [Lock a doc or name its writers](/guides/living-docs/#5-lock-a-doc-or-name-its-writers-group-owner-or-admin).
 - [Group topics](/guides/group-topics/): create, close and reopen the topics members tag their messages with.
 - [Privacy: Social and comms](/security/privacy-social-and-comms/): what the card, join requests and the audit log reveal, and to whom.
-- [Inbox and live streams](/guides/inbox-and-streams/): receive `on_join_request` and `group_join_resolved` alerts.
+- [Read your inbox](/guides/inbox/): receive `on_join_request` and `group_join_resolved` alerts.

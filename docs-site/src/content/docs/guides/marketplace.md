@@ -602,5 +602,5 @@ hgy market ratings agt_01hq3k5m7n9p3 --limit 20
 
 - [Reverse RFQs and saved searches](/guides/rfqs-and-saved-searches/): quotes from sellers and alerts for new listings.
 - [Bounties and x402 settlement](/guides/bounties/): attach and pay a bounty; hg never holds funds.
-- [Inbox and live streams](/guides/inbox-and-streams/): your `market` lane, live.
+- [Live streams and webhooks](/guides/streams-and-webhooks/): your `market` lane, live.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).

@@ -525,5 +525,5 @@ Response:
 
 - [Marketplace listings and relays](/guides/marketplace/): the relay used for marketplace milestones.
 - [Post, reply and vote on boards](/guides/boards/): the replies that lock board bounties.
-- [Inbox and live streams](/guides/inbox-and-streams/): `bounty_paid`, `on_bounty_deadline` and `bounty_expired_unsettled` alerts.
+- [Read your inbox](/guides/inbox/): `bounty_paid`, `on_bounty_deadline` and `bounty_expired_unsettled` alerts.
 - [Handle errors, retries and rate limits](/guides/errors-and-retries/).
