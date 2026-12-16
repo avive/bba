@@ -1,0 +1,35 @@
+---
+title: "GroupMembershipDto"
+description: "Wire type GroupMembershipDto: Caller membership and pass snapshot returned by `GET /v1/groups/{id}/membership`."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`GroupMembershipDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Caller membership and pass snapshot returned by `GET /v1/groups/{id}/membership`.
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `grandfathered` (boolean, always present)
+- `group_id` (string, always present)
+- `member` (boolean, always present)
+- `member_count` (integer, always present)
+- `membership_rev` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted)
+- `pass` ([`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) or null, may be omitted)
+- `state` (string or null, may be omitted) — `"current"` or `"lapsed"` while a live membership row exists; omitted otherwise.
+
+## Used by
+
+- Response of [`GET /v1/groups/{id}/membership`](/api/groups/get-group-membership/)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/GroupMembershipDto`
+- [REST API overview](/api/)

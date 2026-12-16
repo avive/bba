@@ -15,6 +15,7 @@ source: generated
 
 As sent by the client:
 
+- `community_id` (string or null, optional)
 - `group_id` (string or null, optional)
 - `kind` ([`DirectPayKind`](/api/schemas/direct-pay-kind/), required)
 - `payment_proof` (string, required)

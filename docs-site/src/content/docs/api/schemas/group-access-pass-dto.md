@@ -29,7 +29,6 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)
 - Field of [`GroupJoinRequestViewDto`](/api/schemas/group-join-request-view-dto/) (response)
 
 ## Related

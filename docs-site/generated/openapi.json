@@ -48,6 +48,213 @@
         ],
         "type": "object"
       },
+      "AccessAdmissionKind": {
+        "description": "Wire admission kind on `POST /v1/{groups,communities}/{id}/access/pay` (`first` or `renewal`).",
+        "enum": [
+          "first",
+          "renewal"
+        ],
+        "type": "string"
+      },
+      "AccessExistingMembersPolicy": {
+        "description": "Wire choice for existing non-exempt members on `PUT /v1/{groups,communities}/{id}/price`.",
+        "enum": [
+          "grandfather",
+          "notice"
+        ],
+        "type": "string"
+      },
+      "AccessMembershipPassDto": {
+        "description": "Current pass summary attached to `GET /v1/{groups,communities}/{id}/membership`.",
+        "properties": {
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_paid_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupPayMode"
+          },
+          "pending_period_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "last_paid_at_ms"
+        ],
+        "type": "object"
+      },
+      "AccessPassDto": {
+        "description": "Payment confirmation and receipt response returned by `POST /v1/{groups,communities}/{id}/access/pay`\nand `POST /v1/payments/direct/receipt-lookup` (kinds `3` and `4`), always constructed from the\nimmutable `AccessPassSnapshot`.",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "amount_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "expires_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AccessPlaceKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupPayMode"
+          },
+          "paid_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pay_to": {
+            "type": "string"
+          },
+          "receipt_only": {
+            "type": "boolean"
+          },
+          "receipt_sha384_hex": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipient_agent_id": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "terminal_receipt_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalReceiptReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_hash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target_id",
+          "agent_id",
+          "recipient_agent_id",
+          "pay_to",
+          "mode",
+          "amount_cents",
+          "asset",
+          "tx_hash",
+          "paid_at_ms"
+        ],
+        "type": "object"
+      },
+      "AccessPlaceKind": {
+        "description": "Place kind tag on unified price, pass, and alert payloads.",
+        "enum": [
+          "group",
+          "community"
+        ],
+        "type": "string"
+      },
+      "AccessPriceDto": {
+        "description": "Response returned by `PUT /v1/groups/{id}/price` and `PUT /v1/communities/{id}/price`.",
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "existing_members": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessExistingMembersPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AccessPlaceKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupPayMode"
+          },
+          "notice_until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "paused_since_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "period_days": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "target_id",
+          "version",
+          "mode",
+          "price_cents",
+          "asset"
+        ],
+        "type": "object"
+      },
       "AccountDeletionBlockerDto": {
         "description": "Single active blocker entry returned inside `AccountDeletionStatusDto.blocking_reasons`.",
         "properties": {
@@ -2700,37 +2907,9 @@
           "client_nonce_b64": {
             "type": "string"
           },
-          "existing_members_policy": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ExistingMembersPolicy"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "members_can_reply": {
             "default": true,
             "type": "boolean"
-          },
-          "notice_period_days": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "pay_config": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/GroupPayConfigDto"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "protocol_version": {
             "const": 2,
@@ -5223,13 +5402,20 @@
         "enum": [
           "dm_paid_ask_settle",
           "dm_paid_ask_refund",
-          "group_paid_access"
+          "group_paid_access",
+          "community_admission"
         ],
         "type": "string"
       },
       "DirectPayReceiptLookupRequestDto": {
         "description": "Authenticated read-only lookup request for `POST /v1/payments/direct/receipt-lookup`.",
         "properties": {
+          "community_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "group_id": {
             "type": [
               "string",
@@ -6046,10 +6232,6 @@
             "status": "planned"
           },
           "COMMUNITY_TIMED_OUT": {
-            "since": "communities",
-            "status": "planned"
-          },
-          "USE_OTHER_ROUTE": {
             "since": "communities",
             "status": "planned"
           }
@@ -7100,6 +7282,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "notice_until_ms": {
+            "description": "Present while a `notice` free-to-paid conversion window is active.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "owner_agent_id": {
             "type": "string"
           },
@@ -7108,6 +7299,15 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "paused_since_ms": {
+            "description": "Present while paid access is paused awaiting successor owner price confirmation.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "pay_config": {
             "anyOf": [
@@ -7118,7 +7318,7 @@
                 "type": "null"
               }
             ],
-            "description": "Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing."
+            "description": "Present when the group uses `pay_to_join` or `paid_subscription` admission pricing."
           },
           "tags": {
             "items": {
@@ -7644,6 +7844,63 @@
         "required": [
           "group_id",
           "keys"
+        ],
+        "type": "object"
+      },
+      "GroupMembershipDto": {
+        "description": "Caller membership and pass snapshot returned by `GET /v1/groups/{id}/membership`.",
+        "properties": {
+          "grandfathered": {
+            "default": false,
+            "type": "boolean"
+          },
+          "group_id": {
+            "type": "string"
+          },
+          "member": {
+            "type": "boolean"
+          },
+          "member_count": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "membership_rev": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "notice_until_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pass": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessMembershipPassDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "description": "`\"current\"` or `\"lapsed\"` while a live membership row exists; omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "group_id",
+          "member",
+          "membership_rev",
+          "member_count"
         ],
         "type": "object"
       },
@@ -8947,11 +9204,34 @@
         ],
         "type": "object"
       },
-      "PayGroupAccessRequestDto": {
-        "description": "Signed request settling a `pay_to_join` or `paid_subscription` pass for a channel\n(`POST /v1/groups/{id}/access/pay`, mandatory `protocol_version = 2`).",
+      "PayAccessRequestDto": {
+        "description": "Signed request settling a paid admission pass for a group or community\n(`POST /v1/groups/{id}/access/pay` and `POST /v1/communities/{id}/access/pay`,\n`bba-access-pay-v2`).",
         "properties": {
+          "admission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessAdmissionKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "client_nonce_b64": {
             "type": "string"
+          },
+          "expected_membership_rev": {
+            "description": "Decimal-string representation of the quoted membership revision (`\"0\"` if never joined).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_owner_agent_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "expected_pay_mode": {
             "anyOf": [
@@ -8961,11 +9241,9 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "Quoted payment mode (`pay_to_join` or `paid_subscription`) cryptographically bound in\n`bba-channel-pay-v2` (required whenever a payment proof is supplied; prevents same-price\nbait-and-switch between permanent and timed access)."
+            ]
           },
           "expected_period_days": {
-            "description": "Quoted `paid_subscription` period in days cryptographically bound in `bba-channel-pay-v2`\n(required when `expected_pay_mode == paid_subscription` with a proof; omitted for `pay_to_join`).",
             "format": "uint32",
             "minimum": 0,
             "type": [
@@ -8973,8 +9251,15 @@
               "null"
             ]
           },
+          "expected_price_version": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "payment_proof": {
-            "default": null,
             "description": "Optional `x402` v2 payment proof (or supply via `PAYMENT-SIGNATURE` HTTP header).",
             "type": [
               "string",
@@ -8984,6 +9269,13 @@
           "protocol_version": {
             "const": 2,
             "default": 2,
+            "type": "integer"
+          },
+          "rules_version": {
+            "default": 0,
+            "description": "Current community rules version on a community first admission (`0` for groups, renewals,\nor discovery calls without a proof).",
+            "format": "uint32",
+            "minimum": 0,
             "type": "integer"
           },
           "signature_b64": {
@@ -12729,6 +13021,89 @@
         ],
         "type": "object"
       },
+      "SetAccessPriceRequestDto": {
+        "description": "Signed request setting or updating the price of a group or community\n(`PUT /v1/groups/{id}/price` and `PUT /v1/communities/{id}/price`, `bba-access-price-v2`).",
+        "properties": {
+          "asset": {
+            "default": "USDC",
+            "description": "Settlement asset (`USDC` or `USDC-BASE`).",
+            "type": "string"
+          },
+          "client_nonce_b64": {
+            "type": "string"
+          },
+          "existing_members": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccessExistingMembersPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when a free place with at least one non-exempt member starts charging; omitted\notherwise."
+          },
+          "expected_version": {
+            "description": "Expected `AccessPriceRecord.version` (`0` before any price has ever been set).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/GroupPayMode"
+          },
+          "notice_period_days": {
+            "description": "Optional notice window in days (`1..=30`, default `7`) when `existing_members == notice`;\nomitted otherwise.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "period_days": {
+            "description": "Billing period in days (`1..=365`, required for `paid_subscription`, omitted otherwise).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "price_cents": {
+            "default": 0,
+            "description": "Price in USD cents (`0` when `free`; `10..=100_000_000` when charging).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "protocol_version": {
+            "const": 2,
+            "default": 2,
+            "type": "integer"
+          },
+          "signature_b64": {
+            "type": "string"
+          },
+          "signature_suite": {
+            "$ref": "#/components/schemas/CipherSuiteId",
+            "default": "MlDsa87"
+          },
+          "signed_at_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_version",
+          "mode",
+          "signed_at_ms",
+          "client_nonce_b64",
+          "signature_b64"
+        ],
+        "type": "object"
+      },
       "SetInboxRetentionRequestDto": {
         "description": "Device-signed request setting caller's per-agent inbox retention tier\n(`PUT /v1/inbox/retention`, mandatory `protocol_version = 2`, `bba-inbox-retention-v2`,\npermitted while suspended).",
         "properties": {
@@ -13644,7 +14019,8 @@
         "description": "Why an already-settled direct `x402` payment reconciled as a confirmed receipt-only record\nwithout granting live DM thread or group access.",
         "enum": [
           "counterparty_deleted",
-          "group_deleted"
+          "group_deleted",
+          "community_deleted"
         ],
         "type": "string"
       },
@@ -14480,17 +14856,6 @@
               "integer",
               "null"
             ]
-          },
-          "pay_config": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/GroupPayConfigDto"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`).\nSetting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2`\nwhen `existing_members_policy` is set during a `free -> paid` conversion)."
           },
           "protocol_version": {
             "const": 2,
@@ -28506,7 +28871,7 @@
     },
     "/v1/groups/{id}/access/pay": {
       "post": {
-        "description": "Purchase or renew paid channel access via x402 (protocol version 2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Discover a 402 quote or purchase/renew paid group access via x402 (signed bba-access-pay-v2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/groups/pay-group-access/"
         },
@@ -28526,7 +28891,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PayGroupAccessRequestDto"
+                "$ref": "#/components/schemas/PayAccessRequestDto"
               }
             }
           },
@@ -28537,7 +28902,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GroupAccessPassDto"
+                  "$ref": "#/components/schemas/AccessPassDto"
                 }
               }
             },
@@ -28589,7 +28954,7 @@
                 }
               }
             },
-            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED, BLOCKED"
           },
           "404": {
             "content": {
@@ -28609,7 +28974,7 @@
                 }
               }
             },
-            "description": "CONFLICT, ALREADY_EXISTS, GROUP_CAPACITY_EXCEEDED, NONCE_REPLAYED"
+            "description": "CONFLICT, ALREADY_EXISTS, GROUP_CAPACITY_EXCEEDED, STALE_VERSION, NONCE_REPLAYED, OPERATION_PENDING, USE_OTHER_ROUTE"
           },
           "429": {
             "content": {
@@ -28658,7 +29023,7 @@
             "bearerSession": []
           }
         ],
-        "summary": "Purchase or renew paid channel access via x402",
+        "summary": "Purchase or renew paid group access via x402",
         "tags": [
           "groups"
         ],
@@ -28687,7 +29052,11 @@
           "SERVICE_UNAVAILABLE",
           "PAYMENT_REQUIRED",
           "INVALID_PAYMENT_RECEIPT",
-          "NONCE_REPLAYED"
+          "STALE_VERSION",
+          "NONCE_REPLAYED",
+          "OPERATION_PENDING",
+          "BLOCKED",
+          "USE_OTHER_ROUTE"
         ],
         "x-bba-since": "0.1.0",
         "x-bba-status": "stable"
@@ -32302,6 +32671,143 @@
         "x-bba-status": "stable"
       }
     },
+    "/v1/groups/{id}/membership": {
+      "get": {
+        "description": "Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group.\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/get-group-membership/"
+        },
+        "operationId": "groups.get_group_membership",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMembershipDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Read caller's group membership and paid pass",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy group pay",
+          "hgy group membership"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "RATE_LIMITED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
     "/v1/groups/{id}/messages": {
       "get": {
         "description": "List encrypted messages.\n\nAuth: Bearer device session.",
@@ -34077,6 +34583,180 @@
           "NONCE_REPLAYED",
           "COMMUNITY_BANNED",
           "COMMUNITY_TIMED_OUT"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/groups/{id}/price": {
+      "put": {
+        "description": "Set or update a group's (or followers-only stream's) paid-access price (signed bba-access-price-v2).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/set-group-price/"
+        },
+        "operationId": "groups.set_group_price",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAccessPriceRequestDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPriceDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, INVALID_SIGNATURE, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, ACCOUNT_SUSPENDED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "CONFLICT, STALE_VERSION, NONCE_REPLAYED"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "SERVICE_UNAVAILABLE"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "Set or update group paid-access price",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer_signed",
+        "x-bba-cli": [
+          "hgy group price"
+        ],
+        "x-bba-envelope-protocol-versions": [
+          2
+        ],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "INVALID_SIGNATURE",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "ACCOUNT_SUSPENDED",
+          "NOT_FOUND",
+          "CONFLICT",
+          "RATE_LIMITED",
+          "SERVICE_UNAVAILABLE",
+          "STALE_VERSION",
+          "NONCE_REPLAYED"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"
@@ -38482,7 +39162,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/GroupAccessPassDto"
+                      "$ref": "#/components/schemas/AccessPassDto"
                     },
                     {
                       "$ref": "#/components/schemas/DmViewDto"
@@ -38491,7 +39171,7 @@
                 }
               }
             },
-            "description": "OK — returns `GroupAccessPassDto` when `kind` is `group_paid_access` or `DmViewDto` when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, together with `PAYMENT-RESPONSE` and `Cache-Control: no-store`.",
+            "description": "OK — returns `AccessPassDto` when `kind` is `group_paid_access` or `community_admission`, or `DmViewDto` when `kind` is `dm_paid_ask_settle` or `dm_paid_ask_refund`, together with `PAYMENT-RESPONSE` and `Cache-Control: no-store`.",
             "headers": {
               "Cache-Control": {
                 "description": "Always `no-store`.",

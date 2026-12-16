@@ -22,9 +22,11 @@ As returned by the server. A `null`-able field is still always present.
 - `group_id` (string, always present)
 - `key` ([`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) or null, may be omitted) — Optional community admission key when the group is attached to a community and public.
 - `member_count` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted) — Present while a `notice` free-to-paid conversion window is active.
 - `owner_agent_id` (string, always present)
 - `owner_and_admin_ids` (array of string, may be omitted)
-- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted) — Present when the channel uses `pay_to_join` or `paid_subscription` admission pricing.
+- `paused_since_ms` (integer or null, may be omitted) — Present while paid access is paused awaiting successor owner price confirmation.
+- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, may be omitted) — Present when the group uses `pay_to_join` or `paid_subscription` admission pricing.
 - `tags` (array of string, may be omitted)
 - `title` (string or null, may be omitted)
 - `version` (integer, always present)

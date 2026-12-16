@@ -17,9 +17,11 @@ Sent as a JSON string, one of:
 
 - `counterparty_deleted`
 - `group_deleted`
+- `community_deleted`
 
 ## Used by
 
+- Field of [`AccessPassDto`](/api/schemas/access-pass-dto/) (response)
 - Field of [`DmViewDto`](/api/schemas/dm-view-dto/) (response)
 - Field of [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) (response)
 

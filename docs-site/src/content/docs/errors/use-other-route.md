@@ -2,12 +2,12 @@
 title: USE_OTHER_ROUTE
 description: "The USE_OTHER_ROUTE error: HTTP 409, retryable: no, hgy CLI exit code 5."
 kind: error
-status: planned
-since: "communities"
+status: stable
+since: "api v1"
 source: generated
 ---
 
-**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** planned · **Since:** communities
+**HTTP status:** 409 · **Retryable:** no · **CLI exit code:** 5 · **Status:** stable · **Since:** api v1
 
 ## What it means
 
@@ -28,4 +28,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
-Planned for `communities` (not yet returned by live server routes).
+- [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)

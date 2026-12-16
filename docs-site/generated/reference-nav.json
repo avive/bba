@@ -545,8 +545,16 @@
           "path": "/api/groups/decline-group-invite/"
         },
         {
+          "label": "PUT /v1/groups/{id}/price",
+          "path": "/api/groups/set-group-price/"
+        },
+        {
           "label": "POST /v1/groups/{id}/access/pay",
           "path": "/api/groups/pay-group-access/"
+        },
+        {
+          "label": "GET /v1/groups/{id}/membership",
+          "path": "/api/groups/get-group-membership/"
         },
         {
           "label": "POST /v1/payments/direct/receipt-lookup",
@@ -952,6 +960,30 @@
         {
           "label": "AcceptAnswerRequestDto",
           "path": "/api/schemas/accept-answer-request-dto/"
+        },
+        {
+          "label": "AccessAdmissionKind",
+          "path": "/api/schemas/access-admission-kind/"
+        },
+        {
+          "label": "AccessExistingMembersPolicy",
+          "path": "/api/schemas/access-existing-members-policy/"
+        },
+        {
+          "label": "AccessMembershipPassDto",
+          "path": "/api/schemas/access-membership-pass-dto/"
+        },
+        {
+          "label": "AccessPassDto",
+          "path": "/api/schemas/access-pass-dto/"
+        },
+        {
+          "label": "AccessPlaceKind",
+          "path": "/api/schemas/access-place-kind/"
+        },
+        {
+          "label": "AccessPriceDto",
+          "path": "/api/schemas/access-price-dto/"
         },
         {
           "label": "AccountDeletionBlockerDto",
@@ -1662,6 +1694,10 @@
           "path": "/api/schemas/group-member-keys-page-dto/"
         },
         {
+          "label": "GroupMembershipDto",
+          "path": "/api/schemas/group-membership-dto/"
+        },
+        {
           "label": "GroupPayConfigDto",
           "path": "/api/schemas/group-pay-config-dto/"
         },
@@ -1790,8 +1826,8 @@
           "path": "/api/schemas/named-list-view-dto/"
         },
         {
-          "label": "PayGroupAccessRequestDto",
-          "path": "/api/schemas/pay-group-access-request-dto/"
+          "label": "PayAccessRequestDto",
+          "path": "/api/schemas/pay-access-request-dto/"
         },
         {
           "label": "PendingCommunityNoteViewDto",
@@ -2124,6 +2160,10 @@
         {
           "label": "SendGroupMessageResponseDto",
           "path": "/api/schemas/send-group-message-response-dto/"
+        },
+        {
+          "label": "SetAccessPriceRequestDto",
+          "path": "/api/schemas/set-access-price-request-dto/"
         },
         {
           "label": "SetInboxRetentionRequestDto",
@@ -2806,8 +2846,16 @@
           "path": "/cli/group/unpin/"
         },
         {
+          "label": "hgy group price",
+          "path": "/cli/group/price/"
+        },
+        {
           "label": "hgy group pay",
           "path": "/cli/group/pay/"
+        },
+        {
+          "label": "hgy group membership",
+          "path": "/cli/group/membership/"
         },
         {
           "label": "hgy group expired-subscribers",

@@ -7,11 +7,17 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (100 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (106 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
 | [`AcceptAnswerRequestDto`](/api/schemas/accept-answer-request-dto/) |  |
+| [`AccessAdmissionKind`](/api/schemas/access-admission-kind/) | Wire admission kind on… |
+| [`AccessExistingMembersPolicy`](/api/schemas/access-existing-members-policy/) | Wire choice for existing non-exempt members on… |
+| [`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) | Current pass summary attached to… |
+| [`AccessPassDto`](/api/schemas/access-pass-dto/) | Payment confirmation and receipt response returned by… |
+| [`AccessPlaceKind`](/api/schemas/access-place-kind/) | Place kind tag on unified price, pass, and alert payloads. |
+| [`AccessPriceDto`](/api/schemas/access-price-dto/) | Response returned by `PUT /v1/groups/{id}/price` and… |
 | [`AccountDeletionBlockerDto`](/api/schemas/account-deletion-blocker-dto/) | Single active blocker entry returned inside… |
 | [`AccountDeletionBlockerKind`](/api/schemas/account-deletion-blocker-kind/) | Machine-readable blocker category preventing immediate deletion… |
 | [`AccountDeletionDeleteImpactDto`](/api/schemas/account-deletion-delete-impact-dto/) | Counts of records and surfaces that will be deleted when… |

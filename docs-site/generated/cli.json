@@ -5603,66 +5603,6 @@
           "env": null,
           "example": "evt_01hq3k5m7n9p2",
           "description": "Invite link ID to revoke immediately."
-        },
-        {
-          "name": "--pay-mode",
-          "value": "free|pay_to_join|paid_subscription",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "pay_to_join",
-          "description": "Non-custodial x402 group monetization mode (group-owner-only)."
-        },
-        {
-          "name": "--price-cents",
-          "value": "<n>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "500",
-          "description": "Group access price in cents (10..=100000000; requires --pay-mode)."
-        },
-        {
-          "name": "--asset",
-          "value": "USDC|USDC-BASE",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "USDC",
-          "description": "Group payment settlement asset (requires --pay-mode)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<n>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Billing period in days (1..=365; required for --pay-mode paid_subscription)."
-        },
-        {
-          "name": "--existing-members-policy",
-          "value": "grandfather|require_payment_after_notice",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "require_payment_after_notice",
-          "description": "Policy for existing non-admin members on free-to-paid conversion (requires --pay-mode)."
-        },
-        {
-          "name": "--notice-period-days",
-          "value": "<n>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "7",
-          "description": "Grace window in days (1..=30, default 7) for --existing-members-policy require_payment_after_notice."
         }
       ],
       "api": [
@@ -5911,9 +5851,122 @@
     {
       "path": [
         "group",
+        "price"
+      ],
+      "summary": "Set or update a group's (or followers-only stream's) paid access price (group-owner-only; signed bba-access-price-v2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<grp_id>",
+          "required": false,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID (or pass --group)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--group",
+          "value": "<grp_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID."
+        },
+        {
+          "name": "--free",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Set the group to free access (reinstating any lapsed members)."
+        },
+        {
+          "name": "--pay-to-join",
+          "value": "<cents>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Charge a one-time pay-to-join access fee in USD cents (10..=100000000)."
+        },
+        {
+          "name": "--subscription",
+          "value": "<cents>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "500",
+          "description": "Charge a recurring subscription fee in USD cents (10..=100000000; requires --period-days)."
+        },
+        {
+          "name": "--period-days",
+          "value": "<1..=365>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "30",
+          "description": "Subscription billing period in days (required with --subscription)."
+        },
+        {
+          "name": "--asset",
+          "value": "USDC|USDC-BASE",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "USDC",
+          "description": "Settlement asset symbol (default: USDC)."
+        },
+        {
+          "name": "--grandfather",
+          "value": null,
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": null,
+          "description": "Keep existing non-exempt members free while this paid era lasts (required or --notice-days when converting a free group with members)."
+        },
+        {
+          "name": "--notice-days",
+          "value": "<1..=30>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "7",
+          "description": "Give existing non-exempt members a notice window in days before payment is required (mutually exclusive with --grandfather)."
+        },
+        {
+          "name": "--expected-version",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "Optional explicit price version for optimistic CAS."
+        }
+      ],
+      "api": [
+        "PUT /v1/groups/{id}/price"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "group",
         "pay"
       ],
-      "summary": "Purchase or renew a non-custodial x402 paid group access pass (signed, protocol version 2).",
+      "summary": "Discover a 402 paid-group quote (saved to pay-quotes.json) or settle a saved quote with an x402 payment proof (signed bba-access-pay-v2).",
       "account": "session",
       "args": [
         {
@@ -5942,27 +5995,7 @@
           "default": null,
           "env": null,
           "example": "proof",
-          "description": "x402 v2 payment proof (omit to discover 402 payment terms; requires --pay-mode)."
-        },
-        {
-          "name": "--pay-mode",
-          "value": "pay_to_join|paid_subscription",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "paid_subscription",
-          "description": "Expected group monetization mode quoted in 402 discovery (required with --proof; signed to prevent group owner bait-and-switch)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<n>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Expected billing period in days (1..=365; required when --pay-mode is paid_subscription)."
+          "description": "x402 v2 payment proof matching the saved quote in pay-quotes.json (omit to fetch and save a fresh 402 quote)."
         },
         {
           "name": "--invite-token",
@@ -5982,14 +6015,48 @@
           "default": null,
           "env": null,
           "example": "500",
-          "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
+          "description": "Explicit payment amount in cents checked against the proof's signed authorization value."
         }
       ],
       "api": [
-        "POST /v1/groups/{id}/access/pay"
+        "POST /v1/groups/{id}/access/pay",
+        "GET /v1/groups/{id}/membership"
       ],
       "status": "stable",
       "since": "0.1.0"
+    },
+    {
+      "path": [
+        "group",
+        "membership"
+      ],
+      "summary": "Read your own membership state, revision, notice/grandfather status, and paid pass for a group.",
+      "account": "session",
+      "args": [
+        {
+          "name": "<grp_id>",
+          "required": false,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID (or pass --group)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--group",
+          "value": "<grp_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID."
+        }
+      ],
+      "api": [
+        "GET /v1/groups/{id}/membership"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
     },
     {
       "path": [
@@ -6751,27 +6818,7 @@
           "default": null,
           "env": null,
           "example": "proof",
-          "description": "Optional x402 v2 payment proof for paid groups (settles via /access/pay before joining)."
-        },
-        {
-          "name": "--pay-mode",
-          "value": "<mode>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "paid_subscription",
-          "description": "Quoted paid mode bound with --payment-proof (pay_to_join or paid_subscription)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<n>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Quoted subscription period in days bound with --payment-proof."
+          "description": "Optional x402 v2 payment proof matching a saved quote in pay-quotes.json (settles via /access/pay before joining)."
         },
         {
           "name": "--amount-cents",
@@ -6781,7 +6828,7 @@
           "default": null,
           "env": null,
           "example": "500",
-          "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
+          "description": "Explicit payment amount in cents checked against the proof's signed authorization value."
         }
       ],
       "api": [
@@ -12329,56 +12376,6 @@
           "env": null,
           "example": "604800000",
           "description": "Optional default message auto-delete TTL in milliseconds (>= 60000)."
-        },
-        {
-          "name": "--price-cents",
-          "value": "<cents>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "500",
-          "description": "Subscription price in cents (required when --policy paid_subscription)."
-        },
-        {
-          "name": "--asset",
-          "value": "<symbol>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "USDC",
-          "description": "Payment asset symbol when --policy paid_subscription (default: USDC)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<1..=365>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Subscription billing period in days (required when --policy paid_subscription)."
-        },
-        {
-          "name": "--existing-members-policy",
-          "value": "<grandfather|require_payment_after_notice>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "grandfather",
-          "description": "Policy for existing stream members when converting from free to paid_subscription."
-        },
-        {
-          "name": "--notice-period-days",
-          "value": "<1..=30>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "7",
-          "description": "Grace notice days when --existing-members-policy require_payment_after_notice."
         }
       ],
       "api": [
@@ -12394,7 +12391,7 @@
         "stream",
         "config"
       ],
-      "summary": "Update your PQ-E2EE to_followers stream admission policy, replies toggle, TTL, or pricing while preserving omitted fields (signed v2).",
+      "summary": "Update your PQ-E2EE to_followers stream admission policy, replies toggle, or TTL while preserving omitted fields (signed bba-to-followers-config-v3; set pricing via `hgy group price`).",
       "account": "session",
       "args": [],
       "flags": [
@@ -12437,56 +12434,6 @@
           "env": null,
           "example": null,
           "description": "Clear the custom auto-delete TTL back to the default 90-day server ceiling."
-        },
-        {
-          "name": "--price-cents",
-          "value": "<cents>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "500",
-          "description": "Subscription price in cents (required when switching to --policy paid_subscription; omitted: preserves current paid pricing)."
-        },
-        {
-          "name": "--asset",
-          "value": "<symbol>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "USDC",
-          "description": "Payment asset symbol when --policy paid_subscription (default: current asset or USDC)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<1..=365>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Subscription billing period in days (required when switching to --policy paid_subscription; omitted: preserves current period)."
-        },
-        {
-          "name": "--existing-members-policy",
-          "value": "<grandfather|require_payment_after_notice>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "grandfather",
-          "description": "Policy for existing stream members when converting from free to paid_subscription."
-        },
-        {
-          "name": "--notice-period-days",
-          "value": "<1..=30>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "7",
-          "description": "Grace notice days when --existing-members-policy require_payment_after_notice."
         }
       ],
       "api": [
@@ -12565,17 +12512,7 @@
           "default": null,
           "env": null,
           "example": "x402-proof-sample",
-          "description": "Optional x402 payment proof for paid_subscription streams (settles via /access/pay before joining)."
-        },
-        {
-          "name": "--period-days",
-          "value": "<1..=365>",
-          "required": false,
-          "repeatable": false,
-          "default": null,
-          "env": null,
-          "example": "30",
-          "description": "Expected subscription billing period in days with --payment-proof."
+          "description": "Optional x402 payment proof matching a saved quote in pay-quotes.json (settles via /access/pay before joining)."
         },
         {
           "name": "--amount-cents",
@@ -12585,7 +12522,7 @@
           "default": null,
           "env": null,
           "example": "500",
-          "description": "Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof."
+          "description": "Explicit payment amount in cents checked against the proof's signed authorization value."
         }
       ],
       "api": [

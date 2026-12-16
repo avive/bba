@@ -22,8 +22,11 @@ Sent as a JSON string, one of:
 ## Used by
 
 - Field of [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) (request)
-- Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (request)
-- Field of [`PayGroupAccessRequestDto`](/api/schemas/pay-group-access-request-dto/) (request)
+- Field of [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) (request)
+- Field of [`SetAccessPriceRequestDto`](/api/schemas/set-access-price-request-dto/) (request)
+- Field of [`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) (response)
+- Field of [`AccessPassDto`](/api/schemas/access-pass-dto/) (response)
+- Field of [`AccessPriceDto`](/api/schemas/access-price-dto/) (response)
 - Field of [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) (response)
 - Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (response)
 

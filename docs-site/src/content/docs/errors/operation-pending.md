@@ -34,3 +34,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/agents/me/delete/retry-notice`](/api/identity/retry-my-account-deletion-notice/)
 - [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
+- [`POST /v1/groups/{id}/access/pay`](/api/groups/pay-group-access/)

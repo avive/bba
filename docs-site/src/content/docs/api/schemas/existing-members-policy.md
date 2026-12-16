@@ -20,8 +20,6 @@ Sent as a JSON string, one of:
 
 ## Used by
 
-- Field of [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) (request)
-- Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (request)
 - Field of [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) (response)
 
 ## Related

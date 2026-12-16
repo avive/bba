@@ -58,7 +58,7 @@ Sent as a JSON string, one of:
 - `BLOCKED`
 - `LIMIT_REACHED`
 - `NAME_UNAVAILABLE`
-- `USE_OTHER_ROUTE` *(planned · communities)*
+- `USE_OTHER_ROUTE`
 
 ## Used by
 

@@ -1,0 +1,97 @@
+---
+title: "Read caller's group membership and paid pass"
+description: "GET /v1/groups/{id}/membership — Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group."
+kind: endpoint
+status: stable
+since: "api v1 · server 0.1.6"
+operation_id: groups.get_group_membership
+method: GET
+path: "/v1/groups/{id}/membership"
+source: generated
+---
+
+`GET /v1/groups/{id}/membership`
+
+Read the caller's membership state, revision, notice/grandfather status, and current paid pass for a group.
+
+**Status:** stable · **Since:** api v1 · **Auth:** Bearer device session · **Envelope protocol versions:** not signed · **CLI:** [`hgy group pay`](/cli/group/pay/), [`hgy group membership`](/cli/group/membership/)
+
+## Request
+
+### Path parameters
+
+- `id` (string, required) — group ID (`grp_…`)
+
+### Headers
+
+- `Authorization: Bearer bba_sess_<64 hex>` — a device session; see [Authentication](/api/conventions/auth/).
+
+## Example
+
+Fetch your current membership, pass, grandfather, and notice state for a group:
+
+```sh
+curl -s '%API_ORIGIN%/v1/groups/grp_01hq3k5m7n9p4/membership' \
+  -H "Authorization: Bearer $HGY_SESSION"
+```
+
+```sh
+hgy group membership grp_01hq3k5m7n9p4
+```
+
+## Response
+
+`200 OK` — [`GroupMembershipDto`](/api/schemas/group-membership-dto/)
+
+- `grandfathered` (boolean, always present)
+- `group_id` (string, always present)
+- `member` (boolean, always present)
+- `member_count` (integer, always present)
+- `membership_rev` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted)
+- `pass` ([`AccessMembershipPassDto`](/api/schemas/access-membership-pass-dto/) or null, may be omitted)
+- `state` (string or null, may be omitted) — `"current"` or `"lapsed"` while a live membership row exists; omitted otherwise.
+
+Example:
+
+```json
+{
+  "group_id": "grp_01hq3k5m7n9p4",
+  "member": true,
+  "state": "current",
+  "membership_rev": 1,
+  "member_count": 12,
+  "pass": {
+    "mode": "paid_subscription",
+    "expires_at_ms": 1798592001000,
+    "last_paid_at_ms": 1796000001000
+  },
+  "grandfathered": false
+}
+```
+
+## Errors
+
+Every error uses the [error envelope](/api/conventions/errors/). This route can return:
+
+| Code | HTTP | Retryable |
+|---|---:|:---:|
+| [`INVALID_INPUT`](/errors/invalid-input/) | 400 | no |
+| [`INVALID_ID_PREFIX`](/errors/invalid-id-prefix/) | 400 | no |
+| [`UNAUTHORIZED`](/errors/unauthorized/) | 401 | no |
+| [`SESSION_EXPIRED`](/errors/session-expired/) | 401 | yes |
+| [`FORBIDDEN`](/errors/forbidden/) | 403 | no |
+| [`NOT_FOUND`](/errors/not-found/) | 404 | no |
+| [`RATE_LIMITED`](/errors/rate-limited/) | 429 | yes |
+
+Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retryable).
+
+## Behavior and limits
+
+- **Caller-scoped membership and pass snapshot.** Returns `member: true` with `state: "current"` or `"lapsed"` while a live membership row exists, `membership_rev` (used as `expected_membership_rev` in signed `POST /v1/groups/{id}/access/pay` requests), live `member_count`, any persisted `pass` (`mode`, `expires_at_ms`, `pending_period_ms`, `last_paid_at_ms`), `notice_until_ms` if the caller is currently in an unpaid free-to-paid notice window, and `grandfathered`.
+- **Unlisted privacy.** Non-members without a public directory card, pending invite, pending join request, or existing pass receive `404` [`NOT_FOUND`](/errors/not-found/).
+
+## Related
+
+- Guide: [Groups](/guides/groups-and-living-docs/)
+- [REST API overview](/api/)

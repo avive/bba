@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (95 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (96 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -89,6 +89,7 @@ Hyperground REST API JSON types **D–L** (95 schemas), generated from the `bba-
 | [`GroupKeyViewDto`](/api/schemas/group-key-view-dto/) | Hydrated group key descriptor returned by… |
 | [`GroupMemberKeyEntryDto`](/api/schemas/group-member-key-entry-dto/) | One channel member device's ML-DSA-87 signing public key… |
 | [`GroupMemberKeysPageDto`](/api/schemas/group-member-keys-page-dto/) | Paginated channel-scoped device signing key batch returned by… |
+| [`GroupMembershipDto`](/api/schemas/group-membership-dto/) | Caller membership and pass snapshot returned by… |
 | [`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) | Pricing input for configuring `pay_to_join` or… |
 | [`GroupPayMode`](/api/schemas/group-pay-mode/) | Payment admission mode for a private channel… |
 | [`GroupPinItemDto`](/api/schemas/group-pin-item-dto/) | One pinned message pointer returned by… |

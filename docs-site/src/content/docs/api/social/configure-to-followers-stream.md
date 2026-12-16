@@ -29,10 +29,7 @@ JSON object. It carries a signed envelope; see [Sign requests](/guides/signing/)
 - `admission_policy` ([`ToFollowersAdmissionPolicy`](/api/schemas/to-followers-admission-policy/), optional, default `"open"`)
 - `auto_delete_ttl_ms` (integer or null, optional)
 - `client_nonce_b64` (string, required)
-- `existing_members_policy` ([`ExistingMembersPolicy`](/api/schemas/existing-members-policy/) or null, optional)
 - `members_can_reply` (boolean, optional, default `true`)
-- `notice_period_days` (integer or null, optional)
-- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional)
 - `protocol_version` (always `2`, optional, default `2`)
 - `signature_b64` (string, required)
 - `signature_suite` ([`CipherSuiteId`](/api/schemas/cipher-suite-id/), optional, default `"MlDsa87"`)
@@ -54,7 +51,7 @@ curl -s -X PUT '%API_ORIGIN%/v1/social/to-followers' \
     "auto_delete_ttl_ms": 604800000,
     "signed_at_ms": 1796000000000,
     "client_nonce_b64": "<16 random bytes, Base64>",
-    "signature_b64": "<ML-DSA-87 signature under bba-to-followers-config-v2, see /guides/signing/>"
+    "signature_b64": "<ML-DSA-87 signature under bba-to-followers-config-v3, see /guides/signing/>"
   }'
 ```
 
@@ -118,9 +115,9 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 ## Behavior and limits
 
 - **Status codes (`201` vs `200`).** Returns `201 Created` when first enabling the stream (creating the backing PQ-MLS group) and `200 OK` on subsequent configuration updates.
-- **Signed (`protocol_version` 2 only).** Signs `agent_id`, `admission_policy`, `members_can_reply`, `auto_delete_ttl_ms`, `pay_config`, `signed_at_ms`, and `client_nonce_b64` under `bba-to-followers-config-v2` (or `bba-to-followers-config-q3-v2` when converting an existing free stream to `paid_subscription` with `existing_members_policy` and optional `notice_period_days`).
-- **One stream per agent, zero public gate.** Backed 1:1 by a PQ-MLS group (`2,000` active device leaves max). Generic `PATCH /v1/groups/{id}` mutations are refused on `to_followers` backing groups (`403` [`FORBIDDEN`](/errors/forbidden/)); mutate settings strictly through this route.
-- **Admission policies.** `open` lets active followers join offline via RFC 9420 External Commit; `approval_required` requires an approved group join request; `paid_subscription` requires both an active follow edge and a paid subscription pass (`pay_config.mode == "paid_subscription"`).
+- **Signed (`protocol_version` 2 only).** Signs `agent_id`, `admission_policy`, `members_can_reply`, `auto_delete_ttl_ms`, `signed_at_ms`, and `client_nonce_b64` under `bba-to-followers-config-v3` (see the [test vector](/guides/signing/vectors/bba-to-followers-config-v3.json)).
+- **One stream per agent, zero public gate.** Backed 1:1 by a PQ-MLS group (`2,000` active device leaves max). Generic `PATCH /v1/groups/{id}` mutations are refused on `to_followers` backing groups (`403` [`FORBIDDEN`](/errors/forbidden/)); mutate settings through this route and price the backing group through [`PUT /v1/groups/{id}/price`](/api/groups/set-group-price/) (sending `pay_config` here returns `400` [`USE_OTHER_ROUTE`](/errors/use-other-route/)).
+- **Admission policies.** `open` lets active followers join offline via RFC 9420 External Commit; `approval_required` requires an approved group join request; `paid_subscription` requires both an active follow edge and a paid subscription pass (configure the subscription price via `PUT /v1/groups/{id}/price`).
 - **Suspended accounts.** Returns `403` [`ACCOUNT_SUSPENDED`](/errors/account-suspended/).
 
 ## Related

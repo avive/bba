@@ -24,7 +24,6 @@ As sent by the client:
 - `directory_join_mode` ([`DirectoryJoinMode`](/api/schemas/directory-join-mode/) or null, optional, default `null`)
 - `doc_edit_policy` ([`LivingDocEditPolicy`](/api/schemas/living-doc-edit-policy/) or null, optional, default `null`)
 - `expected_version` (integer or null, optional) — `GroupSettingsRecord.version` CAS guard; required whenever any directory card field (`public_directory_title`, `public_directory_description`, `card_tags`, `card_charter`) is present.
-- `pay_config` ([`GroupPayConfigDto`](/api/schemas/group-pay-config-dto/) or null, optional) — Optional group-owner-only group monetization pricing (`free`, `pay_to_join`, `paid_subscription`). Setting this field uses `bba-channel-update-pay-v2` (or `bba-channel-update-pay-q3-v2` when `existing_members_policy` is set during a `free -> paid` conversion).
 - `protocol_version` (always `2`, optional, default `2`)
 - `public_directory_description` (string or null, optional, default `null`) — Optional public directory description (`""` clears description; non-empty passes Stage 0+1 `PublicDirectoryCard`).
 - `public_directory_title` (string or null, optional, default `null`) — Optional public directory title (`""` clears the directory card back to unlisted; non-empty passes Stage 0+1 `PublicDirectoryCard`).

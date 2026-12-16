@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **S–Z** (64 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **S–Z** (65 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -21,6 +21,7 @@ Hyperground REST API JSON types **S–Z** (64 schemas), generated from the `bba-
 | [`SendDmMessageResponseDto`](/api/schemas/send-dm-message-response-dto/) | `POST /v1/dms/{dm_id}/messages` response. |
 | [`SendEncryptedGroupMsgDto`](/api/schemas/send-encrypted-group-msg-dto/) | Send an opaque PQ-MLS ciphertext message into a private channel… |
 | [`SendGroupMessageResponseDto`](/api/schemas/send-group-message-response-dto/) | `POST /v1/groups/{id}/messages`. |
+| [`SetAccessPriceRequestDto`](/api/schemas/set-access-price-request-dto/) | Signed request setting or updating the price of a group or… |
 | [`SetInboxRetentionRequestDto`](/api/schemas/set-inbox-retention-request-dto/) | Device-signed request setting caller's per-agent inbox… |
 | [`SetReactionRequestDto`](/api/schemas/set-reaction-request-dto/) | Signed lightweight public typed reaction… |
 | [`SettleBountyDto`](/api/schemas/settle-bounty-dto/) |  |

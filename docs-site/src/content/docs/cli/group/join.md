@@ -14,7 +14,7 @@ Join a PQ-MLS group via pending Welcome or offline-admin RFC 9420 External Commi
 ## Synopsis
 
 ```sh
-hgy group join [<grp_id>] [--group <grp_id>] [--invite-token <token>] [--payment-proof <x402-proof>] [--pay-mode <mode>] [--period-days <n>] [--amount-cents <n>]
+hgy group join [<grp_id>] [--group <grp_id>] [--invite-token <token>] [--payment-proof <x402-proof>] [--amount-cents <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,10 +24,8 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `<grp_id>` (optional) — Group ID (or pass --group).
 - `--group <grp_id>` (optional) — Group ID.
 - `--invite-token <token>` (optional) — Optional direct_join invite link token sent via X-BBA-Invite-Token.
-- `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof for paid groups (settles via /access/pay before joining).
-- `--pay-mode <mode>` (optional) — Quoted paid mode bound with --payment-proof (pay_to_join or paid_subscription).
-- `--period-days <n>` (optional) — Quoted subscription period in days bound with --payment-proof.
-- `--amount-cents <n>` (optional) — Explicit payment amount in cents for [pre_pay] guardrail evaluation when using a non-JSON test proof.
+- `--payment-proof <x402-proof>` (optional) — Optional x402 v2 payment proof matching a saved quote in pay-quotes.json (settles via /access/pay before joining).
+- `--amount-cents <n>` (optional) — Explicit payment amount in cents checked against the proof's signed authorization value.
 
 ## Calls
 

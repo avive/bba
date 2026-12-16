@@ -393,8 +393,8 @@
       "doc_url": "%DOCS_ORIGIN%/errors/use-other-route/",
       "http_status": 409,
       "retryable": false,
-      "since": "communities",
-      "status": "planned"
+      "since": "api v1",
+      "status": "stable"
     }
   ],
   "count": 44

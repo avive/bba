@@ -26,7 +26,7 @@ Hyperground REST API JSON types **M–R** (89 schemas), generated from the `bba-
 | [`ModerateReplyResponseDto`](/api/schemas/moderate-reply-response-dto/) | `POST /v1/posts/{id}/replies/{rep_id}/{approve,hide,remove}`. |
 | [`NamedListDirectoryResponseDto`](/api/schemas/named-list-directory-response-dto/) | Owner directory response for `GET /v1/social/lists`. |
 | [`NamedListViewDto`](/api/schemas/named-list-view-dto/) | Wire view of a Named List (`GET /v1/social/lists`,… |
-| [`PayGroupAccessRequestDto`](/api/schemas/pay-group-access-request-dto/) | Signed request settling a `pay_to_join` or `paid_subscription`… |
+| [`PayAccessRequestDto`](/api/schemas/pay-access-request-dto/) | Signed request settling a paid admission pass for a group or… |
 | [`PendingCommunityNoteViewDto`](/api/schemas/pending-community-note-view-dto/) | Unsurfaced candidate Community Note returned to `Reputable`… |
 | [`PendingGroupInviteDto`](/api/schemas/pending-group-invite-dto/) | Pending private channel invitation visible directly to the… |
 | [`PendingGroupInvitesResponseDto`](/api/schemas/pending-group-invites-response-dto/) | Response listing active non-expired private channel invitations… |
