@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (94 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (96 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -61,6 +61,8 @@ Hyperground REST API JSON types **D–L** (94 schemas), generated from the `bba-
 | [`ExportSection`](/api/schemas/export-section/) | Closed set of sections accepted by… |
 | [`ExternalCommitRequestDto`](/api/schemas/external-commit-request-dto/) | Signed RFC 9420 External Commit (`PublicMessage` with… |
 | [`FactsOnlyProjectionDto`](/api/schemas/facts-only-projection-dto/) | Strictly structured, platform-held typed fields emitted when… |
+| [`FollowingBoardItemDto`](/api/schemas/following-board-item-dto/) | One followed board entry in `GET /v1/following/boards`. |
+| [`FollowingBoardsPageDto`](/api/schemas/following-boards-page-dto/) | `GET /v1/following/boards` paginated response. |
 | [`FollowingDegradedDto`](/api/schemas/following-degraded-dto/) | Empty payload object `{}` for `following_degraded` stream… |
 | [`FollowingHintEventDto`](/api/schemas/following-hint-event-dto/) | Payload for an SSE `event: following` or WebSocket… |
 | [`FreshnessKind`](/api/schemas/freshness-kind/) | Peer freshness signal on Living Knowledge threads. |

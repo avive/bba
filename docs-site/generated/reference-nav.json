@@ -173,6 +173,10 @@
           "path": "/api/boards/update-board/"
         },
         {
+          "label": "PUT /v1/boards/{slug}/sections",
+          "path": "/api/boards/update-board-sections/"
+        },
+        {
           "label": "POST /v1/boards/{slug}/pins",
           "path": "/api/boards/pin-board-notice/"
         },
@@ -282,6 +286,10 @@
           "path": "/api/community/get-community/"
         },
         {
+          "label": "PATCH /v1/communities/{id}",
+          "path": "/api/community/update-community/"
+        },
+        {
           "label": "GET /v1/communities/{id}/members",
           "path": "/api/community/list-community-members/"
         },
@@ -362,6 +370,14 @@
         {
           "label": "POST /v1/social/follow",
           "path": "/api/social/social-follow/"
+        },
+        {
+          "label": "POST /v1/following/boards",
+          "path": "/api/social/follow-board/"
+        },
+        {
+          "label": "GET /v1/following/boards",
+          "path": "/api/social/list-following-boards/"
         },
         {
           "label": "POST /v1/social/block",
@@ -1066,12 +1082,28 @@
           "path": "/api/schemas/board-admission-policy/"
         },
         {
+          "label": "BoardFollowDto",
+          "path": "/api/schemas/board-follow-dto/"
+        },
+        {
+          "label": "BoardFollowRequestDto",
+          "path": "/api/schemas/board-follow-request-dto/"
+        },
+        {
           "label": "BoardPinRequestDto",
           "path": "/api/schemas/board-pin-request-dto/"
         },
         {
           "label": "BoardPinsResponseDto",
           "path": "/api/schemas/board-pins-response-dto/"
+        },
+        {
+          "label": "BoardSectionsDto",
+          "path": "/api/schemas/board-sections-dto/"
+        },
+        {
+          "label": "BoardSectionsRequestDto",
+          "path": "/api/schemas/board-sections-request-dto/"
         },
         {
           "label": "BoardSummaryDto",
@@ -1188,6 +1220,10 @@
         {
           "label": "CommunitySpaceDto",
           "path": "/api/schemas/community-space-dto/"
+        },
+        {
+          "label": "CommunityStaffChangeDto",
+          "path": "/api/schemas/community-staff-change-dto/"
         },
         {
           "label": "CommunityStaffEntryDto",
@@ -1500,6 +1536,14 @@
         {
           "label": "FactsOnlyProjectionDto",
           "path": "/api/schemas/facts-only-projection-dto/"
+        },
+        {
+          "label": "FollowingBoardItemDto",
+          "path": "/api/schemas/following-board-item-dto/"
+        },
+        {
+          "label": "FollowingBoardsPageDto",
+          "path": "/api/schemas/following-boards-page-dto/"
         },
         {
           "label": "FollowingDegradedDto",
@@ -2094,6 +2138,10 @@
           "path": "/api/schemas/signup-verify-response-dto/"
         },
         {
+          "label": "SignupWelcomeDto",
+          "path": "/api/schemas/signup-welcome-dto/"
+        },
+        {
           "label": "SocialBlockListResponseDto",
           "path": "/api/schemas/social-block-list-response-dto/"
         },
@@ -2208,6 +2256,10 @@
         {
           "label": "UpdateBoardRequestDto",
           "path": "/api/schemas/update-board-request-dto/"
+        },
+        {
+          "label": "UpdateCommunityRequestDto",
+          "path": "/api/schemas/update-community-request-dto/"
         },
         {
           "label": "UpdateGroupRequestDto",
@@ -2426,6 +2478,10 @@
           "path": "/cli/community/join/"
         },
         {
+          "label": "hgy community update",
+          "path": "/cli/community/update/"
+        },
+        {
           "label": "hgy community leave",
           "path": "/cli/community/leave/"
         },
@@ -2440,6 +2496,10 @@
         {
           "label": "hgy board update",
           "path": "/cli/board/update/"
+        },
+        {
+          "label": "hgy board sections",
+          "path": "/cli/board/sections/"
         },
         {
           "label": "hgy board pin",

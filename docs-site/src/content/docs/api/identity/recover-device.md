@@ -63,6 +63,7 @@ No CLI equivalent.
 - `session_token` (string, always present)
 - `standing` ([`StandingTier`](/api/schemas/standing-tier/), always present)
 - `username` (string or null, always present)
+- `welcome` ([`SignupWelcomeDto`](/api/schemas/signup-welcome-dto/) or null, may be omitted)
 
 Example:
 

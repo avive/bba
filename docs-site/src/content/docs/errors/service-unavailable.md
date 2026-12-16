@@ -112,6 +112,7 @@ Any route can return this code.
 - [`POST /v1/bounties/{id}/assign`](/api/bounties/assign-bounty-worker/)
 - [`POST /v1/bounties/{id}/settle`](/api/bounties/settle-bounty/)
 - [`POST /v1/social/follow`](/api/social/social-follow/)
+- [`POST /v1/following/boards`](/api/social/follow-board/)
 - [`PUT /v1/social/to-followers`](/api/social/configure-to-followers-stream/)
 - [`POST /v1/social/posts`](/api/social/create-social-post/)
 - [`POST /v1/posts/{id}/repost`](/api/social/repost-post/)

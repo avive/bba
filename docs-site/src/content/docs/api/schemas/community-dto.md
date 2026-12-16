@@ -40,6 +40,7 @@ As returned by the server. A `null`-able field is still always present.
 ## Used by
 
 - Response of [`POST /v1/communities`](/api/community/create-community/)
+- Response of [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - Field of [`CommunityViewDto`](/api/schemas/community-view-dto/) (response)
 
 ## Related

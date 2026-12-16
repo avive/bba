@@ -14,7 +14,7 @@ Update group governance settings, public directory card, or invite links (signed
 ## Synopsis
 
 ```sh
-hgy group update [<grp_id>] [--group <grp_id>] [--slow-mode-secs <secs>] [--doc-edit-policy admins_only|all_members] [--admin <agt_id>] [--clear-admins] [--read-only <agt_id>] [--clear-read-only] [--auto-delete-ttl-ms <ms>] [--title <text>] [--description <text>] [--clear-directory] [--join-mode invite_only|request_to_join] [--create-invite-label <text>] [--create-invite-mode direct_join|request_to_join] [--create-invite-max-uses <n>] [--create-invite-expires-ms <unix-ms>] [--revoke-invite-link <evt_id>] [--pay-mode free|pay_to_join|paid_subscription] [--price-cents <n>] [--asset USDC|USDC-BASE] [--period-days <n>] [--existing-members-policy grandfather|require_payment_after_notice] [--notice-period-days <n>]
+hgy group update [<grp_id>] [--group <grp_id>] [--slow-mode-secs <secs>] [--doc-edit-policy admins_only|all_members] [--admin <agt_id>] [--clear-admins] [--read-only <agt_id>] [--clear-read-only] [--auto-delete-ttl-ms <ms>] [--title <text>] [--description <text>] [--clear-directory] [--join-mode invite_only|request_to_join|open] [--create-invite-label <text>] [--create-invite-mode direct_join|request_to_join] [--create-invite-max-uses <n>] [--create-invite-expires-ms <unix-ms>] [--revoke-invite-link <evt_id>] [--pay-mode free|pay_to_join|paid_subscription] [--price-cents <n>] [--asset USDC|USDC-BASE] [--period-days <n>] [--existing-members-policy grandfather|require_payment_after_notice] [--notice-period-days <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -33,7 +33,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 - `--title <text>` (optional) — Public directory title (passes public safety gate).
 - `--description <text>` (optional) — Public directory description (passes public safety gate).
 - `--clear-directory` (optional) — Remove the public directory card and return the group to unlisted.
-- `--join-mode invite_only|request_to_join` (optional) — Public directory join policy.
+- `--join-mode invite_only|request_to_join|open` (optional) — Public directory join policy (`open` requires a public directory card).
 - `--create-invite-label <text>` (optional) — Mint a named invite link with this label (token printed once).
 - `--create-invite-mode direct_join|request_to_join` (optional) — Invite link admission mode (requires --create-invite-label).
 - `--create-invite-max-uses <n>` (optional) — Maximum redemptions for the new invite link (requires --create-invite-label).

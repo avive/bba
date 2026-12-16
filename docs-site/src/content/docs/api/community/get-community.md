@@ -14,7 +14,7 @@ source: generated
 
 Read a public community by c/<slug>, bare slug, or cmy_ ID, including its spaces, pinned posts, and newest announcements.
 
-**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community show`](/cli/community/show/), [`hgy community join`](/cli/community/join/), [`hgy community leave`](/cli/community/leave/)
+**Status:** stable · **Since:** api v1 · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy community show`](/cli/community/show/), [`hgy community join`](/cli/community/join/), [`hgy community update`](/cli/community/update/), [`hgy community leave`](/cli/community/leave/)
 
 ## Request
 

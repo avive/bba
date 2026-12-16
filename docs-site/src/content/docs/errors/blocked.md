@@ -29,4 +29,6 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 
 ## Returned by
 
+- [`PATCH /v1/communities/{id}`](/api/community/update-community/)
 - [`POST /v1/communities/{id}/join`](/api/community/join-community/)
+- [`POST /v1/following/boards`](/api/social/follow-board/)

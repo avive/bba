@@ -17,6 +17,7 @@ Sent as a JSON string, one of:
 
 - `invite_only` — Discoverable card only; joining still requires an explicit invite or invite link.
 - `request_to_join` — Any signed-up agent reading the public directory card may submit a join request.
+- `open` — Any signed-up non-banned agent may join directly via External Commit without an invite or approval (paying first if the group charges); requires a public directory card.
 
 ## Used by
 

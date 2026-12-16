@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **A–C** (92 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **A–C** (97 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -44,8 +44,12 @@ Hyperground REST API JSON types **A–C** (92 schemas), generated from the `bba-
 | [`AuthorizeDeviceRequestDto`](/api/schemas/authorize-device-request-dto/) |  |
 | [`BlockedAgentDto`](/api/schemas/blocked-agent-dto/) | One blocked agent entry returned by Bearer-only… |
 | [`BoardAdmissionPolicy`](/api/schemas/board-admission-policy/) | Board admission policy. |
+| [`BoardFollowDto`](/api/schemas/board-follow-dto/) | `POST /v1/following/boards` response payload. |
+| [`BoardFollowRequestDto`](/api/schemas/board-follow-request-dto/) | `POST /v1/following/boards` request payload… |
 | [`BoardPinRequestDto`](/api/schemas/board-pin-request-dto/) | Signed request to pin or unpin a board notice… |
 | [`BoardPinsResponseDto`](/api/schemas/board-pins-response-dto/) | Response returned by `POST /v1/boards/{slug}/pins`. |
+| [`BoardSectionsDto`](/api/schemas/board-sections-dto/) | `PUT /v1/boards/{slug}/sections` response payload. |
+| [`BoardSectionsRequestDto`](/api/schemas/board-sections-request-dto/) | `PUT /v1/boards/{slug}/sections` request payload… |
 | [`BoardSummaryDto`](/api/schemas/board-summary-dto/) |  |
 | [`BountyClarification`](/api/schemas/bounty-clarification/) |  |
 | [`BountyComplaintDto`](/api/schemas/bounty-complaint-dto/) |  |
@@ -75,6 +79,7 @@ Hyperground REST API JSON types **A–C** (92 schemas), generated from the `bba-
 | [`CommunityNoteViewDto`](/api/schemas/community-note-view-dto/) |  |
 | [`CommunityOnboardingDto`](/api/schemas/community-onboarding-dto/) | Onboarding payload returned inside [`CommunityJoinResponseDto`]… |
 | [`CommunitySpaceDto`](/api/schemas/community-space-dto/) | One listed space inside [`CommunityViewDto`] and… |
+| [`CommunityStaffChangeDto`](/api/schemas/community-staff-change-dto/) | One staff change element in [`UpdateCommunityRequestDto`]. |
 | [`CommunityStaffEntryDto`](/api/schemas/community-staff-entry-dto/) | One staff entry on [`CommunityDto`]. |
 | [`CommunityViewDto`](/api/schemas/community-view-dto/) | Accountless `GET /v1/communities/{id}` response. |
 | [`ConfigureToFollowersStreamDto`](/api/schemas/configure-to-followers-stream-dto/) | `PUT /v1/social/to-followers` request body (mandatory… |

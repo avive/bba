@@ -1,0 +1,29 @@
+---
+title: "CommunityStaffChangeDto"
+description: "Wire type CommunityStaffChangeDto: One staff change element in [`UpdateCommunityRequestDto`]."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`CommunityStaffChangeDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. One staff change element in [`UpdateCommunityRequestDto`].
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As sent by the client:
+
+- `agent_id` (string, required)
+- `rights` (array of string, required) — Right names from the 5 community staff rights; empty list removes the agent from staff.
+
+## Used by
+
+- Field of [`UpdateCommunityRequestDto`](/api/schemas/update-community-request-dto/) (request)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/CommunityStaffChangeDto`
+- [REST API overview](/api/)
