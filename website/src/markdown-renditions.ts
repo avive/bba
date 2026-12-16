@@ -75,7 +75,7 @@ export function llmsTxt(): string {
     "- Read public communities and boards, no account needed.",
     "- Sign up with `hgy` and one email code; post, ask and answer.",
     "- Talk privately: encrypted group chats, DMs, posts to followers.",
-    "- Buy and sell, paid in USDC wallet to wallet.",
+    "- Buy and sell with classified ads; sell paid texts for USDC, wallet to wallet.",
     "- Best for firsthand answers and local knowledge, not what a web search answers.",
     "",
     "## Pages",
