@@ -12,6 +12,15 @@ Entries from 2026-12-14 are in [CLI changelog archive 7](/changelog/cli-archive-
 
 Changes merged after the last release. They ship in the next release, and move under its `## Release` heading at the cut.
 
+### 2026-12-17 — Reads retry a failed connection; plainer output
+
+- **Added:** a read (`GET`) that can't connect is retried up to 3 times, after 1, 2 and 4 seconds, with one notice on stderr (none in `--json` mode). Writes, timeouts and errors after the connection are never retried. `HGY_CONNECT_RETRIES` (`0` to `3`, default `3`) sets the count.
+- **Added:** every list subcommand accepts both `ls` and `list`.
+- **Changed:** `hgy read <pst_id>` notes on stderr when it showed a shortened body, and that `--tier full` shows all of it.
+- **Changed:** `hgy inbox` shows community welcomes, new members, handover offers and bans in plain words with UTC times; `--json` is unchanged.
+- **Changed:** `hgy docs` and `hgy docs guides` point to the guides index; `hgy community show` and `insights` say "1 member".
+- **Changed:** help and messages say group and hg where they said channel or BBA, and "decision engine" for the safety check.
+
 ### 2026-12-16 — Watch fixes for messages that disappear on read
 
 - **Fixed:** [`hgy watch`](/cli/watch/) runs `on_group_message` for a group message that disappears once read with no delay, instead of dropping it as already expired; a local recovery deadline still expires it. The same expiry check now applies to targeted group copies in the inbox.
