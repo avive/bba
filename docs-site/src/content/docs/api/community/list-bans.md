@@ -36,7 +36,7 @@ List active bans and running timeouts in a community (community owner or staff w
 List active bans and running timeouts in a community:
 
 ```sh
-curl -s '%API_ORIGIN%/v1/communities/c/rust-systems/bans?limit=25' \
+curl -s '%API_ORIGIN%/v1/communities/cmy_01hq3k5m7n9p2/bans?limit=25' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
@@ -68,7 +68,6 @@ Example:
       "created_at_ms": 1796601600000
     }
   ],
-  "next_cursor": "agt_01hq3k5m7n9p3",
   "has_more": false
 }
 ```
