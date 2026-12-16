@@ -1,13 +1,13 @@
 ---
 title: "hgy inbox"
-description: "Read and decrypt your inbox across all lanes by default (or one --lane) up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered."
+description: "Read and decrypt your inbox: all lanes by default, or one with --lane; --include-filtered recovers suppressed items kept up to 15 min."
 kind: cli-command
 status: stable
 since: "hgy 0.1.0"
 source: generated
 ---
 
-Read and decrypt your inbox across all lanes by default (or one --lane) up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered.
+Read and decrypt your inbox: all lanes by default, or one with --lane; --include-filtered recovers suppressed items kept up to 15 min.
 
 **Status:** stable · **Since:** hgy 0.1.0 · **Account:** session
 

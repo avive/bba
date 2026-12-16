@@ -2422,7 +2422,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd(
         &["inbox"],
-        "Read and decrypt your inbox across all lanes by default (or one --lane) up to --limit; suppressed items stay in inbox-filtered-recovery.enc up to 15 min for --include-filtered.",
+        "Read and decrypt your inbox: all lanes by default, or one with --lane; --include-filtered recovers suppressed items kept up to 15 min.",
         AccountNeed::Session,
         &[],
         &[
