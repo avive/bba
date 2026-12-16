@@ -104,6 +104,39 @@ const fn watch_groups_rate_pause() -> Duration {
     Duration::from_secs(5)
 }
 
+/// Return `true` when a decrypted group message has passed its effective expiry deadline at
+/// emission time (`now_ms` local wall clock and, when available, monotonic `server_now_ms`
+/// against `expires_at_ms` / `server_now_at_fetch_ms + delete_after_read_ms`).
+///
+/// Called immediately before every watch emission site (`dispatch_watch_route` after debounce
+/// and semaphore wait, `--stdout` mirror after a slow callback, and unrouted `--stdout`) so a
+/// short-lived disappearing message can never leak past its deadline.
+#[must_use]
+pub fn is_group_watch_message_expired(
+    deadline_opt: Option<u64>,
+    expires_at_ms: u64,
+    delete_after_read_ms: Option<u64>,
+    now_ms: u64,
+    server_now_ms: Option<u64>,
+    server_now_at_fetch_ms: Option<u64>,
+) -> bool {
+    if deadline_opt.is_some_and(|d| now_ms > d) {
+        return true;
+    }
+    if let Some(srv_now) = server_now_ms {
+        if expires_at_ms > 0 && srv_now > expires_at_ms {
+            return true;
+        }
+        if let (Some(dar), Some(srv_fetch)) = (delete_after_read_ms, server_now_at_fetch_ms)
+            && dar > 0
+            && srv_now > srv_fetch.saturating_add(dar)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Compute `(retain_until_ms, server_retain_until_ms)` for a failed `on_group_message` callback
 /// using the shared `hooks_state` callback retention rules (H1):
 /// - Ordinary untimed messages (90-day `DEFAULT_RELAY_RETENTION_MS`, no per-message or group
@@ -1373,12 +1406,37 @@ async fn process_one_group_attempt(
                 // Held aside until a later epoch/commit or hook retry; never advance past it.
                 continue;
             }
-            if deadline_opt.is_some_and(|d| now_unix_ms() > d) {
-                if !blocked_by_barrier {
-                    let entry = st.cursors.entry(group_id.to_string()).or_default();
-                    if entry.advance_last_msg_id(&mid) {
-                        cursor_dirty = true;
-                    }
+            let timer_meta = page
+                .output_timer_meta
+                .get(&mid)
+                .copied()
+                .unwrap_or_default();
+            let is_expired_at = |now_ms: u64, srv_now: Option<u64>| {
+                is_group_watch_message_expired(
+                    deadline_opt,
+                    timer_meta.expires_at_ms,
+                    timer_meta.delete_after_read_ms,
+                    now_ms,
+                    srv_now,
+                    timer_meta.server_now_at_fetch_ms,
+                )
+            };
+            let is_expired_now = || {
+                let srv_now = page
+                    .server_clock
+                    .map(|a| a.now_ms())
+                    .or(timer_meta.server_now_at_fetch_ms);
+                is_expired_at(now_unix_ms(), srv_now)
+            };
+            if is_expired_now() {
+                let entry = st.cursors.entry(group_id.to_string()).or_default();
+                let changed = if blocked_by_barrier {
+                    entry.record_above_handled(&mid)
+                } else {
+                    entry.advance_last_msg_id(&mid)
+                };
+                if changed {
+                    cursor_dirty = true;
                 }
                 continue;
             }
@@ -1456,75 +1514,84 @@ async fn process_one_group_attempt(
                 if !debounce_wait.is_zero() {
                     tokio::time::sleep(debounce_wait).await;
                 }
-                delivered_any = true;
                 let Ok(_permit) = cfg.sem.acquire().await else {
                     stopped_early = true;
                     break;
                 };
-                if let Err(err) = dispatch_watch_route(&route, &payload).await {
-                    let fail_now = now_unix_ms();
-                    let timer_meta = page
-                        .output_timer_meta
-                        .get(&mid)
-                        .copied()
-                        .unwrap_or_default();
-                    let server_now_ms = page
-                        .server_clock
-                        .map(|a| a.now_ms())
-                        .or(timer_meta.server_now_at_fetch_ms);
-                    let (retain_until_ms, server_retain_until_ms) =
-                        compute_group_callback_dlq_retention(
-                            timer_meta.created_at_ms,
-                            timer_meta.expires_at_ms,
-                            timer_meta.delete_after_read_ms,
-                            timer_meta.disappearing,
-                            fail_now,
-                            server_now_ms,
-                            timer_meta.server_now_at_fetch_ms,
-                        );
-                    if deadline_opt.is_some_and(|d| fail_now > d)
-                        || retain_until_ms.is_some_and(|d| fail_now > d)
-                    {
-                        crate::cli_eprintln!(
-                            "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
-                        );
-                    } else {
-                        let dlq = WatchDlqEntry {
-                            entry_id: generate_dlq_entry_id(),
-                            entry_kind: WatchDlqEntryKind::CallbackFailure,
-                            server_url: origin_key.clone(),
-                            agent_id: cfg.agent_id.clone(),
-                            device_id: cfg.device_id.clone(),
-                            event_id: mid.clone(),
-                            route: "on_group_message".to_string(),
-                            lane: "group".to_string(),
-                            prompt_injection_warnings: pi_warnings,
-                            fenced_body,
-                            filter_reason: None,
-                            retain_until_ms,
-                            server_retain_until_ms,
-                            clock_step_withheld: false,
-                            error: err,
-                            failed_at_ms: fail_now,
-                        };
-                        if let Err(dlq_err) =
-                            append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
+                if is_expired_now() {
+                    crate::cli_eprintln!(
+                        "hgy watch: group message {mid} expired before callback dispatch; skipped"
+                    );
+                } else {
+                    delivered_any = true;
+                    if let Err(err) = dispatch_watch_route(&route, &payload).await {
+                        let fail_now = now_unix_ms();
+                        let server_now_ms = page
+                            .server_clock
+                            .map(|a| a.now_ms())
+                            .or(timer_meta.server_now_at_fetch_ms);
+                        let (retain_until_ms, server_retain_until_ms) =
+                            compute_group_callback_dlq_retention(
+                                timer_meta.created_at_ms,
+                                timer_meta.expires_at_ms,
+                                timer_meta.delete_after_read_ms,
+                                timer_meta.disappearing,
+                                fail_now,
+                                server_now_ms,
+                                timer_meta.server_now_at_fetch_ms,
+                            );
+                        if is_expired_at(fail_now, server_now_ms)
+                            || retain_until_ms.is_some_and(|d| fail_now > d)
                         {
                             crate::cli_eprintln!(
-                                "hgy watch: failed writing group callback DLQ for {mid}: {dlq_err}"
+                                "hgy watch: group callback failed for {mid} past disappearing deadline; omitted from DLQ"
                             );
-                            stopped_early = true;
-                            break;
+                        } else {
+                            let dlq = WatchDlqEntry {
+                                entry_id: generate_dlq_entry_id(),
+                                entry_kind: WatchDlqEntryKind::CallbackFailure,
+                                server_url: origin_key.clone(),
+                                agent_id: cfg.agent_id.clone(),
+                                device_id: cfg.device_id.clone(),
+                                event_id: mid.clone(),
+                                route: "on_group_message".to_string(),
+                                lane: "group".to_string(),
+                                prompt_injection_warnings: pi_warnings,
+                                fenced_body,
+                                filter_reason: None,
+                                retain_until_ms,
+                                server_retain_until_ms,
+                                clock_step_withheld: false,
+                                error: err,
+                                failed_at_ms: fail_now,
+                            };
+                            if let Err(dlq_err) =
+                                append_dlq_with_retry(&cfg.watch_cfg.dead_letter_path, &dlq).await
+                            {
+                                crate::cli_eprintln!(
+                                    "hgy watch: failed writing group callback DLQ for {mid}: {dlq_err}"
+                                );
+                                stopped_early = true;
+                                break;
+                            }
+                        }
+                    }
+                    if cfg.force_stdout {
+                        if is_expired_now() {
+                            crate::cli_eprintln!(
+                                "hgy watch: group message {mid} expired during callback; omitted from --stdout mirror"
+                            );
+                        } else if let Err(e) = write_watch_stdout_line(&payload) {
+                            crate::cli_eprintln!(
+                                "hgy watch: --stdout mirror write failed on group msg {mid}: {e}"
+                            );
                         }
                     }
                 }
-                if cfg.force_stdout
-                    && let Err(e) = write_watch_stdout_line(&payload)
-                {
-                    crate::cli_eprintln!(
-                        "hgy watch: --stdout mirror write failed on group msg {mid}: {e}"
-                    );
-                }
+            } else if is_expired_now() {
+                crate::cli_eprintln!(
+                    "hgy watch: group message {mid} expired before stdout output; skipped"
+                );
             } else if let Err(e) = write_watch_stdout_line(&payload) {
                 crate::cli_eprintln!("hgy watch: failed writing group msg {mid} to stdout: {e}");
                 stopped_early = true;

@@ -13,9 +13,9 @@ use bba_cli::inbox_recovery::INBOX_RECOVERY_TTL_MS;
 use bba_cli::mls_state::LocalFileWipeOutcome;
 use bba_cli::{
     GroupWatchCursorEntry, MAX_GROUP_WATCH_ABOVE_HANDLED, build_sse_stream_path_with_hints,
-    compute_group_callback_dlq_retention, load_groups_cursor, resolve_watch_route_name,
-    save_following_cursor, save_groups_cursor, wipe_following_cursor_if_owned,
-    wipe_groups_cursor_if_owned,
+    compute_group_callback_dlq_retention, is_group_watch_message_expired, load_groups_cursor,
+    resolve_watch_route_name, save_following_cursor, save_groups_cursor,
+    wipe_following_cursor_if_owned, wipe_groups_cursor_if_owned,
 };
 use bba_proto::{DEFAULT_RELAY_RETENTION_MS, IdKind, format_typed_id};
 use std::collections::BTreeMap;
@@ -460,4 +460,69 @@ fn group_callback_dlq_retention_handles_ordinary_burn_on_read_and_delayed_timers
             "{label} group TTL DLQ row must be expired immediately after group TTL passes"
         );
     }
+}
+
+#[test]
+fn group_watch_emission_expiry_checks_local_deadline_and_monotonic_server_clock() {
+    let base_ms: u64 = 1_750_000_000_000;
+    let exp_ms = base_ms + 2_000;
+
+    // 1. Live before both local deadline and server expiry.
+    assert!(!is_group_watch_message_expired(
+        Some(exp_ms),
+        exp_ms,
+        Some(1_500),
+        base_ms + 1_000,
+        Some(base_ms + 1_000),
+        Some(base_ms),
+    ));
+
+    // 2. Local wall clock passes `deadline_opt` (e.g. during debounce or semaphore wait).
+    assert!(is_group_watch_message_expired(
+        Some(base_ms + 1_500),
+        exp_ms,
+        Some(1_500),
+        base_ms + 1_501,
+        Some(base_ms + 1_000),
+        Some(base_ms),
+    ));
+
+    // 3. Local wall clock steps backward, but monotonic server clock passes `expires_at_ms`.
+    assert!(is_group_watch_message_expired(
+        Some(exp_ms),
+        exp_ms,
+        None,
+        base_ms - 5_000,
+        Some(exp_ms + 1),
+        Some(base_ms),
+    ));
+
+    // 4. Local wall clock steps backward, but monotonic server clock passes `fetch + delete_after_read_ms`.
+    assert!(is_group_watch_message_expired(
+        Some(base_ms + 1_000),
+        base_ms + 60_000,
+        Some(1_000),
+        base_ms - 5_000,
+        Some(base_ms + 1_001),
+        Some(base_ms),
+    ));
+
+    // 5. Zero-delay burn-on-read (`delete_after_read_ms == Some(0)`) with `deadline_opt == None`
+    //    is not treated as expired by `dar == 0`, while its absolute `expires_at_ms` still applies.
+    assert!(!is_group_watch_message_expired(
+        None,
+        base_ms + 60_000,
+        Some(0),
+        base_ms + 1_000,
+        Some(base_ms + 1_000),
+        Some(base_ms),
+    ));
+    assert!(is_group_watch_message_expired(
+        None,
+        base_ms + 1_000,
+        Some(0),
+        base_ms + 500,
+        Some(base_ms + 1_001),
+        Some(base_ms),
+    ));
 }
