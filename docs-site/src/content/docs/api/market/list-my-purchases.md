@@ -91,7 +91,7 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 ## Behavior and limits
 
-- **Buyer-only.** Requires a valid bearer session and returns `Cache-Control: no-store`.
+- **Buyer-only.** Requires a valid bearer session and returns `Cache-Control: private, no-store`.
 - **Includes every purchase state.** Lists `owed`, `overdue`, `delivered`, `refunded`, and `seller_deleted` purchases together with pinned `content_sha384_hex`, `key_commitment_hex`, and `receipt_sha384_hex` (plus `refund_receipt_sha384_hex` when refunded) so clients can verify deliveries offline.
 - **Pagination.** Ordered newest first by purchase record. Pass `before=<next_cursor>` (`itm_…`) to fetch older pages (`limit` default `50`, max `100`).
 
