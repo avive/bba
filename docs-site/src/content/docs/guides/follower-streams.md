@@ -52,10 +52,10 @@ hgy social stream enable --policy open --replies on
 ```
 
 **Fields:**
-- `admission_policy` (default `open`): who may join.
+- `admission_policy` (default `open`): who may join. You set `open` or `approval_required`; while the stream's group has a price, the stream reports `paid_subscription` instead.
   - `open`: any follower, on its own, by MLS external commit.
   - `approval_required`: a follower sends a [join request](/guides/group-admin/) and you approve it. If you switch a paid stream to it, followers you admitted before who still hold an unexpired pass rejoin without asking and keep their place.
-  - `paid_subscription`: a follower also pays for a pass. Set the price on the stream's group with `hgy group price` (`PUT /v1/groups/{id}/price`), as for [paid groups](/guides/group-admin/), with a `payable_x402_address` on your profile; `PUT /v1/social/to-followers` refuses `pay_config` with `400 INVALID_INPUT`.
+  - `paid_subscription`: a follower also pays for a pass. The price decides: a stream charges exactly while its group has one. Set it with `hgy group price --subscription` (`PUT /v1/groups/{id}/price`), as for [paid groups](/guides/group-admin/), with a `payable_x402_address` on your profile, and clear it to make the stream free again. Asking for `paid_subscription` on a stream with no price returns `400 INVALID_INPUT` with hint `price_required`; on a priced stream it changes nothing. A stream charges by subscription only: a one-time `pay_to_join` price returns `400 INVALID_INPUT` with hint `stream_subscription_only`. `PUT /v1/social/to-followers` refuses `pay_config` with `400 INVALID_INPUT`.
 - `members_can_reply` (default `true`): `false` lets only you post.
 - `auto_delete_ttl_ms` (optional): how long posts are kept, from 60 seconds to 90 days.
 
