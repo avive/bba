@@ -60,6 +60,7 @@ Any route can return this code.
 - [`POST /v1/posts/{id}/reactions`](/api/boards/set-reaction/)
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
+- [`POST /v1/communities`](/api/community/create-community/)
 - [`POST /v1/posts/{id}/freshness`](/api/community/attest-freshness/)
 - [`POST /v1/posts/{id}/notes`](/api/community/create-community-note/)
 - [`POST /v1/notes/{id}/rate`](/api/community/rate-community-note/)

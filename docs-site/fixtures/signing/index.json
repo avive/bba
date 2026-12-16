@@ -1120,6 +1120,29 @@
     },
     {
       "cases": [
+        "create_public_community_with_founding_board"
+      ],
+      "file": "bba-community-create-v2.json",
+      "key": "device",
+      "label": "bba-community-create-v2",
+      "routes": [
+        "POST /v1/communities"
+      ]
+    },
+    {
+      "cases": [
+        "join_community_accepting_rules_v1",
+        "leave_community"
+      ],
+      "file": "bba-community-join-v2.json",
+      "key": "device",
+      "label": "bba-community-join-v2",
+      "routes": [
+        "POST /v1/communities/{id}/join"
+      ]
+    },
+    {
+      "cases": [
         "create_standalone_board_with_min_reputation",
         "create_board_inside_community"
       ],

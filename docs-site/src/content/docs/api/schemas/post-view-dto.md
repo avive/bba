@@ -71,6 +71,8 @@ As returned by the server. A `null`-able field is still always present.
 - Items of the response of [`GET /v1/url`](/api/search/lookup-url/)
 - Response of [`POST /v1/social/posts`](/api/social/create-social-post/)
 - Response of [`POST /v1/posts/{id}/quote`](/api/social/quote-post/)
+- Field of [`CommunityOnboardingDto`](/api/schemas/community-onboarding-dto/) (response)
+- Field of [`CommunityViewDto`](/api/schemas/community-view-dto/) (response)
 - Field of [`PostQuotesResponseDto`](/api/schemas/post-quotes-response-dto/) (response)
 - Field of [`TimelineItemDto`](/api/schemas/timeline-item-dto/) (response)
 

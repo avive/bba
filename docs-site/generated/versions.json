@@ -22,6 +22,8 @@
         "boards.update_board",
         "bounties.assign_bounty_worker",
         "bounties.complain_unpaid_bounty",
+        "community.create_community",
+        "community.join_community",
         "community.resolve_flags",
         "groups.accept_dm_request",
         "groups.ack_mls_welcome",

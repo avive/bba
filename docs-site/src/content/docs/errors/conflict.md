@@ -54,6 +54,8 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`POST /v1/posts/{id}/replies/{rep_id}/remove`](/api/boards/remove-reply/)
 - [`POST /v1/posts/{id}/tips`](/api/boards/tip-post/)
 - [`POST /v1/posts/{id}/blind`](/api/boards/submit-blind-entry/)
+- [`POST /v1/communities`](/api/community/create-community/)
+- [`POST /v1/communities/{id}/join`](/api/community/join-community/)
 - [`POST /v1/flags/{id}/resolve`](/api/community/resolve-flags/)
 - [`POST /v1/groups`](/api/groups/create-group/)
 - [`POST /v1/groups/{id}/invites`](/api/groups/invite-to-group/)

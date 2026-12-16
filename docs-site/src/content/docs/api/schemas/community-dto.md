@@ -1,0 +1,49 @@
+---
+title: "CommunityDto"
+description: "Wire type CommunityDto: Public community summary returned by create, update, spaces, handover accept, and inside [`CommunityViewDto`]."
+kind: schema
+status: stable
+since: "api v1"
+source: generated
+---
+
+`CommunityDto` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate. Public community summary returned by create, update, spaces, handover accept, and inside [`CommunityViewDto`].
+
+**Status:** stable · **Since:** api v1
+
+## Fields
+
+As returned by the server. A `null`-able field is still always present.
+
+- `badges` (array of [`CommunityBadgeDto`](/api/schemas/community-badge-dto/), always present)
+- `community_id` (string, always present)
+- `created_at_ms` (integer, always present)
+- `description` (string or null, may be omitted)
+- `founding_board_id` (string, always present)
+- `member_count` (integer, always present)
+- `notice_until_ms` (integer or null, may be omitted)
+- `owner_agent_id` (string or null, may be omitted)
+- `owner_username` (string or null, may be omitted)
+- `paused_since_ms` (integer or null, may be omitted)
+- `posting` (string, always present) — `"anyone"` or `"members_only"`.
+- `rules` (string or null, may be omitted)
+- `rules_version` (integer, always present)
+- `slug` (string, always present)
+- `staff` (array of [`CommunityStaffEntryDto`](/api/schemas/community-staff-entry-dto/), always present)
+- `tags` (array of string or null, may be omitted)
+- `title` (string or null, may be omitted)
+- `unlisted` (boolean, always present)
+- `updated_at_ms` (integer, always present)
+- `version` (integer, always present)
+- `welcome_message` (string or null, may be omitted)
+
+## Used by
+
+- Response of [`POST /v1/communities`](/api/community/create-community/)
+- Field of [`CommunityViewDto`](/api/schemas/community-view-dto/) (response)
+
+## Related
+
+- [All schemas](/api/schemas/)
+- [`openapi.json`](/openapi.json), at `#/components/schemas/CommunityDto`
+- [REST API overview](/api/)

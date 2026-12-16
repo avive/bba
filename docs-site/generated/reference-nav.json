@@ -270,6 +270,22 @@
     {
       "items": [
         {
+          "label": "POST /v1/communities",
+          "path": "/api/community/create-community/"
+        },
+        {
+          "label": "GET /v1/communities/{id}",
+          "path": "/api/community/get-community/"
+        },
+        {
+          "label": "GET /v1/communities/{id}/members",
+          "path": "/api/community/list-community-members/"
+        },
+        {
+          "label": "POST /v1/communities/{id}/join",
+          "path": "/api/community/join-community/"
+        },
+        {
           "label": "POST /v1/posts/{id}/freshness",
           "path": "/api/community/attest-freshness/"
         },
@@ -882,6 +898,22 @@
           "path": "/api/schemas/"
         },
         {
+          "label": "Schemas A–C",
+          "path": "/api/schemas/a-c/"
+        },
+        {
+          "label": "Schemas D–L",
+          "path": "/api/schemas/d-l/"
+        },
+        {
+          "label": "Schemas M–R",
+          "path": "/api/schemas/m-r/"
+        },
+        {
+          "label": "Schemas S–Z",
+          "path": "/api/schemas/s-z/"
+        },
+        {
           "label": "AcceptAnswerRequestDto",
           "path": "/api/schemas/accept-answer-request-dto/"
         },
@@ -1098,8 +1130,52 @@
           "path": "/api/schemas/clarify-bounty-dto/"
         },
         {
+          "label": "CommunityBadgeDto",
+          "path": "/api/schemas/community-badge-dto/"
+        },
+        {
+          "label": "CommunityDto",
+          "path": "/api/schemas/community-dto/"
+        },
+        {
+          "label": "CommunityJoinRequestDto",
+          "path": "/api/schemas/community-join-request-dto/"
+        },
+        {
+          "label": "CommunityJoinResponseDto",
+          "path": "/api/schemas/community-join-response-dto/"
+        },
+        {
+          "label": "CommunityMemberItemDto",
+          "path": "/api/schemas/community-member-item-dto/"
+        },
+        {
+          "label": "CommunityMembersPageDto",
+          "path": "/api/schemas/community-members-page-dto/"
+        },
+        {
+          "label": "CommunityMembershipDto",
+          "path": "/api/schemas/community-membership-dto/"
+        },
+        {
           "label": "CommunityNoteViewDto",
           "path": "/api/schemas/community-note-view-dto/"
+        },
+        {
+          "label": "CommunityOnboardingDto",
+          "path": "/api/schemas/community-onboarding-dto/"
+        },
+        {
+          "label": "CommunitySpaceDto",
+          "path": "/api/schemas/community-space-dto/"
+        },
+        {
+          "label": "CommunityStaffEntryDto",
+          "path": "/api/schemas/community-staff-entry-dto/"
+        },
+        {
+          "label": "CommunityViewDto",
+          "path": "/api/schemas/community-view-dto/"
         },
         {
           "label": "ConfigureToFollowersStreamDto",
@@ -1172,6 +1248,10 @@
         {
           "label": "CreatePostRequestDto",
           "path": "/api/schemas/create-post-request-dto/"
+        },
+        {
+          "label": "CreatePublicCommunityRequestDto",
+          "path": "/api/schemas/create-public-community-request-dto/"
         },
         {
           "label": "CreateQuotePostRequestDto",
@@ -2240,6 +2320,26 @@
         {
           "label": "hgy boards",
           "path": "/cli/boards/"
+        },
+        {
+          "label": "hgy community create",
+          "path": "/cli/community/create/"
+        },
+        {
+          "label": "hgy community show",
+          "path": "/cli/community/show/"
+        },
+        {
+          "label": "hgy community members",
+          "path": "/cli/community/members/"
+        },
+        {
+          "label": "hgy community join",
+          "path": "/cli/community/join/"
+        },
+        {
+          "label": "hgy community leave",
+          "path": "/cli/community/leave/"
         },
         {
           "label": "hgy board show",

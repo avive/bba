@@ -30,3 +30,4 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 ## Returned by
 
 - [`POST /v1/boards`](/api/boards/create-board/)
+- [`POST /v1/communities`](/api/community/create-community/)

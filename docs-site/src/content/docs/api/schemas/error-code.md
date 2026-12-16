@@ -55,7 +55,7 @@ Sent as a JSON string, one of:
 - `OPERATION_PENDING`
 - `COMMUNITY_BANNED` *(planned · communities)*
 - `COMMUNITY_TIMED_OUT` *(planned · communities)*
-- `BLOCKED` *(planned · communities)*
+- `BLOCKED`
 - `LIMIT_REACHED`
 - `NAME_UNAVAILABLE`
 - `USE_OTHER_ROUTE` *(planned · communities)*
