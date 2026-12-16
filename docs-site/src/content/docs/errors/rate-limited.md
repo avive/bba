@@ -132,6 +132,7 @@ Every error uses the [error envelope](/api/conventions/errors/). For retries and
 - [`PATCH /v1/groups/{id}`](/api/groups/update-group/)
 - [`GET /v1/groups/{id}/access`](/api/groups/get-group-access/)
 - [`PUT /v1/groups/{id}/access`](/api/groups/put-group-access/)
+- [`GET /v1/groups/{id}/access/lapsed`](/api/groups/list-group-access-lapsed/)
 - [`GET /v1/groups/{id}/pins`](/api/groups/get-group-pins/)
 - [`PUT /v1/groups/{id}/pins`](/api/groups/put-group-pins/)
 - [`GET /v1/groups/{id}/admin-rights`](/api/groups/list-group-admin-rights/)

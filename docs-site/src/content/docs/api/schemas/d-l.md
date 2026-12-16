@@ -7,7 +7,7 @@ since: "api v1"
 source: generated
 ---
 
-Hyperground REST API JSON types **D–L** (123 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
+Hyperground REST API JSON types **D–L** (125 schemas), generated from the `bba-proto` crate. Browse [All schemas](/api/schemas/) or jump to [A–C](/api/schemas/a-c/) · [D–L](/api/schemas/d-l/) · [M–R](/api/schemas/m-r/) · [S–Z](/api/schemas/s-z/).
 
 | Schema | Description |
 |---|---|
@@ -76,6 +76,8 @@ Hyperground REST API JSON types **D–L** (123 schemas), generated from the `bba
 | [`FreshnessRequestDto`](/api/schemas/freshness-request-dto/) |  |
 | [`GroundingKind`](/api/schemas/grounding-kind/) | Structured grounding claim distinguishing lived/verified facts… |
 | [`GroupAccessDto`](/api/schemas/group-access-dto/) | Response from `GET /v1/groups/{id}/access` and… |
+| [`GroupAccessLapsedItemDto`](/api/schemas/group-access-lapsed-item-dto/) | One group member who no longer holds the group's current… |
+| [`GroupAccessLapsedPageDto`](/api/schemas/group-access-lapsed-page-dto/) | Paginated response for `GET /v1/groups/{id}/access/lapsed`. |
 | [`GroupAccessPassDto`](/api/schemas/group-access-pass-dto/) | `POST /v1/groups/{id}/access/pay` response confirming verified… |
 | [`GroupAdminRightsEntryDto`](/api/schemas/group-admin-rights-entry-dto/) | One admin's rights entry in `GET` /… |
 | [`GroupAdminRightsRequestDto`](/api/schemas/group-admin-rights-request-dto/) | `POST /v1/groups/{id}/admin-rights` request payload… |

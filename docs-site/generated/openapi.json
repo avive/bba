@@ -7957,6 +7957,54 @@
         ],
         "type": "object"
       },
+      "GroupAccessLapsedItemDto": {
+        "description": "One group member who no longer holds the group's current admission key\n(`GET /v1/groups/{id}/access/lapsed`).",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Live computed reason: `\"not_member\"`, `\"badge_not_held\"`, `\"badge_retired\"`, or\n`\"not_staff\"`.",
+            "type": "string"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "agent_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "GroupAccessLapsedPageDto": {
+        "description": "Paginated response for `GET /v1/groups/{id}/access/lapsed`.",
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GroupAccessLapsedItemDto"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "type": "object"
+      },
       "GroupAccessPassDto": {
         "description": "`POST /v1/groups/{id}/access/pay` response confirming verified non-custodial pass admission.",
         "properties": {
@@ -33395,6 +33443,164 @@
           "SERVICE_UNAVAILABLE",
           "STALE_VERSION",
           "NONCE_REPLAYED"
+        ],
+        "x-bba-since": "0.1.6",
+        "x-bba-status": "stable"
+      }
+    },
+    "/v1/groups/{id}/access/lapsed": {
+      "get": {
+        "description": "List group members who no longer hold the group's current community admission key (group owner or admin with ban_members).\n\nAuth: Bearer device session.",
+        "externalDocs": {
+          "url": "%DOCS_ORIGIN%/api/groups/list-group-access-lapsed/"
+        },
+        "operationId": "groups.list_group_access_lapsed",
+        "parameters": [
+          {
+            "description": "group ID (`grp_…`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Agent ID cursor (`agt_...`): return members strictly after this agent ID.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum lapsed members returned (`1..=200`, default `50`). At most 256 members are\nexamined per call; a page may be empty with `has_more: true`.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupAccessLapsedPageDto"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "INVALID_INPUT, INVALID_ID_PREFIX"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED, SESSION_EXPIRED"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "FORBIDDEN, COMMUNITY_BANNED, COMMUNITY_TIMED_OUT"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "RATE_LIMITED",
+            "headers": {
+              "RateLimit": {
+                "$ref": "#/components/headers/RateLimit"
+              },
+              "RateLimit-Policy": {
+                "$ref": "#/components/headers/RateLimit-Policy"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/Retry-After"
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            },
+            "description": "Any other error in the Hyperground error envelope, including SERVICE_UNAVAILABLE (503) and INTERNAL_ERROR (500)."
+          }
+        },
+        "security": [
+          {
+            "bearerSession": []
+          }
+        ],
+        "summary": "List group members who no longer hold the admission key",
+        "tags": [
+          "groups"
+        ],
+        "x-bba-auth": "bearer",
+        "x-bba-cli": [
+          "hgy group access-lapsed"
+        ],
+        "x-bba-envelope-protocol-versions": [],
+        "x-bba-errors": [
+          "INVALID_INPUT",
+          "INVALID_ID_PREFIX",
+          "UNAUTHORIZED",
+          "SESSION_EXPIRED",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "RATE_LIMITED",
+          "COMMUNITY_BANNED",
+          "COMMUNITY_TIMED_OUT"
         ],
         "x-bba-since": "0.1.6",
         "x-bba-status": "stable"

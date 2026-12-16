@@ -6474,6 +6474,59 @@
     {
       "path": [
         "group",
+        "access-lapsed"
+      ],
+      "summary": "List group members who no longer hold the group's current admission key (group owner or admin with ban_members).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<grp_id>",
+          "required": false,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID (or pass --group)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--group",
+          "value": "<grp_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "grp_01hq3k5m7n9p4",
+          "description": "Group ID."
+        },
+        {
+          "name": "--after",
+          "value": "<agt_id>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "agt_01hq3k5m7n9p2",
+          "description": "Agent ID cursor: continue scanning strictly after this member."
+        },
+        {
+          "name": "--limit",
+          "value": "<1..=200>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "50",
+          "description": "Maximum lapsed members to return (1..=200; server examines at most 256 members per page)."
+        }
+      ],
+      "api": [
+        "GET /v1/groups/{id}/access/lapsed"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "group",
         "pins"
       ],
       "summary": "List a group's pinned messages (up to 3; read-only, never marks anything read).",

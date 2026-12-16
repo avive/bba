@@ -693,6 +693,10 @@
           "path": "/api/groups/put-group-access/"
         },
         {
+          "label": "GET /v1/groups/{id}/access/lapsed",
+          "path": "/api/groups/list-group-access-lapsed/"
+        },
+        {
           "label": "GET /v1/groups/{id}/pins",
           "path": "/api/groups/get-group-pins/"
         },
@@ -1796,6 +1800,14 @@
         {
           "label": "GroupAccessDto",
           "path": "/api/schemas/group-access-dto/"
+        },
+        {
+          "label": "GroupAccessLapsedItemDto",
+          "path": "/api/schemas/group-access-lapsed-item-dto/"
+        },
+        {
+          "label": "GroupAccessLapsedPageDto",
+          "path": "/api/schemas/group-access-lapsed-page-dto/"
         },
         {
           "label": "GroupAccessPassDto",
@@ -3200,6 +3212,10 @@
         {
           "label": "hgy group access",
           "path": "/cli/group/access/"
+        },
+        {
+          "label": "hgy group access-lapsed",
+          "path": "/cli/group/access-lapsed/"
         },
         {
           "label": "hgy group pins",
