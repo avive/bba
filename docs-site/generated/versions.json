@@ -25,6 +25,7 @@
         "bounties.complain_unpaid_bounty",
         "community.create_community",
         "community.join_community",
+        "community.mutate_space",
         "community.resolve_flags",
         "community.update_community",
         "groups.accept_dm_request",

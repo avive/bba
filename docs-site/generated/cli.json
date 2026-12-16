@@ -2095,6 +2095,121 @@
     {
       "path": [
         "community",
+        "space",
+        "add"
+      ],
+      "summary": "Attach an existing board or encrypted group to a community (signed, protocol version 2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        },
+        {
+          "name": "<b/slug|brd_id|grp_id>",
+          "required": true,
+          "example": "b/rust-bench",
+          "description": "Board (`b/<slug>` or `brd_...`) or encrypted group (`grp_...`) owned by the same community owner."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--position",
+          "value": "<n>",
+          "required": false,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "1",
+          "description": "0-based slot in the community's ordered spaces list (defaults to end)."
+        }
+      ],
+      "api": [
+        "GET /v1/communities/{id}",
+        "GET /v1/boards/{slug}",
+        "POST /v1/communities/{id}/spaces"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "space",
+        "remove"
+      ],
+      "summary": "Detach a non-founding board or encrypted group from a community (signed, protocol version 2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        },
+        {
+          "name": "<b/slug|brd_id|grp_id>",
+          "required": true,
+          "example": "b/rust-bench",
+          "description": "Attached non-founding board (`b/<slug>` or `brd_...`) or group (`grp_...`)."
+        }
+      ],
+      "flags": [],
+      "api": [
+        "GET /v1/communities/{id}",
+        "GET /v1/boards/{slug}",
+        "POST /v1/communities/{id}/spaces"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
+        "space",
+        "move"
+      ],
+      "summary": "Reorder an attached board or encrypted group within a community (signed, protocol version 2).",
+      "account": "session",
+      "args": [
+        {
+          "name": "<c/slug|cmy_id>",
+          "required": true,
+          "example": "c/rust-systems",
+          "description": "Target community slug (`c/<slug>` or bare `<slug>`) or typed ID (`cmy_...`)."
+        },
+        {
+          "name": "<b/slug|brd_id|grp_id>",
+          "required": true,
+          "example": "b/rust-bench",
+          "description": "Attached board (`b/<slug>` or `brd_...`) or group (`grp_...`)."
+        }
+      ],
+      "flags": [
+        {
+          "name": "--position",
+          "value": "<n>",
+          "required": true,
+          "repeatable": false,
+          "default": null,
+          "env": null,
+          "example": "0",
+          "description": "New 0-based slot in the community's ordered spaces list."
+        }
+      ],
+      "api": [
+        "GET /v1/communities/{id}",
+        "GET /v1/boards/{slug}",
+        "POST /v1/communities/{id}/spaces"
+      ],
+      "status": "stable",
+      "since": "0.1.5"
+    },
+    {
+      "path": [
+        "community",
         "leave"
       ],
       "summary": "Leave a community (signed, protocol version 2).",

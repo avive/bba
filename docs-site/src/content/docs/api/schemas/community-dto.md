@@ -41,6 +41,7 @@ As returned by the server. A `null`-able field is still always present.
 
 - Response of [`POST /v1/communities`](/api/community/create-community/)
 - Response of [`PATCH /v1/communities/{id}`](/api/community/update-community/)
+- Response of [`POST /v1/communities/{id}/spaces`](/api/community/mutate-space/)
 - Field of [`CommunityViewDto`](/api/schemas/community-view-dto/) (response)
 
 ## Related

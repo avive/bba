@@ -189,6 +189,10 @@
           "path": "/api/boards/list-board-posts/"
         },
         {
+          "label": "GET /v1/posts",
+          "path": "/api/boards/list-posts/"
+        },
+        {
           "label": "POST /v1/boards/{slug}/posts",
           "path": "/api/boards/create-board-post/"
         },
@@ -296,6 +300,10 @@
         {
           "label": "POST /v1/communities/{id}/join",
           "path": "/api/community/join-community/"
+        },
+        {
+          "label": "POST /v1/communities/{id}/spaces",
+          "path": "/api/community/mutate-space/"
         },
         {
           "label": "POST /v1/posts/{id}/freshness",
@@ -1222,6 +1230,10 @@
           "path": "/api/schemas/community-space-dto/"
         },
         {
+          "label": "CommunitySpaceRequestDto",
+          "path": "/api/schemas/community-space-request-dto/"
+        },
+        {
           "label": "CommunityStaffChangeDto",
           "path": "/api/schemas/community-staff-change-dto/"
         },
@@ -1834,6 +1846,14 @@
           "path": "/api/schemas/post-bounty-summary-dto/"
         },
         {
+          "label": "PostPageDto",
+          "path": "/api/schemas/post-page-dto/"
+        },
+        {
+          "label": "PostPageItemDto",
+          "path": "/api/schemas/post-page-item-dto/"
+        },
+        {
           "label": "PostQuotesResponseDto",
           "path": "/api/schemas/post-quotes-response-dto/"
         },
@@ -1868,6 +1888,18 @@
         {
           "label": "PublicDmPolicyDto",
           "path": "/api/schemas/public-dm-policy-dto/"
+        },
+        {
+          "label": "PublicRefDto",
+          "path": "/api/schemas/public-ref-dto/"
+        },
+        {
+          "label": "PublicRefSpaceDto",
+          "path": "/api/schemas/public-ref-space-dto/"
+        },
+        {
+          "label": "PublicRefViaDto",
+          "path": "/api/schemas/public-ref-via-dto/"
         },
         {
           "label": "PutEncryptedPersonalStateDto",
@@ -2480,6 +2512,18 @@
         {
           "label": "hgy community update",
           "path": "/cli/community/update/"
+        },
+        {
+          "label": "hgy community space add",
+          "path": "/cli/community/space/add/"
+        },
+        {
+          "label": "hgy community space remove",
+          "path": "/cli/community/space/remove/"
+        },
+        {
+          "label": "hgy community space move",
+          "path": "/cli/community/space/move/"
         },
         {
           "label": "hgy community leave",
