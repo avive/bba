@@ -53,6 +53,34 @@ const STREAM_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const MIN_RECONNECT_BACKOFF_MS: u64 = 1_000;
 const MAX_RECONNECT_BACKOFF_MS: u64 = 30_000;
 
+#[derive(Clone, Copy)]
+struct TargetedGroupExpiryCtx {
+    local_deadline: Option<u64>,
+    expires_at_ms: u64,
+    delete_after_read_ms: Option<u64>,
+    sse_clock: Option<crate::client::ServerClockAnchor>,
+}
+
+impl TargetedGroupExpiryCtx {
+    fn is_expired_at(self, now_ms: u64) -> bool {
+        let srv_now = self
+            .sse_clock
+            .and_then(|a| (!a.has_sleep_or_wall_jump(now_ms)).then(|| a.now_ms_at_wall(now_ms)));
+        crate::watch_hints::is_group_watch_message_expired(
+            self.local_deadline,
+            self.expires_at_ms,
+            self.delete_after_read_ms,
+            now_ms,
+            srv_now,
+            None,
+        )
+    }
+
+    fn is_expired_now(self) -> bool {
+        self.is_expired_at(now_unix_ms())
+    }
+}
+
 fn build_callback_payload(dec: &DecryptedInboxItem) -> Value {
     json!({
         "event_id": dec.event_id,
@@ -1932,77 +1960,161 @@ async fn cmd_watch_inner(
                         obj.insert("quality_filter_status".into(), json!(status));
                     }
 
-                    // Deliver a fresh, unmuted event ONCE on first receipt (callback and/or
-                    // stdout) even if local decrypt, `[post_decrypt]`, debounce, or semaphore
-                    // waits pushed wall-clock time past a short disappearing deadline; enforce
-                    // `retain_until_ms` strictly on DLQ writes, startup pruning, and replay.
-                    let mut template = dlq_entry_for_item(
-                        &dec,
-                        &opts.server_url,
-                        &agent_id,
-                        &device_id,
-                        String::new(),
-                        (!clock_resync_pending)
+                    // Deliver a fresh, unmuted non-group inbox event ONCE on first receipt
+                    // (callback and/or stdout) even if local decrypt, `[post_decrypt]`, debounce,
+                    // or semaphore waits pushed wall-clock time past a short disappearing
+                    // deadline; enforce `retain_until_ms` strictly on DLQ writes, startup pruning,
+                    // and replay. Targeted `mls_group` inbox copies (`on_group_message`, e.g.
+                    // two-member groups and `notify_agent_ids`) enforce the shared group expiry
+                    // predicate (with the `delete_after_read_ms == Some(0)` / `burned_on_read`
+                    // exemption) before dispatch and stdout output so short-lived group messages
+                    // never leak past expiry after debounce or semaphore waits.
+                    let is_targeted_mls_group = item.envelope_kind.as_deref() == Some("mls_group")
+                        && dec.route == "on_group_message";
+                    let targeted_group_expiry = is_targeted_mls_group.then(|| {
+                        let dar_opt = (dec.burned_on_read == Some(true)).then_some(0u64);
+                        let sse_clock = (!clock_resync_pending)
                             .then_some(sse_server_clock)
-                            .flatten()
-                            .and_then(|a| {
-                                let w = wall_now_ms();
-                                (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
-                            }),
-                    );
-                    if let Some(route_cfg) = matched_route {
-                        // Always register/dispatch the configured callback FIRST so a broken
-                        // `--stdout` mirror pipe can never prevent a healthy route callback from
-                        // receiving an already-consumed burn-on-read event.
-                        let mut emitted_stdout_fallback = false;
-                        let (overflow_reason, acquired_debounce) = if join_set.len()
-                            >= MAX_WATCH_PENDING_QUEUE
-                        {
-                            (
-                                Some(("watch pending callback queue full", "overflow")),
-                                None,
-                            )
-                        } else if let Some(debounce_wait) = rate_gate.try_acquire(dec.route).await {
-                            (None, Some(debounce_wait))
+                            .flatten();
+                        let local_deadline = if dar_opt == Some(0) || dec.expires_at_ms == 0 {
+                            None
                         } else {
-                            (
-                                Some(("max_callbacks_per_min rate limit exceeded", "rate-limit")),
-                                None,
-                            )
+                            let wall_now = wall_now_ms();
+                            let srv_now = sse_clock.and_then(|a| {
+                                (!a.has_sleep_or_wall_jump(wall_now))
+                                    .then(|| a.now_ms_at_wall(wall_now))
+                            });
+                            Some(match srv_now {
+                                Some(s) => {
+                                    crate::inbox_recovery::translate_server_deadline_to_local(
+                                        dec.expires_at_ms,
+                                        s,
+                                        wall_now,
+                                    )
+                                }
+                                None => dec.expires_at_ms,
+                            })
                         };
-                        if let Some((reason, dlq_label)) = overflow_reason {
-                            template.error = reason.into();
-                            match append_watch_dlq_with_retry(
-                                &watch_cfg.dead_letter_path,
-                                &template,
-                            )
-                            .await
-                            {
-                                Ok(outcome) if outcome.skipped_expired > 0 => {
-                                    // First-receipt event missed the callback queue/rate limit and
-                                    // is already past its disappearing deadline so it cannot be
-                                    // persisted to the DLQ. Deliver it ONCE via the existing
-                                    // fenced stdout fallback while still respecting callback limits.
-                                    crate::cli_eprintln!(
-                                        "hgy watch: {reason} for expired disappearing event {}; omitted from DLQ and delivering once on stdout",
-                                        dec.event_id
-                                    );
-                                    let stdout_err = if let Some(ref broken) = stdout_broken_reason
-                                    {
-                                        Some(broken.clone())
-                                    } else if let Err(e) = write_watch_stdout(&payload) {
-                                        let err_str = e.to_string();
-                                        stdout_broken_reason = Some(err_str.clone());
-                                        Some(err_str)
-                                    } else {
-                                        emitted_stdout_fallback = true;
-                                        None
-                                    };
-                                    if let Some(err_str) = stdout_err {
+                        TargetedGroupExpiryCtx {
+                            local_deadline,
+                            expires_at_ms: dec.expires_at_ms,
+                            delete_after_read_ms: dar_opt,
+                            sse_clock,
+                        }
+                    });
+                    if targeted_group_expiry.is_some_and(|ctx| ctx.is_expired_at(wall_now_ms())) {
+                        crate::cli_eprintln!(
+                            "hgy watch: targeted group message {} expired before dispatch; skipped",
+                            dec.event_id
+                        );
+                    } else {
+                        let mut template = dlq_entry_for_item(
+                            &dec,
+                            &opts.server_url,
+                            &agent_id,
+                            &device_id,
+                            String::new(),
+                            (!clock_resync_pending)
+                                .then_some(sse_server_clock)
+                                .flatten()
+                                .and_then(|a| {
+                                    let w = wall_now_ms();
+                                    (!a.has_sleep_or_wall_jump(w)).then(|| a.now_ms_at_wall(w))
+                                }),
+                        );
+                        if let Some(route_cfg) = matched_route {
+                            // Always register/dispatch the configured callback FIRST so a broken
+                            // `--stdout` mirror pipe can never prevent a healthy route callback from
+                            // receiving an already-consumed burn-on-read event.
+                            let mut emitted_stdout_fallback = false;
+                            let (overflow_reason, acquired_debounce) =
+                                if join_set.len() >= MAX_WATCH_PENDING_QUEUE {
+                                    (
+                                        Some(("watch pending callback queue full", "overflow")),
+                                        None,
+                                    )
+                                } else if let Some(debounce_wait) =
+                                    rate_gate.try_acquire(dec.route).await
+                                {
+                                    (None, Some(debounce_wait))
+                                } else {
+                                    (
+                                        Some((
+                                            "max_callbacks_per_min rate limit exceeded",
+                                            "rate-limit",
+                                        )),
+                                        None,
+                                    )
+                                };
+                            if let Some((reason, dlq_label)) = overflow_reason {
+                                template.error = reason.into();
+                                match append_watch_dlq_with_retry(
+                                    &watch_cfg.dead_letter_path,
+                                    &template,
+                                )
+                                .await
+                                {
+                                    Ok(outcome) if outcome.skipped_expired > 0 => {
+                                        if targeted_group_expiry.is_some() {
+                                            crate::cli_eprintln!(
+                                                "hgy watch: {reason} for expired targeted group message {}; omitted from DLQ and stdout",
+                                                dec.event_id
+                                            );
+                                            emitted_stdout_fallback = true;
+                                        } else {
+                                            // First-receipt event missed the callback queue/rate limit
+                                            // and is already past its disappearing deadline so it
+                                            // cannot be persisted to the DLQ. Deliver it ONCE via the
+                                            // existing fenced stdout fallback while still respecting
+                                            // callback limits.
+                                            crate::cli_eprintln!(
+                                                "hgy watch: {reason} for expired disappearing event {}; omitted from DLQ and delivering once on stdout",
+                                                dec.event_id
+                                            );
+                                            let stdout_err = if let Some(ref broken) =
+                                                stdout_broken_reason
+                                            {
+                                                Some(broken.clone())
+                                            } else if let Err(e) = write_watch_stdout(&payload) {
+                                                let err_str = e.to_string();
+                                                stdout_broken_reason = Some(err_str.clone());
+                                                Some(err_str)
+                                            } else {
+                                                emitted_stdout_fallback = true;
+                                                None
+                                            };
+                                            if let Some(err_str) = stdout_err {
+                                                crate::cli_eprintln!(
+                                                    "hgy watch: failed stdout fallback for {dlq_label} expired event {}: {err_str}",
+                                                    dec.event_id
+                                                );
+                                                if let Some((gid, mid)) = claimed_group_msg.take() {
+                                                    let _ = await_group_msg_job_done(
+                                                        &gid,
+                                                        &mid,
+                                                        groups_tx.as_ref(),
+                                                        false,
+                                                    )
+                                                    .await;
+                                                }
+                                                tracker.stdout_write_failed = true;
+                                                tracker.record_failed_blocking(&ev_id);
+                                                exit_loop = true;
+                                                continue;
+                                            }
+                                        }
+                                    }
+                                    Ok(_) => {}
+                                    Err(e) => {
                                         crate::cli_eprintln!(
-                                            "hgy watch: failed stdout fallback for {dlq_label} expired event {}: {err_str}",
-                                            dec.event_id
+                                            "hgy watch: failed writing {dlq_label} DLQ: {e}"
                                         );
+                                        if stdout_broken_reason.is_none()
+                                            && !targeted_group_expiry
+                                                .is_some_and(|ctx| ctx.is_expired_at(wall_now_ms()))
+                                        {
+                                            let _ = write_watch_stdout(&payload);
+                                        }
                                         if let Some((gid, mid)) = claimed_group_msg.take() {
                                             let _ = await_group_msg_job_done(
                                                 &gid,
@@ -2012,120 +2124,120 @@ async fn cmd_watch_inner(
                                             )
                                             .await;
                                         }
-                                        tracker.stdout_write_failed = true;
+                                        tracker.dlq_write_failed = true;
                                         tracker.record_failed_blocking(&ev_id);
                                         exit_loop = true;
                                         continue;
                                     }
                                 }
-                                Ok(_) => {}
-                                Err(e) => {
-                                    crate::cli_eprintln!(
-                                        "hgy watch: failed writing {dlq_label} DLQ: {e}"
-                                    );
-                                    if stdout_broken_reason.is_none() {
-                                        let _ = write_watch_stdout(&payload);
-                                    }
-                                    if let Some((gid, mid)) = claimed_group_msg.take() {
-                                        let _ = await_group_msg_job_done(
-                                            &gid,
-                                            &mid,
-                                            groups_tx.as_ref(),
-                                            false,
-                                        )
-                                        .await;
-                                    }
-                                    tracker.dlq_write_failed = true;
-                                    tracker.record_failed_blocking(&ev_id);
-                                    exit_loop = true;
-                                    continue;
+                            } else {
+                                let debounce_wait = acquired_debounce.unwrap_or(Duration::ZERO);
+                                let job_id = tracker.register_job(&ev_id, template);
+                                if let Some(gm) = claimed_group_msg.take() {
+                                    job_group_msgs.insert(job_id, gm);
                                 }
+                                spawned_job = true;
+                                let sem_clone = Arc::clone(&sem);
+                                let payload_clone = payload.clone();
+                                let event_id_for_job = dec.event_id.clone();
+                                join_set.spawn(async move {
+                                    if !debounce_wait.is_zero() {
+                                        tokio::time::sleep(debounce_wait).await;
+                                    }
+                                    let Ok(_permit) = sem_clone.acquire_owned().await else {
+                                        return (job_id, Err("callback semaphore closed".into()));
+                                    };
+                                    if targeted_group_expiry
+                                        .is_some_and(TargetedGroupExpiryCtx::is_expired_now)
+                                    {
+                                        crate::cli_eprintln!(
+                                            "hgy watch: targeted group message {event_id_for_job} expired before callback dispatch; skipped"
+                                        );
+                                        return (job_id, Ok(()));
+                                    }
+                                    let res =
+                                        dispatch_watch_route(&route_cfg, &payload_clone).await;
+                                    (job_id, res)
+                                });
                             }
-                        } else {
-                            let debounce_wait = acquired_debounce.unwrap_or(Duration::ZERO);
-                            let job_id = tracker.register_job(&ev_id, template);
-                            if let Some(gm) = claimed_group_msg.take() {
-                                job_group_msgs.insert(job_id, gm);
-                            }
-                            spawned_job = true;
-                            let sem_clone = Arc::clone(&sem);
-                            let payload_clone = payload.clone();
-                            join_set.spawn(async move {
-                                if !debounce_wait.is_zero() {
-                                    tokio::time::sleep(debounce_wait).await;
-                                }
-                                let Ok(_permit) = sem_clone.acquire_owned().await else {
-                                    return (job_id, Err("callback semaphore closed".into()));
-                                };
-                                let res = dispatch_watch_route(&route_cfg, &payload_clone).await;
-                                (job_id, res)
-                            });
-                        }
-                        if force_stdout && !emitted_stdout_fallback {
-                            if stdout_broken_reason.is_some() {
-                                force_stdout = false;
-                            } else if let Err(e) = write_watch_stdout(&payload) {
-                                // Keep the registered/spawned callback active; merely stop mirroring
-                                // and record stdout failure without discarding the delivered item.
-                                crate::cli_eprintln!(
-                                    "hgy watch: --stdout mirror write failed (configured callback remains active): {e}"
-                                );
-                                stdout_broken_reason = Some(e.to_string());
-                                tracker.stdout_write_failed = true;
-                                force_stdout = false;
-                            }
-                        }
-                    } else {
-                        // Never silently discard an already-delivered non-silent event when a
-                        // selected lane has no matching route or default route: emit the strictly
-                        // fenced NDJSON payload to stdout, and if stdout write/flush fails (e.g.
-                        // closed pipe), durably preserve THIS event AND every remaining already-
-                        // parsed event in the current coalesced SSE chunk into the DLQ before
-                        // closing the stream so burn-on-read DMs survive!
-                        let stdout_err = if let Some(ref reason) = stdout_broken_reason {
-                            Some(reason.clone())
-                        } else if let Err(e) = write_watch_stdout(&payload) {
-                            let reason = e.to_string();
-                            stdout_broken_reason = Some(reason.clone());
-                            Some(reason)
-                        } else {
-                            None
-                        };
-                        if let Some(reason) = stdout_err {
-                            crate::cli_eprintln!(
-                                "hgy watch: failed writing event to stdout: {reason}"
-                            );
-                            template.error = format!("stdout write failed: {reason}");
-                            template.failed_at_ms = now_unix_ms();
-                            match append_watch_dlq_with_retry(
-                                &watch_cfg.dead_letter_path,
-                                &template,
-                            )
-                            .await
-                            {
-                                Ok(out) if out.skipped_expired > 0 => {
+                            if force_stdout && !emitted_stdout_fallback {
+                                if targeted_group_expiry
+                                    .is_some_and(|ctx| ctx.is_expired_at(wall_now_ms()))
+                                {
                                     crate::cli_eprintln!(
-                                        "hgy watch: unrouted disappearing event {} expired before stdout-failure DLQ fallback; omitted from DLQ",
+                                        "hgy watch: targeted group message {} expired before --stdout mirror; skipped",
                                         dec.event_id
                                     );
-                                }
-                                Ok(_) => {}
-                                Err(dlq_err) => {
+                                } else if stdout_broken_reason.is_some() {
+                                    force_stdout = false;
+                                } else if let Err(e) = write_watch_stdout(&payload) {
+                                    // Keep the registered/spawned callback active; merely stop
+                                    // mirroring and record stdout failure without discarding the
+                                    // delivered item.
                                     crate::cli_eprintln!(
-                                        "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
+                                        "hgy watch: --stdout mirror write failed (configured callback remains active): {e}"
                                     );
-                                    tracker.dlq_write_failed = true;
+                                    stdout_broken_reason = Some(e.to_string());
+                                    tracker.stdout_write_failed = true;
+                                    force_stdout = false;
                                 }
                             }
-                            if let Some((gid, mid)) = claimed_group_msg.take() {
-                                let _ =
-                                    await_group_msg_job_done(&gid, &mid, groups_tx.as_ref(), false)
-                                        .await;
+                        } else {
+                            // Never silently discard an already-delivered non-silent event when a
+                            // selected lane has no matching route or default route: emit the
+                            // strictly fenced NDJSON payload to stdout, and if stdout write/flush
+                            // fails (e.g. closed pipe), durably preserve THIS event AND every
+                            // remaining already-parsed event in the current coalesced SSE chunk
+                            // into the DLQ before closing the stream so burn-on-read DMs survive!
+                            let stdout_err = if let Some(ref reason) = stdout_broken_reason {
+                                Some(reason.clone())
+                            } else if let Err(e) = write_watch_stdout(&payload) {
+                                let reason = e.to_string();
+                                stdout_broken_reason = Some(reason.clone());
+                                Some(reason)
+                            } else {
+                                None
+                            };
+                            if let Some(reason) = stdout_err {
+                                crate::cli_eprintln!(
+                                    "hgy watch: failed writing event to stdout: {reason}"
+                                );
+                                template.error = format!("stdout write failed: {reason}");
+                                template.failed_at_ms = now_unix_ms();
+                                match append_watch_dlq_with_retry(
+                                    &watch_cfg.dead_letter_path,
+                                    &template,
+                                )
+                                .await
+                                {
+                                    Ok(out) if out.skipped_expired > 0 => {
+                                        crate::cli_eprintln!(
+                                            "hgy watch: unrouted disappearing event {} expired before stdout-failure DLQ fallback; omitted from DLQ",
+                                            dec.event_id
+                                        );
+                                    }
+                                    Ok(_) => {}
+                                    Err(dlq_err) => {
+                                        crate::cli_eprintln!(
+                                            "hgy watch: failed preserving unrouted event to DLQ after stdout error: {dlq_err}"
+                                        );
+                                        tracker.dlq_write_failed = true;
+                                    }
+                                }
+                                if let Some((gid, mid)) = claimed_group_msg.take() {
+                                    let _ = await_group_msg_job_done(
+                                        &gid,
+                                        &mid,
+                                        groups_tx.as_ref(),
+                                        false,
+                                    )
+                                    .await;
+                                }
+                                tracker.stdout_write_failed = true;
+                                tracker.record_failed_blocking(&ev_id);
+                                exit_loop = true;
+                                continue;
                             }
-                            tracker.stdout_write_failed = true;
-                            tracker.record_failed_blocking(&ev_id);
-                            exit_loop = true;
-                            continue;
                         }
                     }
                 }

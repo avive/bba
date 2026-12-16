@@ -108,9 +108,15 @@ const fn watch_groups_rate_pause() -> Duration {
 /// emission time (`now_ms` local wall clock and, when available, monotonic `server_now_ms`
 /// against `expires_at_ms` / `server_now_at_fetch_ms + delete_after_read_ms`).
 ///
+/// Zero-delay burn-on-read messages (`delete_after_read_ms == Some(0)`) skip the
+/// `expires_at_ms` check because the server clamps `effective_expires_at_ms` to the last
+/// reader's own fetch instant on delivery; those messages keep show-once semantics (bounded
+/// only by any explicit `deadline_opt` local recovery cutoff).
+///
 /// Called immediately before every watch emission site (`dispatch_watch_route` after debounce
-/// and semaphore wait, `--stdout` mirror after a slow callback, and unrouted `--stdout`) so a
-/// short-lived disappearing message can never leak past its deadline.
+/// and semaphore wait, `--stdout` mirror after a slow callback, unrouted `--stdout`, and
+/// targeted `mls_group` inbox callback jobs) so a short-lived disappearing message can never
+/// leak past its deadline.
 #[must_use]
 pub fn is_group_watch_message_expired(
     deadline_opt: Option<u64>,
@@ -122,6 +128,9 @@ pub fn is_group_watch_message_expired(
 ) -> bool {
     if deadline_opt.is_some_and(|d| now_ms > d) {
         return true;
+    }
+    if delete_after_read_ms == Some(0) {
+        return false;
     }
     if let Some(srv_now) = server_now_ms {
         if expires_at_ms > 0 && srv_now > expires_at_ms {

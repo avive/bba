@@ -507,8 +507,9 @@ fn group_watch_emission_expiry_checks_local_deadline_and_monotonic_server_clock(
         Some(base_ms),
     ));
 
-    // 5. Zero-delay burn-on-read (`delete_after_read_ms == Some(0)`) with `deadline_opt == None`
-    //    is not treated as expired by `dar == 0`, while its absolute `expires_at_ms` still applies.
+    // 5. Zero-delay burn-on-read (`delete_after_read_ms == Some(0)`) skips `expires_at_ms`
+    //    because the server clamps `effective_expires_at_ms` to the last reader's fetch instant;
+    //    only an explicit local recovery `deadline_opt` expires a recovered `dar == 0` copy.
     assert!(!is_group_watch_message_expired(
         None,
         base_ms + 60_000,
@@ -517,12 +518,20 @@ fn group_watch_emission_expiry_checks_local_deadline_and_monotonic_server_clock(
         Some(base_ms + 1_000),
         Some(base_ms),
     ));
-    assert!(is_group_watch_message_expired(
+    assert!(!is_group_watch_message_expired(
         None,
-        base_ms + 1_000,
+        base_ms,
         Some(0),
-        base_ms + 500,
-        Some(base_ms + 1_001),
+        base_ms + 2_000,
+        Some(base_ms + 2_000),
+        Some(base_ms),
+    ));
+    assert!(is_group_watch_message_expired(
+        Some(base_ms + 900_000),
+        base_ms,
+        Some(0),
+        base_ms + 900_001,
+        Some(base_ms + 900_001),
         Some(base_ms),
     ));
 }
