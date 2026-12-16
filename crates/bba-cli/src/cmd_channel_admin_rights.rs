@@ -8,7 +8,9 @@ use crate::{
     GlobalOpts, apply_global_flag, bad_input, detect_global_flag, keystore_err, next_str,
     parse_arg_err, require_passphrase,
 };
-use bba_crypto::{GroupAdminRightsV2SignInput, canonical_group_admin_rights_v2_bytes, random_bytes};
+use bba_crypto::{
+    GroupAdminRightsV2SignInput, canonical_group_admin_rights_v2_bytes, random_bytes,
+};
 use bba_proto::{
     CipherSuiteId, ErrorCode, GroupAdminRightsRequestDto, GroupAdminRightsResponseDto, IdKind,
     WIRE_PROTOCOL_VERSION_V2, b64_encode, format_typed_id, parse_rights_wire, parse_typed_id,
@@ -91,7 +93,10 @@ pub(crate) async fn cmd_channel_admin_rights(
     let channel_raw = parse_typed_id(IdKind::Channel, &channel)
         .map_err(|e| CliError::local(ErrorCode::InvalidIdPrefix, e.to_string()))?;
     let canonical_group = format_typed_id(IdKind::Channel, channel_raw);
-    let path = format!("/v1/groups/{}/admin-rights", percent_encode(&canonical_group));
+    let path = format!(
+        "/v1/groups/{}/admin-rights",
+        percent_encode(&canonical_group)
+    );
 
     // Read-only listing when neither a target agent nor mutation flags were passed.
     if target.is_none() && !saw_rights_flag && !reset {
@@ -122,9 +127,8 @@ pub(crate) async fn cmd_channel_admin_rights(
     let (action_str, action_code, rights_mask, wire_rights) = if reset {
         ("reset", 2u8, 0u8, None)
     } else {
-        let mask = parse_rights_wire(&raw_rights, false, false).map_err(|e| {
-            bad_input(format!("{} (hint: {})", e.message, e.hint))
-        })?;
+        let mask = parse_rights_wire(&raw_rights, false, false)
+            .map_err(|e| bad_input(format!("{} (hint: {})", e.message, e.hint)))?;
         ("set", 1u8, mask, Some(raw_rights))
     };
 

@@ -171,10 +171,7 @@ fn hooks_toml_account_and_pre_delete_schema_validation_and_watch_routes()
             resolve_watch_route_name(lane, Some(&body), Some("inbox_alert")),
             ev
         );
-        assert_eq!(
-            resolve_watch_route_name(lane, Some(&body), None),
-            ev
-        );
+        assert_eq!(resolve_watch_route_name(lane, Some(&body), None), ev);
     }
     // Peer-authored `dm_request` cannot spoof community alert watch routes.
     assert_eq!(
