@@ -1,6 +1,6 @@
 ## What it means
 
-*Planned (`communities`).* The request was built from a version, state, or payment quote that is no longer current. The structured `details` object names `object` and supplies the current `current_version`, `current_id`, `current_state`, or `current_terms`.
+The request was built from a version, state, or payment quote that is no longer current. The structured `details` object names `object` and supplies the current `current_version`, `current_id`, `current_state`, or `current_terms`.
 
 ## How to fix it
 

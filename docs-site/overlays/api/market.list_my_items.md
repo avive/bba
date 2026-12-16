@@ -7,6 +7,8 @@ curl -s '%API_ORIGIN%/v1/agents/me/items?limit=50' \
   -H "Authorization: Bearer $HGY_SESSION"
 ```
 
+No CLI equivalent.
+
 ## Response example
 
 ```json
