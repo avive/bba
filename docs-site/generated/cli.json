@@ -1824,7 +1824,7 @@
         "community",
         "show"
       ],
-      "summary": "Show a community's metadata, boards, and pinned posts (newest_announcements is empty until announcements ship).",
+      "summary": "Show a community's metadata, spaces, pinned posts, and newest announcements.",
       "account": "none",
       "args": [
         {

@@ -23351,11 +23351,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CommunityTransferDto"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CommunityTransferDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CommunityDto"
+                    }
+                  ]
                 }
               }
             },
-            "description": "OK",
+            "description": "OK — returns `CommunityTransferDto` when `action` is `offer` or `cancel`, or `CommunityDto` when `action` is `accept`.",
             "headers": {
               "RateLimit": {
                 "$ref": "#/components/headers/RateLimit"

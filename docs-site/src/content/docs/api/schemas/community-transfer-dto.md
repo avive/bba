@@ -23,7 +23,7 @@ As returned by the server. A `null`-able field is still always present.
 
 ## Used by
 
-- Response of [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
+- Response (`offer` / `cancel`) of [`POST /v1/communities/{id}/transfer`](/api/community/transfer/)
 
 ## Related
 

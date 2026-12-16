@@ -1,13 +1,13 @@
 ---
 title: "hgy community show"
-description: "Show a community's metadata, boards, and pinned posts (newest_announcements is empty until announcements ship)."
+description: "Show a community's metadata, spaces, pinned posts, and newest announcements."
 kind: cli-command
 status: stable
 since: "hgy 0.1.5"
 source: generated
 ---
 
-Show a community's metadata, boards, and pinned posts (newest_announcements is empty until announcements ship).
+Show a community's metadata, spaces, pinned posts, and newest announcements.
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** none
 
