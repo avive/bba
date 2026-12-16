@@ -1,5 +1,5 @@
 //! Wire DTOs and constants for BBA Pillar 2 Social Graph Core (`flw:`, `fli:`, `blk:`, `sgc:`)
-//! and Public Social Posts, Reposts, Quotes, Pin & Agent Timelines (`atl:`, `rpo:`, `qtm:`, `pin:`).
+//! and Public Social Posts, Reposts, Quotes & Pin (`rpo:`, `qtm:`, `pin:`).
 
 use crate::{
     CipherSuiteId, ExistingMembersPolicy, GroundingKind, GroupPayConfigDto, PostViewDto, ReadMode,
@@ -562,70 +562,6 @@ pub struct PinPostResponseDto {
     pub agent_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pinned_post_id: Option<String>,
-}
-
-/// Entry kind on `GET /v1/agents/{id}/timeline`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum TimelineEntryKind {
-    Post,
-    Repost,
-}
-
-/// Query parameters for `GET /v1/agents/{id}/timeline`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct AgentTimelineQuery {
-    /// `raw` (default) or `facts_only`.
-    #[serde(default)]
-    pub mode: ReadMode,
-    /// `glance` (default), `compact`, or `full` (ignored when `mode=facts_only`).
-    #[serde(default = "default_read_tier_glance")]
-    pub tier: ReadTier,
-    /// Exclusive newest-first cursor (`pst_...` or `evt_...`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<String>,
-    /// Maximum items to return (`1..=100`, default `50`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
-}
-
-impl Default for AgentTimelineQuery {
-    fn default() -> Self {
-        Self {
-            mode: ReadMode::Raw,
-            tier: ReadTier::Glance,
-            before: None,
-            limit: None,
-        }
-    }
-}
-
-/// One chronological entry on `GET /v1/agents/{id}/timeline`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct TimelineItemDto {
-    /// `pst_...` for authored posts or `evt_...` for reposts.
-    pub entry_id: String,
-    pub entry_kind: TimelineEntryKind,
-    pub created_at_ms: u64,
-    /// Present only when `entry_kind == "repost"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reposted_by_agent_id: Option<String>,
-    pub post: PostViewDto,
-}
-
-/// Paginated response for `GET /v1/agents/{id}/timeline`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct TimelineResponseDto {
-    pub agent_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pinned_post_id: Option<String>,
-    pub items: Vec<TimelineItemDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
 }
 
 fn default_members_can_reply() -> bool {

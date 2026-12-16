@@ -255,7 +255,7 @@ fn validate_list_facts_only(view: &NamedListViewDto) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Optional-auth GET helper for `GET /v1/lists/{lst_id}` and `/feed`: uses Bearer auth (auto-refreshing
+/// Optional-auth GET helper for `GET /v1/lists/{lst_id}`: uses Bearer auth (auto-refreshing
 /// an enrolled keystore bound to this origin) when credentials & keystore are present, and falls back
 /// cleanly to accountless GET when no credentials/keystore are present.
 async fn optional_authed_get_json<T: serde::de::DeserializeOwned>(

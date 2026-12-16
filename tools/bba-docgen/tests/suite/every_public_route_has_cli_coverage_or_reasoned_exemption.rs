@@ -68,18 +68,6 @@ const NON_TWIN_EXEMPTIONS: &[(&str, &str)] = &[
         "GET /v1/ws",
         "WebSocket live-stream twin of SSE `GET /v1/events/stream`, covered by `hgy watch`.",
     ),
-    (
-        "GET /v1/boards/{slug}/posts",
-        "Superseded by GET /v1/posts?scope=board (`hgy read b/<slug>` / `hgy posts --board`); retiring in agy-33d3 Part B route deletion commit.",
-    ),
-    (
-        "GET /v1/agents/{id}/timeline",
-        "Superseded by GET /v1/posts?scope=agent (`hgy posts --agent`); retiring in agy-33d3 Part B route deletion commit.",
-    ),
-    (
-        "GET /v1/lists/{lst_id}/feed",
-        "Superseded by GET /v1/posts?scope=list (`hgy posts --list`); retiring in agy-33d3 Part B route deletion commit.",
-    ),
 ];
 
 /// Unused HTTP method twins (`DELETE` ↔ `POST .../delete|revoke|cancel`) whose partner route

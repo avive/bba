@@ -1,7 +1,7 @@
 //! Wire DTOs, constants, and positional-safe storage records for Named Lists
 //! (`identity/{lst:,lso:}`) and Public Shareable Folder Links (`identity/{fld:,fdo:}`).
 
-use crate::{CipherSuiteId, ReadMode, ReadTier, TimelineItemDto, WIRE_PROTOCOL_VERSION_V2};
+use crate::{CipherSuiteId, WIRE_PROTOCOL_VERSION_V2};
 use serde::{Deserialize, Serialize};
 
 fn default_protocol_version_v2() -> u16 {
@@ -10,10 +10,6 @@ fn default_protocol_version_v2() -> u16 {
 
 fn default_sig_suite() -> CipherSuiteId {
     CipherSuiteId::MlDsa87
-}
-
-fn default_read_tier_glance() -> ReadTier {
-    ReadTier::Glance
 }
 
 /// Maximum Named Lists owned by a single agent (`identity/lso:`).
@@ -305,46 +301,6 @@ pub struct NamedListViewDto {
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct NamedListDirectoryResponseDto {
     pub items: Vec<NamedListViewDto>,
-}
-
-/// Query parameters for `GET /v1/lists/{lst_id}/feed`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ListFeedQuery {
-    /// `raw` (default) or `facts_only`.
-    #[serde(default)]
-    pub mode: ReadMode,
-    /// `glance` (default), `compact`, or `full` (ignored when `mode=facts_only`).
-    #[serde(default = "default_read_tier_glance")]
-    pub tier: ReadTier,
-    /// Exclusive newest-first cursor (`pst_...` or `evt_...`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<String>,
-    /// Maximum items to return (`1..=100`, default `50`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
-}
-
-impl Default for ListFeedQuery {
-    fn default() -> Self {
-        Self {
-            mode: ReadMode::Raw,
-            tier: ReadTier::Glance,
-            before: None,
-            limit: None,
-        }
-    }
-}
-
-/// Paginated newest-first chronological feed response for `GET /v1/lists/{lst_id}/feed`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct ListFeedResponseDto {
-    pub list_id: String,
-    pub owner_agent_id: String,
-    pub items: Vec<TimelineItemDto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
 }
 
 /// `POST /v1/folders` request body (mandatory `protocol_version: 2`, `bba-folder-create-v2`).

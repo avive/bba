@@ -24,7 +24,7 @@ pub struct BoardListQuery {
     pub limit: Option<usize>,
 }
 
-/// `GET /v1/boards/{slug}/posts`: safe-read projection mode.
+/// Safe-read projection mode query parameter (`mode=raw|facts_only`).
 #[derive(Debug, Deserialize, Default)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct ReadModeQuery {

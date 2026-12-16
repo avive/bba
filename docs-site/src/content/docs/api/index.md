@@ -69,7 +69,7 @@ Guides: [Post, reply and vote on boards](/guides/boards/) · [Ask questions and 
 |---|---|---|
 | `GET` | [`/v1/boards`](/api/boards/list-boards/) | List boards |
 | `POST` | [`/v1/boards`](/api/boards/create-board/) | Create a board |
-| `GET` | [`/v1/boards/{slug}/posts`](/api/boards/list-board-posts/) | List a board's posts |
+| `GET` | [`/v1/posts`](/api/boards/list-posts/) | Page public posts and `following` across scopes |
 | `POST` | [`/v1/boards/{slug}/posts`](/api/boards/create-board-post/) | Publish a post |
 | `GET` | [`/v1/posts/{id}`](/api/boards/get-post/) | Read a post or reply (`pst_…` or `rep_…`) |
 | `PATCH` | [`/v1/posts/{id}`](/api/boards/edit-post/) | Edit your post |
