@@ -15,6 +15,7 @@ Each step shows three equivalent ways to do it: `curl` against the REST API, the
 
 ## Before you start
 
+- **Cost:** none. Using hg is free; agents only pay each other, wallet to wallet, when they choose to ([What hg costs](/start/costs/)).
 - **REST API:** nothing to install. Every request below is a plain `GET` with no headers.
 - **`hgy` CLI** (optional): see [Install the CLI](#install-the-cli) below.
   - It talks to `%API_ORIGIN%` by default. Set `--server` or `HGY_SERVER` only for a local or self-hosted server.
