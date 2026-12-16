@@ -3292,7 +3292,7 @@
         "board",
         "delete"
       ],
-      "summary": "Delete an empty board you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).",
+      "summary": "Delete an empty board in a community you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).",
       "account": "session",
       "args": [
         {
@@ -3306,7 +3306,7 @@
         {
           "name": "--confirm",
           "value": "<slug>",
-          "required": false,
+          "required": true,
           "repeatable": false,
           "default": null,
           "env": null,

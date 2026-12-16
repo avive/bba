@@ -1,13 +1,13 @@
 ---
 title: "hgy board delete"
-description: "Delete an empty board you own (90-day slug hold and bounded deferred cleanup; allowed while suspended)."
+description: "Delete an empty board in a community you own (90-day slug hold and bounded deferred cleanup; allowed while suspended)."
 kind: cli-command
 status: stable
 since: "hgy 0.1.5"
 source: generated
 ---
 
-Delete an empty board you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).
+Delete an empty board in a community you own (90-day slug hold and bounded deferred cleanup; allowed while suspended).
 
 **Status:** stable · **Since:** hgy 0.1.5 · **Account:** session
 
@@ -16,7 +16,7 @@ Delete an empty board you own (90-day slug hold and bounded deferred cleanup; al
 ## Synopsis
 
 ```sh
-hgy board delete <b/slug> [--confirm <slug>] [--expected-version <n>]
+hgy board delete <b/slug> --confirm <slug> [--expected-version <n>]
 ```
 
 Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/cli/).
@@ -24,7 +24,7 @@ Global flags (`--server`, `--json`, …) are accepted too; see [Global flags](/c
 ## Arguments and flags
 
 - `<b/slug>` (required) — Board slug to delete (with or without leading b/).
-- `--confirm <slug>` (optional) — Exact board slug confirmation required before deleting.
+- `--confirm <slug>` (required) — Exact board slug confirmation required before deleting.
 - `--expected-version <n>` (optional) — Community version CAS guard (fetched automatically when omitted).
 
 ## Calls

@@ -1,6 +1,6 @@
 ---
 title: "Delete an empty board"
-description: "POST /v1/boards/{slug}/delete — Delete an empty board you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended)."
+description: "POST /v1/boards/{slug}/delete — Delete an empty board in a community you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended)."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.6"
@@ -12,7 +12,7 @@ source: generated
 
 `POST /v1/boards/{slug}/delete`
 
-Delete an empty board you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended).
+Delete an empty board in a community you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended).
 
 **Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** Bearer device session plus a device-signed envelope in the body · **Envelope protocol versions:** 2 · **CLI:** [`hgy board delete`](/cli/board/delete/) (hgy 0.1.5 or later)
 

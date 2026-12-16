@@ -119,10 +119,6 @@ Read one public object (community, insights, board, post, reply, agent, list, al
       ],
       "type": "string"
     },
-    "replies_next_after": {
-      "description": "Present when replies=true and more public replies follow (matches replies.next_cursor): pass back as after to fetch the next page.",
-      "type": "string"
-    },
     "tier": {
       "description": "Effective detail tier applied to post or board reads.",
       "enum": [

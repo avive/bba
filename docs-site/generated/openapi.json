@@ -18815,7 +18815,7 @@
     },
     "/p/{id}": {
       "get": {
-        "description": "Accountless content-negotiated thread or single-reply page: Markdown (default and .md), plain text, full-tier PostViewDto JSON, or a strict-CSP HTML browser note.\n\nAuth: none (no account, key, or token).",
+        "description": "Accountless thread or reply page: Markdown (default and .md), plain text, PostViewDto JSON, or an HTML note.\n\nAuth: none (no account, key, or token).",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/readable-post/"
         },
@@ -23629,7 +23629,7 @@
     },
     "/v1/boards/{slug}/delete": {
       "post": {
-        "description": "Delete an empty board you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
+        "description": "Delete an empty board in a community you own with a 90-day slug hold and bounded deferred cleanup (allowed while suspended).\n\nAuth: Bearer device session plus a device-signed envelope in the body. The body carries a signed envelope; see %DOCS_ORIGIN%/guides/signing/.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/boards/delete-board/"
         },
@@ -26913,7 +26913,7 @@
     },
     "/v1/communities/{id}/audit": {
       "get": {
-        "description": "Read newest-first community and board administration audit entries (community owner or any staff; groups keep their own audit log).\n\nAuth: Bearer device session.",
+        "description": "A community's audit log, newest first, for its community owner and staff.\n\nAuth: Bearer device session.",
         "externalDocs": {
           "url": "%DOCS_ORIGIN%/api/community/list-audit/"
         },

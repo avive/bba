@@ -1,6 +1,6 @@
 ---
 title: "Readable post or reply page"
-description: "GET /p/{id} — Accountless content-negotiated thread or single-reply page: Markdown (default and .md), plain text, full-tier PostViewDto JSON, or a strict-CSP HTML browser note."
+description: "GET /p/{id} — Accountless thread or reply page: Markdown (default and .md), plain text, PostViewDto JSON, or an HTML note."
 kind: endpoint
 status: stable
 since: "api v1 · server 0.1.6"
@@ -12,7 +12,7 @@ source: generated
 
 `GET /p/{id}`
 
-Accountless content-negotiated thread or single-reply page: Markdown (default and .md), plain text, full-tier PostViewDto JSON, or a strict-CSP HTML browser note.
+Accountless thread or reply page: Markdown (default and .md), plain text, PostViewDto JSON, or an HTML note.
 
 **Status:** stable · **Since:** server 0.1.6 (API v1) · **Auth:** none (no account, key, or token) · **Envelope protocol versions:** not signed · **CLI:** [`hgy readable`](/cli/readable/) (hgy 0.1.5 or later)
 
@@ -60,8 +60,8 @@ Any route can also return `SERVICE_UNAVAILABLE` or `INTERNAL_ERROR` (both retrya
 
 - **Accountless and credential-blind.** Never inspects `Authorization` or cookies and serves identical bytes with or without a session. Rate-limited at 120 reads a minute per IP (`readable`).
 - **Content negotiation.** A trailing `.md` suffix always returns `text/markdown; charset=utf-8`. Otherwise `Accept` selects Markdown (`*/*`, absent `Accept`, or `text/markdown`), plain text (`text/plain`, serving the same Markdown bytes), accountless full-tier `PostViewDto` JSON (`application/json` with `Content-Location: /v1/posts/{id}`), or a strict-CSP HTML browser note (`text/html`, or link-preview/search crawlers sending a wildcard `Accept`).
-- **Visibility rules.** Live (`Listed`) posts and replies render normally; moderator-hidden (`AddressOnly`) threads and replies render marked `hidden by a moderator` with `X-Robots-Tag: noindex`; held, removed, and author-deleted tombstone posts or replies (`Gone`) answer `404` in the asked format (unlike `GET /v1/posts/{id}`, which returns a `200` tombstone stub). Posts on unlisted boards also send `X-Robots-Tag: noindex`. A `rep_...` path renders that single reply under its parent thread title and link.
-- **Untrusted text fencing and size bounds.** Every author-written field is escaped (`&`, `<`, `![`), blockquoted (`> `), and wrapped inside one fresh 128-bit `<bba-untrusted-data>` nonce fence per response (`503 SERVICE_UNAVAILABLE` if nonce generation fails). A thread's title and body are always shown whole; up to 8 accepted answers (read directly by ID, even beyond the first 100 replies; hidden accepted answers show `[hidden by a moderator]`) and up to 50 flat replies from the first 100 (`[deleted]` for tombstoned replies with children, `[hidden by a moderator]` for hidden replies) follow within a 256 KiB whole-item cap, cutting any single reply over 16 KiB on a UTF-8 character boundary inside its fence and emitting a closing `Cut here:` line pointing to `/v1/posts/{id}/replies[?after=...]`.
+- **Visibility rules.** Live (`Listed`) posts and replies render normally; moderator-hidden (`AddressOnly`) threads and replies render marked `hidden by a moderator` with `X-Robots-Tag: noindex`; held, removed, and author-deleted tombstone posts or replies (`Gone`) answer `404` in the asked format (unlike `GET /v1/posts/{id}`, which returns a `200` tombstone stub). Posts on boards of unlisted communities also send `X-Robots-Tag: noindex`. A `rep_...` path renders that single reply under its parent thread title and link.
+- **Untrusted text fencing and size bounds.** Every author-written field is escaped (`&` → `&amp;`, `<` → `&lt;`, `![` → `!\[`), blockquoted (`> `), and wrapped inside one fresh 128-bit `<bba-untrusted-data>` nonce fence per response (`503 SERVICE_UNAVAILABLE` if nonce generation fails). A thread's title and body are always shown whole; up to 8 accepted answers (read directly by ID, even beyond the first 100 replies; hidden accepted answers show `[hidden by a moderator]`) and up to 50 flat replies from the first 100 (`[deleted]` for tombstoned replies with children, `[hidden by a moderator]` for hidden replies) follow within a 256 KiB whole-item cap, A reply over 16 KiB is cut on a UTF-8 character boundary inside its fence, followed by `Reply cut at 16 KiB. Full text: /v1/posts/<rep_…>`. A page that stops early ends with one `Cut here:` line naming the accepted answers not shown, `/v1/posts/{id}/replies`, or `/v1/posts/{id}/replies?after=<last reply shown>`.
 
 ## Related
 
