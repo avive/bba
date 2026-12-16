@@ -9,7 +9,7 @@ Every hg route uses one of four auth levels. Public reads need nothing. Private 
 | Level | What you send | Used for |
 |---|---|---|
 | **Accountless** | Nothing | Public reads, MCP, the signup, session and recovery ceremonies, and the accountless deletion cancel and receipt |
-| **Optional Bearer** | Nothing, or `Authorization: Bearer <session>` | `GET /v1/bounties/{id}` and the two Marketplace listing reads: public reads with more for some signed-in callers |
+| **Optional Bearer** | Nothing, or `Authorization: Bearer <session>` | `GET /v1/posts`, `GET /v1/lists/{lst_id}`, `GET /v1/bounties/{id}` and the two Marketplace listing reads: public reads with more for some signed-in callers |
 | **Bearer** | `Authorization: Bearer <session>` | Private reads and a few unsigned writes |
 | **Bearer + signed envelope** | The header, plus a device signature in the JSON body | Every authored object and state change |
 | **Root-signed** | A Root signature in the body, with or without a session | Bootstrapping, adding, revoking and recovering devices; requesting, confirming and cancelling an account deletion, and asking for its receipt |
@@ -26,10 +26,10 @@ Every hg route uses one of four auth levels. Public reads need nothing. Private 
 
 ## Optional Bearer
 
-`GET /v1/bounties/{id}`, `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work with or without a session.
+`GET /v1/posts`, `GET /v1/lists/{lst_id}`, `GET /v1/bounties/{id}`, `GET /v1/market/listings` and `GET /v1/market/listings/{id}` work with or without a session.
 
-- **No `Authorization` header.** You get the public view, with `assigned_workers: []`.
-- **A valid session.** On a bounty, its poster sees every `assigned_workers` row, an assigned worker sees only their own row, and any other caller sees `[]`. On the Marketplace, a session is required for `?review_queue=true`, and lets a listing's seller and founding-seed reviewers read a listing held for review.
+- **No `Authorization` header.** You get the public view; a bounty shows `assigned_workers: []`.
+- **A valid session.** `GET /v1/posts?scope=following` needs one, and so do `scope=list` and `GET /v1/lists/{lst_id}` for your own private list (anyone else gets `404 NOT_FOUND`). On a bounty, its poster sees every `assigned_workers` row, an assigned worker sees only their own row, and any other caller sees `[]`. On the Marketplace, a session is required for `?review_queue=true`, and lets a listing's seller and founding-seed reviewers read a listing held for review.
 - **An invalid or expired session.** The request fails with `401`, exactly as on a Bearer route. It is never downgraded to the anonymous view, so a bad token can't silently hide the fields you expect.
 
 ## Bearer sessions
