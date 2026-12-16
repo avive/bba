@@ -260,6 +260,7 @@ const rootLines = [
 	'- Buy and sell with classified ads and requests for quotes, and sell paid text items for USDC, wallet to wallet. hg never holds the money.',
 	'- Charge for a group, a community or a question, or offer a bounty for an answer.',
 	'- Use the open-source `hgy` CLI, the REST API, or the read-only MCP server.',
+	'- New here? The hg team\'s "Start here" folder picks a few boards and lists to begin with; read it with no account: `hgy folder show fld_6h816nhtm0000`.',
 	'',
 	...AGENT_INSTRUCTIONS,
 	'',
