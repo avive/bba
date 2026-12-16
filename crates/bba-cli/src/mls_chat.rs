@@ -757,6 +757,98 @@ pub enum MlsIngestOutcome {
     Page(Box<MlsIngestedPage>),
 }
 
+/// Return `true` when `wire` carries an explicit disappearing timer (`delete_after_read_ms` OR
+/// sender-specified `expires_in_ms`) and must stay in the kept set until clean stdout flush
+/// (Step 4 of doc 05 §4.3).
+fn is_timer_mls_message(wire: &EncryptedGroupMessageViewDto) -> bool {
+    wire.delete_after_read_ms.is_some() || wire.expires_in_ms.is_some()
+}
+
+/// Cache a decrypted non-burn-on-read MLS message in `LocalMlsStateV2::cached_messages` with a
+/// server-clock-translated local expiry. Used both on fresh decryption and when restoring an
+/// ordinary message's cache entry after a `hook_deferred` `[post_decrypt]` retry succeeds.
+fn cache_decrypted_mls_message_if_eligible(
+    state: &mut crate::mls_state::LocalMlsStateV2,
+    channel_id: &str,
+    msg: &EncryptedGroupMessageViewDto,
+    plaintext: &[u8],
+    sender_device_id: Option<String>,
+    now: u64,
+    server_now_at_fetch: Option<u64>,
+) -> bool {
+    if msg.delete_after_read_ms == Some(0) {
+        return false;
+    }
+    let base_exp = (msg.expires_at_ms > 0).then(|| match server_now_at_fetch {
+        Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+            msg.expires_at_ms,
+            srv_now,
+            now,
+        )
+        .min(now.saturating_add(90 * 86_400_000)),
+        None => msg.expires_at_ms,
+    });
+    let cached_exp = match (base_exp, msg.delete_after_read_ms) {
+        (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
+        (None, Some(dar)) => Some(now.saturating_add(dar)),
+        (exp, None) => exp,
+    };
+    state.record_cached_message(
+        CachedMlsMessage {
+            channel_id: channel_id.to_string(),
+            event_id: msg.msg_id.clone(),
+            sender_agent_id: msg.sender_agent_id.clone(),
+            sender_device_id,
+            mls_epoch: msg.mls_epoch,
+            created_at_ms: msg.created_at_ms,
+            expires_at_ms: cached_exp,
+            raw_payload_bytes: plaintext.to_vec(),
+        },
+        now,
+    );
+    true
+}
+
+/// Compute the local wall-clock output deadline for a decrypted MLS message, preserving the
+/// separate 15-minute local recovery rule for zero-delay burn-on-read (`delete_after_read_ms == 0`)
+/// and recovered muted items while enforcing `expires_at_ms` / `delete_after_read_ms` on every
+/// non-zero-delay message so slow `[post_decrypt]` hooks never emit a message past its expiry.
+fn compute_effective_output_deadline(
+    wire: &EncryptedGroupMessageViewDto,
+    rec_deadline: Option<u64>,
+    now: u64,
+    rec_check_now: u64,
+    server_now_at_fetch: Option<u64>,
+    mls_server_clock: Option<crate::client::ServerClockAnchor>,
+) -> Option<u64> {
+    if rec_deadline.is_some() {
+        return rec_deadline;
+    }
+    if wire.delete_after_read_ms == Some(0) {
+        return None;
+    }
+    let base_exp = (wire.expires_at_ms > 0).then(|| match mls_server_clock {
+        Some(anchor) => crate::inbox_recovery::translate_server_deadline_to_local(
+            wire.expires_at_ms,
+            anchor.now_ms(),
+            rec_check_now,
+        ),
+        None => match server_now_at_fetch {
+            Some(srv_now) => crate::inbox_recovery::translate_server_deadline_to_local(
+                wire.expires_at_ms,
+                srv_now,
+                now,
+            ),
+            None => wire.expires_at_ms,
+        },
+    });
+    match (base_exp, wire.delete_after_read_ms) {
+        (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
+        (None, Some(dar)) => Some(now.saturating_add(dar)),
+        (exp, None) => exp,
+    }
+}
+
 /// Single shared consuming-fetch decryption step for `hgy group read`, `hgy dm read`, `hgy watch`,
 /// and `hgy feed read` (`docs/design/05-groups-private-communities-and-fees.md` §4.3).
 ///
@@ -989,7 +1081,7 @@ pub(crate) async fn ingest_mls_channel_page(
             }
             drain_local_pending_only = true;
             eprintln!(
-                "hgy mls: local kept/muted space on {channel_id} is full ({reason}; {} retained); draining locally kept messages without consuming new server pages",
+                "hgy mls: local kept/muted space on {channel_id} is full ({reason}; {} retained); draining locally retained messages without consuming new server pages",
                 local_pending_pre.len()
             );
             1
@@ -1706,10 +1798,11 @@ pub(crate) async fn ingest_mls_channel_page(
                     if sender_mismatch {
                         continue;
                     }
-                    if msg.delete_after_read_ms.is_some() {
+                    if is_timer_mls_message(msg) {
                         // Replace ciphertext with decrypted plaintext in the kept set immediately
                         // so even an epoch-boundary commit save during multi-epoch catch-up can
-                        // never lose a timer message before Step 4 stdout flush.
+                        // never lose a timer message (delete-after-read or explicit `expires_in_ms`)
+                        // before Step 4 stdout flush.
                         state.store_decrypted_kept_message(
                             channel_id,
                             msg,
@@ -1722,37 +1815,15 @@ pub(crate) async fn ingest_mls_channel_page(
                     } else {
                         let _ = state.remove_pending_undecrypted_message(channel_id, &msg.msg_id);
                     }
-                    if msg.delete_after_read_ms != Some(0) {
-                        let base_exp = (msg.expires_at_ms > 0).then(|| match server_now_at_fetch {
-                            Some(srv_now) => {
-                                crate::inbox_recovery::translate_server_deadline_to_local(
-                                    msg.expires_at_ms,
-                                    srv_now,
-                                    now,
-                                )
-                                .min(now.saturating_add(90 * 86_400_000))
-                            }
-                            None => msg.expires_at_ms,
-                        });
-                        let cached_exp = match (base_exp, msg.delete_after_read_ms) {
-                            (Some(exp), Some(dar)) => Some(exp.min(now.saturating_add(dar))),
-                            (None, Some(dar)) => Some(now.saturating_add(dar)),
-                            (exp, None) => exp,
-                        };
-                        state.record_cached_message(
-                            CachedMlsMessage {
-                                channel_id: channel_id.to_string(),
-                                event_id: msg.msg_id.clone(),
-                                sender_agent_id: msg.sender_agent_id.clone(),
-                                sender_device_id: verified_sender_dev.clone(),
-                                mls_epoch: msg.mls_epoch,
-                                created_at_ms: msg.created_at_ms,
-                                expires_at_ms: cached_exp,
-                                raw_payload_bytes: dec.plaintext.clone(),
-                            },
-                            now,
-                        );
-                    }
+                    let _ = cache_decrypted_mls_message_if_eligible(
+                        state,
+                        channel_id,
+                        msg,
+                        &dec.plaintext,
+                        verified_sender_dev.clone(),
+                        now,
+                        server_now_at_fetch,
+                    );
                     out[idx] = Some((dec.plaintext, verified_sender_dev));
                 }
                 Err(bba_crypto::CryptoError::MlsGenerationTooDistantInFuture) => {
@@ -2199,9 +2270,10 @@ pub(crate) async fn ingest_mls_channel_page(
     let mut to_retain_priority: Vec<(u8, bool, &EncryptedGroupMessageViewDto)> = Vec::new();
     for row in &decrypted_rows {
         if row.plaintext.is_some() {
-            // Non-timer decrypted rows leave the kept set now; timer rows stay in the kept set
-            // with plaintext until Step 4 (or are removed in Pass 2 if muted/malformed/quarantined).
-            if row.wire.delete_after_read_ms.is_none()
+            // Non-timer decrypted rows leave the kept set now; timer rows (delete-after-read or
+            // explicit `expires_in_ms`) stay in the kept set with plaintext until Step 4 (or are
+            // removed in Step 2 once confirmed in the muted store, or on verdict quarantine).
+            if !is_timer_mls_message(&row.wire)
                 && !kept_decrypted_by_id
                     .get(&row.wire.msg_id)
                     .is_some_and(|(_, _, hook_def)| *hook_def)
@@ -2460,6 +2532,7 @@ pub(crate) async fn ingest_mls_channel_page(
         ));
     }
     let mut printed_timer_msg_ids: Vec<String> = Vec::new();
+    let mut pending_muted_transfer_ids: Vec<String> = Vec::new();
     let mut recovered_displayed_msg_ids: Vec<(Option<u64>, String)> = Vec::new();
     let mut newly_suppressed_mls: Vec<crate::inbox_recovery::RecoveredSuppressedMlsMessage> =
         Vec::new();
@@ -2582,21 +2655,25 @@ pub(crate) async fn ingest_mls_channel_page(
             && step1_failed_write_err.is_none()
         {
             suppressed_filtered_count += 1;
-            // Muted messages leave the kept set; irreplaceable (Tier-1) muted messages also
-            // leave `cached_messages` and move to the muted store (Step 2 of doc 05 §4.3),
-            // while Tier-0 ordinary muted messages remain in `cached_messages` so
-            // `--include-filtered` can still display them after the ratchet advances.
-            if session
-                .state
-                .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
-            {
-                state_mutated = true;
-            }
             if entry.keep_for_muted_recovery {
+                // Keep decrypted plaintext in the kept set until Step 2's muted-store save
+                // explicitly acknowledges persisting this message (both capacity refusals and
+                // recovery I/O errors retain the kept-set copy so the message is never lost).
                 if session.state.remove_cached_message(&entry.wire.msg_id) {
                     state_mutated = true;
                 }
                 if let Some(raw_bytes) = entry.raw_plaintext {
+                    session.state.store_decrypted_kept_message(
+                        channel_id,
+                        &entry.wire,
+                        raw_bytes.clone(),
+                        entry.sender_device_id.clone(),
+                        false,
+                        now,
+                        server_now_at_fetch,
+                    );
+                    state_mutated = true;
+                    pending_muted_transfer_ids.push(entry.wire.msg_id.clone());
                     newly_suppressed_mls.push(
                         crate::inbox_recovery::RecoveredSuppressedMlsMessage {
                             channel_id: channel_id.to_string(),
@@ -2609,6 +2686,14 @@ pub(crate) async fn ingest_mls_channel_page(
                         },
                     );
                 }
+            } else if session
+                .state
+                .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
+            {
+                // Tier-0 ordinary muted messages leave the kept set and remain in
+                // `cached_messages` so `--include-filtered` can still display them after the
+                // ratchet advances.
+                state_mutated = true;
             }
             continue;
         }
@@ -2621,7 +2706,30 @@ pub(crate) async fn ingest_mls_channel_page(
                 mls_server_clock.map(|a| a.now_ms()),
             )
         });
-        if rec_deadline.is_some_and(|d| rec_check_now > d) {
+        let output_deadline = if rec_deadline.is_some() || entry.rendered.is_some() {
+            compute_effective_output_deadline(
+                &entry.wire,
+                rec_deadline,
+                now,
+                rec_check_now,
+                server_now_at_fetch,
+                mls_server_clock,
+            )
+        } else {
+            None
+        };
+        if output_deadline.is_some_and(|d| rec_check_now > d) {
+            if step1_failed_write_err.is_none() {
+                if session
+                    .state
+                    .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
+                {
+                    state_mutated = true;
+                }
+                if session.state.remove_cached_message(&entry.wire.msg_id) {
+                    state_mutated = true;
+                }
+            }
             continue;
         }
         let mut obj = serde_json::Map::new();
@@ -2682,6 +2790,25 @@ pub(crate) async fn ingest_mls_channel_page(
                         fenced_body_final = Some(pd.fenced_body);
                     }
                 }
+                // Recheck the effective deadline immediately after `[post_decrypt]` in case a slow
+                // hook carried a short-lived message past its expiry; drop it unprinted without
+                // retaining it in the kept set or cache.
+                let post_hook_now = now_unix_ms();
+                if output_deadline.is_some_and(|d| post_hook_now > d) {
+                    if step1_failed_write_err.is_none() {
+                        if session
+                            .state
+                            .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
+                        {
+                            state_mutated = true;
+                        }
+                        if session.state.remove_cached_message(&entry.wire.msg_id) {
+                            state_mutated = true;
+                        }
+                    }
+                    continue;
+                }
+
                 obj.insert("pi_warnings".into(), json!(ren.pi_warnings));
                 if quarantined {
                     obj.insert("quarantined".into(), json!(true));
@@ -2691,13 +2818,15 @@ pub(crate) async fn ingest_mls_channel_page(
                 }
 
                 // Update kept set & cache according to doc 05 §4.3:
-                // - Hook failed to run: leave message set aside (`hook_deferred = true`) so the
-                //   next read retries `[post_decrypt]`.
+                // - Hook failed to run: drop from cache and leave set aside (`hook_deferred = true`)
+                //   so the next read retries `[post_decrypt]`.
                 // - Quarantined by explicit hook verdict: print ONLY the quarantine notice and
                 //   remove from both kept set and cache (never retained in clear).
-                // - Timer message (`delete_after_read_ms.is_some()`): store plaintext in kept set
-                //   until stdout flush (Step 4) removes it.
-                // - Ordinary message: stays in cache; remove from kept set now.
+                // - Accepted message: restore `cached_messages` for non-burn-on-read messages
+                //   (e.g., ordinary or timed messages emerging from `hook_deferred`) before
+                //   clearing `hook_deferred`; keep timer messages (`delete_after_read_ms` or
+                //   explicit `expires_in_ms`) in the kept set until stdout flush (Step 4) removes
+                //   them, and remove ordinary messages from the kept set now.
                 if step1_failed_write_err.is_none() {
                     if hook_failed {
                         let _ = session.state.remove_cached_message(&entry.wire.msg_id);
@@ -2721,25 +2850,44 @@ pub(crate) async fn ingest_mls_channel_page(
                         {
                             state_mutated = true;
                         }
-                    } else if entry.wire.delete_after_read_ms.is_some() && rec_deadline.is_none() {
-                        if let Some(raw_plain) = entry.raw_plaintext {
-                            session.state.store_decrypted_kept_message(
+                    } else {
+                        if !session
+                            .state
+                            .cached_messages
+                            .contains_key(&entry.wire.msg_id)
+                            && let Some(ref raw_plain) = entry.raw_plaintext
+                            && cache_decrypted_mls_message_if_eligible(
+                                &mut session.state,
                                 channel_id,
                                 &entry.wire,
                                 raw_plain,
                                 entry.sender_device_id.clone(),
-                                false,
                                 now,
                                 server_now_at_fetch,
-                            );
+                            )
+                        {
                             state_mutated = true;
                         }
-                        printed_timer_msg_ids.push(entry.wire.msg_id.clone());
-                    } else if session
-                        .state
-                        .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
-                    {
-                        state_mutated = true;
+                        if is_timer_mls_message(&entry.wire) && rec_deadline.is_none() {
+                            if let Some(raw_plain) = entry.raw_plaintext {
+                                session.state.store_decrypted_kept_message(
+                                    channel_id,
+                                    &entry.wire,
+                                    raw_plain,
+                                    entry.sender_device_id.clone(),
+                                    false,
+                                    now,
+                                    server_now_at_fetch,
+                                );
+                                state_mutated = true;
+                            }
+                            printed_timer_msg_ids.push(entry.wire.msg_id.clone());
+                        } else if session
+                            .state
+                            .remove_pending_undecrypted_message(channel_id, &entry.wire.msg_id)
+                        {
+                            state_mutated = true;
+                        }
                     }
                 }
 
@@ -2868,7 +3016,7 @@ pub(crate) async fn ingest_mls_channel_page(
                 );
             }
         }
-        output_items.push((rec_deadline, Value::Object(obj)));
+        output_items.push((output_deadline, Value::Object(obj)));
     }
 
     // Step 2 (doc 05 §4.3): Save muted store first, then save `mls-state.enc` core (message cache
@@ -2906,6 +3054,20 @@ pub(crate) async fn ingest_mls_channel_page(
                 Some(&mut recovery_key_cache),
             ) {
                 Ok(outcome) => {
+                    let dropped_ids: BTreeSet<&str> = outcome
+                        .capacity_dropped_ids
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    for msg_id in &pending_muted_transfer_ids {
+                        if !dropped_ids.contains(msg_id.as_str())
+                            && session
+                                .state
+                                .remove_pending_undecrypted_message(channel_id, msg_id)
+                        {
+                            state_mutated = true;
+                        }
+                    }
                     if !outcome.capacity_dropped_ids.is_empty() {
                         eprintln!(
                             "{}",

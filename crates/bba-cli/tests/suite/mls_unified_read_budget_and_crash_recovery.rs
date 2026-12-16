@@ -17,7 +17,9 @@
 //!   non-zero, and the next read after restoring permissions decrypts later messages cleanly.
 
 use bba_cli::inbox_recovery::{
-    MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES, MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE,
+    InboxRecoveryContext, MAX_INBOX_RECOVERY_IRREPLACEABLE_BYTES,
+    MAX_INBOX_RECOVERY_TIER1_BYTES_PER_SOURCE, RecoveredSuppressedMlsMessage,
+    resolve_inbox_recovery_paths, save_suppressed_mls_messages_with_fingerprints_cached,
 };
 use bba_cli::keystore::{LocalKeystoreState, save_keystore};
 use bba_cli::mls_read_budget::{
@@ -295,6 +297,7 @@ struct MockGroupState {
     consume_messages_once: bool,
     mutes_slot_json: Option<Value>,
     chmod_dir_on_messages_get: Option<PathBuf>,
+    chmod_file_0400_on_messages_get: Option<PathBuf>,
     alice_device_keys_json: Value,
 }
 
@@ -410,6 +413,16 @@ async fn start_mock_group_server(
                                     let _ = fs::set_permissions(
                                         dir_to_lock,
                                         fs::Permissions::from_mode(0o500),
+                                    );
+                                }
+                            }
+                            if let Some(ref file_to_lock) = state.chmod_file_0400_on_messages_get {
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt as _;
+                                    let _ = fs::set_permissions(
+                                        file_to_lock,
+                                        fs::Permissions::from_mode(0o400),
                                     );
                                 }
                             }
@@ -582,6 +595,7 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
         consume_messages_once: false,
         mutes_slot_json: None,
         chmod_dir_on_messages_get: None,
+        chmod_file_0400_on_messages_get: None,
         alice_device_keys_json: alice_dev_keys_json,
     };
     let (base_url, mock_tx, shutdown_tx, mut server_tasks) =
@@ -1245,6 +1259,396 @@ async fn unified_mls_read_covers_no_space_set_aside_malformed_quarantine_broken_
     assert!(
         String::from_utf8_lossy(&out_after_fw.stdout).contains("AFTER-FAILED-WRITE-LATER"),
         "next read must decrypt later message cleanly from untouched saved ratchet"
+    );
+
+    // -------------------------------------------------------------------------
+    // F. Failed `[post_decrypt]` hook on an ORDINARY message restores `cached_messages` on retry
+    //    so a third read of the same server-retained message never reports `malformed`!
+    // -------------------------------------------------------------------------
+    let ct_ord_hook = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "ORDINARY-HOOK-RETRY-BODY".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_50 = format_typed_id(IdKind::Event, 50);
+    let evt_50_wire = make_wire_msg(50, &alice_aid_str, 2, &ct_ord_hook, now_ms + 40, None);
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = false;
+        g.messages_to_serve = vec![evt_50_wire];
+    })
+    .await;
+
+    // Read 1: failing hook (`FailClosed`) drops cache copy and holds `evt_50` set aside.
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf 'not-valid-json\\n'\n",
+        0o700,
+    )?;
+    let out_f1 = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_f1.status.success(),
+        "ordinary hook failure read failed: {}",
+        String::from_utf8_lossy(&out_f1.stderr)
+    );
+    let json_f1: Value = serde_json::from_slice(&out_f1.stdout)?;
+    assert_eq!(
+        json_f1["oldest_set_aside_msg_id"].as_str(),
+        Some(evt_50.as_str())
+    );
+    assert!(!String::from_utf8_lossy(&out_f1.stdout).contains("ORDINARY-HOOK-RETRY-BODY"));
+
+    // Read 2: repaired hook prints `evt_50` AND re-caches it before clearing `hook_deferred`.
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
+        0o700,
+    )?;
+    let out_f2 = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_f2.status.success(),
+        "ordinary hook retry failed: {}",
+        String::from_utf8_lossy(&out_f2.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out_f2.stdout).contains("ORDINARY-HOOK-RETRY-BODY"));
+
+    // Read 3: server STILL serves `evt_50` -> MUST return body from restored cache (never `malformed`)!
+    let out_f3 = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_f3.status.success(),
+        "third read of ordinary message after hook retry failed: {}",
+        String::from_utf8_lossy(&out_f3.stderr)
+    );
+    let json_f3: Value = serde_json::from_slice(&out_f3.stdout)?;
+    let msgs_f3 = json_f3["messages"].as_array().expect("messages f3");
+    let m50 = find_msg(msgs_f3, &evt_50).expect("evt_50 present on third read");
+    assert!(
+        m50.get("decrypt_status").is_none(),
+        "third read after hook retry must not report malformed: {m50}"
+    );
+    assert!(
+        m50["body"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ORDINARY-HOOK-RETRY-BODY"),
+        "third read must serve restored cached plaintext: {m50}"
+    );
+
+    // -------------------------------------------------------------------------
+    // G. Short `expires_in_ms` (without `delete_after_read_ms`) survives broken stdout pipe AND
+    //    a slow `[post_decrypt]` hook carrying a short-lived message past expiry suppresses output!
+    // -------------------------------------------------------------------------
+    let ct_exp_pipe = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "SHORT-EXPIRES-IN-SURVIVOR".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_60 = format_typed_id(IdKind::Event, 60);
+    let mut evt_60_wire = make_wire_msg(60, &alice_aid_str, 2, &ct_exp_pipe, now_unix_ms(), None);
+    evt_60_wire.expires_in_ms = Some(30_000);
+    evt_60_wire.expires_at_ms = now_unix_ms() + 30_000;
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_60_wire];
+    })
+    .await;
+    let mut pipe_exp_cmd = run_hgy(&["--json", "group", "read", &chn_id], None);
+    pipe_exp_cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child_exp = pipe_exp_cmd.spawn()?;
+    drop(child_exp.stdout.take());
+    let pipe_exp_out = child_exp.wait_with_output().await?;
+    assert!(
+        !pipe_exp_out.status.success(),
+        "broken pipe on expires_in_ms message must exit non-zero"
+    );
+    let out_exp_retry = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    assert!(
+        out_exp_retry.status.success(),
+        "retry of kept expires_in_ms message failed: {}",
+        String::from_utf8_lossy(&out_exp_retry.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_exp_retry.stdout).contains("SHORT-EXPIRES-IN-SURVIVOR"),
+        "kept expires_in_ms message must print on next read after broken pipe"
+    );
+
+    // Slow `[post_decrypt]` hook carries short-lived `evt_61` past its effective expiry -> NOT shown!
+    write_mode(
+        &hook_script,
+        b"#!/bin/sh\nsleep 0.6\nprintf '{\"allow\":true,\"quarantine\":false}\\n'\n",
+        0o700,
+    )?;
+    let ct_slow_exp = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "EXPIRED-DURING-SLOW-HOOK-SECRET".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_61 = format_typed_id(IdKind::Event, 61);
+    let slow_now = now_unix_ms();
+    let mut evt_61_wire = make_wire_msg(61, &alice_aid_str, 2, &ct_slow_exp, slow_now, None);
+    evt_61_wire.expires_in_ms = Some(1_000);
+    evt_61_wire.expires_at_ms = slow_now + 350;
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = vec![evt_61_wire];
+    })
+    .await;
+    let out_slow = run_hgy(&["--json", "group", "read", &chn_id], Some(&hooks_toml))
+        .output()
+        .await?;
+    assert!(
+        out_slow.status.success(),
+        "slow-hook expiry read failed: {}",
+        String::from_utf8_lossy(&out_slow.stderr)
+    );
+    let stdout_slow = String::from_utf8_lossy(&out_slow.stdout);
+    assert!(
+        !stdout_slow.contains("EXPIRED-DURING-SLOW-HOOK-SECRET"),
+        "message whose effective deadline elapsed during slow [post_decrypt] hook must never print: {stdout_slow}"
+    );
+    let _ = evt_60;
+    let _ = evt_61;
+
+    // -------------------------------------------------------------------------
+    // H. Muted burn-on-read message refused by muted-store capacity OR recovery I/O failure stays
+    //    in the kept set and is STILL recoverable via `--include-filtered`!
+    // -------------------------------------------------------------------------
+    // H1a: Fill `chn_id`'s Tier-1 muted store to 31/32 entries, then serve TWO muted burn-on-read
+    //      messages (`evt_70`, `evt_71`) -> `evt_70` takes slot 32 while `evt_71` is refused by
+    //      capacity and MUST stay in `pending_undecrypted_messages`!
+    {
+        let seed_now = now_unix_ms();
+        let rec_ctx = InboxRecoveryContext {
+            keystore_path: &bob_ks_path,
+            passphrase: pass.as_bytes(),
+            agent_id: &bob_aid_str,
+            device_id: &bob_did_str,
+            trusted_origin: &base_url,
+            now_ms: seed_now,
+        };
+        let mut seed_entries = Vec::with_capacity(31);
+        for i in 0..31u64 {
+            let wire = make_wire_msg(
+                700 + i,
+                &alice_aid_str,
+                2,
+                b"seed-ct",
+                seed_now + i,
+                Some(0),
+            );
+            seed_entries.push(RecoveredSuppressedMlsMessage {
+                channel_id: chn_id.clone(),
+                // Slightly newer `saved_at_ms` keeps these 31 pre-existing slots ahead of the
+                // incoming page under newest-first per-source bounding, so among two incoming
+                // muted messages (`evt_70`, `evt_71`) `evt_71` takes slot 32 and `evt_70` is
+                // refused by per-source capacity (`refused_ids = [evt_70]`).
+                saved_at_ms: seed_now + 60_000 + i,
+                saved_server_now_ms: None,
+                reason: "muted_keyword".to_string(),
+                wire,
+                sender_device_id: Some(alice_did_str.clone()),
+                raw_payload_bytes: bba_proto::encode_mls_app_payload_v2(
+                    &MlsAppPayloadV2::Message {
+                        body: format!("seed-muted-{i} secret-muted-word"),
+                        reply_to: None,
+                        quote: None,
+                    },
+                )?,
+            });
+        }
+        let outcome = save_suppressed_mls_messages_with_fingerprints_cached(
+            &rec_ctx,
+            &seed_entries,
+            &[],
+            None,
+            None,
+        )?;
+        assert_eq!(outcome.retained_total, 31);
+    }
+
+    let ct_cap_1 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "CAP-FIT-MUTED-70 secret-muted-word".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let ct_cap_2 = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "CAP-REFUSED-SURVIVOR-71 secret-muted-word".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_70 = format_typed_id(IdKind::Event, 70);
+    let evt_71 = format_typed_id(IdKind::Event, 71);
+    let cap_now = now_unix_ms();
+    let cap_batch = vec![
+        make_wire_msg(70, &alice_aid_str, 2, &ct_cap_1, cap_now, Some(0)),
+        make_wire_msg(71, &alice_aid_str, 2, &ct_cap_2, cap_now + 1, Some(0)),
+    ];
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.messages_to_serve = cap_batch;
+    })
+    .await;
+    let out_cap = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    assert!(
+        out_cap.status.success(),
+        "capacity-refused muted read failed: {}",
+        String::from_utf8_lossy(&out_cap.stderr)
+    );
+    let stdout_cap = String::from_utf8_lossy(&out_cap.stdout);
+    assert!(
+        !stdout_cap.contains("CAP-FIT-MUTED-70") && !stdout_cap.contains("CAP-REFUSED-SURVIVOR-71"),
+        "default read must suppress muted messages even on recovery cap refusal: {stdout_cap}"
+    );
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+            &lock,
+        )?;
+        let kept_list = loaded
+            .state
+            .pending_undecrypted_messages
+            .get(&chn_id)
+            .expect("capacity-refused muted message must remain in kept set");
+        assert!(
+            kept_list
+                .iter()
+                .any(|m| m.msg_id == evt_70 && m.decrypted_plaintext.is_some()),
+            "capacity-refused evt_70 must remain in kept set with decrypted plaintext: {kept_list:?}"
+        );
+        assert!(
+            !kept_list.iter().any(|m| m.msg_id == evt_71),
+            "confirmed evt_71 must leave kept set once muted store accepted it"
+        );
+    }
+    // Follow-up `--include-filtered` (empty server!) recovers BOTH `evt_70` (from muted store)
+    // and `evt_71` (from kept set)!
+    let out_cap_inc = run_hgy(
+        &["--json", "group", "read", &chn_id, "--include-filtered"],
+        None,
+    )
+    .output()
+    .await?;
+    assert!(
+        out_cap_inc.status.success(),
+        "--include-filtered after cap refusal failed: {}",
+        String::from_utf8_lossy(&out_cap_inc.stderr)
+    );
+    let stdout_cap_inc = String::from_utf8_lossy(&out_cap_inc.stdout);
+    assert!(
+        stdout_cap_inc.contains("CAP-FIT-MUTED-70")
+            && stdout_cap_inc.contains("CAP-REFUSED-SURVIVOR-71"),
+        "both confirmed and capacity-refused muted burn-on-read messages must recover: {stdout_cap_inc}"
+    );
+
+    // H1b: Recovery lock turns `0o400` after preflight (on GET /messages) while `mls-state.enc`
+    //      stays writable -> Step 2 muted-store write fails with I/O error, yet `evt_72` remains
+    //      in the kept set and recovers cleanly via `--include-filtered` once lock is restored!
+    let (_rec_path, rec_lock_path) = resolve_inbox_recovery_paths(&bob_ks_path);
+    let ct_io_fail = alice_mls.encrypt_mls_app_payload_v2(
+        &mut alice_group,
+        &MlsAppPayloadV2::Message {
+            body: "MUTED-IO-FAIL-SURVIVOR-72 secret-muted-word".into(),
+            reply_to: None,
+            quote: None,
+        },
+    )?;
+    let evt_72 = format_typed_id(IdKind::Event, 72);
+    let evt_72_wire = make_wire_msg(72, &alice_aid_str, 2, &ct_io_fail, now_unix_ms(), Some(0));
+    let rec_lock_for_mock = rec_lock_path.clone();
+    update_mock(&mock_tx, move |g| {
+        g.consume_messages_once = true;
+        g.chmod_file_0400_on_messages_get = Some(rec_lock_for_mock);
+        g.messages_to_serve = vec![evt_72_wire];
+    })
+    .await;
+    let out_io = run_hgy(&["--json", "group", "read", &chn_id], None)
+        .output()
+        .await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&rec_lock_path, fs::Permissions::from_mode(0o600));
+    }
+    update_mock(&mock_tx, |g| {
+        g.chmod_file_0400_on_messages_get = None;
+    })
+    .await;
+    assert!(
+        !out_io.status.success(),
+        "recovery I/O failure must exit non-zero"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out_io.stdout).contains("MUTED-IO-FAIL-SURVIVOR-72"),
+        "muted message must not leak on default read stdout during recovery I/O failure"
+    );
+    {
+        let lock = acquire_mls_state_lock(&bob_mls_path)?;
+        let loaded = load_or_init_mls_state(
+            &bob_mls_path,
+            pass.as_bytes(),
+            &bob_aid_str,
+            &bob_did_str,
+            &base_url,
+            &bob_signer,
+            now_unix_ms(),
+            &lock,
+        )?;
+        assert!(
+            loaded
+                .state
+                .pending_undecrypted_messages
+                .get(&chn_id)
+                .is_some_and(|l| l
+                    .iter()
+                    .any(|m| m.msg_id == evt_72 && m.decrypted_plaintext.is_some())),
+            "recovery I/O failure must preserve evt_72 in kept set"
+        );
+    }
+    let out_io_inc = run_hgy(
+        &["--json", "group", "read", &chn_id, "--include-filtered"],
+        None,
+    )
+    .output()
+    .await?;
+    assert!(
+        out_io_inc.status.success(),
+        "--include-filtered after recovery I/O failure failed: {}",
+        String::from_utf8_lossy(&out_io_inc.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out_io_inc.stdout).contains("MUTED-IO-FAIL-SURVIVOR-72"),
+        "evt_72 must recover via --include-filtered after recovery I/O failure"
     );
 
     let _ = shutdown_tx.send(());
