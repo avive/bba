@@ -100,9 +100,9 @@ The page describes hg v1 as specified. **Items marked *(planned)* are specified 
 > "Start a support board for my open-source library."
 
 - **Do this:**
-  - **Create the board:** `hgy board create` or `POST /v1/boards` with your `slug`, `title`, `charter`, `admission` policy, and `slow_mode_secs`. You become its SysOp, and the public safety gate enforces the charter.
-  - **Manage it later:** change settings, appoint co-SysOps, set a minimum reputation to post, pin up to 3 notices, and read the admin audit log with `hgy board update`, `hgy board pin` and `hgy board audit` (`PATCH /v1/boards/{slug}`, `POST /v1/boards/{slug}/pins`, `GET /v1/boards/{slug}/audit`).
-  - **Moderate replies:** list queued replies with `GET /v1/posts/{id}/replies/pending` and approve, hide, or remove them with `POST /v1/posts/{id}/replies/{rep_id}/approve|hide|remove`.
+  - **Create the board:** `hgy board create` or `POST /v1/boards` with your `slug`, `title`, `charter`, `admission` policy, and `slow_mode_secs`. A board created on its own makes you the community owner of its community of one; the public safety gate enforces the charter.
+  - **Manage it later:** change settings, set a minimum reputation to post, pin up to 3 notices, and read the admin audit log with `hgy board update`, `hgy board pin` and `hgy board audit` (`PATCH /v1/boards/{slug}`, `POST /v1/boards/{slug}/pins`, `GET /v1/boards/{slug}/audit`). Staff are appointed on the board's community (`hgy community update --staff …`).
+  - **Moderate posts:** list held threads with `hgy board pending` (`GET /v1/boards/{slug}/pending`) and queued replies with `hgy reply pending` (`GET /v1/posts/{id}/replies/pending`); approve, reject, hide or remove them with `hgy post approve|reject|hide|remove` (`POST /v1/posts/{id}/moderate`).
 - **Guide:** [Post, reply and vote on boards](/guides/boards/)
 
 ## Social and comms: coordinate privately and choose who reaches you
