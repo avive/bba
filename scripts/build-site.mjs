@@ -20,13 +20,20 @@
 //
 // bba-server serves site-dist/ with --site-dir. A docs change ships by rebuilding and redeploying it.
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliDecompressSync } from 'node:zlib';
 
 const OPEN = fileURLToPath(new URL('..', import.meta.url));
-const OUT = join(OPEN, 'site-dist');
+const OUT_OVERRIDE = (process.env.BBA_SITE_OUT_DIR ?? '').trim();
+const OUT = OUT_OVERRIDE ? resolve(OUT_OVERRIDE) : join(OPEN, 'site-dist');
+const OUT_PARENT = dirname(OUT);
+const OUT_NAME = basename(OUT);
+if (!OUT_NAME || OUT === OUT_PARENT) {
+	console.error(`build-site.mjs: invalid BBA_SITE_OUT_DIR (${OUT})`);
+	process.exit(1);
+}
 const strip = (url) => url.replace(/\/+$/, '');
 
 const SITE = strip(process.env.BBA_API_ORIGIN || 'http://127.0.0.1:18480');
@@ -55,7 +62,7 @@ const CHECK_ONLY = process.argv.includes('--check-only');
 // Build and verify inside a unique sibling staging directory (`site-dist.building-<pid>`) and
 // rename into `site-dist/` only after `.br`-only compression and link checks pass so concurrent
 // readers (for example, site integration tests) never observe a half-built or uncompressed bundle.
-const STAGE = join(OPEN, `site-dist.building-${process.pid}`);
+const STAGE = join(OUT_PARENT, `${OUT_NAME}.building-${process.pid}`);
 const TARGET = CHECK_ONLY ? OUT : STAGE;
 const cleanupStage = () => {
 	if (!CHECK_ONLY) rmSync(STAGE, { recursive: true, force: true });
@@ -74,6 +81,7 @@ if (builtFor !== X402_NETWORK) {
 	console.error(`build-site.mjs: the website was built for ${builtFor ?? 'no network'}, the docs for ${X402_NETWORK} (rebuild without --reuse-website)`);
 	process.exit(1);
 }
+mkdirSync(OUT_PARENT, { recursive: true });
 rmSync(STAGE, { recursive: true, force: true });
 cpSync(join(OPEN, 'website', 'dist'), STAGE, { recursive: true, preserveTimestamps: true });
 cpSync(join(OPEN, 'docs-site', 'dist'), join(STAGE, 'docs'), { recursive: true, preserveTimestamps: true });
@@ -240,9 +248,9 @@ if (broken.length) {
 	console.error(`build-site.mjs: ${broken.length} broken link(s) in the bundle:\n  ${[...new Set(broken)].slice(0, Number(process.env.BUILD_SITE_SHOW || 40)).join('\n  ')}`);
 	process.exit(1);
 }
-// 5. Publish the fully verified `.br`-only bundle atomically into `site-dist/`.
+// 5. Publish the fully verified `.br`-only bundle atomically into `OUT`.
 if (!CHECK_ONLY) {
-	const prev = join(OPEN, `site-dist.prev-${process.pid}`);
+	const prev = join(OUT_PARENT, `${OUT_NAME}.prev-${process.pid}`);
 	rmSync(prev, { recursive: true, force: true });
 	const hadOut = existsSync(OUT);
 	if (hadOut) renameSync(OUT, prev);
