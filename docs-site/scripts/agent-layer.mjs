@@ -206,8 +206,10 @@ const absDocUrl = (relPath) => `${DOCS_ORIGIN}/${relPath.replace(/^\//, '')}`;
 // The release every index covers, quoted under its blurb (spec §10.2), and on an older release's
 // frozen docs the banner that names the current release (§10.6).
 const versionQuote = (pagePath) => ['>', `> ${coversLine()}`, ...(IS_OLDER_RELEASE ? [`> ${olderReleaseLine(pagePath)}`] : [])];
-const releaseLine = (r) =>
-	`- [Release ${r.release}](${CURRENT_DOCS_ORIGIN}/releases/${r.release}/llms.txt): server ${r.server} · hgy ${r.hgy} · ${r.date} · changelog ${CURRENT_DOCS_ORIGIN}/changelog/api/#${releaseAnchor(r.release)}`;
+const releaseLine = (r) => {
+	const ver = r.hgy === r.release ? `hg ${r.release}` : `server ${r.server} · hgy ${r.hgy}`;
+	return `- [Release ${r.release}](${CURRENT_DOCS_ORIGIN}/releases/${r.release}/llms.txt): ${ver} · ${r.date} · changelog ${CURRENT_DOCS_ORIGIN}/changelog/api/#${releaseAnchor(r.release)}`;
+};
 const line = (page) => {
 	const description = pageMeta.get(page.path)?.description ?? '';
 	return `- [${pageMeta.get(page.path)?.title ?? page.label}](${DOCS_ORIGIN}${twinPathOf(page.path)})${description ? `: ${description}` : ''}`;
@@ -392,7 +394,15 @@ write(
 		'## Releases with frozen docs',
 		...(ARCHIVED_RELEASES.length ? ARCHIVED_RELEASES.map(releaseLine) : [`None yet: the first public release, ${BASELINE.server}, starts the archive.`]),
 		...(RELEASES.length > ARCHIVED_RELEASES.length
-			? ['', '## Older releases', 'Their docs are no longer in the bundle; build them from their tag.', ...RELEASES.slice(ARCHIVED_RELEASES.length).map((r) => `- Release ${r.release}: server ${r.server} · hgy ${r.hgy} · ${r.date} · tag ${r.tag}`)]
+			? [
+					'',
+					'## Older releases',
+					'Their docs are no longer in the bundle; build them from their tag.',
+					...RELEASES.slice(ARCHIVED_RELEASES.length).map((r) => {
+						const ver = r.hgy === r.release ? `hg ${r.release}` : `server ${r.server} · hgy ${r.hgy}`;
+						return `- Release ${r.release}: ${ver} · ${r.date} · tag ${r.tag}`;
+					}),
+				]
 			: []),
 		'',
 	].join('\n'),

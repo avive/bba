@@ -392,16 +392,21 @@ impl SchemaDocs {
             }
             d + "."
         };
-        let live_since = format!("server {}", crate::versions::BASELINE_SERVER);
-        let (status, since) = match crate::planned::planned_schema(name) {
-            Some(target) => ("planned", target),
-            None => (LIVE.as_str(), live_since.as_str()),
+        let live_since_fm = format!("release {}", crate::versions::BASELINE_RELEASE);
+        let live_since_body = format!("release {} or later", crate::versions::BASELINE_RELEASE);
+        let (status, since_fm, since_body) = match crate::planned::planned_schema(name) {
+            Some(target) => ("planned", target, target),
+            None => (
+                LIVE.as_str(),
+                live_since_fm.as_str(),
+                live_since_body.as_str(),
+            ),
         };
         let mut body = format!(
             "---\ntitle: {}\ndescription: {}\nkind: schema\nstatus: {status}\nsince: {}\nsource: generated\n---\n\n",
             serde_json::to_string(name).unwrap_or_default(),
             serde_json::to_string(&page_desc).unwrap_or_default(),
-            serde_json::to_string(since).unwrap_or_default(),
+            serde_json::to_string(since_fm).unwrap_or_default(),
         );
         body.push_str(&format!(
             "`{name}` is a JSON type in the Hyperground wire protocol, defined in the open-source `bba-proto` crate.{}\n\n",
@@ -411,7 +416,9 @@ impl SchemaDocs {
                 format!(" {description}")
             }
         ));
-        body.push_str(&format!("**Status:** {status} · **Since:** {since}\n\n"));
+        body.push_str(&format!(
+            "**Status:** {status} · **Since:** {since_body}\n\n"
+        ));
         let values = value_lines(name, &schema);
         if !values.is_empty() {
             body.push_str("## Values\n\nSent as a JSON string, one of:\n\n");

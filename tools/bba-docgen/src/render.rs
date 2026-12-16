@@ -416,7 +416,7 @@ fn render_endpoint(
                 match cli_command_planned_since(cli, c) {
                     Some(since) => format!("{link} *(planned · {since})*"),
                     None => match crate::versions::command_since_by_words(cli, c) {
-                        Some(since) => format!("{link} (hgy {since} or later)"),
+                        Some(since) => format!("{link} (release {since} or later)"),
                         None => link,
                     },
                 }
@@ -448,7 +448,7 @@ fn render_endpoint(
         (
             "since",
             yaml_str(&format!(
-                "api v1 · server {}",
+                "api v1 · release {}",
                 crate::versions::route_since(r)
             )),
         ),
@@ -462,7 +462,7 @@ fn render_endpoint(
         r.summary.trim_end_matches('.')
     ));
     body.push_str(&format!(
-        "**Status:** {} · **Since:** server {} (API v1) · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
+        "**Status:** {} · **Since:** release {} or later (API v1) · **Auth:** {} · **Envelope protocol versions:** {versions} · **CLI:** {cli_text}\n\n",
         r.status.as_str(),
         crate::versions::route_since(r),
         route_auth_sentence(r)
@@ -625,6 +625,7 @@ fn render_cli_command(c: &Value) -> Option<Page> {
         .collect();
     let name = path.join(" ");
     let summary = c["summary"].as_str().unwrap_or("");
+    let since_rel = crate::versions::command_release_since(c);
     let mut body = front_matter(&[
         ("title", yaml_str(&format!("hgy {name}"))),
         ("description", yaml_str(summary)),
@@ -633,18 +634,12 @@ fn render_cli_command(c: &Value) -> Option<Page> {
             "status",
             c["status"].as_str().unwrap_or(LIVE.as_str()).into(),
         ),
-        (
-            "since",
-            yaml_str(&format!("hgy {}", crate::versions::command_since(c))),
-        ),
+        ("since", yaml_str(&format!("release {since_rel}"))),
     ]);
     body.push_str(&format!(
-        "{summary}\n\n**Status:** {} · **Since:** hgy {} · **Account:** {}\n\n**Needs:** hgy {} or later · server {} or later ({}, {})\n\n",
+        "{summary}\n\n**Status:** {} · **Since:** release {since_rel} or later · **Account:** {}\n\n**Needs:** release {since_rel} or later ({}, {})\n\n",
         c["status"].as_str().unwrap_or(LIVE.as_str()),
-        crate::versions::command_since(c),
         c["account"].as_str().unwrap_or("none"),
-        crate::versions::command_since(c),
-        crate::versions::command_server_since(c),
         crate::versions::CHECK_VERSION_LINK,
         crate::versions::UPGRADE_HGY_LINK,
     ));
@@ -741,10 +736,10 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
         ("status", LIVE.as_str().into()),
         (
             "since",
-            yaml_str(&format!("server {}", crate::versions::BASELINE_SERVER)),
+            yaml_str(&format!("release {}", crate::versions::BASELINE_RELEASE)),
         ),
     ]);
-    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** server {} (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str(), crate::versions::BASELINE_SERVER));
+    body.push_str(&format!("{desc}\n\n**Status:** {} · **Since:** release {} or later (`bba-public-read`) · **Account required:** no · **Read-only:** yes\n\n", LIVE.as_str(), crate::versions::BASELINE_RELEASE));
     body.push_str(&crate::versions::changed_lines(
         crate::versions::Item::Tool(name),
     ));
@@ -772,10 +767,15 @@ fn render_mcp_tool(t: &Value) -> Option<Page> {
 fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
     let retryable = if c.default_retryable() { "yes" } else { "no" };
     let planned_since = crate::planned::planned_error(c);
-    let live_since = format!("server {}", crate::versions::BASELINE_SERVER);
-    let (status, since) = match planned_since {
-        Some(target) => ("planned", target),
-        None => (LIVE.as_str(), live_since.as_str()),
+    let live_since_fm = format!("release {}", crate::versions::BASELINE_RELEASE);
+    let live_since_body = format!("release {} or later", crate::versions::BASELINE_RELEASE);
+    let (status, since_fm, since_body) = match planned_since {
+        Some(target) => ("planned", target, target),
+        None => (
+            LIVE.as_str(),
+            live_since_fm.as_str(),
+            live_since_body.as_str(),
+        ),
     };
     let mut body = front_matter(&[
         ("title", c.wire_name().into()),
@@ -790,10 +790,10 @@ fn render_error(c: ErrorCode, overlay: Option<&ErrorOverlay>) -> Page {
         ),
         ("kind", "error".into()),
         ("status", status.into()),
-        ("since", yaml_str(since)),
+        ("since", yaml_str(since_fm)),
     ]);
     body.push_str(&format!(
-        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {status} · **Since:** {since}\n\n",
+        "**HTTP status:** {} · **Retryable:** {retryable} · **CLI exit code:** {} · **Status:** {status} · **Since:** {since_body}\n\n",
         c.http_status(),
         c.cli_exit_code(),
     ));

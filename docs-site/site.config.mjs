@@ -146,9 +146,11 @@ if (ENVELOPE_COUNTS.v2 + ENVELOPE_COUNTS.both !== VERSIONS_JSON.api.envelope_pro
  * nothing earlier is named or archived.
  */
 export { VERSIONS_JSON };
-export const BASELINE = { server: '0.1.6', hgy: '0.1.5' };
+export const BASELINE = { release: '0.1.6', server: '0.1.6', hgy: '0.1.5' };
 export const SERVER_VERSION = VERSIONS_JSON.api.server_version;
 export const CLI_VERSION = VERSIONS_JSON.cli.latest;
+/** True from release 0.1.7 on, when server, hgy and docs share one version number. */
+export const ONE_VERSION = SERVER_VERSION === CLI_VERSION;
 /** How many releases keep their frozen docs in the site bundle (§10.6: the server's file cap). */
 export const DOCS_ARCHIVE_KEEP = 4;
 
@@ -177,6 +179,12 @@ for (const [i, r] of RELEASES.entries()) {
 		throw new Error(`${RELEASES_FILE}: malformed release ${JSON.stringify(r)}`);
 	}
 	if (compareVersions(r.release, BASELINE.server) < 0) throw new Error(`${RELEASES_FILE}: ${r.release} is older than the first public release ${BASELINE.server}`);
+	if (compareVersions(r.release, '0.1.7') >= 0 && r.hgy !== r.release) {
+		throw new Error(`${RELEASES_FILE}: release ${r.release} must use one version (hgy must equal ${r.release}, got ${r.hgy})`);
+	}
+	if (compareVersions(r.release, '0.1.7') >= 0 && r.tag !== `v${r.release}`) {
+		throw new Error(`${RELEASES_FILE}: release ${r.release} must use tag v${r.release} (got ${r.tag})`);
+	}
 	if (i > 0 && compareVersions(RELEASES[i - 1].release, r.release) <= 0) throw new Error(`${RELEASES_FILE}: releases must be newest first`);
 }
 /** The releases whose frozen docs the bundle keeps under /releases/<x>/. */
@@ -211,8 +219,8 @@ export function currentUrlOf(pagePath) {
 	return `${CURRENT_DOCS_ORIGIN}/versions/`;
 }
 
-/** The release this build covers, as the pill says it: `API 0.1.6 · hgy 0.1.5` (founder, 16 December). */
-export const PILL_TEXT = `API ${SERVER_VERSION} · hgy ${CLI_VERSION}`;
+/** The release this build covers: `hg 0.1.7` from 0.1.7, and `API 0.1.6 · hgy 0.1.5` for 0.1.6 (founder, 16 December). */
+export const PILL_TEXT = ONE_VERSION ? `hg ${SERVER_VERSION}` : `API ${SERVER_VERSION} · hgy ${CLI_VERSION}`;
 /** The twin's and llms.txt's Covers line (§10.2), without the leading `> `. */
 export function coversLine() {
 	const release = THIS_RELEASE ? ` (release ${THIS_RELEASE.release}, ${THIS_RELEASE.date})` : '';
@@ -220,7 +228,8 @@ export function coversLine() {
 }
 /** The older-release banner (§10.6), without the leading `> `. */
 export function olderReleaseLine(pagePath) {
-	return `Older release: these are the docs for release ${ARCHIVE_RELEASE} (server ${SERVER_VERSION} · hgy ${CLI_VERSION}). The current release is ${CURRENT_RELEASE}: ${currentUrlOf(pagePath)}`;
+	const detail = ONE_VERSION ? '' : ` (server ${SERVER_VERSION} · hgy ${CLI_VERSION})`;
+	return `Older release: these are the docs for release ${ARCHIVE_RELEASE}${detail}. The current release is ${CURRENT_RELEASE}: ${currentUrlOf(pagePath)}`;
 }
 
 /**
@@ -250,9 +259,15 @@ function releaseHistoryMarkdown() {
 /** Where an agent checks its hgy and upgrades it (spec §10.3). */
 export const CHECK_VERSION_PATH = '/guides/versioning/#1-check-which-cli-you-have';
 export const INSTALL_CLI_PATH = '/start/quickstart/#install-the-cli';
+/** Map a guide's `{ server, hgy }` requirement into one release number (`0.1.6` at the baseline). */
+export function requiredRelease(requires) {
+	const srv = compareVersions(requires.server, BASELINE.server) <= 0 ? BASELINE.release : requires.server;
+	const hgy = compareVersions(requires.hgy, BASELINE.hgy) <= 0 ? BASELINE.release : requires.hgy;
+	return compareVersions(srv, hgy) >= 0 ? srv : hgy;
+}
 /** A guide's "Needs" line (spec §10.3), as Markdown with root-relative links. */
 export function needsLine(requires) {
-	return `**Needs:** server ${requires.server} or later · hgy ${requires.hgy} or later ([check your version](${CHECK_VERSION_PATH}), [upgrade hgy](${INSTALL_CLI_PATH}))`;
+	return `**Needs:** release ${requiredRelease(requires)} or later ([check your version](${CHECK_VERSION_PATH}), [upgrade hgy](${INSTALL_CLI_PATH}))`;
 }
 
 const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -276,12 +291,16 @@ export function drawVersionPill(pagePath) {
 		items.push(link(currentUrlOf(pagePath), CURRENT_RELEASE ? `Current (${CURRENT_RELEASE})` : 'Current', !ARCHIVE_RELEASE));
 		for (const r of ARCHIVED_RELEASES) {
 			// Each release's docs root: a page of this release may not exist in an older one.
-			items.push(link(`${CURRENT_DOCS_ORIGIN}/releases/${r.release}/`, `${r.release} (hgy ${r.hgy})`, r.release === ARCHIVE_RELEASE));
+			const label = r.hgy === r.release ? r.release : `${r.release} (hgy ${r.hgy})`;
+			items.push(link(`${CURRENT_DOCS_ORIGIN}/releases/${r.release}/`, label, r.release === ARCHIVE_RELEASE));
 		}
 	}
+	const summaryTitle = ONE_VERSION
+		? `The release these docs cover: hg ${SERVER_VERSION}`
+		: `The release these docs cover: server (API) ${SERVER_VERSION} and hgy ${CLI_VERSION}`;
 	return (
 		`<details class="hg-version" data-hg-version="${escapeHtml(SERVER_VERSION)}">` +
-		`<summary title="The release these docs cover: server (API) ${escapeHtml(SERVER_VERSION)} and hgy ${escapeHtml(CLI_VERSION)}">${escapeHtml(PILL_TEXT)}</summary>` +
+		`<summary title="${escapeHtml(summaryTitle)}">${escapeHtml(PILL_TEXT)}</summary>` +
 		`<div class="hg-version-menu">${items.join('')}</div></details>`
 	);
 }
@@ -334,11 +353,13 @@ export const TOKENS = {
 	'%X402_USDC_CONTRACT%': X402_NETWORKS[X402_NETWORK].usdc,
 	'%X402_TOKEN_NAME%': X402_NETWORKS[X402_NETWORK].tokenName,
 	// From the generated catalogs (above).
+	'%COVERS%': PILL_TEXT,
 	'%CLI_VERSION%': VERSIONS_JSON.cli.latest,
 	'%CLI_MIN_VERSION%': VERSIONS_JSON.cli.min_compatible_with_api_v1,
 	// The hgy release tag install commands name (`v0.1.5`), so they never go stale (spec §10.2).
 	'%CLI_TAG%': `v${VERSIONS_JSON.cli.latest}`,
 	'%SERVER_VERSION%': VERSIONS_JSON.api.server_version,
+	'%BASELINE_RELEASE%': BASELINE.release,
 	'%BASELINE_SERVER_VERSION%': BASELINE.server,
 	'%BASELINE_CLI_VERSION%': BASELINE.hgy,
 	'%RELEASE_HISTORY%': releaseHistoryMarkdown(),

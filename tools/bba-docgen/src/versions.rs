@@ -1,17 +1,20 @@
 //! Per-item versions on generated pages (docs/agent-docs-site-spec.md §10.3).
 //!
 //! Every catalog item keeps the release that added it (`RouteDoc.since`, `CommandSpec.since`).
-//! A page prints that release raised to the baseline: the first public release, server 0.1.6
-//! with hgy 0.1.5, before which nothing carried a compatibility promise. So every item live at
-//! launch says 0.1.6 / 0.1.5, and an item added later says its own release. "Changed in" lines
-//! come from [`CHANGED`], written in the change that alters an item.
+//! A page prints that release raised to the baseline as one release number: the first public
+//! release, release `0.1.6` (server `0.1.6` with `hgy 0.1.5`), before which nothing carried a
+//! compatibility promise. So every item live at launch prints `release 0.1.6 or later`, and an
+//! item added later prints its own release (`release 0.1.7 or later`). "Changed in" lines come
+//! from [`CHANGED`], written in the change that alters an item.
 
 use crate::catalog::{ROUTES, RouteDoc};
 use serde_json::Value;
 
-/// The first public release's server version: the earliest any page names.
+/// The first public release: the single baseline number pages print ("release 0.1.6 or later").
+pub const BASELINE_RELEASE: &str = "0.1.6";
+/// The first public release's server version: the earliest server version any route names.
 pub const BASELINE_SERVER: &str = "0.1.6";
-/// The `hgy` shipped with the first public release.
+/// The `hgy` shipped with the first public release (`0.1.6` paired server `0.1.6` with `hgy 0.1.5`).
 pub const BASELINE_HGY: &str = "0.1.5";
 
 /// Where an agent checks its `hgy` and upgrades it (spec §10.3).
@@ -81,10 +84,23 @@ pub fn route_since(r: &RouteDoc) -> &str {
     at_least(r.since, BASELINE_SERVER)
 }
 
-/// The `hgy` release a command (from `cli.json`) needs.
+/// The `hgy` release a command (from `cli.json`) needs, raised to [`BASELINE_HGY`].
 #[must_use]
 pub fn command_since(c: &Value) -> &str {
     at_least(c["since"].as_str().unwrap_or(BASELINE_HGY), BASELINE_HGY)
+}
+
+/// Map a command's `since` into the unified release number space: anything live at or before the
+/// baseline (`hgy 0.1.5`) maps to [`BASELINE_RELEASE`] (`"0.1.6"`), while later commands carry
+/// their unified release (`"0.1.7"` or later).
+#[must_use]
+pub fn command_release(c: &Value) -> &str {
+    let raw = c["since"].as_str().unwrap_or(BASELINE_HGY);
+    if compare(raw, BASELINE_HGY) != std::cmp::Ordering::Greater {
+        BASELINE_RELEASE
+    } else {
+        at_least(raw, BASELINE_RELEASE)
+    }
 }
 
 /// The server release a command needs: the newest of the routes it calls, at least the baseline.
@@ -113,7 +129,20 @@ pub fn command_server_since(c: &Value) -> &'static str {
     newest
 }
 
-/// The `hgy` release a command needs, looked up by its words in `cli.json`.
+/// The single release number a command needs (the newer of its CLI release and the routes it
+/// calls, raised to [`BASELINE_RELEASE`]): `"0.1.6"` at the baseline, `"0.1.7"`+ later.
+#[must_use]
+pub fn command_release_since(c: &Value) -> &str {
+    let cli_rel = command_release(c);
+    let srv_rel = command_server_since(c);
+    if compare(srv_rel, cli_rel) == std::cmp::Ordering::Greater {
+        srv_rel
+    } else {
+        cli_rel
+    }
+}
+
+/// The single release number a command needs, looked up by its words in `cli.json`.
 #[must_use]
 pub fn command_since_by_words<'a>(cli: &'a Value, words: &str) -> Option<&'a str> {
     cli["commands"].as_array()?.iter().find_map(|c| {
@@ -123,7 +152,7 @@ pub fn command_since_by_words<'a>(cli: &'a Value, words: &str) -> Option<&'a str
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(" ");
-        (path == words).then(|| command_since(c))
+        (path == words).then(|| command_release_since(c))
     })
 }
 
@@ -131,16 +160,16 @@ pub fn command_since_by_words<'a>(cli: &'a Value, words: &str) -> Option<&'a str
 /// entry; empty when the item never changed after the baseline.
 #[must_use]
 pub fn changed_lines(item: Item<'_>) -> String {
-    let (product, log) = match item {
-        Item::Command(_) => ("hgy", "cli"),
-        Item::Tool(_) => ("server", "mcp"),
-        Item::Route(_) | Item::Error(_) => ("server", "api"),
+    let log = match item {
+        Item::Command(_) => "cli",
+        Item::Tool(_) => "mcp",
+        Item::Route(_) | Item::Error(_) => "api",
     };
     let mut out = String::new();
     for c in CHANGED.iter().filter(|c| c.item == item) {
         out.push_str(&format!(
-            "**Changed in {product} {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
-            c.version,
+            "**Changed in release {}:** {} ([changelog](/changelog/{log}/#{}))\n\n",
+            at_least(c.release, BASELINE_RELEASE),
             c.line.trim_end_matches('.'),
             release_anchor(c.release)
         ));

@@ -68,6 +68,7 @@ pub fn versions(_cli: &Value, server_version: &str) -> Value {
         .collect();
     v2_accepted_on.sort_unstable();
     json!({
+        "release": server_version,
         "api": {
             "path_major": "v1",
             "server_version": server_version,
@@ -91,6 +92,7 @@ pub fn versions(_cli: &Value, server_version: &str) -> Value {
         "docs": {
             "frozen_majors": [],
             "baseline": {
+                "release": crate::versions::BASELINE_RELEASE,
                 "server": crate::versions::BASELINE_SERVER,
                 "hgy": crate::versions::BASELINE_HGY,
             },

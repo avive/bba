@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { API_ORIGIN, DOCS_BASE, DOCS_ORIGIN, EXPLAINERS, IS_LOCAL_BUILD, IS_LOOPBACK_BUILD, PRIVATE_PAGES_ALLOWED, PRIVATE_PREFIX, PRODUCTION_API_ORIGIN, PRODUCTION_DOCS_ORIGIN, TOKENS, X402_NETWORK, X402_NETWORK_NAME, indexDirective, privatePages, twinPathOf, withBase } from '../site.config.mjs';
-import { ARCHIVE_RELEASE, BASELINE, CURRENT_DOCS_ORIGIN, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, withVersionPill } from '../site.config.mjs';
+import { ARCHIVE_RELEASE, BASELINE, CURRENT_DOCS_ORIGIN, CLI_VERSION, PILL_TEXT, RELEASES, SERVER_VERSION, VERSIONS_JSON, compareVersions, coversLine, releaseAnchor, requiredRelease, withVersionPill } from '../site.config.mjs';
 import { CONTENT_DIR, DIST_DIR, NAV_FILE, ROOT, flattenNav, listFiles, loadNav, sourceFileOf, splitFrontmatter } from './lib.mjs';
 import { buildSidebarAsset, firstLeafOf, flattenSidebarTree } from '../src/sidebar.mjs';
 import { drawTheFooter, drawTheHeader } from '../../design-system/chrome/draw-the-chrome.ts';
@@ -538,7 +538,7 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	// The baseline is pinned twice, in bba-docgen (src/versions.rs) and here: they must agree.
 	const pinned = VERSIONS_JSON.docs?.baseline;
 	if (!pinned) warnings.push('generated/versions.json has no docs.baseline yet (regenerate with bba-docgen)');
-	else if (pinned.server !== BASELINE.server || pinned.hgy !== BASELINE.hgy) fail(`site.config.mjs BASELINE ${JSON.stringify(BASELINE)} differs from bba-docgen's ${JSON.stringify(pinned)}`);
+	else if (pinned.server !== BASELINE.server || pinned.hgy !== BASELINE.hgy || (pinned.release && pinned.release !== BASELINE.release)) fail(`site.config.mjs BASELINE ${JSON.stringify(BASELINE)} differs from bba-docgen's ${JSON.stringify(pinned)}`);
 	if (VERSIONS_JSON.mcp.server_version !== SERVER_VERSION) fail(`versions.json: mcp.server_version ${VERSIONS_JSON.mcp.server_version} differs from api.server_version ${SERVER_VERSION}`);
 	let pillPages = 0;
 	for (const file of distFiles) {
@@ -587,8 +587,12 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 				fail(`${pagePath}: requires.${key} ${req[key]} is outside ${BASELINE[key]}..${top[key]}`);
 			}
 		}
+		if ((compareVersions(req.server, '0.1.7') >= 0 || compareVersions(req.hgy, '0.1.7') >= 0) && req.server !== req.hgy) {
+			fail(`${pagePath}: requires.server (${req.server}) and requires.hgy (${req.hgy}) must match from 0.1.7`);
+		}
 		const twin = readIf(join(DIST_DIR, twinPathOf(pagePath))) ?? '';
-		if (!twin.includes(`**Needs:** server ${req.server} or later · hgy ${req.hgy} or later`)) fail(`${pagePath}: twin missing its Needs line`);
+		const expectedNeeds = `**Needs:** release ${requiredRelease(req)} or later`;
+		if (!twin.includes(expectedNeeds)) fail(`${pagePath}: twin missing its Needs line ("${expectedNeeds}")`);
 	}
 	// No hand-typed version outside the range the docs can name: the baseline up to the current
 	// release. Changelogs, frozen release trees and "Changed in" lines name past versions by design.
@@ -598,7 +602,7 @@ if (robotsTxt && !robotsTxt.includes('Content-Signal: search=yes, ai-input=yes, 
 	const lo = { server: compareVersions(SERVER_VERSION, BASELINE.server) < 0 ? SERVER_VERSION : BASELINE.server, hgy: compareVersions(CLI_VERSION, BASELINE.hgy) < 0 ? CLI_VERSION : BASELINE.hgy };
 	// A version named after a product word, or an hgy release tag in an install command (`--tag v0.1.4`,
 	// `/download/v0.1.4`, `hgy-v0.1.4-…`, `--version v0.1.4`), which must be %CLI_TAG%.
-	const MENTION = /\b(server|bba-server|API|hgy|CLI)[\s`]*v?(\d+\.\d+\.\d+)|(--tag |\/download\/|hgy-|--version |current release, `)v(\d+\.\d+\.\d+)/g;
+	const MENTION = /\b(server|bba-server|API|hgy|CLI|release)[\s`]*v?(\d+\.\d+\.\d+)|(--tag |\/download\/|hgy-|--version |current release, `)v(\d+\.\d+\.\d+)/g;
 	let outOfRange = 0;
 	for (const pagePath of navPaths) {
 		if (pagePath.startsWith('/changelog/')) continue;
