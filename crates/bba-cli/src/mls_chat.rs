@@ -1024,6 +1024,7 @@ pub(crate) async fn ingest_mls_channel_page(
         None => None,
     };
 
+    let drain_kept_only = args.limit == Some(0);
     let requested_limit = args.limit.unwrap_or(50).clamp(1, 200);
     let now_pre = now_unix_ms();
     // Prune locally expired kept rows before computing available capacity so expired items never
@@ -1141,74 +1142,78 @@ pub(crate) async fn ingest_mls_channel_page(
         now_pre,
     );
     let mut budget_reservation: Option<BudgetReservationHandle> = None;
-    let mut drain_local_pending_only = false;
-    let limit = match reserve_group_read_budget(
-        session.state_path(),
-        &reserve_req,
-        &pre_usage_snapshot,
-    )? {
-        BudgetReserveOutcome::Reserved(handle) => {
-            let allowed = handle.allowed_msgs.max(1);
-            budget_reservation = Some(handle);
-            allowed
-        }
-        BudgetReserveOutcome::NoSpace {
-            reason,
-            kept_avail_slots,
-            kept_avail_bytes,
-            muted_avail_slots,
-            muted_avail_bytes,
-            ..
-        } => {
-            if topic_filtered_pre {
-                if session
-                    .state
-                    .evict_forward_distance_pending_for_channel(channel_id)
-                    > 0
-                {
-                    let _ = session.save(pass);
+    let mut drain_local_pending_only = drain_kept_only;
+    let limit = if drain_kept_only {
+        // Local-only kept-timer drain requested by `hgy feed read` when ready kept timers already
+        // fill the caller's remaining private share: skip `.budget` reservation and HTTP fetches
+        // so zero new server rows are consumed beyond the share.
+        0usize
+    } else {
+        match reserve_group_read_budget(session.state_path(), &reserve_req, &pre_usage_snapshot)? {
+            BudgetReserveOutcome::Reserved(handle) => {
+                let allowed = handle.allowed_msgs.max(1);
+                budget_reservation = Some(handle);
+                allowed
+            }
+            BudgetReserveOutcome::NoSpace {
+                reason,
+                kept_avail_slots,
+                kept_avail_bytes,
+                muted_avail_slots,
+                muted_avail_bytes,
+                ..
+            } => {
+                if topic_filtered_pre {
+                    if session
+                        .state
+                        .evict_forward_distance_pending_for_channel(channel_id)
+                        > 0
+                    {
+                        let _ = session.save(pass);
+                    }
+                    if mode == MlsIngestMode::NonInteractiveFeedOrWatch {
+                        return Ok(MlsIngestOutcome::NoSpace {
+                            reason,
+                            kept_avail_slots,
+                            kept_avail_bytes,
+                            muted_avail_slots,
+                            muted_avail_bytes,
+                            holding_channels: vec![channel_id.to_string()],
+                        });
+                    }
+                    let mut err = CliError::local(
+                        ErrorCode::ServiceUnavailable,
+                        format!(
+                            "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={kept_avail_slots}, available_bytes={kept_avail_bytes}); run unfiltered `hgy group read {channel_id}` to drain existing pending messages before reading more topic pages"
+                        ),
+                    );
+                    err.body = err.body.with_hint("retention_full");
+                    return Err(err);
                 }
-                if mode == MlsIngestMode::NonInteractiveFeedOrWatch {
+                if mode == MlsIngestMode::NonInteractiveFeedOrWatch || !has_drainable_local_pending
+                {
+                    let holding_channels: Vec<String> = session
+                        .state
+                        .channels_with_irreplaceable_pending(now_pre)
+                        .into_iter()
+                        .filter(|c| c.as_str() != channel_id)
+                        .collect();
                     return Ok(MlsIngestOutcome::NoSpace {
                         reason,
                         kept_avail_slots,
                         kept_avail_bytes,
                         muted_avail_slots,
                         muted_avail_bytes,
-                        holding_channels: vec![channel_id.to_string()],
+                        holding_channels,
                     });
                 }
-                let mut err = CliError::local(
-                    ErrorCode::ServiceUnavailable,
-                    format!(
-                        "local pending_undecrypted topic-read allowance is exhausted on {channel_id} (available_slots={kept_avail_slots}, available_bytes={kept_avail_bytes}); run unfiltered `hgy group read {channel_id}` to drain existing pending messages before reading more topic pages"
-                    ),
+                drain_local_pending_only = true;
+                crate::cli_eprintln!(
+                    "hgy mls: local kept/muted space on {channel_id} is full ({reason}; {} retained); draining locally retained messages without consuming new server pages",
+                    local_pending_pre.len()
                 );
-                err.body = err.body.with_hint("retention_full");
-                return Err(err);
+                1
             }
-            if mode == MlsIngestMode::NonInteractiveFeedOrWatch || !has_drainable_local_pending {
-                let holding_channels: Vec<String> = session
-                    .state
-                    .channels_with_irreplaceable_pending(now_pre)
-                    .into_iter()
-                    .filter(|c| c.as_str() != channel_id)
-                    .collect();
-                return Ok(MlsIngestOutcome::NoSpace {
-                    reason,
-                    kept_avail_slots,
-                    kept_avail_bytes,
-                    muted_avail_slots,
-                    muted_avail_bytes,
-                    holding_channels,
-                });
-            }
-            drain_local_pending_only = true;
-            crate::cli_eprintln!(
-                "hgy mls: local kept/muted space on {channel_id} is full ({reason}; {} retained); draining locally retained messages without consuming new server pages",
-                local_pending_pre.len()
-            );
-            1
         }
     };
 
@@ -1250,7 +1255,7 @@ pub(crate) async fn ingest_mls_channel_page(
     };
 
     let already_joined = session.channel_group_ids.contains_key(channel_id);
-    if !already_joined {
+    if !drain_kept_only && !already_joined {
         // Defer post-Welcome commit merging (`CommitCatchUpMode::Skip`) so a newly welcomed
         // offline device drains messages sent at the Welcome epoch BEFORE stepping through
         // subsequent commits under `.max_past_epochs(0)`.
@@ -1271,7 +1276,7 @@ pub(crate) async fn ingest_mls_channel_page(
             settle_on_early_err(&session, &budget_reservation);
             return Err(err);
         }
-    } else {
+    } else if !drain_kept_only {
         // Best-effort KeyPackage publication/top-up: reading encrypted messages must never fail
         // solely because the KeyPackage upload endpoint is transiently unavailable.
         let _ = session
@@ -1461,7 +1466,9 @@ pub(crate) async fn ingest_mls_channel_page(
     // watermark in drain-only mode). Otherwise decrypting a later retained topic message on the
     // shared receive ratchet advances OpenMLS's 5-generation `sender_ratchet` window and
     // permanently destroys unseen earlier messages in the same epoch!
-    let retained_pending = if server_now_at_fetch.is_some() {
+    let retained_pending = if drain_kept_only {
+        Vec::new()
+    } else if server_now_at_fetch.is_some() {
         session
             .state
             .pending_undecrypted_for_channel_at_server_time(channel_id, now, server_now_at_fetch)
@@ -2220,7 +2227,8 @@ pub(crate) async fn ingest_mls_channel_page(
     // When Step 1 failed to write to disk (`step1_failed_write_err.is_some()`), skip commit
     // catch-up so nothing touches the on-disk ratchet.
     let mut sync_error: Option<CliError> = None;
-    if step1_failed_write_err.is_none()
+    if !drain_kept_only
+        && step1_failed_write_err.is_none()
         && let Some(cap) = sync_epoch_cap
         && let Err(err) = session
             .catch_up_commits_bounded_with_epoch_hook(
@@ -2313,7 +2321,8 @@ pub(crate) async fn ingest_mls_channel_page(
         MlsChatTarget::Dm { dm_id, .. } => ("hgy dm read", dm_id),
         MlsChatTarget::Channel { channel_id } => ("hgy group read", channel_id),
     };
-    if !deferred_by_scheduled_dm
+    if !drain_kept_only
+        && !deferred_by_scheduled_dm
         && !matches!(base_sync_epoch_cap, Some(None))
         && !topic_filtered
         && !server_page_empty

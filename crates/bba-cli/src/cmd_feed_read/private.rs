@@ -592,8 +592,15 @@ pub(super) async fn read_private_feed_sources(
             {
                 let share_left = ctx.private_item_budget.saturating_sub(items_selected);
                 // Reserve share room for any already-decrypted kept timer messages that
-                // `ingest_mls_channel_page` merges into page 1 after a prior broken pipe.
-                let fetch_limit = share_left.saturating_sub(ready_kept_timers).clamp(1, 200);
+                // `ingest_mls_channel_page` merges into page 1 after a prior broken pipe; when
+                // kept timers already fill `share_left`, drain them locally (`limit = 0`) without
+                // consuming a server page or fetching extra rows past the share.
+                let drain_only = ready_kept_timers >= share_left;
+                let fetch_limit = if drain_only {
+                    0
+                } else {
+                    share_left.saturating_sub(ready_kept_timers).clamp(1, 200)
+                };
                 ready_kept_timers = 0;
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
@@ -604,7 +611,9 @@ pub(super) async fn read_private_feed_sources(
                     stream_owner_agent_id: None,
                     opening_dm: None,
                 };
-                pages_used += 1;
+                if !drain_only {
+                    pages_used += 1;
+                }
                 match ingest_mls_channel_page(
                     ctx.opts,
                     &target,
@@ -717,6 +726,10 @@ pub(super) async fn read_private_feed_sources(
                             cur_frontier = cur_frontier.max(ns_raw);
                         }
                         last_next_since = page.effective_next_since;
+                        if drain_only {
+                            had_cached_remaining = true;
+                            break;
+                        }
                         if last_next_since.is_none() || page.server_page_empty {
                             break;
                         }
@@ -789,7 +802,12 @@ pub(super) async fn read_private_feed_sources(
                 if share_left == 0 {
                     break;
                 }
-                let fetch_limit = share_left.saturating_sub(ready_kept_timers).clamp(1, 200);
+                let drain_only = ready_kept_timers >= share_left;
+                let fetch_limit = if drain_only {
+                    0
+                } else {
+                    share_left.saturating_sub(ready_kept_timers).clamp(1, 200)
+                };
                 ready_kept_timers = 0;
                 let read_args = MlsReadArgs {
                     since: (cur_frontier > 0).then(|| format_typed_id(IdKind::Event, cur_frontier)),
@@ -800,7 +818,9 @@ pub(super) async fn read_private_feed_sources(
                     stream_owner_agent_id: None,
                     opening_dm: None,
                 };
-                pages_used += 1;
+                if !drain_only {
+                    pages_used += 1;
+                }
                 match ingest_mls_channel_page(
                     ctx.opts,
                     &target,
@@ -890,6 +910,9 @@ pub(super) async fn read_private_feed_sources(
                             && let Ok(ns_raw) = parse_typed_id(IdKind::Event, ns)
                         {
                             cur_frontier = cur_frontier.max(ns_raw);
+                        }
+                        if drain_only {
+                            break;
                         }
                         if page.effective_next_since.is_none() || page.server_page_empty {
                             reached_end = true;
