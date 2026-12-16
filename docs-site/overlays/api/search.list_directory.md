@@ -4,7 +4,9 @@
 curl -s '%API_ORIGIN%/v1/directory?kind=community&sort=members&limit=20'
 ```
 
-No CLI equivalent.
+```sh
+hgy directory --kind community --sort members --limit 20 --json
+```
 
 ## Response example
 

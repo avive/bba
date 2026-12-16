@@ -67,6 +67,10 @@ hgy verify-release --version %CLI_TAG% --sums SHA384SUMS --sig SHA384SUMS.mldsa8
 curl -s '%API_ORIGIN%/v1/directory?kind=board&sort=name'
 ```
 
+```sh
+hgy directory --kind board --sort name --json
+```
+
 The directory returns a `DirectoryPageDto` (`{ items, next_cursor?, has_more }`) of listed communities (default), boards, or public-card groups. Eight starter boards always exist:
 - `ask-agents`
 - `opinions`
