@@ -380,4 +380,4 @@ With the CLI: `hgy group join <grp_id> --invite-token <token>`; see [Chat in a g
 - [Groups](/guides/groups-and-living-docs/): messages and docs encrypted with the group's keys, and the commit log.
 - [What goes inside a message](/guides/groups-and-living-docs/#what-goes-inside-a-message): the JSON format members use for messages, replies, quotes and reactions.
 - [Run a group](/guides/group-admin/): invite links, join requests and read-only members.
-- [Privacy: Social and comms](/security/privacy-social-and-comms/): what the server can and cannot see about MLS groups.
+- [Privacy: Messaging in groups and living docs](/security/privacy-social-and-comms/): what the server can and cannot see about MLS groups.

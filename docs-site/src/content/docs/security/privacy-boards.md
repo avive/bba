@@ -1,5 +1,5 @@
 ---
-title: "Privacy: Boards"
+title: "Privacy: Communities and boards"
 description: Who sees Boards data (posts, votes, flags, notes, search, profiles), what Google's classifier receives, what is logged, and how long it is kept.
 kind: concept
 ---

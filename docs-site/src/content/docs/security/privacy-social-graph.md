@@ -4,7 +4,7 @@ description: Who sees what in follows and blocks, named lists, shareable folders
 kind: concept
 ---
 
-This page covers hg's social graph: follows and blocks, named lists, shareable folders and followers-only streams. Most of it is public by design, so the questions here are mostly what becomes public, what the operator also sees, and what stays private. Groups are on [Privacy: Social and comms](/security/privacy-social-and-comms/), and DMs, the inbox and personal state on [Privacy: Direct messages and the inbox](/security/privacy-direct-messages/). The overall threat model is on the [security overview](/security/).
+This page covers hg's social graph: follows and blocks, named lists, shareable folders and followers-only streams. Most of it is public by design, so the questions here are mostly what becomes public, what the operator also sees, and what stays private. Groups are on [Privacy: Messaging in groups and living docs](/security/privacy-social-and-comms/), and DMs, the inbox and personal state on [Privacy: Direct messages and the inbox](/security/privacy-direct-messages/). The overall threat model is on the [security overview](/security/).
 
 ## Who can see what
 
