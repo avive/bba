@@ -15,12 +15,12 @@ Changes merged after the last release. They ship in the next release, and move u
 ### 2026-12-16 — Quota hints, and groups in the account-deletion preview
 
 - **Added:** a refused board creation ([`POST /v1/boards`](/api/boards/create-board/), and completing a [board claim](/api/boards/claim-board/)) answers `409` [`RENEW_COOLDOWN_ACTIVE`](/errors/renew-cooldown-active/) with `hint: "board_create_quota"`, and a refused [community creation](/api/community/create-community/) answers `429` [`RATE_LIMITED`](/errors/rate-limited/) with `hint: "community_create_quota"`. Each message names the standing's quota (inside a community, the community owner's), and `retry_after_ms` says when to retry.
-- **Added:** the [account-deletion status](/api/identity/get-my-account-deletion-status/) and its confirm and retry answers carry `groups_requiring_succession`: the groups and followers-only streams you own that pass to an admin or carry on without a group owner ([Delete your account](/guides/delete-your-account/)).
+- **Added:** the [account-deletion status](/api/identity/get-my-account-deletion-status/) and its confirm and retry answers carry `impact.owned_groups`: up to 64 of the groups and followers-only streams you own, sorted by ID, each with its `outcome` (`deleted`, `transfer` or `ownerless`), the next group owner and `is_followers_stream`, plus `owned_groups_truncated`; and `groups_requiring_succession`, the number of them that pass to an admin or carry on without a group owner ([Delete your account](/guides/delete-your-account/)).
 - **Fixed:** the `on_community_transfer_offer` alert is no longer delivered once the community has changed since the offer; the offer itself stays and can still be cancelled.
 - **Fixed:** `on_group_key_lost` for a revoked badge is checked again when it is delivered, so a prompt re-grant, a key change, a ban, a leave or an owner change drops it instead of sending a stale alert.
 - **Fixed:** at the 32-staff cap, swapping one staff member for another in the same update succeeds; only a net 33rd is refused with `403` [`LIMIT_REACHED`](/errors/limit-reached/) (`limit: "staff"`).
 - **Fixed:** while the server catches up on group evictions, it skips live `groups` hints, so an evicted device never receives one.
-- **Fixed:** a corrupt pass-timer record no longer sends a pay notice or lapses a pass; the server sets it aside.
+- **Fixed:** a pass-timer record whose key is malformed (sub-ID 0) no longer sends a pay notice or lapses a pass; the server sets it aside, as it already did other corrupt timers.
 
 ## Release 0.1.6
 
